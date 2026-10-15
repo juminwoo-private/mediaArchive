@@ -11,6 +11,12 @@ const POLL_MS = 4_000;
 interface AutoSubtitleInfo {
   status: AutoSubtitleStatus;
   progress: number;
+  stage?: string;
+  transcribedSeconds?: number;
+  translatedCues?: number;
+  totalCues?: number;
+  completedWindows?: number[];
+  durationSec?: number | null;
   notice: string;
   lastSeq: number;
   /** 번역이 안 된(원문 그대로인) 줄 수. 다시 시작하면 이 줄만 다시 번역한다 */
@@ -28,6 +34,9 @@ export function useAutoSubtitles(videoRef: RefObject<HTMLVideoElement | null>, m
   const [notice, setNotice] = useState("");
   const [cueCount, setCueCount] = useState(0);
   const [untranslated, setUntranslated] = useState(0);
+  const [stage, setStage] = useState("");
+  const [summary, setSummary] = useState("");
+  const [ranges, setRanges] = useState("");
   const trackRef = useRef<TextTrack | null>(null);
   const cuesRef = useRef(new Map<number, VTTCue>());
   const seqRef = useRef(0);
@@ -40,6 +49,17 @@ export function useAutoSubtitles(videoRef: RefObject<HTMLVideoElement | null>, m
     setProgress(info.progress);
     setNotice(info.notice);
     setUntranslated(info.untranslated);
+    setStage(info.stage || info.status);
+    setSummary(`받아쓰기 ${Math.floor((info.transcribedSeconds || 0) / 60)}분 · 번역 ${info.translatedCues || 0}/${info.totalCues || 0}줄`);
+    const windows = [...(info.completedWindows || [])].sort((a, b) => a - b);
+    const groups: { start: number; end: number }[] = [];
+    for (const window of windows) {
+      const last = groups[groups.length - 1];
+      if (last && last.end === window) last.end = window + 1;
+      else groups.push({ start: window, end: window + 1 });
+    }
+    const time = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+    setRanges(groups.slice(0, 20).map(group => `${time(group.start * 120)}–${time(Math.min(group.end * 120, info.durationSec ?? Infinity))}`).join(", ") + (groups.length > 20 ? ` 외 ${groups.length - 20}구간` : ""));
     const video = videoRef.current;
     if (!video || !info.cues.length) return;
     if (!trackRef.current) {
@@ -90,5 +110,5 @@ export function useAutoSubtitles(videoRef: RefObject<HTMLVideoElement | null>, m
     await refresh();
   }, [mediaId, refresh]);
 
-  return { status, progress, notice, cueCount, untranslated, active, start, stop, track: trackRef };
+  return { status, progress, notice, cueCount, untranslated, active, start, stop, stage, summary, ranges, refresh, track: trackRef };
 }

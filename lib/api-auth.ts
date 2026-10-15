@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { ensureMediaVisibilitySchema } from "@/lib/media-schema";
+import { prisma } from "@/lib/prisma";
 
 export interface SessionUser {
   id: string;
@@ -14,7 +15,9 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   await ensureMediaVisibilitySchema();
   const session = await getSession();
   if (!session?.id) return null;
-  return { id: String(session.id), username: String(session.username), role: String(session.role), secretMode: session.secretMode === true };
+  const account = await prisma.user.findUnique({ where: { id: String(session.id) }, select: { id: true, username: true, role: true } });
+  if (!account) return null;
+  return { ...account, secretMode: session.secretMode === true };
 }
 
 export const unauthorized = () => NextResponse.json({ error: "로그인이 필요합니다" }, { status: 401 });

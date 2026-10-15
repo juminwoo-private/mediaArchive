@@ -43,9 +43,14 @@ missav_cookies*.txt
 # local application data and backups
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
+*.db.before-restore-*
 *.sqlite
 *.sqlite3
 /prisma/backup/
+/prisma/backups/
+/prisma/restore-request.json*
 /public/media/
 
 # downloaded executables, models, and separate local workspaces

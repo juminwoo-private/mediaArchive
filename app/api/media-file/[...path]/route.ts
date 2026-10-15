@@ -15,7 +15,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ path: st
   if (!fullPath.startsWith(PUBLIC_MEDIA_DIR + path.sep)) return missing();
   const canonical = (value: string) => path.resolve(resolveMediaPath(value)).toLowerCase();
   // 공개 폴더의 등록된 영상·썸네일·자막만 제공한다. 중복 경로 중 하나라도 숨겼으면 보호한다.
-  const medias = await prisma.media.findMany({ select: { id: true, filePath: true, thumbnailPath: true, userId: true, isHidden: true } });
+  const medias = await prisma.media.findMany({ select: { id: true, filePath: true, thumbnailPath: true, userId: true, isHidden: true, deletedAt: true } });
   const matches = medias.flatMap(media => {
     if (canonical(media.filePath) === fullPath.toLowerCase()) return [{ media, type: "video", lang: "" }];
     if (media.thumbnailPath && !media.thumbnailPath.startsWith("http") && canonical(media.thumbnailPath) === fullPath.toLowerCase()) return [{ media, type: "thumb", lang: "" }];

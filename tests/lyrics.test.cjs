@@ -78,7 +78,7 @@ test("기존 포터블 DB에 가사 컬럼을 추가해도 기존 데이터가 �
     const schema = () => load("lib/media-schema.ts", { "@/lib/prisma": { prisma: db } });
     const ensure = schema().ensureMediaVisibilitySchema;
     await Promise.all([ensure(), ensure()]);
-    assert.deepEqual(await db.$queryRawUnsafe('SELECT * FROM "Media"'), [{ id: "existing", title: "기존 영상", isHidden: true, lyrics: null, lyricsOffsetMs: 0 }]);
+    assert.deepEqual(await db.$queryRawUnsafe('SELECT * FROM "Media"'), [{ id: "existing", title: "기존 영상", isHidden: true, lyrics: null, lyricsOffsetMs: 0, deletedAt: null }]);
     await db.$executeRawUnsafe('UPDATE "Media" SET lyrics = ?, lyricsOffsetMs = ? WHERE id = ?', "가사", 500, "existing");
     await schema().ensureMediaVisibilitySchema();
     const [row] = await db.$queryRawUnsafe('SELECT * FROM "Media"');

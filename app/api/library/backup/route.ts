@@ -4,6 +4,7 @@ import { forbidden, getSessionUser, isAdmin } from "@/lib/api-auth";
 import { resolveDatabasePath } from "@/lib/media-files";
 import { toLocalDateString } from "@/lib/local-date";
 import { prisma } from "@/lib/prisma";
+import { createLibraryBackup, listLibraryBackups } from "@/lib/library-backups";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,8 @@ export async function GET() {
     return NextResponse.json({ error: "DB 파일을 찾을 수 없습니다" }, { status: 404 });
   }
   // 읽는 동안 쓰기가 섞이지 않도록 전체를 한 번에 읽어 보낸다 (개인용 DB라 크기가 작음)
-  const data = fs.readFileSync(dbPath);
+  const snapshot = await createLibraryBackup();
+  const data = fs.readFileSync(snapshot.file);
   return new NextResponse(data, {
     headers: {
       "Content-Type": "application/octet-stream",
@@ -28,4 +30,10 @@ export async function GET() {
       "Content-Length": String(data.length),
     },
   });
+}
+
+export async function POST() {
+  const user = await getSessionUser(); if (!isAdmin(user)) return forbidden("관리자만 백업할 수 있습니다");
+  const backup = await createLibraryBackup();
+  return NextResponse.json({ backup: { name: backup.name, bytes: backup.bytes, createdAt: backup.createdAt }, backups: listLibraryBackups(), includesMediaFiles: false });
 }

@@ -38,6 +38,8 @@ test("portable package runs registration and sessions without source dependencie
         HOSTNAME: "127.0.0.1",
         PORT: String(port),
         DATABASE_URL: `file:${path.join(isolatedDir, "prisma/dev.db").replaceAll("\\", "/")}`,
+        MEDIA_ARCHIVE_DATA_DIR: path.join(isolatedDir, "prisma"),
+        MEDIA_ARCHIVE_MEDIA_DIR: path.join(isolatedDir, "public/media"),
         JWT_SECRET: "isolated-portable-test-key",
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -91,8 +93,12 @@ test("portable package runs registration and sessions without source dependencie
     assert.equal(login.response.status, 200, JSON.stringify(login.data));
     assert.equal(login.data.success, true);
     const second = await request("/api/auth/register", { username: "portable_test_user", password: "portable-test-password" });
-    assert.equal(second.response.status, 200, JSON.stringify(second.data));
-    assert.equal(second.data.user.role, "USER");
+    assert.equal(second.response.status, 403, "Registration is closed after the first administrator by default");
+    const openRegistration = await request("/api/settings", { REGISTRATION_OPEN: "true" }, cookie);
+    assert.equal(openRegistration.response.status, 200);
+    const enabledSecond = await request("/api/auth/register", { username: "portable_test_user", password: "portable-test-password" });
+    assert.equal(enabledSecond.response.status, 200, JSON.stringify(enabledSecond.data));
+    assert.equal(enabledSecond.data.user.role, "USER");
     const duplicate = await request("/api/auth/register", credentials);
     assert.equal(duplicate.response.status, 400);
     // Run recovery in a separate process so the Prisma DLL is released before

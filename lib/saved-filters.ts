@@ -1,6 +1,8 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { useSession } from "@/app/providers";
+import { useToast } from "@/components/Toast";
 
 // 홈에서 자주 쓰는 검색·필터·정렬 조합을 이름 붙여 이 브라우저에 저장한다 (기기마다 따로)
 const STORAGE_KEY = "media-saved-filters";
@@ -52,12 +54,29 @@ const subscribe = (listener: () => void) => {
 };
 
 export function useSavedFilters() {
-  const list = useSyncExternalStore(subscribe, read, () => NONE);
+  const local = useSyncExternalStore(subscribe, read, () => NONE);
+  const session = useSession(); const toast = useToast();
+  const [remote, setRemote] = useState<{ userId: string; list: SavedFilter[] }>({ userId: "", list: NONE });
+  useEffect(() => {
+    if (!session?.id) return;
+    let alive = true;
+    const refresh = async () => { const res = await fetch("/api/library/views", { cache: "no-store" }).catch(() => null); if (res?.ok) { const data = await res.json(); if (alive) setRemote({ userId: session.id, list: data.views }); } };
+    void refresh(); window.addEventListener("focus", refresh);
+    return () => { alive = false; window.removeEventListener("focus", refresh); };
+  }, [session?.id]);
+  const send = async (method: string, body: unknown) => {
+    if (!session?.id) return;
+    try { const res = await fetch("/api/library/views", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); const data = await res.json(); if (!res.ok) throw new Error(data.error); setRemote({ userId: session.id, list: data.views }); }
+    catch (error) { toast(error instanceof Error ? error.message : "조건 동기화 실패", "error"); }
+  };
+  const list = session ? (remote.userId === session.id ? remote.list : NONE) : local;
   return {
     list,
+    hasLocal: local.length > 0,
+    importLocal: () => { void (async () => { for (const item of local) await send("POST", item); toast("이 기기의 조건을 계정에 저장했습니다", "success"); })(); },
     /** 같은 이름이 있으면 덮어쓰고 맨 앞으로 */
     save: (name: string, query: string) =>
-      write([{ name, query }, ...read().filter(f => f.name !== name)].slice(0, MAX_SAVED)),
-    remove: (name: string) => write(read().filter(f => f.name !== name)),
+      session ? void send("POST", { name, query }) : write([{ name, query }, ...read().filter(f => f.name !== name)].slice(0, MAX_SAVED)),
+    remove: (name: string) => session ? void send("DELETE", { name }) : write(read().filter(f => f.name !== name)),
   };
 }

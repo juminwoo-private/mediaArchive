@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useSession } from "@/app/providers";
+import { readOutfitDrafts, writeOutfitDrafts } from "@/lib/outfit-drafts";
 import Image from "next/image";
 import Icon from "@/components/Icon";
 import OutfitProducts from "@/components/OutfitProducts";
@@ -40,6 +42,9 @@ interface Props {
 }
 
 export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, aiConfigured, webConfigured, sourceConfigured = false, getTime, onSeek }: Props) {
+  const session = useSession();
+  const draftsRef = useRef<Record<string, OutfitFields>>({});
+  const initialPhotoId = useRef(initialOutfits[0]?.id);
   const [outfits, setOutfits] = useState(initialOutfits);
   const [selectedId, setSelectedId] = useState(initialOutfits[0]?.id ?? "");
   const [draft, setDraft] = useState<OutfitFields | null>(null);
@@ -60,6 +65,26 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
   const selectedWearerId = requestedWearer === "unassigned" || people.some(person => person.id === requestedWearer) ? requestedWearer : "";
   const selectedPerson = people.find(person => person.id === selectedWearerId);
   const base = `/api/media/${mediaId}/outfits`;
+
+  const persistDrafts = () => {
+    if (!session?.id || !canEdit) return;
+    try { writeOutfitDrafts(localStorage, session.id, mediaId, draftsRef.current); }
+    catch { setMessage("이 브라우저에 초안을 임시 저장하지 못했습니다. 사진을 바꾸기 전에 정보를 저장해 주세요."); }
+  };
+  const saveCurrentDraft = () => { if (selected && draft) { draftsRef.current[selected.id] = draft; persistDrafts(); } };
+  const forgetDraft = (id: string) => { delete draftsRef.current[id]; persistDrafts(); };
+  useEffect(() => {
+    if (!session?.id || !canEdit) return;
+    draftsRef.current = readOutfitDrafts(localStorage, session.id, mediaId);
+    const first = initialPhotoId.current;
+    if (first && draftsRef.current[first]) { const restored = draftsRef.current[first]; queueMicrotask(() => { setDraft(restored); setMessage("이 사진의 임시 저장된 편집 내용을 복구했습니다. 확인 후 저장하세요."); }); }
+  }, [session?.id, mediaId, canEdit]);
+  useEffect(() => {
+    if (!session?.id || !canEdit || !draft || !selectedId) return;
+    draftsRef.current[selectedId] = draft;
+    try { writeOutfitDrafts(localStorage, session.id, mediaId, draftsRef.current); }
+    catch { console.warn("착장 초안 임시 저장 실패: 편집한 정보를 직접 저장해 주세요."); }
+  }, [draft, selectedId, session?.id, canEdit, mediaId]);
 
   async function request(url: string, method: string, body?: unknown) {
     const response = await fetch(url, { method, ...(body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
@@ -112,7 +137,7 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
 
   const openPhotoRequest = (product: OutfitProduct) => {
     if (!selected) return;
-    setDraft(withOutfitProducts(selected, outfitProducts(selected))); clearFound(); setFocusProductId(product.id);
+    setDraft(draftsRef.current[selected.id] ?? withOutfitProducts(selected, outfitProducts(selected))); clearFound(); setFocusProductId(product.id);
   };
 
   async function run(label: string, work: () => Promise<void>) {
@@ -122,6 +147,7 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
   }
 
   async function capture(body: unknown) {
+    saveCurrentDraft();
     await run("사진 저장 중", async () => {
       const data = await request(base, "POST", body);
       setOutfits(list => [...list, data.outfit].sort((a, b) => a.timeSec - b.timeSec));
@@ -185,7 +211,7 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
           <div><p className="outfit-eyebrow">STYLE NOTES</p><h2>{artist ? `${artist}의 무대 스타일` : "이 장면의 스타일"}</h2><p>한 장면의 착장을 제품별로 살펴보세요.</p></div>
           {canEdit && <div className="outfit-actions">
             <button type="button" className="btn btn-secondary btn-sm" disabled={Boolean(busy) || outfits.length >= MAX_OUTFITS} onClick={() => capture({ timeSec: getTime() })}><Icon name="plus" size={15} />현재 장면 저장</button>
-            <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(busy) || outfits.length >= MAX_OUTFITS} onClick={() => run("사진 후보 추출 중", async () => { setCandidates(await request(`${base}/candidates`, "POST")); setDraft(null); clearFound(); })}>사진 후보 자동 추출</button>
+            <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(busy) || outfits.length >= MAX_OUTFITS} onClick={() => { saveCurrentDraft(); void run("사진 후보 추출 중", async () => { setCandidates(await request(`${base}/candidates`, "POST")); setDraft(null); clearFound(); }); }}>사진 후보 자동 추출</button>
           </div>}
         </div>
 
@@ -207,7 +233,7 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
 
         {!outfits.length && !candidates && <div className="outfit-empty"><Icon name="image" size={30} /><h3>마음에 드는 착장을 남겨 보세요</h3><p>영상을 멈추고 현재 장면을 저장하거나, 자동 추출한 사진에서 골라 보세요.</p></div>}
 
-        {outfits.length > 1 && <div className="outfit-strip" aria-label="저장한 착장 사진">{outfits.map(item => <button key={item.id} type="button" className={`outfit-strip-item${selected?.id === item.id ? " is-selected" : ""}`} aria-pressed={selected?.id === item.id} disabled={Boolean(busy)} onClick={() => { setSelectedId(item.id); setDraft(null); clearFound(); setMessage(""); }}>
+        {outfits.length > 1 && <div className="outfit-strip" aria-label="저장한 착장 사진">{outfits.map(item => <button key={item.id} type="button" className={`outfit-strip-item${selected?.id === item.id ? " is-selected" : ""}`} aria-pressed={selected?.id === item.id} disabled={Boolean(busy)} onClick={() => { saveCurrentDraft(); setSelectedId(item.id); setDraft(draftsRef.current[item.id] ?? null); clearFound(); setMessage(draftsRef.current[item.id] ? "이 사진의 편집 초안을 복구했습니다." : ""); }}>
           <Image src={`${base}/${item.id}`} alt={`${formatDuration(item.timeSec)} 착장 선택`} width={160} height={120} unoptimized /><span>{formatDuration(item.timeSec)}</span>
         </button>)}</div>}
 
@@ -217,8 +243,9 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => onSeek(selected.timeSec)}><Icon name="play" size={14} />{formatDuration(selected.timeSec)} 장면으로 이동</button>
           </div>
           <div className="outfit-info">
-            {draft ? <form className="outfit-form" onSubmit={event => { event.preventDefault(); run("정보 저장 중", async () => { const fields = parseOutfitFields(withOutfitProducts(draft, outfitProducts(draft))); const data = await request(`${base}/${selected.id}`, "PATCH", fields); setOutfits(list => list.map(item => item.id === selected.id ? data.outfit : item)); setDraft(null); clearFound(); setMessage("착장 정보를 저장했습니다."); }); }}>
-              <div className="outfit-section-label"><h3>착장 정보 편집</h3><button type="button" className="btn btn-ghost btn-sm" disabled={Boolean(busy)} onClick={() => setDraft(null)}>취소</button></div>
+            {draft ? <form className="outfit-form" onSubmit={event => { event.preventDefault(); run("정보 저장 중", async () => { const fields = parseOutfitFields(withOutfitProducts(draft, outfitProducts(draft))); const data = await request(`${base}/${selected.id}`, "PATCH", fields); setOutfits(list => list.map(item => item.id === selected.id ? data.outfit : item)); forgetDraft(selected.id); setDraft(null); clearFound(); setMessage("착장 정보를 저장했습니다."); }); }}>
+              <div className="outfit-section-label"><h3>착장 정보 편집</h3><button type="button" className="btn btn-ghost btn-sm" disabled={Boolean(busy)} onClick={() => { saveCurrentDraft(); setDraft(null); }}>편집 닫기</button><button type="button" className="btn btn-ghost btn-sm" disabled={Boolean(busy)} onClick={() => { if (window.confirm("이 사진의 저장하지 않은 초안을 버릴까요?")) { forgetDraft(selected.id); setDraft(null); } }}>초안 버리기</button></div>
+              <p className="field-hint">사진별 초안을 이 기기에 임시 저장합니다. 다른 사진으로 이동하거나 새 장면을 추가해도 복구할 수 있습니다.</p>
               <div className="outfit-actions">
                 <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(busy) || !aiConfigured || (people.length > 0 && !selectedPerson)} onClick={() => run("착장 정보 자동 입력 중", () => fillInfo(selected, draft))}>{selectedPerson ? `${outfitPersonName(selectedPerson)} 의상 분석` : "빈 항목 자동 입력"}</button>
                 <button type="button" className="btn btn-secondary btn-sm" disabled={Boolean(busy) || !aiConfigured || (people.length > 0 && !selectedPerson)} onClick={() => run("AI 분석 중", async () => { const data = await request(`${base}/${selected.id}/analyze`, "POST", { action: "description", ...analysisFields(draft) }); setDraft(current => current ? fillOutfitDraft({ ...current, description: "", searchQuery: "" }, data) : current); setMessage("설명·검색어를 새로 만들었습니다. 내용을 확인한 뒤 저장해 주세요."); })}>AI 다시 분석</button>
@@ -257,7 +284,7 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
               <p className="outfit-description">{selected.description || "의상 설명과 확인된 상품 정보를 추가해 보세요."}</p>
               <OutfitProducts products={outfitProducts(selected)} artist={artist} people={people} selectedWearerId={selectedWearerId} onSelectWearer={selectWearer} onRequestPhotos={canEdit && !busy ? openPhotoRequest : undefined} />
               <div className="outfit-actions">
-                {canEdit && <button type="button" className="btn btn-secondary btn-sm" disabled={Boolean(busy)} onClick={() => { setDraft(withOutfitProducts(selected, outfitProducts(selected))); clearFound(); setFocusProductId(""); }}><Icon name="pencil" size={14} />정보 편집</button>}
+                {canEdit && <button type="button" className="btn btn-secondary btn-sm" disabled={Boolean(busy)} onClick={() => { setDraft(draftsRef.current[selected.id] ?? withOutfitProducts(selected, outfitProducts(selected))); clearFound(); setFocusProductId(""); }}><Icon name="pencil" size={14} />정보 편집</button>}
                 {canEdit && aiConfigured && <button type="button" className="btn btn-secondary btn-sm" disabled={Boolean(busy) || (people.length > 0 && !selectedPerson)} onClick={() => run("착장 정보 자동 입력 중", () => fillInfo(selected))}>{selectedPerson ? `${outfitPersonName(selectedPerson)} 의상 분석` : "자동 정보 입력"}</button>}
               </div>
               {canEdit && <button type="button" className="btn btn-ghost btn-sm outfit-delete" disabled={Boolean(busy)} onClick={() => { if (!window.confirm("이 착장 사진과 정보를 삭제할까요?")) return; run("사진 삭제 중", async () => { await request(`${base}/${selected.id}`, "DELETE"); setOutfits(list => list.filter(item => item.id !== selected.id)); setSelectedId(""); clearFound(); setMessage("착장 사진을 삭제했습니다."); }); }}><Icon name="trash" size={13} />사진 삭제</button>}

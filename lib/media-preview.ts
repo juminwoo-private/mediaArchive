@@ -6,6 +6,7 @@ import path from "path";
 import { spawn } from "child_process";
 import { findFfmpeg } from "@/lib/downloader";
 import { AUDIO_EXTENSIONS, previewImagePath, resolveMediaPath } from "@/lib/media-files";
+import { scheduleWork } from "@/lib/background-work";
 
 export const PREVIEW_COLUMNS = 10;
 export const PREVIEW_ROWS = 10;
@@ -67,7 +68,7 @@ export function requestPreview(media: PreviewMedia): PreviewStatus {
   state.pending.add(media.id);
   const durationSec = media.durationSec;
   state.chain = state.chain
-    .then(() => buildPreview(ffmpeg, videoPath, previewImagePath(media.filePath), previewInterval(durationSec)))
+    .then(() => scheduleWork(`preview:${media.id}`, "장면 미리보기", () => buildPreview(ffmpeg, videoPath, previewImagePath(media.filePath), previewInterval(durationSec))))
     .catch(error => {
       state.failed.add(media.id);
       console.error("[preview] failed:", media.id, error instanceof Error ? error.message : error);

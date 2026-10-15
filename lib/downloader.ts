@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import { prisma } from "@/lib/prisma";
 import ffmpegStatic from "ffmpeg-static";
+import { PUBLIC_MEDIA_DIR } from "@/lib/media-files";
 import { resolveMissavUrl } from "./missav-resolver";
 import { toLocalDateString } from "./local-date";
 import { parseChapters, type ChapterInput } from "./media-markers";
@@ -179,7 +180,7 @@ export async function downloadMedia(
 ): Promise<DownloadResult> {
   if (signal?.aborted) throw new DownloadCanceledError();
   // ── 1. Resolve download directory ─────────────────────────────────────────
-  let mediaDir = path.join(process.cwd(), "public", "media");
+  let mediaDir = PUBLIC_MEDIA_DIR;
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const setting = await (prisma as any).settings.findUnique({ where: { key: "DOWNLOAD_PATH" } });
@@ -254,7 +255,7 @@ export async function downloadMedia(
       console.error("Failed to download MissAV thumbnail", e);
     }
 
-    const isDefault = mediaDir === path.join(process.cwd(), "public", "media");
+    const isDefault = mediaDir === PUBLIC_MEDIA_DIR;
     const thumbPath = fs.existsSync(thumbTemplate)
       ? (isDefault ? `/media/${path.basename(thumbTemplate)}` : thumbTemplate)
       : missavData.thumbnail;
@@ -483,7 +484,7 @@ export async function downloadMedia(
   }
 
   // ── 8. Thumbnail — copy to public/media/ for web access ─────────────────
-  const publicMediaDir = path.join(process.cwd(), "public", "media");
+  const publicMediaDir = PUBLIC_MEDIA_DIR;
   const isDefault = mediaDir === publicMediaDir;
 
   // Move a downloaded thumbnail into public/media/ and return the web path.

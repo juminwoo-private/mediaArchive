@@ -1,13 +1,14 @@
 // 영상·썸네일·자막 파일 경로 처리 (서버 전용)
 import fs from "fs";
 import path from "path";
+import { databasePath, mediaDirectory } from "@/lib/runtime-paths";
 
-export const PUBLIC_MEDIA_DIR = path.join(process.cwd(), "public", "media");
+export const PUBLIC_MEDIA_DIR = mediaDirectory();
 
 /** DB에 저장된 경로("/media/파일" 또는 절대 경로)를 실제 파일 경로로 바꾼다 */
 export function resolveMediaPath(storedPath: string): string {
   return storedPath.startsWith("/media/")
-    ? path.join(process.cwd(), "public", storedPath.replace(/^\//, ""))
+    ? path.join(PUBLIC_MEDIA_DIR, storedPath.slice("/media/".length))
     : storedPath;
 }
 
@@ -79,6 +80,13 @@ export function deleteDerivedFiles(videoPath: string) {
 }
 
 /** 영상 파일, 로컬 썸네일, 같은 이름의 자막·미리보기·720p 사본을 지운다 */
+export function mediaDeletionPaths(media: { filePath: string | null; thumbnailPath: string | null }) {
+  const files: string[] = [];
+  if (media.filePath) files.push(resolveMediaPath(media.filePath), previewImagePath(media.filePath), lowQualityPath(media.filePath), autoSubtitleStatePath(media.filePath), ...findSubtitleFiles(media.filePath).map(sub => sub.fullPath));
+  if (media.thumbnailPath && !/^https?:/i.test(media.thumbnailPath)) files.push(resolveMediaPath(media.thumbnailPath));
+  return [...new Set(files)];
+}
+
 export function deleteMediaFiles(media: { filePath: string | null; thumbnailPath: string | null }) {
   if (media.filePath) {
     for (const sub of findSubtitleFiles(media.filePath)) removeFile(sub.fullPath);
@@ -121,8 +129,5 @@ export function deletePersonImage(profileImage: string | null | undefined) {
 
 /** SQLite 파일 경로 (DATABASE_URL="file:./dev.db"는 prisma 폴더 기준 상대 경로) */
 export function resolveDatabasePath(): string | null {
-  const url = process.env.DATABASE_URL ?? "";
-  if (!url.startsWith("file:")) return null;
-  const target = url.slice("file:".length);
-  return path.isAbsolute(target) ? target : path.resolve(process.cwd(), "prisma", target);
+  return databasePath();
 }

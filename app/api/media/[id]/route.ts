@@ -3,8 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { replaceTags, resolvePersonId } from "@/lib/media-db";
-import { deleteMediaFiles } from "@/lib/media-files";
 import { validateLyricsInput } from "@/lib/lyrics";
+import { validateMediaFilePath } from "@/lib/allowed-paths";
 
 export const dynamic = "force-dynamic";
 
@@ -27,14 +27,8 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
       return NextResponse.json({ error: "Forbidden: You can only delete your own media" }, { status: 403 });
     }
 
-    // Delete related mappings first (SQLite might complain if no cascade delete)
-    await prisma.mediaTag.deleteMany({ where: { mediaId: id } });
-
-    // Delete from DB
-    await prisma.media.delete({ where: { id } });
-
-    // Delete files (영상·썸네일·자막)
-    deleteMediaFiles(media);
+    // 파일·댓글·재생목록·이어보기는 보존하고 목록에서만 숨긴다.
+    await prisma.media.update({ where: { id }, data: { deletedAt: new Date() } });
 
     return NextResponse.json({ success: true });
   } catch (error: unknown) {
@@ -61,6 +55,12 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     }
 
     const { personName, tagsString, memo, recordedAt, title, sourceUrl, filePath, thumbnailPath, lyrics, lyricsOffsetMs } = await req.json();
+    for (const [value, previous, thumbnail] of [[filePath, media.filePath, false], [thumbnailPath, media.thumbnailPath, true]] as const) {
+      if (value === undefined || value === previous) continue;
+      if (session.role !== "ADMIN") return NextResponse.json({ error: "관리자만 파일 경로를 바꿀 수 있습니다" }, { status: 403 });
+      const pathError = await validateMediaFilePath(value, thumbnail);
+      if (pathError) return NextResponse.json({ error: pathError }, { status: 400 });
+    }
     const lyricsError = validateLyricsInput(lyrics, lyricsOffsetMs);
     if (lyricsError) return NextResponse.json({ error: lyricsError }, { status: 400 });
 

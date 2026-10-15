@@ -7,6 +7,7 @@ import path from "path";
 import { spawn } from "child_process";
 import { findFfmpeg } from "@/lib/downloader";
 import { AUDIO_EXTENSIONS, lowQualityPath, resolveMediaPath } from "@/lib/media-files";
+import { scheduleWork } from "@/lib/background-work";
 
 export const LOW_QUALITY_HEIGHT = 720;
 
@@ -44,7 +45,7 @@ export function requestLowQuality(media: TranscodeMedia): LowQualityStatus {
         state.skipped.add(media.id);
         return;
       }
-      await buildLowQuality(ffmpeg, videoPath, outPath, info);
+      await scheduleWork(`transcode:${media.id}`, "720p 변환", () => buildLowQuality(ffmpeg, videoPath, outPath, info));
       // 만드는 동안 영상이 지워졌으면 사본도 남기지 않는다
       if (!fs.existsSync(videoPath)) fs.rmSync(outPath, { force: true });
     })

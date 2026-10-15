@@ -2,13 +2,15 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { login } from "@/lib/session";
+import { registrationAllowed } from "@/lib/auth-policy";
 
 export async function POST(req: Request) {
   try {
+    if (!await registrationAllowed()) return NextResponse.json({ error: "새 회원가입이 닫혀 있습니다. 관리자에게 문의해 주세요." }, { status: 403 });
     const { username, password } = await req.json();
 
-    if (!username || !password) {
-      return NextResponse.json({ error: "Username and password are required" }, { status: 400 });
+    if (typeof username !== "string" || typeof password !== "string" || !username.trim() || username.length > 64 || password.length < 8 || password.length > 200) {
+      return NextResponse.json({ error: "아이디는 1~64자, 비밀번호는 8~200자로 입력하세요" }, { status: 400 });
     }
 
     const existingUser = await prisma.user.findUnique({

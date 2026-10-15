@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useRef, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import MediaCard from "@/components/MediaCard";
 import ContinueWatching, { type ContinueItem } from "@/components/ContinueWatching";
@@ -92,6 +93,9 @@ function FilterRow({ label, icon, items, selected, onSelect, expanded = false, o
 }
 
 interface MediaGridProps {
+  serverPaging?: { total: number; libraryTotal: number; pageSize: number };
+  facets?: { persons: string[]; tags: string[] };
+  feedMedia?: MediaItem[];
   mode?: "discover" | "library";
   initialMedia: MediaItem[];
   /** 로그인 사용자가 보다 만 영상 (최근 순) */
@@ -103,7 +107,10 @@ interface MediaGridProps {
   initialPage: number;
 }
 
-export default function MediaGrid({ initialMedia, continueWatching, feed, initialFilter, initialPage, mode = "discover" }: MediaGridProps) {
+export default function MediaGrid({ initialMedia, continueWatching, feed, initialFilter, initialPage, mode = "discover", serverPaging, facets, feedMedia }: MediaGridProps) {
+  const router = useRouter();
+  const [navigating, startTransition] = useTransition();
+  const feedSource = feedMedia ?? initialMedia;
   const session = useSession();
   const [search, setSearch] = useState(initialFilter.q);
   const [sortBy, setSortBy] = useState<SortValue>(initialFilter.sort);
@@ -113,6 +120,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
   const [favOnly, setFavOnly] = useState(initialFilter.fav);
   const [watchedFilter, setWatchedFilter] = useState(initialFilter.watched);
   const [resFilter, setResFilter] = useState(initialFilter.res);
+  const [daysFilter, setDaysFilter] = useState(initialFilter.days || 0);
   const [showAllPersons, setShowAllPersons] = useState(false);
   const [showAllTags, setShowAllTags] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
@@ -121,7 +129,8 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
   const [savingName, setSavingName] = useState<string | null>(null);
   const savedFilters = useSavedFilters();
   const { view, update: updateView } = useLibraryView();
-  const pageSize = view.pageSize;
+  const [serverPageSize, setServerPageSize] = useState<LibraryView["pageSize"]>((serverPaging?.pageSize || view.pageSize) as LibraryView["pageSize"]);
+  const pageSize = serverPaging ? serverPageSize : view.pageSize;
   const searchRef = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
   const newSince = useNewSince();
@@ -141,21 +150,23 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
 
   // 7번: 인물·태그 목록 수집
   const allPersons = useMemo(() => {
+    if (facets) return facets.persons;
     const s = new Set<string>();
     initialMedia.forEach(m => { if (m.person?.name) s.add(m.person.name); });
     return Array.from(s).sort();
-  }, [initialMedia]);
+  }, [initialMedia, facets]);
 
   const allTags = useMemo(() => {
+    if (facets) return facets.tags;
     const s = new Set<string>();
     initialMedia.forEach(m => m.tags?.forEach(mt => s.add(mt.tag.name)));
     return Array.from(s).sort();
-  }, [initialMedia]);
+  }, [initialMedia, facets]);
 
   // 인물 스토리: 최근 추가순 목록이므로 처음 만나는 영상이 그 인물의 최신 영상. 새 영상이 있는 인물을 앞으로
   const stories = useMemo(() => {
     const map = new Map<string, PersonStory>();
-    for (const m of initialMedia) {
+    for (const m of feedSource) {
       const person = m.person;
       if (!person) continue;
       const story = map.get(person.name) ?? { id: person.id, name: person.name, photo: personImageSrc(person), count: 0, coverId: m.id, coverPath: null, hasNew: false };
@@ -168,7 +179,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
       map.set(person.name, story);
     }
     return [...map.values()].sort((a, b) => Number(b.hasNew) - Number(a.hasNew));
-  }, [initialMedia, newSince]);
+  }, [feedSource, newSince]);
   const selectedStory = stories.find(s => s.name === personFilter);
   const browseTags = useMemo(() => {
     const counts = new Map<string, number>();
@@ -181,24 +192,24 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
 
   // 서버가 고른 추천·가로 줄의 id를 카드 데이터로 바꾼다 (즐겨찾기 등이 새로고침되면 함께 갱신)
   const { featured, rows } = useMemo(() => {
-    const byId = new Map(initialMedia.map(m => [m.id, m]));
+    const byId = new Map(feedSource.map(m => [m.id, m]));
     const pick = (ids: string[]) => ids.flatMap(id => byId.get(id) ?? []);
     return {
       featured: feed.featuredId ? byId.get(feed.featuredId) : undefined,
       rows: feed.rows.map(row => ({ ...row, items: pick(row.ids) })),
     };
-  }, [initialMedia, feed]);
+  }, [feedSource, feed]);
 
   const filter: LibraryFilter = useMemo(
-    () => ({ q: search, person: personFilter, tag: tagFilter, sort: sortBy, fav: favOnly, watched: watchedFilter, res: resFilter }),
-    [search, personFilter, tagFilter, sortBy, favOnly, watchedFilter, resFilter]
+    () => ({ q: search, person: personFilter, tag: tagFilter, sort: sortBy, fav: favOnly, watched: watchedFilter, res: resFilter, ...(daysFilter ? { days: daysFilter } : {}) }),
+    [search, personFilter, tagFilter, sortBy, favOnly, watchedFilter, resFilter, daysFilter]
   );
-  const sortedMedia = useMemo(() => filterAndSortMedia(initialMedia, filter), [initialMedia, filter]);
+  const sortedMedia = useMemo(() => serverPaging ? initialMedia : filterAndSortMedia(initialMedia, filter), [initialMedia, filter, serverPaging]);
   // 검색어가 구간·챕터 이름과 맞으면 결과에 그 장면을 함께 보여 준다
   const searchTerms = useMemo(() => parseSearchQuery(filter.q), [filter.q]);
   const matchedMarker = (media: { markers?: SceneMarker[] }) => findMatchedMarker(media.markers, searchTerms);
 
-  const totalPages = Math.max(1, Math.ceil(sortedMedia.length / pageSize));
+  const totalPages = Math.max(1, Math.ceil((serverPaging?.total ?? sortedMedia.length) / pageSize));
   const currentPage = Math.min(page, totalPages);
 
   // 재생 화면으로 넘기는 목록 조건 (이전/다음 영상, "목록으로" 복귀에 사용)
@@ -206,12 +217,13 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
 
   // 현재 조건을 주소에 반영해 뒤로 가기·새로고침 시에도 유지 (히스토리는 쌓지 않음)
   useEffect(() => {
-    const url = `${window.location.pathname}${toLibraryQuery(filter, currentPage > 1 ? { page: String(currentPage) } : {})}`;
+    const url = `${window.location.pathname}${toLibraryQuery(filter, { ...(currentPage > 1 ? { page: String(currentPage) } : {}), ...(pageSize !== 24 ? { size: String(pageSize) } : {}) })}`;
     if (url !== `${window.location.pathname}${window.location.search}`) {
+      if (serverPaging) { const timer = setTimeout(() => startTransition(() => router.replace(url, { scroll: false })), 250); return () => clearTimeout(timer); }
       window.history.replaceState(null, "", url);
     }
-  }, [filter, currentPage]);
-  const paged = sortedMedia.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  }, [filter, currentPage, pageSize, serverPaging, router]);
+  const paged = serverPaging ? sortedMedia : sortedMedia.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const pageItems = Array.from({ length: totalPages }, (_, i) => i + 1)
     .filter(p => p === 1 || p === totalPages || Math.abs(p - currentPage) <= 2)
@@ -228,7 +240,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
   const handleFavOnly = (v: boolean) => { setFavOnly(v); setPage(1); };
   const handleWatched = (v: string) => { setWatchedFilter(v as WatchState | ""); setPage(1); };
   const handleRes = (v: string) => { setResFilter(v as ResolutionFilter | ""); setPage(1); };
-  const clearFilters = () => { handlePerson(""); handleTag(""); handleFavOnly(false); handleWatched(""); handleRes(""); };
+  const clearFilters = () => { handlePerson(""); handleTag(""); handleFavOnly(false); handleWatched(""); handleRes(""); setDaysFilter(0); };
   const resetFilters = () => { handleSearch(""); clearFilters(); handleSort(DEFAULT_SORT); };
 
   // 저장한 조건 적용: 주소 형식으로 저장했으므로 같은 규칙으로 읽는다
@@ -241,6 +253,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
     setFavOnly(saved.fav);
     setWatchedFilter(saved.watched);
     setResFilter(saved.res);
+    setDaysFilter(saved.days || 0);
     setPage(1);
   };
   const submitSavedFilter = (e: React.FormEvent) => {
@@ -266,8 +279,8 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
     resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const isFiltered = Boolean(search || personFilter || tagFilter || favOnly || watchedFilter || resFilter);
-  const isEmptyLibrary = initialMedia.length === 0;
+  const isFiltered = Boolean(search || personFilter || tagFilter || favOnly || watchedFilter || resFilter || daysFilter);
+  const isEmptyLibrary = (serverPaging?.libraryTotal ?? initialMedia.length) === 0;
   // 시청 상태는 로그인 사용자만 기록되므로 그때만, 해상도는 해상도를 아는 영상이 있을 때만 필터에 보인다
   const hasResolutions = initialMedia.some(m => m.height);
   const hasFilterOptions = allPersons.length > 0 || allTags.length > 0 || Boolean(session) || hasResolutions;
@@ -292,7 +305,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
           <details className="library-collection-info">
             <summary>컬렉션 현황 <Icon name="chevronDown" size={14} /></summary>
             <dl className="library-summary" aria-label="라이브러리 현황">
-              <div><dt>영상</dt><dd>{initialMedia.length.toLocaleString()}<span>개</span></dd></div>
+              <div><dt>영상</dt><dd>{(serverPaging?.libraryTotal ?? initialMedia.length).toLocaleString()}<span>개</span></dd></div>
               <div><dt>인물</dt><dd>{allPersons.length.toLocaleString()}<span>명</span></dd></div>
               <div><dt>태그</dt><dd>{allTags.length.toLocaleString()}<span>개</span></dd></div>
             </dl>
@@ -363,7 +376,9 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
         </p>
       )}
 
-      {/* 저장한 조건 (이 브라우저에 저장) + 지금 조건 저장 */}
+      {daysFilter > 0 && <button className="chip chip-removable" onClick={() => { setDaysFilter(0); setPage(1); }}>최근 {daysFilter}일 조건 해제</button>}
+      {session && savedFilters.hasLocal && <button className="btn btn-ghost btn-sm" onClick={savedFilters.importLocal}>이 기기에 저장한 조건을 계정으로 가져오기</button>}
+      {/* 로그인 시 검색 조건을 계정에 저장해 기기 간 동기화한다. */}
       {!showFeed && sortedMedia.length > 0 && (savedFilters.list.length > 0 || listQuery) && (
         <div className="saved-filters" role="group" aria-label="저장한 조건">
           {savedFilters.list.map(saved => (
@@ -496,13 +511,14 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
 
       {!showFeed && <>
       {/* 10번: 총 개수 + 적용된 필터 */}
-      <div className="result-bar" ref={resultsRef} id="library-results">
+      <div className="result-bar" ref={resultsRef} id="library-results" aria-busy={navigating}>
+        {navigating && <span role="status">목록을 불러오는 중…</span>}
         <p className="result-count" aria-live="polite">
           <span className="status-dot" aria-hidden="true" />
           {isFiltered ? (
-            <span>검색 결과 <strong>{sortedMedia.length.toLocaleString()}</strong>개 / 전체 {initialMedia.length.toLocaleString()}개</span>
+            <span>검색 결과 <strong>{(serverPaging?.total ?? sortedMedia.length).toLocaleString()}</strong>개 / 전체 {(serverPaging?.libraryTotal ?? initialMedia.length).toLocaleString()}개</span>
           ) : (
-            <span>보관된 미디어 <strong>{initialMedia.length.toLocaleString()}</strong>개</span>
+            <span>보관된 미디어 <strong>{(serverPaging?.libraryTotal ?? initialMedia.length).toLocaleString()}</strong>개</span>
           )}
         </p>
         <select className="input-field view-select result-sort" aria-label="정렬 기준" value={sortBy} onChange={e => handleSort(e.target.value as SortValue)}>
@@ -584,7 +600,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
               className="input-field view-select"
               aria-label="한 페이지 개수"
               value={pageSize}
-              onChange={e => { updateView({ pageSize: Number(e.target.value) as LibraryView["pageSize"] }); setPage(1); }}
+              onChange={e => { const size = Number(e.target.value) as LibraryView["pageSize"]; updateView({ pageSize: size }); setServerPageSize(size); setPage(1); }}
             >
               {PAGE_SIZES.map(size => <option key={size} value={size}>{size}개씩</option>)}
             </select>

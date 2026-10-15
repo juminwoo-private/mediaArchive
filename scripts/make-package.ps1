@@ -112,7 +112,9 @@ $mediaDir = "$publicDst\media"
 New-Item -ItemType Directory -Path $mediaDir | Out-Null
 # Local snapshots keep profile-image URLs relative to public/. Include these
 # small images so the existing person profiles remain visible after packaging.
-$personImages = Join-Path $ProjectRoot "public\media\persons"
+$configuredMedia = node "$ProjectRoot\scripts\copy-local-library.cjs" --media-directory
+if ($LASTEXITCODE -ne 0) { throw "Cannot determine the source media directory" }
+$personImages = Join-Path $configuredMedia "persons"
 if ($UpdatingLocal) { $personImages = Join-Path $LivePackageDir 'public\media\persons' }
 if ($UseCurrentLibrary -and (Test-Path -LiteralPath $personImages)) {
     Copy-Item -LiteralPath $personImages -Destination $mediaDir -Recurse -Force

@@ -99,6 +99,7 @@ async function getLibraryMedia(userState: UserMediaState, user: SessionUser | nu
       durationSec: true, fileSize: true, height: true, userId: true, isHidden: true,
       person: { select: { id: true, name: true, profileImage: true } },
       tags: { select: { tagId: true, tag: { select: { name: true } } } },
+      markers: { select: { label: true, startSec: true }, orderBy: { startSec: "asc" } },
     },
   });
   return all.map(m => ({

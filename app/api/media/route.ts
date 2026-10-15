@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSessionUser } from "@/lib/api-auth";
+import { getSessionUser, unauthorized } from "@/lib/api-auth";
 import { findDuplicateMedia } from "@/lib/media-db";
 import { kickQueue, type JobOptions } from "@/lib/download-queue";
 import { canViewMedia, visibleMediaWhere } from "@/lib/media-visibility";
@@ -10,12 +10,12 @@ export const dynamic = "force-dynamic";
 /** 다운로드를 대기열에 추가한다. 실제 다운로드는 서버에서 백그라운드로 진행된다 (lib/download-queue.ts) */
 export async function POST(req: Request) {
   try {
+    const user = await getSessionUser();
+    if (!user) return unauthorized();
     const { url, memo, tagsString, personName, quality, recordedAt, subtitles, title, thumbnailUrl } = await req.json();
     if (!url) {
       return NextResponse.json({ error: "URL is required" }, { status: 400 });
     }
-
-    const user = await getSessionUser();
 
     // Duplicate check before queueing (YouTube는 주소 형식이 달라도 영상 ID로 비교)
     const existing = await findDuplicateMedia(url);

@@ -1,0 +1,90 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const os = require("node:os");
+const { PrismaClient } = require("@prisma/client");
+const dataDir = () => path.resolve(process.env.MEDIA_ARCHIVE_DATA_DIR || path.join(process.cwd(), "prisma"));
+const restoreDir = () => path.join(dataDir(), "backups", "restore-staging");
+const markerPath = () => path.join(dataDir(), "restore-request.json");
+const databasePath = () => {
+  if (!process.env.DATABASE_URL?.startsWith("file:")) throw new Error("SQLite DB 경로가 필요합니다");
+  return path.resolve(process.cwd(), "prisma", process.env.DATABASE_URL.slice(5));
+};
+const digest = file => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+const client = file => new PrismaClient({ datasources: { db: { url: "file:" + file.replaceAll("\\", "/") } } });
+
+async function inspectDatabase(file) {
+  if (!fs.existsSync(file)) throw new Error("복원 파일이 없습니다");
+  const db = client(file);
+  try {
+    const check = await db.$queryRawUnsafe("PRAGMA integrity_check");
+    if (check.some(row => Object.values(row)[0] !== "ok")) throw new Error("DB 무결성 검사에 실패했습니다");
+    const tables = await db.$queryRawUnsafe("SELECT name FROM sqlite_master WHERE type='table'");
+    for (const name of ["User", "Media", "Settings", "WatchProgress"]) if (!tables.some(t => t.name === name)) throw new Error("호환되는 Media Archive DB가 아닙니다");
+    const foreignKeys = await db.$queryRawUnsafe("PRAGMA foreign_key_check");
+    if (foreignKeys.length) throw new Error("복원 DB의 관계 정보가 손상되었습니다");
+    const counts = {};
+    for (const name of ["User", "Media", "Person", "WatchProgress", "Playlist"]) {
+      if (tables.some(t => t.name === name)) counts[name] = Number((await db.$queryRawUnsafe('SELECT COUNT(*) AS n FROM "' + name + '"'))[0].n);
+    }
+    return counts;
+  } finally { await db.$disconnect(); }
+}
+
+async function stageRestore(bytes) {
+  if (bytes.length < 100 || bytes.length > 256 * 1024 ** 2 || bytes.subarray(0, 16).toString("binary") !== "SQLite format 3\u0000") throw new Error("256MB 이하의 SQLite DB 백업 파일을 선택하세요");
+  const id = crypto.randomUUID(); fs.mkdirSync(restoreDir(), { recursive: true });
+  const file = path.join(restoreDir(), id + ".db"); fs.writeFileSync(file, bytes, { flag: "wx" });
+  try { const counts = await inspectDatabase(file); return { id, counts, bytes: bytes.length }; }
+  catch (error) { fs.rmSync(file, { force: true }); throw error; }
+}
+
+async function queueRestore(id) {
+  if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) throw new Error("복원 파일을 다시 검사해 주세요");
+  const file = path.join(restoreDir(), id + ".db");
+  const counts = await inspectDatabase(file);
+  const request = { id, hash: digest(file), requestedAt: new Date().toISOString() };
+  fs.mkdirSync(dataDir(), { recursive: true });
+  const temp = markerPath() + ".tmp"; fs.writeFileSync(temp, JSON.stringify(request)); fs.renameSync(temp, markerPath());
+  return { pending: true, counts };
+}
+
+async function applyPendingRestore() {
+  if (!fs.existsSync(markerPath())) return false;
+  const request = JSON.parse(fs.readFileSync(markerPath(), "utf8"));
+  if (!/^[0-9a-f-]{36}$/.test(request.id)) throw new Error("복원 요청이 손상되었습니다");
+  const staged = path.join(restoreDir(), request.id + ".db");
+  if (digest(staged) !== request.hash) throw new Error("검사 후 복원 파일이 변경되었습니다");
+  await inspectDatabase(staged);
+  const target = databasePath();
+  const db = client(target);
+  const backup = path.join(dataDir(), "backups", "library-before-restore-" + Date.now() + ".db");
+  try {
+    const tables = await db.$queryRawUnsafe("SELECT name FROM sqlite_master WHERE name='RuntimeLease'");
+    if (tables.length) {
+      const lease = (await db.$queryRawUnsafe("SELECT * FROM RuntimeLease WHERE id='server'"))[0];
+      let active = Boolean(lease && lease.host !== os.hostname() && lease.expiresAt > Date.now());
+      if (lease?.host === os.hostname()) try { process.kill(lease.pid, 0); active = true; } catch (e) { if (e.code !== "ESRCH") active = true; }
+      if (active) throw new Error("기존 서버를 완전히 종료한 뒤 복원해 주세요");
+    }
+    await db.$executeRawUnsafe("VACUUM INTO '" + backup.replaceAll("\\", "/").replaceAll("'", "''") + "'");
+    await db.$queryRawUnsafe("PRAGMA wal_checkpoint(TRUNCATE)");
+  } finally { await db.$disconnect(); }
+  // 완전히 종료된 DB만 교체한다. 교체 실패 시 원래 파일을 되돌린다.
+  const retired = target + ".before-restore-" + Date.now();
+  fs.renameSync(target, retired);
+  try {
+    for (const suffix of ["-wal", "-shm", "-journal"]) fs.rmSync(target + suffix, { force: true });
+    fs.copyFileSync(staged, target, fs.constants.COPYFILE_EXCL);
+    const restored = client(target);
+    try {
+      const leases = await restored.$queryRawUnsafe("SELECT name FROM sqlite_master WHERE name='RuntimeLease'");
+      if (leases.length) await restored.$executeRawUnsafe("DELETE FROM RuntimeLease");
+    } finally { await restored.$disconnect(); }
+    fs.renameSync(markerPath(), markerPath() + ".applied-" + Date.now());
+  } catch (error) { if (fs.existsSync(target)) fs.rmSync(target, { force: true }); fs.renameSync(retired, target); throw error; }
+  console.log("라이브러리를 복원했습니다. 복원 전 백업: " + backup);
+  return true;
+}
+module.exports = { inspectDatabase, stageRestore, queueRestore, applyPendingRestore, markerPath };

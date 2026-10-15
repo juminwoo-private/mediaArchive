@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { canEditMedia, getSessionUser, notFound, unauthorized } from "@/lib/api-auth";
 import { addTags, resolvePersonId } from "@/lib/media-db";
-import { deleteMediaFiles } from "@/lib/media-files";
 import { appendToPlaylist, findOwnPlaylist } from "@/lib/playlists";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { QUALITY_OPTIONS } from "@/lib/media-form";
@@ -50,8 +49,7 @@ export async function POST(req: Request) {
       });
       break;
     case "delete":
-      await prisma.media.deleteMany({ where: { id: { in: editableIds } } });
-      editable.forEach(deleteMediaFiles);
+      await prisma.media.updateMany({ where: { id: { in: editableIds } }, data: { deletedAt: new Date() } });
       break;
     case "redownload": {
       // 원본 주소가 있고 아직 대기열에 없는 영상만 "다시 받기" 작업으로 넣는다

@@ -1,0 +1,84 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const { PrismaClient } = require("@prisma/client");
+const { modules, root } = require("./helpers.cjs");
+let db, folder, load, owner;
+test.before(async () => {
+  folder = fs.mkdtempSync(path.join(os.tmpdir(), "archive-workflows-"));
+  db = new PrismaClient({ datasources: { db: { url: "file:" + path.join(folder, "test.db").replaceAll("\\", "/") } } });
+  const sql = execFileSync(process.execPath, [path.join(root, "node_modules/prisma/build/index.js"), "migrate", "diff", "--from-empty", "--to-schema-datamodel", path.join(root, "prisma/schema.prisma"), "--script"], { encoding: "utf8" });
+  for (const statement of sql.split(";").map(s => s.trim()).filter(Boolean)) await db.$executeRawUnsafe(statement);
+  owner = { id: "owner", username: "owner", role: "ADMIN" };
+  for (const id of ["owner", "other"]) await db.user.create({ data: { id, username: id, role: id === "owner" ? "ADMIN" : "USER", password: "test" } });
+  await db.person.create({ data: { id: "person", name: "Artist" } }); await db.tag.create({ data: { id: "tag", name: "Live" } });
+  const now = Date.now();
+  await db.media.createMany({ data: Array.from({ length: 1000 }, (_, i) => ({ id: "video-" + i, title: (i % 3 ? "Alpha" : "Beta") + (i % 7 ? "" : " bad") + i, type: "VIDEO", filePath: path.join(folder, "missing", i + ".mp4"), userId: i % 2 ? "owner" : "other", personId: i % 3 ? "person" : null, createdAt: new Date(now - i * 3600_000), fileSize: i + 5, height: i % 4 ? 1080 : null, isHidden: i % 10 === 0, memo: i % 11 ? null : "special memo" })) });
+  await db.mediaTag.createMany({ data: [1, 2, 3, 4, 5].map(i => ({ mediaId: "video-" + i, tagId: "tag" })) });
+  await db.mediaMarker.create({ data: { mediaId: "video-11", label: "hook scene", startSec: 10, endSec: 15 } });
+  for (const [id, position, completed] of [["video-1", 20, false], ["video-2", 2, false], ["video-3", 100, true]]) await db.watchProgress.create({ data: { userId: owner.id, mediaId: id, position, duration: 100, completed } });
+  await db.favorite.create({ data: { userId: owner.id, mediaId: "video-1" } });
+  await db.settings.create({ data: { key: "DOWNLOAD_PATH", value: folder } });
+  load = modules({ "@/lib/prisma": { prisma: db }, "@/lib/media-probe": { probeMediaInfo: async file => ({ fileSize: fs.statSync(file).size, durationSec: 10, width: 100, height: 100 }) } });
+});
+test.after(async () => { await db.$disconnect(); fs.rmSync(folder, { recursive: true, force: true }); });
+
+test("영상 1,000개에서 서버 검색·정렬·페이지가 기존 조건과 일치하고 필요한 필드만 반환한다", async () => {
+  const query = load("lib/library-query.ts"), filters = load("lib/media-filter.ts"), visibility = load("lib/media-visibility.ts");
+  const state = await load("lib/library-data.ts").getUserMediaState(owner.id);
+  const all = (await db.media.findMany({ where: visibility.visibleMediaWhere(owner), include: { person: true, tags: { include: { tag: true } }, markers: true }, orderBy: { createdAt: "desc" } })).map(m => ({ ...m, isFavorite: state.favorites.has(m.id), watchState: load("lib/library-data.ts").watchState(state.progress.get(m.id)) }));
+  const cases = [{}, { q: "ALPHA -bad" }, { q: "special|hook" }, { q: '"special memo"' }, { person: "Artist", tag: "Live" }, { watched: "watching" }, { watched: "unwatched" }, { watched: "watched" }, { fav: true }, { res: "fhd", sort: "height_asc" }, { days: 7 }];
+  for (const extra of cases) {
+    const filter = { ...filters.EMPTY_FILTER, ...extra };
+    const expected = filters.filterAndSortMedia(all, filter);
+    const result = await query.queryLibrary(filter, owner, 1, 24);
+    assert.equal(result.total, expected.length, JSON.stringify(extra));
+    assert.deepEqual(result.items.map(m => m.id), expected.slice(0, 24).map(m => m.id), JSON.stringify(extra));
+    assert.ok(result.items.every(m => !Object.hasOwn(m, "lyrics") && !Object.hasOwn(m, "filePath")));
+  }
+  const second = await query.queryLibrary(filters.EMPTY_FILTER, owner, 2, 24);
+  assert.deepEqual(second.items.map(m => m.id), all.slice(24, 48).map(m => m.id));
+  assert.equal(second.items.length, 24); assert.equal(second.total, 900);
+});
+
+test("스마트 조건은 계정별로 저장·조회·삭제되며 날짜·시청 조건을 보존한다", async () => {
+  const views = load("lib/saved-views.ts");
+  await views.saveView(owner.id, "최근 미시청", "?person=Artist&watched=unwatched&days=7");
+  assert.equal((await views.savedViews(owner.id)).length, 1); assert.equal((await views.savedViews("other")).length, 0);
+  assert.match((await views.savedViews(owner.id))[0].query, /days=7/);
+  await views.removeView("other", "최근 미시청"); assert.equal((await views.savedViews(owner.id)).length, 1);
+  await views.removeView(owner.id, "최근 미시청"); assert.equal((await views.savedViews(owner.id)).length, 0);
+});
+
+test("폴더 등록은 원본을 유지하고 같은 내용의 다른 파일을 중복 등록하지 않는다", async () => {
+  const local = load("lib/local-import.ts");
+  const video = path.join(folder, "local.mp4"), duplicate = path.join(folder, "same-content.mp4");
+  fs.writeFileSync(video, "same-video-content"); fs.copyFileSync(video, duplicate);
+  const preview = await local.scanLocalFolder(folder, owner); assert.ok(preview.items.some(i => i.path === video));
+  const result = await local.importLocalFiles([video, duplicate], owner);
+  assert.equal(result.imported.length, 1); assert.equal(result.duplicates.length, 1); assert.equal(result.errors.length, 0);
+  assert.equal(fs.readFileSync(video, "utf8"), "same-video-content");
+  await assert.rejects(local.importLocalFiles([video], { ...owner, role: "USER" }), /선택/);
+});
+
+test("경로 복구는 사라진 파일의 이름·크기를 확인하며 기존 이어보기를 유지한다", async () => {
+  const local = load("lib/local-import.ts");
+  const file = path.join(folder, "moved.mp4"); fs.writeFileSync(file, "four");
+  await db.media.create({ data: { id: "moved", title: "moved", type: "VIDEO", filePath: path.join(folder, "old", "moved.mp4"), fileSize: 4, userId: owner.id, watchProgress: { create: { userId: owner.id, position: 30, duration: 60, completed: false } } } });
+  await local.reconnectLocalFile("moved", file, owner);
+  assert.equal((await db.media.findUnique({ where: { id: "moved" } })).filePath, file);
+  assert.equal((await db.watchProgress.findUnique({ where: { userId_mediaId: { userId: owner.id, mediaId: "moved" } } })).position, 30);
+  await assert.rejects(local.reconnectLocalFile("moved", file, owner), /既存|기존 파일/);
+});
+
+test("착장 초안은 계정·영상·사진마다 구분해 복구하고 다른 사진의 초안을 보존한다", () => {
+  const drafts = load("lib/outfit-drafts.ts"), values = new Map();
+  const store = { getItem: k => values.get(k) || null, setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k) };
+  drafts.writeOutfitDrafts(store, "owner", "media", { first: { description: "첫 초안" }, second: { description: "두 번째" } });
+  assert.equal(drafts.readOutfitDrafts(store, "owner", "media").first.description, "첫 초안");
+  assert.deepEqual(drafts.readOutfitDrafts(store, "other", "media"), {});
+  assert.deepEqual(drafts.readOutfitDrafts(store, "owner", "other-media"), {});
+});

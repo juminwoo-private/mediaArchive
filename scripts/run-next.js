@@ -1,32 +1,32 @@
-const fs = require('fs');
+const net = require('node:net');
 const { spawnSync } = require('child_process');
 const path = require('path');
 
 const args = process.argv.slice(2);
 const command = args[0] || 'dev';
 
-let port = 3000;
-try {
-  const envPath = path.join(__dirname, '..', '.env');
-  if (fs.existsSync(envPath)) {
-    const envFile = fs.readFileSync(envPath, 'utf8');
-    const match = envFile.match(/^\s*PORT\s*=\s*(\d+)/m);
-    if (match) {
-      port = match[1];
-    }
-  }
-} catch (e) {
-  // Ignore error and fallback to 3000
+const root = path.resolve(__dirname, '..');
+require('@next/env').loadEnvConfig(root, command !== 'start');
+const port = Number(process.env.PORT || 3000);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  console.error('PORT는 1~65535 사이 숫자여야 합니다.'); process.exit(1);
 }
 
-console.log(`Starting Next.js (${command}) on port ${port}...`);
-
-// Match server.bat's IPv4 binding. An implicit IPv6 listener on Windows can
-// otherwise coexist with the package on the same port and show a different DB.
-const result = spawnSync(process.execPath, [require.resolve('next/dist/bin/next'), command, '-p', port, '-H', '0.0.0.0'], {
-  stdio: 'inherit',
-  windowsHide: true,
+const probe = net.createServer();
+probe.once('error', error => {
+  console.error(error.code === 'EADDRINUSE'
+    ? `포트 ${port}에서 서버가 이미 실행 중입니다. http://localhost:${port} 으로 접속하거나 기존 서버를 종료해 주세요.`
+    : error.message);
+  process.exit(1);
 });
-
-if (result.error) console.error(result.error.message);
-process.exit(result.status ?? 1);
+function start() { probe.listen(port, '0.0.0.0', () => probe.close(() => {
+  console.log(`Starting Next.js (${command}) on port ${port}...`);
+  const result = spawnSync(process.execPath, [require.resolve('next/dist/bin/next'), command, '-p', String(port), '-H', '0.0.0.0'], {
+    stdio: 'inherit', windowsHide: true, cwd: root,
+  });
+  if (result.error) console.error(result.error.message);
+  process.exit(result.status ?? 1);
+})); }
+require('./restore-library.cjs').applyPendingRestore().then(start).catch(error => {
+  console.error('복원 실패: ' + error.message); process.exit(1);
+});

@@ -13,6 +13,7 @@ import type { Outfit } from "@/lib/outfits-shared";
 import { activeLyricIndex, lyricsToVtt, parseLyrics } from "@/lib/lyrics";
 import { countView } from "@/lib/count-view";
 import { AUTO_TRACK_LABEL, AUTO_TRACK_LANG, useAutoSubtitles, type AutoSubtitleStatus } from "@/components/useAutoSubtitles";
+import TranscriptPanel from "@/components/TranscriptPanel";
 import type { PreviewInfo } from "@/lib/media-preview";
 
 export interface SubtitleTrack {
@@ -938,7 +939,7 @@ export default function VideoPlayer({ mediaId, src, poster, subtitles = [], lyri
         {autoSubtitles?.available && autoSubtitles.canStart && (auto.status !== "done" || auto.untranslated > 0) && (auto.active ? (
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => void auto.stop()} title="번역 자막 만들기를 멈춥니다. 다시 누르면 이어서 만듭니다">
             <Icon name="captions" size={16} />
-            {auto.status === "queued" ? "번역 대기 중" : `번역 중 ${Math.round(auto.progress * 100)}%`} · 멈춤
+            {auto.status === "queued" ? "번역 대기 중" : auto.stage === "transcribing" ? `받아쓰기 중 ${Math.round(auto.progress * 100)}%` : "한국어 번역 중"} · 멈춤
           </button>
         ) : (
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => void startAutoSubtitles()} title="영어·일본어·중국어 소리를 받아써 한국어 자막을 만듭니다 (지금 보는 위치부터)">
@@ -977,6 +978,9 @@ export default function VideoPlayer({ mediaId, src, poster, subtitles = [], lyri
         </button>
       </div>
       {auto.notice && <p className="player-auto-notice" role="status">{auto.notice}</p>}
+      {auto.active && <p className="player-auto-notice" role="status">{auto.summary}</p>}
+      {auto.ranges && <details className="player-auto-notice"><summary>받아쓰기 완료 구간</summary><p>{auto.ranges}</p></details>}
+      <TranscriptPanel mediaId={mediaId} currentTime={currentTime} onSeek={seekTo} onChanged={() => void auto.refresh()} />
 
       {showSceneBar && duration ? (
         <SceneBar duration={duration} currentTime={currentTime} chapters={chapterList} segments={segments} preview={preview} onSeek={seekTo} />

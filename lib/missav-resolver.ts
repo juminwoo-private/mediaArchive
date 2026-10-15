@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import type { HTTPRequest } from "puppeteer";
+
 export async function resolveMissavUrl(url: string) {
   // Use eval to prevent Next.js from bundling puppeteer-extra which causes utils.typeOf error
   const req = eval("require");
@@ -5,13 +8,12 @@ export async function resolveMissavUrl(url: string) {
   const StealthPlugin = req("puppeteer-extra-plugin-stealth");
 
   // Only use stealth plugin if not already added to avoid memory leak / duplicate warnings
-  if (!puppeteer._plugins?.some((p: any) => p.name === 'stealth')) {
+  if (!puppeteer._plugins?.some((p: { name: string }) => p.name === 'stealth')) {
     puppeteer.use(StealthPlugin());
   }
 
   console.log(`[downloader] Resolving MissAV URL: ${url}`);
   
-  const fs = require("fs");
   const chromePaths = [
     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
     "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
@@ -42,7 +44,7 @@ export async function resolveMissavUrl(url: string) {
   // Set random User-Agent to ensure consistency if needed, but stealth plugin handles it
   let m3u8Url = "";
   
-  page.on("request", (req: any) => {
+  page.on("request", (req: HTTPRequest) => {
     const reqUrl = req.url();
     if (reqUrl.includes(".m3u8") && reqUrl.includes("surrit.com")) {
       if (!m3u8Url || reqUrl.endsWith("playlist.m3u8")) {

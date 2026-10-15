@@ -39,6 +39,8 @@ export const RESOLUTION_FILTERS = [
 export type ResolutionFilter = (typeof RESOLUTION_FILTERS)[number]["value"];
 
 export interface LibraryFilter {
+  /** 최근 N일 이내 추가 (스마트 목록). 0 또는 생략 = 전체 */
+  days?: number;
   q: string;
   person: string;
   tag: string;
@@ -100,6 +102,7 @@ export function parseLibraryFilter(params: SearchParamsRecord): LibraryFilter {
   const watched = firstParam(params, "watched");
   const res = firstParam(params, "res");
   return {
+    ...(Number(firstParam(params, "days")) > 0 ? { days: Math.min(3650, Math.floor(Number(firstParam(params, "days")))) } : {}),
     q: firstParam(params, "q"),
     person: firstParam(params, "person"),
     tag: firstParam(params, "tag"),
@@ -113,6 +116,7 @@ export function parseLibraryFilter(params: SearchParamsRecord): LibraryFilter {
 /** 필터를 쿼리스트링으로 만든다. 기본값은 생략해 주소를 짧게 유지하며, 필터가 없으면 "" */
 export function toLibraryQuery(filter: LibraryFilter, extra: Record<string, string> = {}): string {
   const params = new URLSearchParams();
+  if (filter.days && filter.days > 0) params.set("days", String(filter.days));
   if (filter.q) params.set("q", filter.q);
   if (filter.person) params.set("person", filter.person);
   if (filter.tag) params.set("tag", filter.tag);
@@ -162,6 +166,7 @@ export function filterAndSortMedia<T extends FilterableMedia>(list: T[], filter:
   const terms = parseSearchQuery(filter.q);
   const res = RESOLUTION_FILTERS.find(r => r.value === filter.res);
   const filtered = list.filter(m => {
+    if (filter.days && toTime(m.createdAt) < Date.now() - filter.days * 86400_000) return false;
     if (filter.fav && !m.isFavorite) return false;
     if (filter.watched && m.watchState !== filter.watched) return false;
     if (res && !(m.height && m.height >= res.min && m.height <= res.max)) return false;

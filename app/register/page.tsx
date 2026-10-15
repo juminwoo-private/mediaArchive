@@ -1,12 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Icon from "@/components/Icon";
 
 export default function Register() {
-  const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -19,8 +17,6 @@ export default function Register() {
     setError("");
 
     try {
-      console.log("Starting registration request for:", username);
-
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: {
@@ -29,8 +25,6 @@ export default function Register() {
         },
         body: JSON.stringify({ username, password })
       });
-
-      console.log("Registration response received:", res.status);
 
       const data = await res.json().catch(() => null);
 
@@ -45,7 +39,6 @@ export default function Register() {
         return;
       }
 
-      console.log("Registration successful, redirecting...");
       window.location.href = "/";
     } catch (err: unknown) {
       console.error("Caught error during register/login:", err);
@@ -83,6 +76,7 @@ export default function Register() {
                 value={username}
                 onChange={e => setUsername(e.target.value)}
                 autoComplete="username"
+                maxLength={64}
                 autoFocus
                 required
               />
@@ -91,7 +85,7 @@ export default function Register() {
 
           <div className="field">
             <label className="field-label" htmlFor="register-password">
-              비밀번호 <span className="field-optional">6자 이상</span>
+              비밀번호 <span className="field-optional">8자 이상</span>
             </label>
             <div className="input-group has-action">
               <Icon name="lock" size={17} className="input-icon" />
@@ -103,7 +97,8 @@ export default function Register() {
                 onChange={e => setPassword(e.target.value)}
                 autoComplete="new-password"
                 required
-                minLength={6}
+                minLength={8}
+                maxLength={200}
               />
               <span className="input-action">
                 <button

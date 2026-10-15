@@ -37,6 +37,7 @@ const params = id => ({ params: Promise.resolve({ id }) });
 const req = (body, method = "PATCH") => new Request("http://local/api", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 test.before(async () => {
+  process.env.MEDIA_ARCHIVE_MEDIA_DIR = path.join(root, "public", "media");
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "media-privacy-"));
   folder = `.secret-mode-test-${path.basename(tempDir)}`;
   mediaDir = path.join(root, "public", "media", folder);
@@ -231,8 +232,10 @@ test("파일 선택 목록도 숨긴 영상 파일·썸네일·자막을 일반 
   const api = load("app/api/fs/route.ts");
   user = owner;
   const url = `http://local/api/fs?path=${encodeURIComponent(mediaDir)}`;
+  assert.equal((await api.GET(new Request(url))).status, 403);
+  user = admin;
   assert.deepEqual((await (await api.GET(new Request(url))).json()).items, []);
-  user = { ...owner, secretMode: true };
+  user = { ...admin, secretMode: true };
   assert.equal((await (await api.GET(new Request(url))).json()).items.length, 3);
 });
 

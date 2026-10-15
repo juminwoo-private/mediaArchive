@@ -1,12 +1,18 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Media Archive
+
+## 개발·데이터 설정
+
+현재 PC의 개발 폴더는 `D:\mediaArchive`, 실제 DB·사진·번역 도구는 `D:\MediaArchiveData`를 사용합니다. `.env`의 데이터 경로를 확인한 후 `npm run dev`로 실행합니다. 접속 주소는 `http://localhost:7788`입니다. 같은 DB를 쓰는 중복 서버는 시작을 거부합니다. 새 PC에서는 의존성 설치·환경 변수 설정·DB 초기화가 필요하므로 [새 설치·데이터 이전·복구 안내](docs/data-and-runtime.md)를 먼저 확인하세요.
+
+관리자 설정에서 데이터 경로·작업 상태·최근 백업·가입 허용·폴더 가져오기·복원·휴지통을 관리합니다. [추가 기능 사용 안내](docs/improvements.md)
 
 ## 현재 PC의 영상 목록을 유지하는 배포판
 
 `npm run package:local`로 `dist/MediaServer-Local.zip`을 생성합니다. 압축을 풀고 개발 서버를 종료한 뒤 `start.bat`을 실행하고 기존 계정으로 로그인하세요.
 
-이 PC에서는 개발판과 배포판(`dist/MediaServer-Local`)이 같은 DB·로그인 키를 씁니다(2026-10-14). 실제 데이터가 배포판 폴더 안에 있으니 그 폴더를 지우지 말고 `npm run package:local`로 업데이트하세요. 자세한 내용: `docs/troubleshooting-portable-package.md`.
+현재 개발 DB는 배포판 밖의 `D:\MediaArchiveData\library.db`입니다. 과거 `D:\MyProject`에 설치한 배포판은 이전 시점의 DB 사본이며 최신 개발 DB와 자동 동기화되지 않습니다. 기존 설치의 설명은 `docs/troubleshooting-portable-package.md`에 남아 있습니다.
 
-생성 시점의 계정·영상 목록·재생목록·즐겨찾기·댓글·이어보기 위치를 별도 DB에 복사합니다. 영상·썸네일·자막은 이 PC의 원래 파일 경로로 연결하므로 원래 폴더를 유지해야 합니다. 이후 DB 변경은 개발판과 자동 동기화되지 않으며, 배포판에서 영상 삭제 시 원래 파일도 삭제됩니다. 대기·진행 중 다운로드는 복사본에서 취소 처리합니다.
+처음 생성할 때 계정·영상 목록·재생목록·즐겨찾기·댓글·이어보기 위치를 별도 DB에 복사합니다. 영상·썸네일·자막은 이 PC의 원래 파일 경로로 연결하므로 원래 폴더를 유지해야 합니다. 이후 DB 변경은 개발판과 자동 동기화되지 않습니다. 일반 삭제는 휴지통으로 이동하고, **영구 삭제하면 연결된 원래 파일도 삭제**됩니다. 대기·진행 중 다운로드는 복사본에서 취소 처리합니다.
 
 `dist/MediaServer-Local`이 이미 있으면 같은 명령으로 해당 배포판의 코드만 업데이트합니다. 배포판 DB·영상·로그인 키·실행 설정을 유지하고, 개발판 DB로 덮어쓰지 않습니다. 교체 전 이전 코드와 DB를 `dist/MediaServer-Local-backup-날짜-식별자`에 백업합니다. 실행 중인 해당 서버는 자동으로 재시작하며, 빌드 실패 시 기존 서버를 유지하고 복사·실행 실패 시 이전 코드를 복구합니다. 다운로드가 대기 또는 진행 중이면 먼저 완료·취소하세요. 새 ZIP은 업데이트 시점의 배포판 데이터를 담고 이전 ZIP도 백업합니다.
 

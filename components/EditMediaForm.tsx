@@ -498,7 +498,7 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
             <>
               <div className="danger-zone-text">
                 <strong id="edit-danger-title">미디어 삭제</strong>
-                <span>영상 정보와 저장된 파일이 함께 삭제되며 되돌릴 수 없습니다.</span>
+                <span>휴지통으로 옮깁니다. 파일과 관련 정보는 보존하며 설정에서 복원할 수 있습니다.</span>
               </div>
               <button
                 type="button"
@@ -512,7 +512,7 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
             </>
           ) : (
             <div className="danger-confirm" role="group" aria-label="미디어 삭제 확인" aria-live="polite">
-              <p>이 미디어와 저장된 파일을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.</p>
+              <p>이 미디어를 휴지통으로 옮길까요? 설정의 휴지통에서 복원할 수 있습니다.</p>
               {deleteError && <p role="alert" className="field-error">{deleteError}</p>}
               <div className="action-bar-row" style={{ justifyContent: "flex-end" }}>
                 <button

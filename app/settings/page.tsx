@@ -4,10 +4,16 @@ import { useState, useEffect } from "react";
 import Icon from "@/components/Icon";
 import LibraryTools from "@/components/LibraryTools";
 import DiscoveryConnection from "@/components/DiscoveryConnection";
+import SystemStatus from "@/components/SystemStatus";
+import { useSession } from "@/app/providers";
+import RecoveryTools from "@/components/RecoveryTools";
+import LocalImportTools from "@/components/LocalImportTools";
 
 type SaveMessage = { type: "success" | "error"; text: string };
 
 export default function SettingsPage() {
+  const session = useSession();
+  const [registrationOpen, setRegistrationOpen] = useState(false);
   const [downloadPath, setDownloadPath] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -18,6 +24,7 @@ export default function SettingsPage() {
       .then(res => res.json())
       .then(data => {
         if (data.DOWNLOAD_PATH) setDownloadPath(data.DOWNLOAD_PATH);
+        setRegistrationOpen(data.REGISTRATION_OPEN === "true");
       })
       .catch(console.error)
       .finally(() => setLoaded(true));
@@ -30,12 +37,13 @@ export default function SettingsPage() {
       const res = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ DOWNLOAD_PATH: downloadPath })
+        body: JSON.stringify({ DOWNLOAD_PATH: downloadPath, REGISTRATION_OPEN: String(registrationOpen) })
       });
       if (res.ok) {
         setMessage({ type: "success", text: "설정을 저장했습니다." });
       } else {
-        setMessage({ type: "error", text: "설정 저장에 실패했습니다." });
+        const data = await res.json().catch(() => null);
+        setMessage({ type: "error", text: data?.error || "설정 저장에 실패했습니다." });
       }
     } catch {
       setMessage({ type: "error", text: "설정을 저장하는 중 오류가 발생했습니다." });
@@ -53,7 +61,7 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      <form className="card" onSubmit={e => { e.preventDefault(); handleSave(); }}>
+      {session?.role === "ADMIN" && <form className="card" onSubmit={e => { e.preventDefault(); handleSave(); }}>
         <div className="card-header">
           <div>
             <h2 className="card-title">
@@ -82,7 +90,7 @@ export default function SettingsPage() {
             </div>
             <p className="field-hint" id="settings-download-path-hint">
               영상을 저장할 폴더의 절대 경로를 입력하세요 (예: <code>D:\Videos\Archive</code>).
-              비워 두면 기본 경로(<code>public/media</code>)를 사용합니다.
+              비워 두면 아래 서버 상태에 표시된 사진·자막 폴더를 사용합니다.
             </p>
           </div>
 
@@ -92,6 +100,7 @@ export default function SettingsPage() {
               <div className="alert-body">{message.text}</div>
             </div>
           )}
+          <label className="field"><span><input type="checkbox" checked={registrationOpen} onChange={e => setRegistrationOpen(e.target.checked)} /> 새 회원가입 허용</span><span className="field-hint">꺼도 기존 계정은 계속 로그인할 수 있습니다.</span></label>
         </div>
 
         <div className="card-footer">
@@ -100,10 +109,13 @@ export default function SettingsPage() {
             {saving ? "저장 중..." : "설정 저장"}
           </button>
         </div>
-      </form>
+      </form>}
 
+      <SystemStatus />
       <DiscoveryConnection />
       <LibraryTools />
+      <RecoveryTools />
+      <LocalImportTools />
     </div>
   );
 }

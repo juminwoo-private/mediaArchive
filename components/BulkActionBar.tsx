@@ -150,7 +150,7 @@ export default function BulkActionBar({ selectedIds, onSelectAll, onClearSelecti
 
       {mode === "delete" && (
         <div className="bulk-bar-form danger-confirm" role="alert">
-          <span>선택한 영상 {count}개와 파일을 삭제합니다. 되돌릴 수 없습니다.</span>
+          <span>선택한 영상 {count}개를 휴지통으로 옮깁니다. 파일은 보존하며 설정에서 복원할 수 있습니다.</span>
           <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => run("delete", "", n => `${n}개 영상을 삭제했습니다.`)}>
             {busy ? <span className="spinner" /> : <Icon name="trash" size={15} />}삭제
           </button>

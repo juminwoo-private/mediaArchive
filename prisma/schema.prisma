@@ -21,6 +21,7 @@ model User {
   lastVisit     LastVisit?
   visitDays     VisitDay[]
   shortsWatches ShortsWatch[]
+  savedViews    SavedLibraryView[]
 }
 
 model Person {
@@ -58,6 +59,7 @@ model Media {
   createdAt     DateTime        @default(now())
   viewCount     Int             @default(0)
   isHidden      Boolean         @default(false) // 시크릿 모드의 등록자·관리자에게만 표시
+  deletedAt     DateTime?        // 휴지통: 파일·관계는 보존하고 일반 목록에서 제외
   userId        String?
   user          User?           @relation(fields: [userId], references: [id])
   durationSec   Float?          // 재생 길이(초)
@@ -247,4 +249,42 @@ model DownloadJob {
   userId       String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+}
+
+model RuntimeLease {
+  id        String @id
+  owner     String
+  pid       Int
+  host      String
+  root      String
+  port      String
+  expiresAt Float
+}
+
+model SubtitleCueIndex {
+  mediaId     String
+  cueId       String
+  startSec    Float
+  original    String
+  translation String
+  searchText  String
+
+  @@id([mediaId, cueId])
+  @@index([mediaId], map: "SubtitleCueIndex_mediaId")
+}
+
+model SubtitleIndexMeta {
+  mediaId     String @id
+  fingerprint String
+}
+
+model SavedLibraryView {
+  id        String @id
+  userId    String
+  name      String
+  query     String
+  updatedAt Float
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, name])
 }

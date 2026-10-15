@@ -34,7 +34,8 @@ export async function POST(req: Request, { params }: Context) {
   const body = await req.json().catch(() => null);
   const startSec = typeof body?.startSec === "number" && Number.isFinite(body.startSec) && body.startSec >= 0 ? body.startSec : 0;
   try {
-    return NextResponse.json({ status: requestAutoSubtitles(found.media, startSec) });
+    if (body?.cueIds !== undefined && (!Array.isArray(body.cueIds) || !body.cueIds.every((id: unknown) => typeof id === "number"))) return NextResponse.json({ error: "자막 선택을 확인하세요" }, { status: 400 });
+    return NextResponse.json({ status: requestAutoSubtitles(found.media, startSec, body?.cueIds) });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "번역 자막을 만들 수 없습니다" }, { status: 400 });
   }
