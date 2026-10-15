@@ -1,0 +1,162 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import Icon from "@/components/Icon";
+import PersonOptions from "@/components/PersonOptions";
+import TagSuggestions from "@/components/TagSuggestions";
+import { useToast } from "@/components/Toast";
+import { useTaxonomy } from "@/lib/use-taxonomy";
+import { refreshDownloads } from "@/lib/use-downloads";
+import { QUALITY_OPTIONS } from "@/lib/media-form";
+
+type Mode = "idle" | "tags" | "person" | "playlist" | "redownload" | "delete";
+
+interface BulkActionBarProps {
+  selectedIds: string[];
+  /** 현재 목록의 영상 전체를 선택 */
+  onSelectAll: () => void;
+  onClearSelection: () => void;
+  /** 선택 모드 끝내기 */
+  onExit: () => void;
+}
+
+/** 여러 개 선택 모드의 하단 작업 막대: 태그 추가·인물 지정·재생목록에 추가·다시 받기·삭제 */
+export default function BulkActionBar({ selectedIds, onSelectAll, onClearSelection, onExit }: BulkActionBarProps) {
+  const router = useRouter();
+  const toast = useToast();
+  const { personNames, tagNames } = useTaxonomy();
+  const [mode, setMode] = useState<Mode>("idle");
+  const [value, setValue] = useState("");
+  const [playlists, setPlaylists] = useState<{ id: string; name: string }[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const count = selectedIds.length;
+
+  // 재생목록 선택으로 바꿀 때 내 재생목록을 불러온다
+  useEffect(() => {
+    if (mode !== "playlist" || playlists) return;
+    fetch("/api/playlists")
+      .then(res => (res.ok ? res.json() : { playlists: [] }))
+      .then(data => setPlaylists(data.playlists))
+      .catch(() => setPlaylists([]));
+  }, [mode, playlists]);
+
+  const open = (next: Mode) => {
+    setMode(next);
+    setValue("");
+  };
+
+  const run = async (action: string, actionValue: string, doneMessage: (applied: number) => string, skippedReason = "권한이 없거나 이미 있는") => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/media/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedIds, action, value: actionValue }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      const skippedNote = data.skipped > 0 ? ` (${skippedReason} ${data.skipped}개 제외)` : "";
+      toast(doneMessage(data.applied) + skippedNote, "success");
+      setMode("idle");
+      if (action === "delete") onClearSelection();
+      if (action === "redownload") refreshDownloads();
+      router.refresh();
+    } catch (err) {
+      toast((err as Error).message || "작업을 완료하지 못했습니다.", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="bulk-bar" role="region" aria-label="선택한 영상 작업">
+      <div className="bulk-bar-row">
+        <span className="bulk-count" aria-live="polite">
+          <strong>{count}</strong>개 선택
+        </span>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onSelectAll}>전체 선택</button>
+        {count > 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={onClearSelection}>선택 해제</button>}
+        <span className="bulk-spacer" />
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => open("tags")} disabled={!count || busy} aria-pressed={mode === "tags"}>
+          <Icon name="tag" size={15} />태그 추가
+        </button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => open("person")} disabled={!count || busy} aria-pressed={mode === "person"}>
+          <Icon name="user" size={15} />인물 지정
+        </button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => open("playlist")} disabled={!count || busy} aria-pressed={mode === "playlist"}>
+          <Icon name="listPlus" size={15} />재생목록
+        </button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => { open("redownload"); setValue("best"); }} disabled={!count || busy} aria-pressed={mode === "redownload"}>
+          <Icon name="download" size={15} />다시 받기
+        </button>
+        <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => open("delete")} disabled={!count || busy} aria-pressed={mode === "delete"}>
+          <Icon name="trash" size={15} />삭제
+        </button>
+        <button type="button" className="icon-btn icon-btn-sm" onClick={onExit} aria-label="선택 모드 끝내기" title="선택 모드 끝내기">
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+
+      {mode === "tags" && (
+        <form className="bulk-bar-form" onSubmit={e => { e.preventDefault(); run("addTags", value, n => `${n}개 영상에 태그를 추가했습니다.`); }}>
+          <div className="bulk-bar-field">
+            <input className="input-field" placeholder="추가할 태그 (쉼표로 구분)" value={value} onChange={e => setValue(e.target.value)} autoFocus aria-label="추가할 태그" />
+            <TagSuggestions value={value} onChange={setValue} tags={tagNames} />
+          </div>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !value.trim()}>적용</button>
+        </form>
+      )}
+
+      {mode === "person" && (
+        <form className="bulk-bar-form" onSubmit={e => { e.preventDefault(); run("setPerson", value, n => value.trim() ? `${n}개 영상의 인물을 지정했습니다.` : `${n}개 영상의 인물 지정을 해제했습니다.`); }}>
+          <div className="bulk-bar-field">
+            <input className="input-field" placeholder="인물 이름 (비우면 인물 지정 해제)" value={value} onChange={e => setValue(e.target.value)} list="bulk-person-options" autoFocus aria-label="인물 이름" />
+            <PersonOptions id="bulk-person-options" names={personNames} />
+          </div>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>적용</button>
+        </form>
+      )}
+
+      {mode === "playlist" && (
+        <form className="bulk-bar-form" onSubmit={e => { e.preventDefault(); if (value) run("addToPlaylist", value, n => `재생목록에 ${n}개 영상을 추가했습니다.`); }}>
+          <div className="bulk-bar-field">
+            {playlists === null ? (
+              <span className="field-hint"><span className="spinner" /> 재생목록을 불러오는 중...</span>
+            ) : playlists.length === 0 ? (
+              <span className="field-hint">재생목록이 없습니다. 재생목록 화면에서 먼저 만들어 주세요.</span>
+            ) : (
+              <select className="input-field" value={value} onChange={e => setValue(e.target.value)} aria-label="추가할 재생목록" autoFocus>
+                <option value="">재생목록 선택</option>
+                {playlists.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            )}
+          </div>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !value}>추가</button>
+        </form>
+      )}
+
+      {mode === "redownload" && (
+        <form className="bulk-bar-form" onSubmit={e => { e.preventDefault(); run("redownload", value, n => `${n}개를 다시 받기 대기열에 넣었습니다.`, "원본 주소가 없거나 이미 대기 중인"); }}>
+          <div className="bulk-bar-field">
+            <select className="input-field" value={value} onChange={e => setValue(e.target.value)} aria-label="다시 받을 화질" autoFocus>
+              {QUALITY_OPTIONS.filter(o => o.value !== "audio").map(o => <option key={o.value} value={o.value}>{o.label} · {o.description}</option>)}
+            </select>
+            <span className="field-hint">원본 주소에서 다시 받아 파일을 바꿉니다. 제목·인물·태그·메모는 그대로입니다.</span>
+          </div>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>대기열에 넣기</button>
+        </form>
+      )}
+
+      {mode === "delete" && (
+        <div className="bulk-bar-form danger-confirm" role="alert">
+          <span>선택한 영상 {count}개와 파일을 삭제합니다. 되돌릴 수 없습니다.</span>
+          <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => run("delete", "", n => `${n}개 영상을 삭제했습니다.`)}>
+            {busy ? <span className="spinner" /> : <Icon name="trash" size={15} />}삭제
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setMode("idle")}>취소</button>
+        </div>
+      )}
+    </div>
+  );
+}

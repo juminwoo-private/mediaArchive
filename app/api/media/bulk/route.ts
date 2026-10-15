@@ -1,0 +1,78 @@
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { canEditMedia, getSessionUser, notFound, unauthorized } from "@/lib/api-auth";
+import { addTags, resolvePersonId } from "@/lib/media-db";
+import { deleteMediaFiles } from "@/lib/media-files";
+import { appendToPlaylist, findOwnPlaylist } from "@/lib/playlists";
+import { visibleMediaWhere } from "@/lib/media-visibility";
+import { QUALITY_OPTIONS } from "@/lib/media-form";
+import { kickQueue, type JobOptions } from "@/lib/download-queue";
+
+export const dynamic = "force-dynamic";
+
+type BulkAction = "addTags" | "setPerson" | "addToPlaylist" | "delete" | "redownload";
+
+/**
+ * 여러 영상 한 번에 편집 { ids, action, value }
+ * - 수정·삭제는 권한 있는 영상(관리자 또는 본인이 추가한 영상)에만 적용하고, 건너뛴 개수를 함께 돌려준다.
+ */
+export async function POST(req: Request) {
+  const user = await getSessionUser();
+  if (!user) return unauthorized();
+
+  const { ids, action, value } = await req.json() as { ids?: unknown; action?: BulkAction; value?: unknown };
+  if (!Array.isArray(ids) || ids.length === 0 || !ids.every(id => typeof id === "string")) {
+    return NextResponse.json({ error: "선택한 영상이 없습니다" }, { status: 400 });
+  }
+  const text = typeof value === "string" ? value : "";
+
+  if (action === "addToPlaylist") {
+    if (!(await findOwnPlaylist(user, text))) return notFound("재생목록을 찾을 수 없습니다");
+    const found = await prisma.media.findMany({ where: { id: { in: ids }, AND: visibleMediaWhere(user) }, select: { id: true } });
+    const added = await appendToPlaylist(text, found.map(m => m.id));
+    return NextResponse.json({ applied: added, skipped: ids.length - added });
+  }
+
+  const medias = await prisma.media.findMany({ where: { id: { in: ids }, AND: visibleMediaWhere(user) } });
+  const editable = medias.filter(m => canEditMedia(user, m));
+  const editableIds = editable.map(m => m.id);
+  const skipped = ids.length - editable.length;
+
+  switch (action) {
+    case "addTags":
+      if (!text.trim()) return NextResponse.json({ error: "추가할 태그를 입력하세요" }, { status: 400 });
+      await prisma.$transaction(tx => addTags(tx, editableIds, text));
+      break;
+    case "setPerson":
+      await prisma.$transaction(async tx => {
+        const personId = await resolvePersonId(tx, text);
+        await tx.media.updateMany({ where: { id: { in: editableIds } }, data: { personId } });
+      });
+      break;
+    case "delete":
+      await prisma.media.deleteMany({ where: { id: { in: editableIds } } });
+      editable.forEach(deleteMediaFiles);
+      break;
+    case "redownload": {
+      // 원본 주소가 있고 아직 대기열에 없는 영상만 "다시 받기" 작업으로 넣는다
+      const quality = QUALITY_OPTIONS.some(o => o.value === text) ? text : "best";
+      const pending = await prisma.downloadJob.findMany({ where: { status: { in: ["QUEUED", "RUNNING"] } }, select: { url: true } });
+      const pendingUrls = new Set(pending.map(j => j.url));
+      const targets = editable.filter(m => m.sourceUrl && !pendingUrls.has(m.sourceUrl));
+      await prisma.downloadJob.createMany({
+        data: targets.map(m => ({
+          url: m.sourceUrl!,
+          quality,
+          options: JSON.stringify({ replaceMediaId: m.id } satisfies JobOptions),
+          title: m.title,
+          userId: user.id,
+        })),
+      });
+      if (targets.length > 0) kickQueue();
+      return NextResponse.json({ applied: targets.length, skipped: ids.length - targets.length });
+    }
+    default:
+      return NextResponse.json({ error: "알 수 없는 작업입니다" }, { status: 400 });
+  }
+  return NextResponse.json({ applied: editable.length, skipped });
+}

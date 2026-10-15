@@ -1,0 +1,1027 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
+import Icon from "@/components/Icon";
+import { formatDuration } from "@/lib/format-media";
+import LyricsPanel from "@/components/LyricsPanel";
+import SegmentMarkers, { type Marker } from "@/components/SegmentMarkers";
+import SceneBar from "@/components/SceneBar";
+import ChapterList from "@/components/ChapterList";
+import OutfitPanel from "@/components/OutfitPanel";
+import type { Outfit } from "@/lib/outfits-shared";
+import { activeLyricIndex, lyricsToVtt, parseLyrics } from "@/lib/lyrics";
+import { countView } from "@/lib/count-view";
+import { AUTO_TRACK_LABEL, AUTO_TRACK_LANG, useAutoSubtitles, type AutoSubtitleStatus } from "@/components/useAutoSubtitles";
+import type { PreviewInfo } from "@/lib/media-preview";
+
+export interface SubtitleTrack {
+  lang: string;
+  label: string;
+  src: string;
+}
+
+interface VideoPlayerProps {
+  mediaId: string;
+  src: string;
+  poster?: string;
+  subtitles?: SubtitleTrack[];
+  lyrics?: string | null;
+  lyricsOffsetMs?: number;
+  canEditLyrics?: boolean;
+  /** 이어서 재생할 위치(초). 0이면 처음부터 */
+  resumeFrom?: number;
+  /** 로그인 사용자면 재생 위치를 저장해 다음에 이어서 볼 수 있게 한다 */
+  trackProgress?: boolean;
+  /** 끝나면 자동으로 넘어갈 다음 영상 (순차 재생) */
+  next?: { href: string; title: string } | null;
+  /** 지금 보는 목록(보관함 검색 결과·재생목록) 전체. 랜덤 재생이 여기서 고른다 */
+  queue?: { items: { id: string; title: string }[]; listQuery: string };
+  /** 자동 번역 자막 (lib/auto-subtitles.ts): 만들 수 있는지(받아쓰기·Gemini 연결), 이 사용자가 만들 수 있는지, 지금 상태 */
+  autoSubtitles?: { available: boolean; canStart: boolean; status: AutoSubtitleStatus };
+  /** 저장된 구간 마커 */
+  markers?: Marker[];
+  canEditMarkers?: boolean;
+  /** 원본에서 가져온 챕터 */
+  chapters?: Marker[];
+  /** 탐색 막대 썸네일 미리보기. 없으면 처음 재생할 때 서버에 만들어 달라고 한다 */
+  preview?: PreviewInfo | null;
+  /** 이 시각(초)부터 재생 (검색 결과의 장면 링크 ?t=). 있으면 이어보기 위치보다 먼저 */
+  startAt?: number;
+  /** 720p 사본이 이미 있는지. 없으면 처음 재생할 때 서버에 만들어 달라고 한다 (lib/media-transcode.ts) */
+  lowQualityReady?: boolean;
+  /** 원본 화질 표시 ("4K", "1080p"). 화질 선택 목록에 쓴다 */
+  originalQuality?: string;
+  outfits?: Outfit[];
+  outfitArtist?: string;
+  outfitAiConfigured?: boolean;
+  outfitWebConfigured?: boolean;
+  outfitSourceConfigured?: boolean;
+}
+
+type QualityPref = "auto" | "original" | "720p";
+const QUALITY_PREFS: QualityPref[] = ["auto", "original", "720p"];
+// 자막 배경: 진하게 = 브라우저 기본(검정 80%), 배경 없음은 글자 그림자로 읽히게 (globals.css .video-frame[data-caption-bg])
+type CaptionBg = "solid" | "half" | "light" | "none";
+const CAPTION_BGS: Record<CaptionBg, string> = { solid: "자막 배경 진하게", half: "자막 배경 보통", light: "자막 배경 연하게", none: "자막 배경 없음" };
+const isCaptionBg = (value: unknown): value is CaptionBg => typeof value === "string" && Object.hasOwn(CAPTION_BGS, value);
+type LowQualityStatus = "ready" | "pending" | "unavailable";
+
+// 자동 화질: 원본이 이 시간 안에 이만큼 끊기면 720p로 내린다 (위치를 옮긴 직후의 끊김은 세지 않음)
+const STALL_WINDOW_MS = 30_000;
+const STALLS_TO_DOWNGRADE = 2;
+const SEEK_GRACE_MS = 2_000;
+// 720p 사본을 만드는 동안 다 됐는지 다시 물어보는 간격
+const LOW_QUALITY_POLL_MS = 20_000;
+
+/**
+ * 밖에서 열었는지: 이 PC·같은 공유기(사설 주소)면 원본도 충분히 빠르다.
+ * Tailscale(100.x·*.ts.net·PC 이름)·ngrok 등과 데이터 절약 모드는 720p로 본다
+ */
+function isRemoteHost(): boolean {
+  const host = location.hostname;
+  const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
+  const local = host === "localhost" || host === "127.0.0.1" || host === "[::1]" || /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(host);
+  return saveData || !local;
+}
+
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+// 모바일(좁은 화면·터치) 앞뒤로 넘기기 버튼 (초)
+const SEEK_STEPS = [-600, -60, -10, 10, 60, 600];
+const seekLabel = (delta: number) => `${delta > 0 ? "+" : "-"}${Math.abs(delta) >= 60 ? `${Math.abs(delta) / 60}분` : `${Math.abs(delta)}초`}`;
+const PROGRESS_SAVE_INTERVAL_MS = 10_000;
+const AUTO_NEXT_SECONDS = 5;
+const PREFS_KEY = "player-prefs";
+
+/** 영상이 끝난 뒤: 멈춤 / 목록 순서대로 다음 / 이 영상 반복 / 목록에서 무작위 */
+type PlayMode = "off" | "sequential" | "repeat" | "shuffle";
+const PLAY_MODES: Record<PlayMode, string> = { off: "끝나면 멈춤", sequential: "순차 재생", repeat: "반복 재생", shuffle: "랜덤 재생" };
+const isPlayMode = (value: unknown): value is PlayMode => typeof value === "string" && Object.hasOwn(PLAY_MODES, value);
+
+interface PlayerPrefs {
+  speed: number;
+  volume: number;
+  muted: boolean;
+  playMode?: PlayMode;
+  /** 예전 "자동 재생" 스위치. playMode를 저장한 적이 없을 때만 읽는다 (false → 끝나면 멈춤) */
+  autoNext?: boolean;
+  captions: boolean;
+  /** 극장 모드: 재생 화면을 넓게 */
+  theater: boolean;
+  quality: QualityPref;
+  captionBg?: CaptionBg;
+}
+
+const DEFAULT_PREFS: PlayerPrefs = { speed: 1, volume: 1, muted: true, captions: false, theater: false, quality: "auto" };
+
+// 랜덤 재생: 이 탭에서 같은 목록의 이미 본 영상은 목록을 다 볼 때까지 다시 고르지 않는다
+const playedKey = (listQuery: string) => `player-shuffle-played:${listQuery}`;
+function readPlayed(listQuery: string): string[] {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(playedKey(listQuery)) ?? "[]");
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function writePlayed(listQuery: string, ids: string[]) {
+  try { sessionStorage.setItem(playedKey(listQuery), JSON.stringify(ids.slice(-500))); } catch { /* 기억하지 못해도 랜덤 재생은 된다 */ }
+}
+
+type PlayTarget = { id?: string; href: string; title: string };
+/** 화면 밖(화면 속 화면 창·다른 창)에서 같은 <video>로 이어 트는 영상. low = 720p 사본으로 재생 */
+type InPlaceVideo = { id: string; href: string; title: string; low: boolean };
+
+/** 화면 속 화면으로 보거나 다른 창을 보는 중이면, 페이지를 바꾸지 않고(바꾸면 PiP 창이 닫힘) 같은 플레이어에서 다음 영상을 튼다 */
+const isAway = (video: HTMLVideoElement | null) =>
+  document.visibilityState === "hidden" || (video !== null && document.pictureInPictureElement === video);
+const subscribeNothing = () => () => {};
+
+// 재생 속도·음량·자동 다음 재생 설정은 브라우저에 기억한다 (저장소를 쓸 수 없으면 기본값)
+function loadPrefs(): PlayerPrefs {
+  try {
+    return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+function savePrefs(prefs: Partial<PlayerPrefs>) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...loadPrefs(), ...prefs }));
+  } catch {
+    // 개인 정보 보호 모드 등 — 설정만 기억하지 못할 뿐 재생에는 영향 없음
+  }
+}
+
+// 고른 자막(언어 값, "" = 끔)만 보이게 한다. 가사 트랙은 가사 켬/끔을 따른다.
+// hideAll: 화면 밖에서 다른 영상을 이어 트는 중이라 이 페이지 영상의 자막을 숨김
+function applyCaptions(video: HTMLVideoElement | null, lang: string, lyricElement: HTMLTrackElement | null, lyricsOn: boolean, hideAll: boolean) {
+  const tracks = video?.textTracks;
+  if (!tracks) return;
+  for (let i = 0; i < tracks.length; i++) {
+    tracks[i].mode = tracks[i] === lyricElement?.track ? (lyricsOn ? "showing" : "hidden") : (!hideAll && lang && tracks[i].language === lang ? "showing" : "hidden");
+  }
+}
+
+const SHORTCUTS: [string, string][] = [
+  ["Space / K", "재생 · 일시정지"],
+  ["← / →", "5초 뒤로 · 앞으로"],
+  ["J / L", "10초 뒤로 · 앞으로"],
+  ["↑ / ↓", "음량 조절"],
+  ["M", "음소거"],
+  ["F", "전체 화면"],
+  ["T", "극장 모드"],
+  ["I", "화면 속 화면"],
+  ["C", "자막 켜기 · 끄기"],
+  ["< / >", "재생 속도"],
+  ["0 ~ 9", "해당 위치로 이동 (10% 단위)"],
+  ["Shift + N", "다음 영상"],
+];
+
+// TypeScript 기본 타입에 아직 없는 Media Session 동작 (크롬 계열 자동 화면 속 화면)
+const ENTER_PIP_ACTION = "enterpictureinpicture" as string as MediaSessionAction;
+
+export default function VideoPlayer({ mediaId, src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], preview = null, startAt = 0, lowQualityReady = false, originalQuality = "", outfits = [], outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false }: VideoPlayerProps) {
+  const router = useRouter();
+  const frameRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const lyricTrackRef = useRef<HTMLTrackElement>(null);
+  const lastSavedRef = useRef(0);
+  const osdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fsControls, setFsControls] = useState(false);
+  const fsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 구간 재생 중이면 그 구간 (끝에서 멈춤)
+  const segmentRef = useRef<Marker | null>(null);
+  // 구간·챕터는 아래 목록과 장면 막대가 함께 쓴다 (추가·삭제하면 둘 다 바뀜)
+  const [segments, setSegments] = useState(markers);
+  const [chapterList, setChapterList] = useState(chapters);
+  const showSegments = canEditMarkers || segments.length > 0;
+  const showSceneBar = segments.length > 0 || chapterList.length > 0 || Boolean(preview);
+
+  const [isMuted, setIsMuted] = useState(true);
+  const [speed, setSpeed] = useState(1);
+  const [playMode, setPlayMode] = useState<PlayMode>("sequential");
+  // 끝난 뒤 넘어갈 영상 (순차면 다음 영상, 랜덤이면 끝날 때 고른 영상)
+  const [upNext, setUpNext] = useState<PlayTarget | null>(null);
+  // 화면 밖에서 이어 트는 영상 (없으면 이 페이지의 영상). 진행 저장·조회수·랜덤 기록은 지금 트는 영상 기준
+  const [inPlace, setInPlace] = useState<InPlaceVideo | null>(null);
+  const currentId = inPlace?.id ?? mediaId;
+  const currentIdRef = useRef(mediaId);
+  useEffect(() => { currentIdRef.current = currentId; }, [currentId]);
+  const shuffleItems = useMemo(() => (queue?.items ?? []).filter(item => item.id !== currentId), [queue, currentId]);
+  // 자막 선택: "off" = 끔, "default" = 켬(자동 번역 자막이 있으면 그것, 없으면 첫 자막), 그 밖에는 고른 자막의 언어 값
+  const [captionChoice, setCaptionChoice] = useState("off");
+  const [captionBg, setCaptionBg] = useState<CaptionBg>("solid");
+  const auto = useAutoSubtitles(videoRef, mediaId, autoSubtitles?.status ?? "none");
+  const autoShown = auto.cueCount > 0 || auto.active;
+  const captionOptions = [...subtitles.map(track => ({ lang: track.lang, label: track.label })), ...(autoShown ? [{ lang: AUTO_TRACK_LANG, label: AUTO_TRACK_LABEL }] : [])];
+  const preferredCaption = auto.cueCount > 0 ? AUTO_TRACK_LANG : subtitles[0]?.lang ?? "";
+  const captionLang = captionChoice === "off" ? "" : captionChoice === "default" ? preferredCaption : captionChoice;
+  const [theater, setTheater] = useState(false);
+  // 화면 속 화면은 지원하는 브라우저에서만 버튼을 보인다 (서버 렌더링 때는 없음)
+  const pipSupported = useSyncExternalStore(subscribeNothing, () => document.pictureInPictureEnabled === true, () => false);
+
+  // ── 화질 (원본 / 720p 사본) ────────────────────────────────────
+  // 저장된 화질 설정을 읽기 전(서버 렌더링 포함)에는 영상을 불러오지 않아 원본을 헛되이 받지 않는다
+  const [quality, setQuality] = useState<QualityPref | null>(null);
+  const [lowStatus, setLowStatus] = useState<LowQualityStatus>(lowQualityReady ? "ready" : "pending");
+  // 원본이 자꾸 끊기거나 이 기기에서 열리지 않음 → 자동이면 720p
+  const [struggling, setStruggling] = useState(false);
+  const [qualityNotice, setQualityNotice] = useState("");
+  const remote = useSyncExternalStore(subscribeNothing, isRemoteHost, () => false);
+  const autoLow = remote || struggling;
+  const useLow = lowStatus === "ready" && (quality === "720p" || (quality === "auto" && autoLow));
+  const videoSrc = inPlace ? `/api/stream?id=${encodeURIComponent(inPlace.id)}&type=video${inPlace.low ? "&q=720" : ""}`
+    : quality === null ? undefined : useLow ? `${src}&q=720` : src;
+  // 화질을 바꿔 다시 불러올 때 보던 위치·재생 상태를 이어 가기 위해 기억한다
+  const positionRef = useRef({ time: 0, playing: false, loaded: false });
+  const stallsRef = useRef<number[]>([]);
+  const lastSeekRef = useRef(0);
+  const [osd, setOsd] = useState("");
+  const [resumeNotice, setResumeNotice] = useState(false);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [showHelp, setShowHelp] = useState(false);
+  const [showLyrics, setShowLyrics] = useState(true);
+  const [offsetMs, setOffsetMs] = useState(lyricsOffsetMs);
+  const [savedOffsetMs, setSavedOffsetMs] = useState(lyricsOffsetMs);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState<number>();
+  const parsedLyrics = useMemo(() => parseLyrics(lyrics ?? ""), [lyrics]);
+  const lyricIndex = activeLyricIndex(parsedLyrics.cues, currentTime, offsetMs);
+
+  const showOsd = useCallback((text: string) => {
+    setOsd(text);
+    if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
+    osdTimerRef.current = setTimeout(() => setOsd(""), 800);
+  }, []);
+
+  // ── 재생 위치 저장 ─────────────────────────────────────────────
+  const saveProgress = useCallback((useBeacon = false) => {
+    const video = videoRef.current;
+    if (!trackProgress || !video || !video.duration || !Number.isFinite(video.duration)) return;
+    const body = JSON.stringify({ position: video.currentTime, duration: video.duration });
+    lastSavedRef.current = Date.now();
+    // 화면 밖에서 다른 영상으로 이어 트는 중이면 그 영상의 위치로 저장한다
+    const id = currentIdRef.current;
+    if (useBeacon && navigator.sendBeacon) {
+      navigator.sendBeacon(`/api/progress/${id}`, new Blob([body], { type: "text/plain" }));
+    } else {
+      fetch(`/api/progress/${id}`, { method: "POST", body, keepalive: true }).catch(() => {});
+    }
+  }, [trackProgress]);
+
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") saveProgress(true); };
+    const onPageHide = () => saveProgress(true);
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onPageHide);
+      saveProgress(true); // 다른 영상으로 이동할 때(클라이언트 전환)도 저장
+    };
+  }, [saveProgress]);
+
+  // ── 저장된 설정 적용 ───────────────────────────────────────────
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const prefs = loadPrefs();
+    video.playbackRate = prefs.speed;
+    video.volume = prefs.volume;
+    setSpeed(prefs.speed);
+    setPlayMode(isPlayMode(prefs.playMode) ? prefs.playMode : prefs.autoNext === false ? "off" : "sequential");
+    setTheater(prefs.theater);
+    setQuality(QUALITY_PREFS.includes(prefs.quality) ? prefs.quality : "auto");
+    setCaptionChoice(prefs.captions ? "default" : "off");
+    setCaptionBg(isCaptionBg(prefs.captionBg) ? prefs.captionBg : "solid");
+    if (!prefs.muted) {
+      // 소리 켠 자동 재생은 브라우저가 막을 수 있어, 막히면 음소거로 재생
+      video.muted = false;
+      video.play().catch(() => {
+        video.muted = true;
+        video.play().catch(() => {});
+      });
+    }
+  }, [subtitles.length]);
+
+  useEffect(() => {
+    const element = lyricTrackRef.current;
+    if (!element || parsedLyrics.cues.length === 0) return;
+    // 메타데이터가 클라이언트 초기화 전에 로드된 경우에도 실제 영상 길이를 사용한다.
+    const loadedDuration = videoRef.current?.duration;
+    const knownDuration = duration ?? (loadedDuration !== undefined && Number.isFinite(loadedDuration) ? loadedDuration : undefined);
+    const url = URL.createObjectURL(new Blob([lyricsToVtt(parsedLyrics.cues, offsetMs, knownDuration)], { type: "text/vtt" }));
+    // hidden 상태에서도 파일을 읽고, 아래 효과에서 현재 표시 설정을 적용한다.
+    element.track.mode = "hidden";
+    element.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [parsedLyrics, offsetMs, duration]);
+
+  // 자동 번역 자막 트랙은 첫 줄이 도착할 때 생기므로 줄 수가 바뀌어도 다시 적용한다
+  useEffect(() => {
+    applyCaptions(videoRef.current, captionLang, lyricTrackRef.current, showLyrics, Boolean(inPlace));
+  }, [captionLang, showLyrics, parsedLyrics, offsetMs, duration, inPlace, auto.cueCount]);
+
+  // ── 조작 ──────────────────────────────────────────────────────
+  const togglePlay = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) video.play().catch(() => {});
+    else video.pause();
+  }, []);
+
+  const seekBy = useCallback((delta: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.currentTime = Math.max(0, Math.min(video.duration || Infinity, video.currentTime + delta));
+    showOsd(seekLabel(delta));
+  }, [showOsd]);
+
+  const changeSpeed = useCallback((value: number) => {
+    const video = videoRef.current;
+    if (video) video.playbackRate = value;
+    setSpeed(value);
+    savePrefs({ speed: value });
+    showOsd(`${value}x`);
+  }, [showOsd]);
+
+  const toggleMute = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = !video.muted;
+    if (!video.muted && video.volume === 0) video.volume = 0.5;
+    showOsd(video.muted ? "음소거" : `음량 ${Math.round(video.volume * 100)}%`);
+  }, [showOsd]);
+
+  const toggleCaptions = useCallback(() => {
+    if (!captionOptions.length) return;
+    const on = captionChoice !== "off";
+    setCaptionChoice(on ? "off" : "default");
+    savePrefs({ captions: !on });
+    showOsd(on ? "자막 끔" : "자막 켬");
+  }, [captionOptions.length, captionChoice, showOsd]);
+
+  const changeCaption = (lang: string) => {
+    setCaptionChoice(lang || "off");
+    savePrefs({ captions: Boolean(lang) });
+  };
+
+  const changeCaptionBg = (value: CaptionBg) => {
+    setCaptionBg(value);
+    savePrefs({ captionBg: value });
+  };
+
+  // 번역 자막 만들기: 지금 보는 위치부터 만들고, 만들어지는 대로 보이게 자동 번역 자막을 고른다
+  const startAutoSubtitles = async () => {
+    if (await auto.start(videoRef.current?.currentTime ?? 0)) changeCaption(AUTO_TRACK_LANG);
+  };
+
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else frameRef.current?.requestFullscreen?.().then(() => {
+      // 휴대폰에서는 브라우저 기본 전체 화면처럼 가로 영상이면 가로로 돌린다 (전체 화면을 나가면 풀림)
+      const video = videoRef.current;
+      const orientation = screen.orientation as ScreenOrientation & { lock?: (type: string) => Promise<void> };
+      if (video && video.videoWidth > video.videoHeight && matchMedia("(pointer: coarse)").matches) orientation.lock?.("landscape").catch(() => {});
+    }).catch(() => {});
+  }, []);
+
+  // 전체 화면의 앞뒤로 넘기기 버튼: 화면을 만지거나 마우스를 움직이면 보이고 3초 뒤 숨는다
+  const revealFsControls = useCallback(() => {
+    setFsControls(true);
+    if (fsTimerRef.current) clearTimeout(fsTimerRef.current);
+    fsTimerRef.current = setTimeout(() => setFsControls(false), 3000);
+  }, []);
+
+  useEffect(() => {
+    const onChange = () => {
+      const on = document.fullscreenElement === frameRef.current;
+      setFullscreen(on);
+      if (on) revealFsControls();
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      if (fsTimerRef.current) clearTimeout(fsTimerRef.current);
+    };
+  }, [revealFsControls]);
+
+  const toggleTheater = useCallback(() => {
+    setTheater(on => {
+      savePrefs({ theater: !on });
+      return !on;
+    });
+  }, []);
+
+  const togglePip = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || !document.pictureInPictureEnabled) return;
+    if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+    else video.requestPictureInPicture().catch(() => showOsd("화면 속 화면을 열 수 없습니다"));
+  }, [showOsd]);
+
+  // ── 화면을 벗어나면 자동으로 화면 속 화면 ──────────────────────
+  // 브라우저는 클릭 없이 부른 requestPictureInPicture()를 막으므로 visibilitychange에서는 열 수 없다.
+  // 대신 브라우저가 자동 전환을 허락하는 순간(탭 전환 등)에 부르는 Media Session 동작을 등록하고,
+  // Safari(iPhone·iPad)용 autopictureinpicture 속성을 붙인다. 지원하지 않는 브라우저에서는 아무 일도 없다.
+  useEffect(() => {
+    const video = videoRef.current;
+    const session = typeof navigator === "undefined" ? undefined : navigator.mediaSession;
+    if (!video) return;
+    video.setAttribute("autopictureinpicture", "");
+    if (!session) return;
+    try {
+      session.setActionHandler(ENTER_PIP_ACTION, () => {
+        if (!document.pictureInPictureElement) video.requestPictureInPicture().catch(() => {});
+      });
+    } catch {
+      return; // 이 동작을 모르는 브라우저
+    }
+    return () => {
+      try { session.setActionHandler(ENTER_PIP_ACTION, null); } catch {}
+    };
+  }, []);
+
+  // 랜덤 재생 기록: 이 목록에서 지금 트는 영상을 본 것으로 남긴다
+  const listQuery = queue?.listQuery;
+  const hasQueue = Boolean(queue?.items.length);
+  useEffect(() => {
+    if (listQuery === undefined || !hasQueue) return;
+    const played = readPlayed(listQuery);
+    if (!played.includes(currentId)) writePlayed(listQuery, [...played, currentId]);
+  }, [listQuery, hasQueue, currentId]);
+
+  /** 목록에서 이번 탭에서 아직 안 본 영상 하나를 무작위로. 다 봤으면 다시 섞는다 */
+  const pickShuffle = useCallback((): PlayTarget | null => {
+    if (listQuery === undefined || !shuffleItems.length) return null;
+    const played = new Set(readPlayed(listQuery));
+    let pool = shuffleItems.filter(item => !played.has(item.id));
+    if (!pool.length) {
+      writePlayed(listQuery, [currentId]);
+      pool = shuffleItems;
+    }
+    const item = pool[Math.floor(Math.random() * pool.length)];
+    return { id: item.id, href: `/play/${item.id}${listQuery}`, title: item.title };
+  }, [listQuery, shuffleItems, currentId]);
+
+  /** 목록 순서에서 지금 트는 영상의 다음 (화면 밖에서 이어 틀 때는 페이지의 next가 아니라 이것) */
+  const sequentialTarget = useCallback((): PlayTarget | null => {
+    const items = queue?.items ?? [];
+    const index = items.findIndex(item => item.id === currentId);
+    const item = index >= 0 ? items[index + 1] : undefined;
+    if (item && listQuery !== undefined) return { id: item.id, href: `/play/${item.id}${listQuery}`, title: item.title };
+    return inPlace ? null : next;
+  }, [queue, currentId, listQuery, inPlace, next]);
+
+  const goNext = useCallback(() => {
+    const target = upNext ?? (playMode === "shuffle" ? pickShuffle() : sequentialTarget());
+    if (target) router.push(target.href);
+  }, [upNext, playMode, pickShuffle, sequentialTarget, router]);
+
+  /** 같은 <video>에서 다음 영상으로 바꿔 튼다 (화면 속 화면 창이 그대로 이어진다) */
+  const playInPlace = useCallback(async (target: PlayTarget & { id: string }) => {
+    saveProgress(true);
+    // 720p로 보는 중(밖에서 보는 휴대폰 등)이면 새 영상도 사본이 준비돼 있을 때만 720p
+    let low = false;
+    if (useLow) {
+      const response = await fetch(`/api/media/${target.id}/low-quality`, { method: "POST" }).catch(() => null);
+      low = (await response?.json().catch(() => null))?.status === "ready";
+    }
+    // 화질 전환으로 보고 이전 위치로 되돌리지 않도록 처음부터·재생 상태로 둔다 (handleLoadedMetadata)
+    positionRef.current = { time: 0, playing: true, loaded: true };
+    segmentRef.current = null;
+    setCountdown(null);
+    setUpNext(null);
+    setInPlace({ id: target.id, href: target.href, title: target.title, low });
+    countView(target.id);
+    try {
+      if (navigator.mediaSession && typeof MediaMetadata !== "undefined") navigator.mediaSession.metadata = new MediaMetadata({ title: target.title });
+    } catch { /* 제목 표시만 못 할 뿐 */ }
+  }, [saveProgress, useLow]);
+
+  // 화면 속 화면 창·OS 미디어 조작의 "다음" 버튼 (랜덤이면 무작위, 아니면 목록의 다음)
+  const hasNextTarget = playMode === "shuffle" ? shuffleItems.length > 0 : Boolean(sequentialTarget());
+  useEffect(() => {
+    const session = navigator.mediaSession;
+    if (!session || !hasNextTarget) return;
+    try {
+      session.setActionHandler("nexttrack", () => {
+        const target = playMode === "shuffle" ? pickShuffle() : sequentialTarget();
+        if (!target) return;
+        if (target.id && isAway(videoRef.current)) void playInPlace({ ...target, id: target.id });
+        else router.push(target.href);
+      });
+    } catch {
+      return; // 이 동작을 모르는 브라우저
+    }
+    return () => {
+      try { session.setActionHandler("nexttrack", null); } catch {}
+    };
+  }, [hasNextTarget, playMode, pickShuffle, sequentialTarget, playInPlace, router]);
+
+  // 화면 밖에서 이어 튼 영상이 있으면, 화면 속 화면이 닫히고 이 탭이 보일 때 그 영상의 페이지로 옮긴다.
+  // 위치를 먼저 저장해야 새 페이지가 이어서 튼다. 숨은 탭에서 옮기면 새 페이지가 보이지 않는 채로 재생되므로 기다린다
+  const returningRef = useRef(false);
+  useEffect(() => {
+    if (!inPlace) return;
+    const video = videoRef.current;
+    const returnToPage = async () => {
+      if (returningRef.current || document.visibilityState !== "visible" || document.pictureInPictureElement) return;
+      returningRef.current = true;
+      const v = videoRef.current;
+      if (trackProgress && v && Number.isFinite(v.duration) && v.duration > 0) {
+        await fetch(`/api/progress/${inPlace.id}`, { method: "POST", body: JSON.stringify({ position: v.currentTime, duration: v.duration }) }).catch(() => {});
+      }
+      router.push(inPlace.href);
+    };
+    document.addEventListener("visibilitychange", returnToPage);
+    video?.addEventListener("leavepictureinpicture", returnToPage);
+    return () => {
+      document.removeEventListener("visibilitychange", returnToPage);
+      video?.removeEventListener("leavepictureinpicture", returnToPage);
+    };
+  }, [inPlace, router, trackProgress]);
+
+  // 장면 막대·챕터·가사에서 그 시각으로 옮긴다
+  const seekTo = useCallback((seconds: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.currentTime = Math.max(0, Math.min(Number.isFinite(video.duration) ? video.duration : Infinity, seconds));
+    setCurrentTime(video.currentTime);
+    setCountdown(null);
+  }, []);
+
+  // 탐색 미리보기가 아직 없으면 서버가 뒤에서 만들게 한다 (다 되면 다음 재생부터 보임)
+  const hasPreview = Boolean(preview);
+  useEffect(() => {
+    if (!hasPreview) fetch(`/api/media/${mediaId}/preview`, { method: "POST" }).catch(() => {});
+  }, [mediaId, hasPreview]);
+
+  // 720p 사본이 없으면 처음 재생할 때 만들기 시작하고, 다 될 때까지 가끔 물어본다 (다 되면 필요할 때 바로 바꿔 틂)
+  useEffect(() => {
+    if (lowQualityReady) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      const res = await fetch(`/api/media/${mediaId}/low-quality`, { method: "POST" }).catch(() => null);
+      const data = await res?.json().catch(() => null);
+      if (stopped) return;
+      const status: LowQualityStatus = data?.status === "ready" || data?.status === "pending" ? data.status : "unavailable";
+      setLowStatus(status);
+      if (status === "pending") timer = setTimeout(check, LOW_QUALITY_POLL_MS);
+    };
+    check();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [mediaId, lowQualityReady]);
+
+  const changeQuality = (value: QualityPref) => {
+    setQuality(value);
+    savePrefs({ quality: value });
+  };
+
+  // 720p로 바꾼 뒤 안내는 잠깐만 보여 준다 (만드는 중 안내는 바뀔 때까지 남김)
+  useEffect(() => {
+    if (!qualityNotice || !useLow) return;
+    const timer = setTimeout(() => setQualityNotice(""), 4000);
+    return () => clearTimeout(timer);
+  }, [qualityNotice, useLow]);
+
+  // ── 키보드 단축키 ──────────────────────────────────────────────
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement;
+      if (target.closest(".video-lyrics-plain")) return;
+      if (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      // 버튼·링크에서 누른 Space/Enter는 그 요소의 동작을 따른다
+      if ((e.key === " " || e.key === "Enter") && ["BUTTON", "A"].includes(target.tagName)) return;
+      const video = videoRef.current;
+      if (!video) return;
+
+      const speedIndex = SPEEDS.indexOf(speed);
+      const handlers: Record<string, () => void> = {
+        " ": togglePlay,
+        k: togglePlay,
+        ArrowLeft: () => seekBy(-5),
+        ArrowRight: () => seekBy(5),
+        j: () => seekBy(-10),
+        l: () => seekBy(10),
+        ArrowUp: () => { video.muted = false; video.volume = Math.min(1, video.volume + 0.1); showOsd(`음량 ${Math.round(video.volume * 100)}%`); },
+        ArrowDown: () => { video.volume = Math.max(0, video.volume - 0.1); showOsd(`음량 ${Math.round(video.volume * 100)}%`); },
+        m: toggleMute,
+        f: toggleFullscreen,
+        t: toggleTheater,
+        i: togglePip,
+        c: toggleCaptions,
+        ">": () => changeSpeed(SPEEDS[Math.min(SPEEDS.length - 1, speedIndex + 1)] ?? 1),
+        "<": () => changeSpeed(SPEEDS[Math.max(0, speedIndex - 1)] ?? 1),
+        N: goNext,
+        "?": () => setShowHelp(v => !v),
+      };
+      const key = e.key.length === 1 && e.key !== "N" ? e.key.toLowerCase() : e.key;
+      if (/^[0-9]$/.test(key) && video.duration) {
+        e.preventDefault();
+        video.currentTime = (video.duration * Number(key)) / 10;
+        showOsd(`${Number(key) * 10}%`);
+        return;
+      }
+      const handler = handlers[key];
+      if (handler) {
+        e.preventDefault();
+        handler();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [speed, togglePlay, seekBy, toggleMute, toggleFullscreen, toggleTheater, togglePip, toggleCaptions, changeSpeed, goNext, showOsd]);
+
+  // ── 끝난 뒤 자동으로 다음 영상 ─────────────────────────────────
+  useEffect(() => {
+    if (countdown === null) return;
+    if (countdown <= 0) {
+      goNext();
+      return;
+    }
+    const timer = setTimeout(() => setCountdown(c => (c === null ? null : c - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [countdown, goNext]);
+
+  const handleLoadedMetadata = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    setDuration(Number.isFinite(video.duration) ? video.duration : undefined);
+    // 새 영상을 불러오면 재생 속도가 기본값으로 돌아가므로 다시 맞춘다
+    video.playbackRate = speed;
+    const previous = positionRef.current;
+    positionRef.current = { ...previous, loaded: true };
+    if (previous.loaded) {
+      // 화질을 바꿔 다시 불러온 경우·화면 밖에서 다음 영상으로 바꾼 경우: 기억한 위치에서, 멈춰 있었으면 멈춘 채로 (autoPlay 무시).
+      // 숨은 탭에서는 소리 켠 재생이 막힐 수 있어 막히면 음소거로 재생한다
+      video.currentTime = previous.time;
+      setCurrentTime(previous.time);
+      if (previous.playing) video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
+      else video.pause();
+      return;
+    }
+    if (startAt > 0 && startAt < video.duration) {
+      video.currentTime = startAt;
+      setCurrentTime(startAt);
+      return;
+    }
+    if (resumeFrom <= 0 || resumeFrom >= video.duration) return;
+    video.currentTime = resumeFrom;
+    setCurrentTime(resumeFrom);
+    setResumeNotice(true);
+    setTimeout(() => setResumeNotice(false), 6000);
+  };
+
+  // 다시 불러오는 중(readyState 0)에는 위치가 0으로 돌아가므로 기억하지 않는다
+  const rememberPosition = () => {
+    const video = videoRef.current;
+    if (video && video.readyState > 0 && positionRef.current.loaded) positionRef.current = { time: video.currentTime, playing: !video.paused, loaded: true };
+  };
+
+  const handleTimeUpdate = () => {
+    const video = videoRef.current;
+    rememberPosition();
+    if (parsedLyrics.cues.length || showSegments || showSceneBar) setCurrentTime(video?.currentTime ?? 0);
+    if (Date.now() - lastSavedRef.current > PROGRESS_SAVE_INTERVAL_MS) saveProgress();
+    const segment = segmentRef.current;
+    // 탐색 중(seeking)에도 timeupdate가 오므로, 직접 끝 너머로 옮긴 경우는 handleSeeking이 구간을 해제한다
+    if (video && segment && !video.seeking && video.currentTime >= segment.endSec) {
+      segmentRef.current = null;
+      video.pause();
+      showOsd("구간 끝");
+    }
+  };
+
+  // 구간만 한 번 재생 (도중에 구간 밖으로 옮기면 handleSeeking에서 해제)
+  const playSegment = (marker: Marker) => {
+    const video = videoRef.current;
+    if (!video) return;
+    segmentRef.current = marker;
+    video.currentTime = marker.startSec;
+    setCurrentTime(marker.startSec);
+    setCountdown(null);
+    video.play().catch(() => {});
+    showOsd(marker.label);
+  };
+
+  const handleSeeking = () => {
+    lastSeekRef.current = Date.now();
+    const time = videoRef.current?.currentTime ?? 0;
+    const segment = segmentRef.current;
+    if (segment && (time < segment.startSec - 0.5 || time >= segment.endSec)) segmentRef.current = null;
+  };
+
+  // 자동 화질로 원본을 보는데 자꾸 끊기면 720p로 내린다
+  const handleWaiting = () => {
+    const video = videoRef.current;
+    // 화면 밖에서 이어 트는 영상은 이 페이지 영상의 화질 판단과 섞지 않는다
+    if (!video || inPlace || useLow || quality !== "auto" || lowStatus === "unavailable" || video.currentTime < 1 || Date.now() - lastSeekRef.current < SEEK_GRACE_MS) return;
+    const now = Date.now();
+    stallsRef.current = [...stallsRef.current.filter(t => now - t < STALL_WINDOW_MS), now];
+    if (stallsRef.current.length < STALLS_TO_DOWNGRADE || struggling) return;
+    setStruggling(true);
+    setQualityNotice(lowStatus === "ready" ? "끊김이 있어 720p로 바꿉니다" : "끊김이 있어 720p를 만드는 중입니다. 다 되면 바꿔 드릴게요");
+  };
+
+  // 원본을 이 기기에서 열 수 없으면(아이폰의 .mkv·AV1 등) 720p로
+  const handleError = () => {
+    // 화면 밖에서 이어 트는 영상: 720p 사본이 안 열리면 원본으로 한 번만 다시 시도한다
+    if (inPlace) {
+      if (inPlace.low) {
+        positionRef.current = { time: videoRef.current?.currentTime || 0, playing: true, loaded: true };
+        setInPlace({ ...inPlace, low: false });
+      }
+      return;
+    }
+    if (useLow || quality === "original" || lowStatus === "unavailable") return;
+    setStruggling(true);
+    setQualityNotice(lowStatus === "ready" ? "이 기기에서 열 수 없는 형식이라 720p로 바꿉니다" : "이 기기에서 열 수 없는 형식이라 720p를 만드는 중입니다. 잠시 뒤 자동으로 재생됩니다");
+  };
+
+  const handleEnded = () => {
+    saveProgress();
+    if (playMode === "repeat") {
+      const video = videoRef.current;
+      if (video) {
+        video.currentTime = 0;
+        video.play().catch(() => {});
+      }
+      return;
+    }
+    const target = playMode === "sequential" ? sequentialTarget() : playMode === "shuffle" ? pickShuffle() : null;
+    if (!target) return;
+    // 화면 속 화면·다른 창에서 보는 중이면 카운트다운 화면이 보이지 않고(숨은 탭은 타이머도 늦어짐)
+    // 페이지를 바꾸면 화면 속 화면 창이 닫히므로, 같은 플레이어에서 바로 다음 영상을 튼다
+    if (target.id && isAway(videoRef.current)) {
+      void playInPlace({ ...target, id: target.id });
+      return;
+    }
+    setUpNext(target);
+    setCountdown(AUTO_NEXT_SECONDS);
+  };
+
+  const cancelUpNext = () => {
+    setCountdown(null);
+    setUpNext(null);
+  };
+
+  const restart = () => {
+    const video = videoRef.current;
+    if (video) video.currentTime = 0;
+    setResumeNotice(false);
+  };
+
+  const changePlayMode = (mode: PlayMode) => {
+    setPlayMode(mode);
+    savePrefs({ playMode: mode });
+    cancelUpNext();
+  };
+
+  const seekButtons = SEEK_STEPS.map(delta => (
+    <button key={delta} type="button" className="btn btn-ghost btn-sm" onClick={() => seekBy(delta)}
+      aria-label={`${seekLabel(delta).slice(1)} ${delta > 0 ? "앞으로" : "뒤로"}`}>
+      {seekLabel(delta)}
+    </button>
+  ));
+
+  return (
+    <div className={`player${theater ? " is-theater" : ""}`}>
+      <div className="video-frame" ref={frameRef} data-caption-bg={captionBg} onPointerDown={fullscreen ? revealFsControls : undefined} onPointerMove={fullscreen ? revealFsControls : undefined}>
+        {/* 기본 전체 화면 버튼은 <video>만 키워 아래 넘기기 버튼이 가려지므로 빼고, 전체 화면은 이 플레이어 틀로 한다 */}
+        <video
+          ref={videoRef}
+          className="video-el"
+          controls
+          controlsList="nofullscreen"
+          autoPlay
+          muted
+          playsInline
+          src={videoSrc}
+          poster={poster}
+          onLoadedMetadata={handleLoadedMetadata}
+          onTimeUpdate={handleTimeUpdate}
+          onSeeking={handleSeeking}
+          onSeeked={() => setCurrentTime(videoRef.current?.currentTime ?? 0)}
+          onWaiting={handleWaiting}
+          onError={handleError}
+          onPause={() => {
+            rememberPosition();
+            saveProgress();
+          }}
+          onEnded={handleEnded}
+          onPlay={() => {
+            rememberPosition();
+            setCountdown(null);
+          }}
+          onVolumeChange={() => {
+            const video = videoRef.current;
+            if (!video) return;
+            setIsMuted(video.muted);
+            savePrefs({ muted: video.muted, volume: video.volume });
+          }}
+        >
+          {/* 화면 밖에서 다른 영상을 이어 트는 동안에는 이 페이지 영상의 자막·가사를 붙이지 않는다 (PiP 창에 자막이 보이므로) */}
+          {!inPlace && subtitles.map(track => (
+            <track key={track.lang} kind="subtitles" src={track.src} srcLang={track.lang} label={track.label} />
+          ))}
+          {!inPlace && parsedLyrics.cues.length > 0 && <track ref={lyricTrackRef} kind="captions" label="가사" />}
+        </video>
+
+        {showLyrics && parsedLyrics.text && parsedLyrics.cues.length === 0 && (
+          <section className="video-lyrics-plain" aria-label="영상 위 일반 가사" tabIndex={0}>
+            <span className="video-lyrics-label">가사 · 시간 정보 없음</span>
+            <div>{parsedLyrics.text}</div>
+          </section>
+        )}
+
+        {isMuted && (
+          <button type="button" onClick={toggleMute} className="unmute-btn" title="소리 켜기 (M)">
+            <Icon name="volumeX" size={16} />
+            <span>소리 켜기</span>
+          </button>
+        )}
+
+        {osd && <div className="player-osd" aria-hidden="true">{osd}</div>}
+
+        {fullscreen && (
+          <div className={`player-fs-seek${fsControls ? " is-visible" : ""}`} role="group" aria-label="앞뒤로 넘기기">
+            {seekButtons}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={toggleFullscreen} aria-label="전체 화면 끝내기" title="전체 화면 끝내기 (F)">
+              <Icon name="minimize" size={18} />
+            </button>
+          </div>
+        )}
+
+        {useLow && <span className="player-quality-badge">720p</span>}
+
+        {resumeNotice && (
+          <div className="player-notice" role="status">
+            <Icon name="clock" size={15} />
+            {formatDuration(resumeFrom)}부터 이어서 재생합니다
+            <button type="button" className="player-notice-btn" onClick={restart}>
+              <Icon name="rotateCcw" size={14} />
+              처음부터
+            </button>
+          </div>
+        )}
+
+        {qualityNotice && !resumeNotice && (
+          <div className="player-notice" role="status">
+            <Icon name="info" size={15} />
+            {qualityNotice}
+          </div>
+        )}
+
+        {countdown !== null && upNext && (
+          <div className="player-next-overlay" role="dialog" aria-label="다음 영상 자동 재생">
+            <p className="player-next-label">{countdown}초 후 {playMode === "shuffle" ? "랜덤 영상" : "다음 영상"}</p>
+            <p className="player-next-title">{upNext.title}</p>
+            <div className="player-next-actions">
+              <button type="button" className="btn btn-primary" onClick={goNext} autoFocus>
+                <Icon name="play" size={15} />
+                지금 재생
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={cancelUpNext}>취소</button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="player-seek-row" role="group" aria-label="앞뒤로 넘기기">
+        {seekButtons}
+      </div>
+
+      <div className="player-toolbar">
+        <label className="player-control">
+          <span className="sr-only">재생 속도</span>
+          <select className="input-field player-select" value={speed} onChange={e => changeSpeed(Number(e.target.value))} title="재생 속도 (< / >)">
+            {SPEEDS.map(s => <option key={s} value={s}>{s === 1 ? "보통 속도" : `${s}x`}</option>)}
+          </select>
+        </label>
+        {/* 이미 가벼운 영상·음악 파일 등 720p 사본을 만들 수 없으면 원본만 있으므로 숨긴다 */}
+        {quality !== null && lowStatus !== "unavailable" && (
+          <label className="player-control">
+            <span className="sr-only">화질</span>
+            <select className="input-field player-select" value={quality} onChange={e => changeQuality(e.target.value as QualityPref)} title="화질 (자동: 밖에서 보거나 끊기면 720p)">
+              <option value="auto">자동 ({useLow ? "720p" : "원본"})</option>
+              <option value="original">원본{originalQuality ? ` (${originalQuality})` : ""}</option>
+              <option value="720p" disabled={lowStatus !== "ready"}>{lowStatus === "ready" ? "720p" : "720p 준비 중"}</option>
+            </select>
+          </label>
+        )}
+        {captionOptions.length > 0 && (
+          <label className="player-control">
+            <span className="sr-only">자막</span>
+            <select className="input-field player-select" value={captionLang} onChange={e => changeCaption(e.target.value)} title="자막 (C: 켜기·끄기)">
+              <option value="">자막 끔</option>
+              {captionOptions.map(option => <option key={option.lang} value={option.lang}>{option.label}</option>)}
+            </select>
+          </label>
+        )}
+        {captionLang && (
+          <label className="player-control">
+            <span className="sr-only">자막 배경</span>
+            <select className="input-field player-select" value={captionBg} onChange={e => changeCaptionBg(e.target.value as CaptionBg)} title="자막 뒤 검은 배경의 진하기 (연하게·없음이면 화면을 덜 가림)">
+              {(Object.keys(CAPTION_BGS) as CaptionBg[]).map(value => <option key={value} value={value}>{CAPTION_BGS[value]}</option>)}
+            </select>
+          </label>
+        )}
+        {autoSubtitles?.available && autoSubtitles.canStart && (auto.status !== "done" || auto.untranslated > 0) && (auto.active ? (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void auto.stop()} title="번역 자막 만들기를 멈춥니다. 다시 누르면 이어서 만듭니다">
+            <Icon name="captions" size={16} />
+            {auto.status === "queued" ? "번역 대기 중" : `번역 중 ${Math.round(auto.progress * 100)}%`} · 멈춤
+          </button>
+        ) : (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void startAutoSubtitles()} title="영어·일본어·중국어 소리를 받아써 한국어 자막을 만듭니다 (지금 보는 위치부터)">
+            <Icon name="captions" size={16} />
+            {auto.status === "done" ? `번역 안 된 ${auto.untranslated}줄 다시 번역` : auto.status === "paused" ? "번역 이어서 만들기" : "번역 자막 만들기"}
+          </button>
+        ))}
+        {parsedLyrics.text && <button type="button" className="btn btn-ghost btn-sm" aria-expanded={showLyrics} aria-controls="player-lyrics" onClick={() => setShowLyrics(v => !v)}><Icon name="captions" size={16} />가사 {showLyrics ? "켬" : "끔"}</button>}
+        <button type="button" className="btn btn-ghost btn-sm" onClick={toggleFullscreen} title="전체 화면 (F)"><Icon name="square" size={16} />전체 화면</button>
+        <button type="button" className="btn btn-ghost btn-sm hide-mobile" aria-pressed={theater} onClick={toggleTheater} title="극장 모드 (T)"><Icon name="theater" size={16} />극장 모드</button>
+        {pipSupported && <button type="button" className="btn btn-ghost btn-sm" onClick={togglePip} title="화면 속 화면 (I)"><Icon name="pictureInPicture" size={16} />화면 속 화면</button>}
+        <label className="player-control">
+          <span className="sr-only">재생 순서</span>
+          <select className="input-field player-select" value={playMode} onChange={e => changePlayMode(e.target.value as PlayMode)} title="영상이 끝난 뒤: 멈춤 · 순차 · 반복 · 랜덤">
+            {(Object.keys(PLAY_MODES) as PlayMode[]).map(mode => {
+              const unavailable = (mode === "sequential" && !next) || (mode === "shuffle" && !shuffleItems.length);
+              return <option key={mode} value={mode} disabled={unavailable}>{PLAY_MODES[mode]}{unavailable ? (mode === "sequential" ? " (다음 영상 없음)" : " (목록 없음)") : ""}</option>;
+            })}
+          </select>
+        </label>
+        {playMode === "shuffle" && shuffleItems.length > 0 ? (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={goNext} title="목록에서 무작위 영상 (Shift+N)">
+            <Icon name="skipForward" size={15} />
+            랜덤
+          </button>
+        ) : next && (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={goNext} title={`다음 영상: ${next.title} (Shift+N)`}>
+            <Icon name="skipForward" size={15} />
+            다음
+          </button>
+        )}
+        <span className="player-toolbar-spacer" />
+        <button type="button" className="btn btn-ghost btn-sm hide-mobile" aria-expanded={showHelp} onClick={() => setShowHelp(v => !v)} title="단축키 (?)">
+          <Icon name="keyboard" size={16} />
+          단축키
+        </button>
+      </div>
+      {auto.notice && <p className="player-auto-notice" role="status">{auto.notice}</p>}
+
+      {showSceneBar && duration ? (
+        <SceneBar duration={duration} currentTime={currentTime} chapters={chapterList} segments={segments} preview={preview} onSeek={seekTo} />
+      ) : null}
+
+      <ChapterList
+        mediaId={mediaId}
+        chapters={chapterList}
+        currentTime={currentTime}
+        canEdit={canEditMarkers}
+        onJump={chapter => {
+          seekTo(chapter.startSec);
+          videoRef.current?.play().catch(() => {});
+        }}
+        onRemoved={id => setChapterList(list => list.filter(c => c.id !== id))}
+      />
+
+      {showSegments && (
+        <SegmentMarkers
+          mediaId={mediaId}
+          markers={segments}
+          onChange={setSegments}
+          currentTime={currentTime}
+          canEdit={canEditMarkers}
+          getTime={() => videoRef.current?.currentTime ?? 0}
+          onPlay={playSegment}
+        />
+      )}
+
+      {parsedLyrics.text && showLyrics && <LyricsPanel mediaId={mediaId} lyrics={parsedLyrics} activeIndex={lyricIndex} offsetMs={offsetMs} savedOffsetMs={savedOffsetMs} canEdit={canEditLyrics} onOffsetSaved={setSavedOffsetMs}
+        onOffsetChange={setOffsetMs} onSeek={seekTo} />}
+
+      <OutfitPanel mediaId={mediaId} initialOutfits={outfits} artist={outfitArtist} canEdit={canEditMarkers} aiConfigured={outfitAiConfigured} webConfigured={outfitWebConfigured} sourceConfigured={outfitSourceConfigured}
+        getTime={() => videoRef.current?.currentTime ?? 0} onSeek={time => { seekTo(time); videoRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }); }} />
+
+      {showHelp && (
+        <dl className="shortcut-help">
+          {SHORTCUTS.map(([key, desc]) => (
+            <div key={key} className="shortcut-row">
+              <dt><kbd className="kbd">{key}</kbd></dt>
+              <dd>{desc}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,250 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String          @id @default(uuid())
+  username      String          @unique
+  password      String
+  role          String          @default("USER") // "ADMIN" or "USER"
+  createdAt     DateTime        @default(now())
+  medias        Media[]
+  comments      Comment[]
+  watchProgress WatchProgress[]
+  favorites     Favorite[]
+  playlists     Playlist[]
+  lastVisit     LastVisit?
+  visitDays     VisitDay[]
+  shortsWatches ShortsWatch[]
+}
+
+model Person {
+  id           String   @id @default(uuid())
+  name         String
+  profileImage String?
+  medias       Media[]
+  profile      PersonProfile?
+}
+
+// 인물 페이지 소개·프로필 표 (나무위키에서 가져온 뒤 관리자가 고칠 수 있음).
+// 표는 lib/person-profile.ts가 기존 DB에 자동으로 만든다 (Person 표는 바꾸지 않음)
+model PersonProfile {
+  personId  String    @id
+  wikiUrl   String?
+  summary   String    @default("")
+  facts     String    @default("[]") // JSON [["본명", "김나영"], ...]
+  fetchedAt DateTime? // 마지막으로 나무위키에서 가져온 시각
+  person    Person    @relation(fields: [personId], references: [id], onDelete: Cascade)
+}
+
+model Media {
+  id            String          @id @default(uuid())
+  title         String
+  filePath      String
+  thumbnailPath String?
+  sourceUrl     String?
+  memo          String?
+  lyrics        String?         // 일반 텍스트 또는 시간표시 LRC·VTT 가사
+  lyricsOffsetMs Int            @default(0) // 양수는 가사를 더 늦게 표시
+  recordedAt    DateTime?
+  type          String          // "VIDEO" or "IMAGE"
+  personId      String?
+  person        Person?         @relation(fields: [personId], references: [id])
+  createdAt     DateTime        @default(now())
+  viewCount     Int             @default(0)
+  isHidden      Boolean         @default(false) // 시크릿 모드의 등록자·관리자에게만 표시
+  userId        String?
+  user          User?           @relation(fields: [userId], references: [id])
+  durationSec   Float?          // 재생 길이(초)
+  width         Int?            // 해상도(px)
+  height        Int?
+  fileSize      Float?          // 파일 크기(byte). 2GB를 넘을 수 있어 Int 대신 Float
+  tags          MediaTag[]
+  comments      Comment[]
+  watchProgress WatchProgress[]
+  favorites     Favorite[]
+  playlistItems PlaylistItem[]
+  shortsWatches ShortsWatch[]
+  markers       MediaMarker[]
+  outfits       MediaOutfit[]
+}
+
+// 기존 DB에는 lib/media-outfits.ts가 비파괴적으로 준비한다. 사진도 DB 백업에 포함한다.
+model MediaOutfit {
+  id          String   @id @default(uuid())
+  mediaId     String
+  timeSec     Float
+  image       Bytes
+  description String   @default("")
+  searchQuery String   @default("")
+  brand       String   @default("")
+  product     String   @default("")
+  sourceUrl   String   @default("")
+  shopUrl     String   @default("")
+  status      String   @default("unknown")
+  commerce    String   @default("none")
+  advertiser  String   @default("")
+  products    String   @default("[]")
+  people      String   @default("[]") // 사진 속 인물 영역·이름. 제품은 wearerId로 연결
+  createdAt   DateTime @default(now())
+  media       Media    @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@index([mediaId])
+}
+
+// 영상의 구간 마커("킬링파트" 등)와 원본 챕터. 쇼츠는 첫 구간을 하이라이트로 튼다.
+// 표·칸은 lib/media-markers.ts가 기존 DB에 자동으로 만든다 (Media 표는 바꾸지 않음)
+model MediaMarker {
+  id        String   @id @default(uuid())
+  mediaId   String
+  kind      String   @default("segment") // "segment" = 직접 저장한 구간, "chapter" = 받을 때 가져온 챕터
+  label     String
+  startSec  Float
+  endSec    Float
+  createdAt DateTime @default(now())
+  media     Media    @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@index([mediaId])
+}
+
+model Settings {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+// 외부 API 일일 사용량. 모든 사용자가 함께 사용하며 서버 재시작 후에도 유지한다.
+model ApiQuotaUsage {
+  id       String  @id
+  provider String
+  day      String
+  used     Int     @default(0)
+  blocked  Boolean @default(false)
+}
+
+model Tag {
+  id     String     @id @default(uuid())
+  name   String     @unique
+  medias MediaTag[]
+}
+
+model MediaTag {
+  mediaId String
+  tagId   String
+  media   Media  @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  tag     Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([mediaId, tagId])
+}
+
+model Comment {
+  id        String   @id @default(uuid())
+  content   String
+  mediaId   String
+  media     Media    @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// 사용자별 이어보기 위치
+model WatchProgress {
+  userId    String
+  mediaId   String
+  position  Float    // 마지막 재생 위치(초)
+  duration  Float    // 영상 길이(초)
+  completed Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  media     Media    @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@id([userId, mediaId])
+}
+
+model Favorite {
+  userId    String
+  mediaId   String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  media     Media    @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@id([userId, mediaId])
+}
+
+// 방문 기록 표는 lib/user-activity.ts가 기존 DB에 자동으로 만든다.
+// User 표에 칸을 더하면 칸이 생기기 전까지 기존 User 조회가 모두 실패하므로 따로 둔다.
+
+// 마지막으로 앱을 연 시각. 이후 추가된 영상을 NEW로 표시 (모든 기기 공통)
+model LastVisit {
+  userId String   @id
+  at     DateTime
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// 앱을 연 날짜 (연속 방문 일수)
+model VisitDay {
+  userId String
+  day    String // 서버 기준 날짜 "2026-10-06"
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, day])
+}
+
+// 쇼츠로 본 시간 (영상·날짜별 합계). 이어보기 목록을 어지럽히지 않도록 WatchProgress와 따로 둔다
+model ShortsWatch {
+  userId  String
+  mediaId String
+  day     String // 서버 기준 날짜 "2026-10-06"
+  sec     Int
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  media   Media  @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@id([userId, mediaId, day])
+}
+
+// 사용자가 만드는 영상 모음(재생 순서 포함)
+model Playlist {
+  id        String         @id @default(uuid())
+  name      String
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  items     PlaylistItem[]
+}
+
+model PlaylistItem {
+  playlistId String
+  mediaId    String
+  position   Int
+  addedAt    DateTime @default(now())
+  playlist   Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  media      Media    @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@id([playlistId, mediaId])
+}
+
+// 백그라운드 다운로드 대기열 (창을 닫아도 서버에서 계속 진행)
+model DownloadJob {
+  id           String   @id @default(uuid())
+  url          String
+  quality      String
+  options      String   // JSON: personName, tagsString, memo, recordedAt, subtitles
+  status       String   @default("QUEUED") // QUEUED | RUNNING | DONE | FAILED | CANCELED
+  progress     Float    @default(0)
+  totalBytes   Float?
+  title        String?
+  thumbnailUrl String?
+  error        String?
+  mediaId      String?
+  userId       String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}

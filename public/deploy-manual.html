@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Media Server Windows 배포·설치·API 설정·백업 매뉴얼">
+<title>Media Server · 배포 매뉴얼</title>
+<style>
+:root{--ink:#172b3e;--muted:#526779;--blue:#185da5;--line:#dbe4ec;--bg:#f3f6f8}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.8 "Segoe UI","Malgun Gothic",Arial,sans-serif}a{color:var(--blue);text-underline-offset:3px}button,input{font:inherit}button{cursor:pointer}a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #85bbef;outline-offset:3px}
+.layout{max-width:1320px;margin:auto;display:grid;grid-template-columns:228px minmax(0,1fr);gap:36px;padding:36px 30px 65px}.sidebar{position:sticky;top:30px;align-self:start}.brand{font-weight:750;font-size:18px}.brand span{color:var(--blue)}.edition{font-size:11px;color:var(--muted);letter-spacing:1px;margin:4px 0 22px}nav a{display:block;text-decoration:none;color:var(--muted);padding:8px 10px;font-size:13px;border-left:2px solid transparent}nav a:hover{background:#e8f0f7;border-color:var(--blue);color:var(--blue)}.side-note{font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding:18px 10px;margin-top:18px}
+main{min-width:0}.hero{padding:36px 40px;background:#172f45;color:white;border-radius:10px;margin-bottom:22px}.eyebrow{font-size:12px;letter-spacing:2px;color:#aacceb;font-weight:650}h1{font-size:35px;line-height:1.35;letter-spacing:-1.3px;margin:12px 0 16px}.hero p{color:#d7e6f2;max-width:650px}.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}.meta span{font-size:12px;padding:4px 10px;border:1px solid #486075;border-radius:4px}.toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:23px}.toolbar button{padding:7px 14px;border:0;border-radius:5px;background:#e9f3fd;color:#1b4265;font-size:13px;font-weight:650}.toolbar small{color:#b9ccdc;font-size:12px}
+section{background:white;padding:28px 32px;border:1px solid var(--line);border-radius:9px;margin-bottom:20px;scroll-margin-top:24px}h2{font-size:23px;line-height:1.5;letter-spacing:-.7px;margin:0 0 18px}.num{font-size:13px;color:var(--blue);letter-spacing:1px;margin-right:13px}h3{font-size:17px;margin:24px 0 9px}p{margin:10px 0}.lead{color:var(--muted);margin-top:-5px}ol,ul{padding-left:23px}li{margin:7px 0}.cards{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:18px 0}.card{border:1px solid var(--line);border-radius:6px;padding:17px 19px}.card h3{margin:0 0 7px}.card p{font-size:14px}.callout{background:#eef5fc;border-left:3px solid var(--blue);padding:14px 17px;border-radius:0 5px 5px 0;font-size:14px;margin:18px 0}.warn{background:#fff7e8;border-color:#c17f21}.caption{font-size:12px;color:var(--muted)}
+code{font-family:Consolas,"Cascadia Code",monospace;font-size:.91em;background:#eef2f6;border-radius:3px;padding:2px 5px;overflow-wrap:anywhere}.codebox{border:1px solid #cddbe7;border-radius:6px;overflow:hidden;background:#f5f8fb;margin:14px 0}.codehead{display:flex;gap:10px;justify-content:space-between;align-items:center;background:#edf3f8;color:var(--muted);font-size:12px;padding:7px 13px;border-bottom:1px solid #dce6ef}.copy{font-size:12px;background:white;border:1px solid #b9cddd;color:var(--blue);border-radius:4px;padding:3px 9px}pre{margin:0;padding:15px;overflow-x:auto;font-size:13px;line-height:1.8}pre code{font-size:inherit;background:none;padding:0;overflow-wrap:normal}
+.table-wrap{overflow-x:auto;margin:16px 0}table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}th,td{padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#edf3f8;color:#314f68;font-weight:650}td:first-child{font-weight:600}details{border-top:1px solid var(--line);padding:14px 0}summary{cursor:pointer;font-weight:650;font-size:14px}details p,details li{font-size:14px}.links{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13px}.checks{list-style:none;padding:0}.checks li{border-bottom:1px solid #e7edf3;margin:0}.checks label{display:flex;gap:12px;padding:11px 0;cursor:pointer}.checks input{width:18px;height:18px;margin-top:5px;flex-shrink:0;accent-color:var(--blue)}.footer{font-size:12px;color:var(--muted);padding:4px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+@media(max-width:1020px){.layout{grid-template-columns:180px minmax(0,1fr);gap:20px;padding:25px 20px}.hero{padding:30px}section{padding:25px}h1{font-size:31px}}
+@media(max-width:760px){.layout{display:block;padding:20px 15px 35px}.sidebar{position:static}nav{display:flex;overflow-x:auto;gap:6px;margin:10px 0;padding-bottom:12px}nav a{flex:0 0 auto;background:white;border:1px solid var(--line);border-radius:5px;padding:6px 10px;font-size:12px}.edition{margin-bottom:12px}.side-note{display:none}.hero{padding:27px 23px}h1{font-size:26px;word-break:keep-all}.hero p{font-size:14px}section{padding:23px 20px}h2{font-size:20px}.cards{grid-template-columns:1fr}table{min-width:500px}pre{font-size:12px}.meta span{font-size:11px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{@page{size:A4;margin:15mm}body{background:white;font-size:10pt;line-height:1.6}.layout{display:block;padding:0}.sidebar,.toolbar,.copy{display:none!important}.hero{padding:0 0 18px;background:white;color:var(--ink);border-bottom:2px solid var(--ink);border-radius:0}.hero p,.eyebrow{color:var(--muted)}h1{font-size:25pt}.meta span{border-color:var(--line)}section{border:0;border-bottom:1px solid var(--line);border-radius:0;padding:16px 0;margin:0}h2{font-size:16pt;break-after:avoid}h3,summary{break-after:avoid}.cards{display:block}.card{margin-bottom:10px}.card,.callout,.codebox,tr{break-inside:avoid}p,li{orphans:3;widows:3}pre{font-size:9pt;white-space:pre-wrap;overflow-wrap:anywhere}.table-wrap{overflow:visible}table{min-width:0;font-size:9pt}a{color:inherit}.links{display:block}.links a{display:block;margin:4px 0}details{padding:10px 0}summary{list-style:none}summary::-webkit-details-marker{display:none}.checks label{padding:7px 0}.footer{margin-top:15px}}
+</style>
+</head>
+<body>
+<a class="sr-only" href="#content">본문으로 이동</a>
+<div class="layout">
+<aside class="sidebar" aria-label="매뉴얼 목차">
+<div class="brand">Media <span>Server</span></div><div class="edition">DEPLOYMENT GUIDE · 2026.10.03</div>
+<nav aria-label="섹션 이동">
+<a href="#overview">01 · 배포 방식과 준비물</a><a href="#install">02 · Windows 설치·실행</a><a href="#api">03 · API 키 설정</a><a href="#quota">04 · 무료 한도와 토큰</a><a href="#features">05 · 탐색·시크릿 모드</a><a href="#network">06 · 다른 기기에서 접속</a><a href="#package">07 · 배포 ZIP 만들기</a><a href="#source">08 · 소스에서 실행</a><a href="#update">09 · 업데이트·백업</a><a href="#trouble">10 · 문제 해결</a><a href="#checklist">11 · 설치 완료 확인</a>
+</nav><div class="side-note">이 파일은 인터넷 없이 읽을 수 있습니다. API 발급과 온라인 검색·다운로드에는 인터넷 연결이 필요합니다.</div>
+</aside>
+<main id="content">
+<header class="hero"><div class="eyebrow">WINDOWS DEPLOYMENT MANUAL</div>
+<h1>설치부터 운영까지,<br>Media Server 배포 매뉴얼</h1>
+<p>Windows 포터블 설치를 기준으로 설명합니다. YouTube 인기 영상 탐색, Gemini 한국어 요약, 무료 한도 보호와 시크릿 모드 설정을 포함합니다.</p>
+<div class="meta"><span>기준일 2026.10.03</span><span>현재 포트 7777</span><span>Next.js 16.2.7 · SQLite</span></div>
+<div class="toolbar"><button type="button" id="print">인쇄 / PDF 저장</button><small>코드 복사 · 모바일 열람 · 오프라인 문서</small></div></header>
+
+<section id="overview"><h2><span class="num">01</span>배포 방식과 준비물</h2>
+<p class="lead">ZIP을 받은 사용자는 02번부터, 배포 파일을 만드는 개발자는 07번부터 진행합니다.</p>
+<div class="cards"><div class="card"><h3>Windows 포터블 · 권장</h3><p><code>MediaServer.zip</code>을 풀고 <code>start.bat</code>을 실행합니다. 대상 PC에서 npm 설치나 빌드는 필요하지 않습니다.</p></div><div class="card"><h3>소스 코드 실행</h3><p>의존성과 Prisma 클라이언트를 설치한 뒤 빌드합니다. 개발은 <code>npm run dev</code>, 운영은 <code>npm run start</code>를 사용합니다.</p></div></div>
+<ul><li><strong>Windows와 Node.js:</strong> <a href="https://nodejs.org/" target="_blank" rel="noopener noreferrer">공식 홈페이지</a>에서 지원 중인 LTS를 설치합니다. Next.js 최소 버전은 Node.js 20.9이며 이 프로젝트는 Node.js 20.20.2 환경에서 확인했습니다.</li><li><strong>저장 공간과 권한:</strong> 영상·썸네일·백업을 저장할 공간과 다운로드 폴더의 읽기·쓰기 권한이 필요합니다.</li><li><strong>브라우저:</strong> Edge 또는 Chrome으로 접속합니다. 브라우저 분석이 필요한 일부 다운로드 사이트는 설치된 Chrome을 사용합니다.</li><li><strong>다운로드 도구:</strong> 정상 패키지에는 standalone <code>yt-dlp.exe</code>와 FFmpeg가 포함됩니다. pip 실행 래퍼는 별도 Python을 요구할 수 있습니다.</li></ul>
+<div class="callout"><strong>새 배포 ZIP은 빈 라이브러리입니다.</strong> 개발 PC의 계정·영상·개인 API 키를 그대로 전달하지 않습니다. 기존 설치 업데이트는 09번의 데이터 보존 절차를 따르세요.</div>
+</section>
+
+<section id="install"><h2><span class="num">02</span>Windows 설치·실행</h2>
+<ol><li><strong>ZIP을 모두 압축 해제합니다.</strong> 예: <code>D:\MediaServer</code>. ZIP 안에서 바로 실행하지 말고 start.bat과 server.js가 있는 폴더를 찾습니다.</li><li><strong>Node.js를 설치합니다.</strong> 새 PowerShell에서 아래 명령으로 확인합니다.</li></ol>
+<div class="codebox"><div class="codehead"><span>PowerShell · 버전 확인</span><button class="copy" type="button">복사</button></div><pre><code>node --version
+npm --version</code></pre></div>
+<ol start="3"><li>탐색 기능을 사용한다면 실행 폴더의 <code>.env</code>에 03번 API 설정을 추가합니다.</li><li><strong>start.bat을 실행합니다.</strong> 서버 창과 브라우저가 열립니다. 서버 창은 사용하는 동안 열어 둡니다.</li><li>준비 메시지를 확인한 뒤 <a href="http://localhost:7777/">http://localhost:7777</a>에 접속합니다. 브라우저가 먼저 열렸다면 잠시 후 새로고침합니다.</li><li><a href="http://localhost:7777/register">회원가입 /register</a>에서 첫 계정을 만듭니다. <strong>첫 계정은 ADMIN, 이후 계정은 USER</strong>입니다. 다른 기기에 공유하기 전에 관리자가 먼저 가입합니다.</li><li>설정에서 저장 경로를 확인하고 영상 한 개로 다운로드·재생을 점검합니다.</li></ol>
+<div class="codebox"><div class="codehead"><span>주요 파일과 폴더</span></div><pre><code>MediaServer\
+  start.bat                  실행 및 브라우저 열기
+  server.bat                 실제 서버 설정
+  server.js                  배포 서버
+  .env                       API 키·보호 한도
+  secret.key                 로그인 서명 키
+  prisma\dev.db              계정·영상 정보·사용량 DB
+  public\media\              기본 영상 저장 폴더
+  public\deploy-manual.html  이 매뉴얼
+  yt-dlp.exe                 다운로드 도구
+  node_modules\              실행 라이브러리</code></pre></div>
+<h3>종료와 재시작</h3><p>다운로드를 마친 뒤 서버 창에서 <code>Ctrl+C</code>로 종료합니다. 창을 닫아도 종료됩니다. 다시 실행하려면 start.bat을 실행합니다. PC 재부팅 후에는 수동으로 실행해야 합니다.</p>
+<div class="callout warn"><strong>stop.bat 주의:</strong> 현재 스크립트는 다른 프로그램의 node.exe도 종료할 수 있습니다. 여러 Node.js 프로그램을 함께 사용한다면 해당 서버 창에서 종료하세요.</div>
+<h3>비밀번호를 잊었을 때</h3><p>비밀번호는 prisma\dev.db의 User.password에 bcrypt 해시로 저장합니다. 원문은 조회·복원할 수 없습니다. 다음 절차로 새 비밀번호를 설정합니다.</p><ol><li>서버를 종료하고 prisma\dev.db를 백업합니다.</li><li>서버 PC의 설치 폴더에서 <strong>reset-password.bat</strong>을 실행합니다.</li><li>계정 아이디와 새 비밀번호를 두 번 입력합니다. 비밀번호는 6자 이상이며 입력 내용이 화면에 표시되지 않습니다.</li><li>완료 메시지를 확인하고 start.bat으로 서버를 시작해 새 비밀번호로 로그인합니다.</li></ol><p class="caption">계정·권한·영상은 유지됩니다. 이 도구는 서버 PC의 DB 접근 권한이 있는 운영자용입니다. 기존 로그인 세션을 즉시 해제하지는 않습니다. 소스 실행 환경에서는 프로젝트 루트에서 node scripts/reset-password.cjs를 실행합니다.</p>
+</section>
+
+<section id="api"><h2><span class="num">03</span>YouTube·Gemini API 설정</h2>
+<p>YouTube 키는 인기 영상 <strong>검색</strong>, Gemini 키는 설명 기반 <strong>한국어 AI 요약</strong>에 필요합니다. Gemini 키가 없으면 설명 원문을 표시합니다. OpenAI 키는 사용하지 않습니다.</p>
+<h3>1. YouTube 검색 키</h3><ol><li>Google Cloud에서 사용할 프로젝트를 선택합니다.</li><li><a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener noreferrer">YouTube Data API v3</a>를 활성화합니다.</li><li><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">API 및 서비스 → 사용자 인증 정보</a>에서 API 키를 만듭니다.</li><li>키의 API 제한에 <strong>YouTube Data API v3</strong>를 허용합니다. 서버 호출이므로 웹사이트 / HTTP 리퍼러 제한은 맞지 않습니다. 고정 공인 IP가 있는 서버는 해당 IP 제한을 사용할 수 있습니다.</li><li><code>YOUTUBE_API_KEY</code>에 입력합니다. Gemini 전용으로 제한된 키는 YouTube에 사용할 수 없습니다.</li></ol>
+<h3>2. Gemini 요약 키</h3><ol><li><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>에서 <strong>결제가 연결되지 않은 무료 등급 프로젝트</strong>의 키를 발급합니다.</li><li><a href="https://aistudio.google.com/usage?tab=rate-limit" target="_blank" rel="noopener noreferrer">프로젝트 Rate limits</a>에서 사용할 모델의 RPD(일일 요청 수), RPM(분당 요청 수), TPM(분당 토큰 수)을 확인합니다.</li><li>GEMINI_API_KEY에 키를 넣고 GEMINI_FREE_DAILY_LIMIT를 실제 무료 RPD 이하로 설정합니다. 같은 프로젝트를 다른 앱도 쓴다면 더 낮게 설정합니다.</li></ol>
+<h3>3. 실행 폴더의 .env</h3><p>UTF-8로 저장하고 파일명이 <code>.env.txt</code>가 되지 않도록 확인합니다. 아래 항목을 추가하되 기존 설정은 유지합니다.</p>
+<div class="codebox"><div class="codehead"><span>.env · 키 교체 / 10회는 예시</span><button class="copy" type="button">복사</button></div><pre><code>YOUTUBE_API_KEY=발급받은_YouTube_키
+GEMINI_API_KEY=발급받은_Gemini_키
+GEMINI_SUMMARY_MODEL=gemini-2.5-flash-lite
+GEMINI_FREE_DAILY_LIMIT=10
+YOUTUBE_FREE_DAILY_LIMIT=100</code></pre></div>
+<div class="callout"><strong>포터블은</strong> server.bat이 DB 경로와 로그인 키를 설정합니다. .env에 DATABASE_URL이나 JWT_SECRET를 추가할 필요가 없습니다. <strong>설정 변경 후 서버를 완전히 종료하고 다시 실행</strong>합니다. 소스와 설치 폴더가 다르면 실행 중인 폴더의 .env를 수정하세요.</div>
+<p class="caption">키에 NEXT_PUBLIC_ 접두사를 붙이지 않습니다. .env와 secret.key는 공개하거나 배포하지 마세요. 설정 화면은 키의 존재 여부를 표시하며 유효성은 실제 요청 시 확인됩니다.</p>
+</section>
+
+<section id="quota"><h2><span class="num">04</span>무료 한도와 토큰</h2>
+<p>탐색·설정 화면의 사용량은 <strong>이 프로그램의 DB에 집계한 횟수</strong>입니다. Google 전체 프로젝트의 실제 잔여 할당량은 아닙니다.</p>
+<div class="table-wrap"><table><caption class="sr-only">무료 한도 보호 기준</caption><thead><tr><th scope="col">항목</th><th scope="col">설정·동작</th></tr></thead><tbody>
+<tr><td>지원 모델</td><td><code>gemini-2.5-flash-lite</code> 기본. <code>gemini-3.1-flash-lite</code>, <code>gemini-3.5-flash-lite</code>도 허용합니다. 그 외 모델은 차단합니다. 실제 제공 여부·무료 등급은 프로젝트와 공식 문서에서 확인하세요.</td></tr>
+<tr><td>Gemini 일일 보호 한도</td><td><code>GEMINI_FREE_DAILY_LIMIT</code> 필수. 미설정·0·잘못된 값이면 호출하지 않습니다. 예시 10회는 Google의 실제 무료 한도가 아닙니다.</td></tr>
+<tr><td>YouTube 일일 보호 한도</td><td><code>YOUTUBE_FREE_DAILY_LIMIT</code> 기본 100회. 검색 요청 수 제한이며 Google의 할당량 단위와 다릅니다. 더 낮게 설정할 수 있습니다.</td></tr>
+<tr><td>집계·초기화</td><td>모든 사용자 합산, DB에 저장하여 재시작 후 유지. 실패도 횟수에 포함. 미국 태평양 시간 자정에 새 날짜 집계를 사용합니다(한국 오후 4시 또는 5시).</td></tr>
+<tr><td>캐시</td><td>검색 15분, 성공 요약 24시간. 캐시 적중은 외부 호출이 없어 차감하지 않습니다. 메모리 캐시는 재시작 시 초기화됩니다.</td></tr>
+<tr><td>초과 시</td><td>외부 호출을 차단하고 유료 모델·다른 제공자로 자동 전환하지 않습니다. DB 확인 실패 시에도 호출하지 않습니다.</td></tr>
+</tbody></table></div>
+<h3>요약 한 번의 사용량</h3><ul><li>영상당 요청 1회입니다. 새 Top 10 전체 요약은 최대 10회가 필요합니다.</li><li>제목·채널·설명(최대 4,000자)을 입력합니다. 입력 토큰은 언어·글자 수에 따라 달라집니다.</li><li>출력 제한은 영상당 최대 350토큰입니다. 10개 출력 상한 합계는 3,500토큰이며 입력 토큰은 별도입니다. 상한은 실제 사용량과 같지 않습니다.</li><li>횟수 이내여도 RPM·TPM 제한이 적용됩니다. Gemini 429는 분당 제한이 원인이어도 보호를 위해 당일 추가 호출을 차단합니다.</li></ul>
+<h3>YouTube 할당량은 요청 횟수와 다릅니다</h3><p>공식 문서의 기본 일일 할당량은 10,000단위, search.list는 100단위, videos.list는 1단위입니다. 일반적인 새 검색은 약 101단위를 쓰므로 다른 사용이 없다면 약 99회 수준입니다. 보호 한도 100회를 설정해도 Google이 먼저 제한할 수 있습니다. 실제 프로젝트 한도를 확인하세요.</p>
+<div class="callout warn"><strong>무료 운영 조건:</strong> Gemini는 결제가 연결되지 않은 무료 프로젝트의 키를 사용해야 합니다. 앱은 API 키만으로 결제 상태를 확인하거나 변경하지 못합니다. 유료 프로젝트 키는 보호 횟수 이내에도 과금될 수 있습니다. 다른 앱의 동일 프로젝트 사용량은 이 화면에 포함되지 않습니다.</div>
+<div class="links"><a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer">Gemini 가격·무료 등급</a><a href="https://ai.google.dev/gemini-api/docs/rate-limits" target="_blank" rel="noopener noreferrer">Gemini 제한 기준</a><a href="https://developers.google.com/youtube/v3/determine_quota_cost" target="_blank" rel="noopener noreferrer">YouTube 할당량 비용</a></div>
+</section>
+
+<section id="features"><h2><span class="num">05</span>영상 탐색과 시크릿 모드</h2>
+<h3>인물별 인기 영상 Top 10</h3><ol><li>로그인 후 <strong>영상 탐색</strong> 메뉴를 엽니다.</li><li>인물명·보조 검색어와 최근 30일 / 전체 업로드 기간을 선택합니다.</li><li>최대 50개 후보 중 제목·설명에 인물명이 포함된 영상을 누적 조회수 순으로 최대 10개 표시합니다.</li><li>한국어 요약을 확인하고 <strong>링크 전체 복사</strong> 또는 <strong>Markdown 저장</strong>으로 내보냅니다. 원하는 영상은 다운로드 대기열에 추가합니다.</li></ol>
+<p class="caption">최근 30일은 그 기간에 업로드된 영상의 누적 조회수이며 30일간 증가량이 아닙니다. 검색 후보 범위 내 순위입니다. 요약은 제목·채널·설명 기반으로 실제 영상·음성·자막을 분석하지 않습니다.</p>
+<h3>숨긴 영상: 등록자와 관리자만 보기</h3><ul><li>영상 카드·재생 화면의 <strong>숨기기</strong>는 등록자 또는 관리자만 변경할 수 있습니다.</li><li>상단의 <strong>시크릿 모드</strong>를 켜면 등록자는 본인 영상, 관리자는 모든 숨긴 영상을 볼 수 있습니다.</li><li>다른 사용자는 시크릿 모드를 켜도 해당 영상을 볼 수 없습니다. 관리자도 일반 모드에서는 볼 수 없습니다.</li><li>목록·검색·재생목록·직접 재생 주소·파일·썸네일·자막에도 같은 권한이 적용됩니다.</li><li><strong>숨기기 해제</strong>하면 일반 모드에 나타납니다. 숨기기 상태는 DB에 저장되며 파일을 이동·삭제하지 않습니다.</li></ul>
+<div class="callout">프로그램의 시크릿 모드는 브라우저의 시크릿 창과 별개입니다. 로그인·로그아웃 시 해제됩니다. 원본 사이트나 이미 받은 파일의 공개 상태를 바꾸는 기능은 아닙니다.</div>
+</section>
+
+<section id="network"><h2><span class="num">06</span>다른 기기에서 접속</h2>
+<ol><li>서버 PC와 다른 기기를 같은 사설망 또는 Wi-Fi에 연결합니다.</li><li>서버 PC에서 아래 명령으로 사용 중인 LAN/Wi-Fi 어댑터의 IPv4 주소를 확인합니다.</li></ol>
+<div class="codebox"><div class="codehead"><span>PowerShell · 서버 주소</span><button class="copy" type="button">복사</button></div><pre><code>ipconfig</code></pre></div>
+<ol start="3"><li>주소가 192.168.0.10이면 다른 기기에서 <code>http://192.168.0.10:7777</code>에 접속합니다. 다른 기기의 localhost는 서버 PC가 아닙니다.</li><li>Windows 방화벽에서 Node.js 또는 사용 포트를 사설 네트워크 범위로 허용합니다. 게스트 Wi-Fi의 기기 간 통신 차단도 확인합니다.</li></ol>
+<p>포터블은 HOSTNAME=0.0.0.0으로 실행됩니다. 공개 영상은 접속 가능한 사용자에게 보이고 숨긴 영상에는 05번 권한이 적용됩니다. 이 절차는 로컬·사설망 운영 기준입니다. 외부 인터넷 공개에는 HTTPS·접속 정책·서버 운영 구성이 별도로 필요합니다.</p>
+<h3>포트 변경</h3><p><strong>배포 전:</strong> 소스 루트 .env의 <code>PORT=7777</code>을 지정하고 패키지를 만듭니다. 미설정 기본값은 3000입니다.</p><p><strong>포터블 설치 후:</strong> server.bat의 <code>set PORT=7777</code>과 start.bat의 브라우저 URL을 같은 포트로 수정하고 재시작합니다. 표시용 주소도 함께 수정합니다. 포터블 .env의 PORT만 바꾸면 배치 설정을 덮어쓰지 못합니다.</p>
+</section>
+
+<section id="package"><h2><span class="num">07</span>배포 ZIP 만들기</h2>
+<p>의존성과 Prisma 클라이언트를 준비한 소스 루트에서 실행합니다. 최초 소스 준비는 08번을 참고합니다.</p>
+<div class="codebox"><div class="codehead"><span>PowerShell · 프로젝트 루트</span><button class="copy" type="button">복사</button></div><pre><code>Set-Location D:\MyProject
+npm run package</code></pre></div>
+<p>프로덕션 빌드 → standalone·정적 파일 복사 → 빈 DB 생성 → 도구 복사 → ZIP 압축 순으로 진행합니다. 최초 의존성 준비나 yt-dlp 다운로드에는 인터넷이 필요할 수 있습니다.</p>
+<div class="table-wrap"><table><caption class="sr-only">패키지 결과물</caption><thead><tr><th scope="col">결과물</th><th scope="col">내용</th></tr></thead><tbody><tr><td>dist\MediaServer\</td><td>압축 전 실행 폴더</td></tr><tr><td>dist\MediaServer.zip</td><td>대상 Windows PC에 전달할 ZIP</td></tr><tr><td>prisma\dev.db</td><td>스키마로 새로 만든 빈 DB</td></tr><tr><td>.env / secret.key</td><td>API 키 없는 .env와 패키징마다 새로 생성한 로그인 키</td></tr></tbody></table></div>
+<div class="callout warn"><strong>dist 폴더에서 실제 운영하지 마세요.</strong> 패키징은 기존 dist\MediaServer와 ZIP을 삭제하고 새로 만듭니다. 운영 설치는 별도 경로에 두고 업데이트 전에 백업합니다.</div>
+<div class="callout"><strong>음성 프로젝트는 제외됩니다.</strong> <code>local-voice-studio</code>와 과거 <code>dist</code> 결과물은 빌드 추적과 복사 단계에서 제외하여 영상 서버 ZIP에 포함하지 않습니다. 원본 음성 프로젝트 폴더는 변경하지 않습니다.</div>
+<ol><li>완료 메시지와 ZIP을 확인하고 별도 테스트 폴더에 풀어 실행합니다.</li><li>다른 서버와 포트가 겹치지 않도록 하고 계정 생성·다운로드·재생을 확인합니다.</li><li>전달할 ZIP에 개인 API 키와 영상이 없는지 확인합니다. 개인 설정을 넣어 테스트한 설치 폴더를 다시 압축해 공유하지 마세요.</li></ol>
+<p class="caption">이 HTML은 public 폴더에 있어 패키징 시 포함됩니다.</p>
+</section>
+
+<section id="source"><h2><span class="num">08</span>소스에서 실행</h2>
+<h3>1. 소스 루트 .env 준비</h3>
+<div class="codebox"><div class="codehead"><span>.env · 초기 설정</span><button class="copy" type="button">복사</button></div><pre><code>DATABASE_URL="file:./dev.db"
+PORT=7777
+JWT_SECRET=아래_명령으로_생성한_값
+YOUTUBE_API_KEY=발급받은_YouTube_키
+GEMINI_API_KEY=발급받은_Gemini_키
+GEMINI_SUMMARY_MODEL=gemini-2.5-flash-lite
+GEMINI_FREE_DAILY_LIMIT=10
+YOUTUBE_FREE_DAILY_LIMIT=100</code></pre></div>
+<p>상대 DB 경로는 Prisma 스키마 기준으로 prisma\dev.db를 사용합니다. API를 쓰지 않으면 키 항목은 생략합니다. JWT_SECRET의 예시 문구는 아래 명령의 출력값으로 교체하세요.</p>
+<div class="codebox"><div class="codehead"><span>PowerShell · 로그인 키 생성</span><button class="copy" type="button">복사</button></div><pre><code>node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"</code></pre></div>
+<h3>2. 최초 설치·빌드</h3>
+<div class="codebox"><div class="codehead"><span>PowerShell · 신규 DB 기준</span><button class="copy" type="button">복사</button></div><pre><code>Set-Location D:\MyProject
+npm ci
+npx prisma generate
+npx prisma db push --skip-generate
+npm run build
+npm run start</code></pre></div>
+<div class="callout warn">db push는 신규 DB 준비용입니다. 기존 DB는 먼저 백업하고 스키마 차이를 확인합니다. 데이터 손실 경고를 무시하거나 <code>--accept-data-loss</code>, <code>--force-reset</code>, <code>migrate reset</code>을 사용하지 않습니다.</div>
+<h3>3. 개발 실행</h3><div class="codebox"><div class="codehead"><span>기존 운영 서버 종료 후</span><button class="copy" type="button">복사</button></div><pre><code>npm run dev</code></pre></div>
+<p>소스 변경 후 운영하려면 종료 → 빌드 → 시작 순으로 진행합니다. Prisma 변경 후에는 서버 종료 → 클라이언트 생성 → 빌드 → 시작 순으로 적용합니다. 같은 DB·포트에 개발 서버와 운영 서버를 동시에 실행하지 않습니다.</p>
+</section>
+
+<section id="update"><h2><span class="num">09</span>업데이트·백업·복구</h2>
+<div class="table-wrap"><table><caption class="sr-only">보존할 파일</caption><thead><tr><th scope="col">백업 대상</th><th scope="col">보존 내용</th></tr></thead><tbody>
+<tr><td>prisma\dev.db</td><td>계정·영상 정보·숨기기 상태·설정·재생 정보·API 사용량</td></tr>
+<tr><td>public\media\ 또는 외부 저장 폴더</td><td>실제 영상·썸네일·자막. DB만 백업하면 파일은 복구되지 않습니다.</td></tr>
+<tr><td>.env</td><td>개인 API 키와 보호 한도. 백업도 공개하지 않습니다.</td></tr>
+<tr><td>secret.key / JWT_SECRET</td><td>로그인 서명 키. 변경하면 기존 로그인 세션이 무효가 됩니다.</td></tr>
+<tr><td>사용자 배치 설정</td><td>포트 등 수정값을 기록하고 새 배치 파일에 적용합니다.</td></tr>
+</tbody></table></div>
+<h3>포터블 업데이트 순서</h3><ol><li>다운로드를 마친 뒤 서버를 종료합니다.</li><li>설치 폴더와 외부 영상 폴더를 날짜가 있는 백업 위치에 복사합니다. 종료 후에도 DB의 -wal·-shm 파일이 남아 있다면 함께 보관합니다.</li><li>새 ZIP을 별도 준비 폴더에 풉니다. 기존 설치 위에 바로 덮어쓰지 않습니다.</li><li>새 폴더의 빈 DB를 기존 DB로 교체하고 .env·secret.key·영상 파일을 복원합니다. 새 프로그램과 라이브러리는 유지하고 포트 설정을 다시 적용합니다.</li><li><strong>원래 설치 경로와 외부 저장 경로를 유지합니다.</strong> 백업 확보 후 기존 폴더를 보관하고 준비한 폴더를 원래 경로에 배치합니다. DB의 영상 경로가 절대 경로일 수 있습니다.</li><li>서버를 시작하고 로그인·기존 영상·숨기기·탐색·사용량을 확인합니다.</li></ol>
+<div class="callout"><strong>이번 기능의 DB 변경:</strong> Media.isHidden과 ApiQuotaUsage는 기능 초기화 시 자동으로 추가됩니다. 기존 영상은 공개로 시작하며 데이터를 지우지 않습니다. 다른 과거 버전의 모든 스키마 차이를 해결하는 것은 아니므로 다른 컬럼·테이블 누락은 별도 확인이 필요합니다.</div>
+<ul><li>가장 단순한 전체 백업은 서버 종료 후 설치 폴더와 외부 영상 폴더를 함께 복사하는 방식입니다.</li><li>정보 내보내기는 현재 볼 수 있는 정보만 포함합니다. 숨긴 영상이 있는 전체 DB 백업은 <strong>시크릿 모드의 관리자</strong>에게 허용됩니다. DB 백업·Markdown·정보 내보내기에 실제 영상 파일은 포함되지 않습니다.</li><li>저장 경로 변경은 새 다운로드에 적용됩니다. 기존 파일·DB 경로는 자동 이관되지 않습니다.</li><li>복구 시 서버를 종료하고 DB·파일·설정을 맞춰 복원합니다. 다른 DB로 바꿨다면 로그아웃 후 다시 로그인합니다.</li><li>구버전으로 되돌릴 때는 업데이트 전 프로그램과 DB·설정·파일을 함께 복원합니다.</li></ul>
+</section>
+
+<section id="trouble"><h2><span class="num">10</span>문제 해결</h2><p class="lead">서버 창의 오류와 실행 폴더를 먼저 확인합니다. API 키·비밀번호·secret.key 내용은 공유하지 않습니다.</p>
+<details open><summary>시작되지 않거나 브라우저가 연결되지 않습니다</summary><p>Node.js 설치 후 새 터미널에서 node --version을 확인합니다. 서버 창이 살아 있는지, 실제 포트가 7777인지 확인합니다. start.bat은 약 4초 뒤 브라우저를 열므로 서버 준비 후 새로고침할 수 있습니다.</p></details>
+<details><summary>압축 용량이 너무 큽니다 / local-voice-studio가 포함됩니다</summary><p>수정된 next.config.ts와 scripts/make-package.ps1을 함께 적용하고 npm run package를 다시 실행합니다. 재빌드하며 음성 프로젝트와 과거 dist를 제외합니다. 기존에 만든 ZIP은 제외 설정이 적용되지 않으므로 새로 생성한 ZIP을 사용합니다. 원본 local-voice-studio를 삭제할 필요가 없습니다.</p></details>
+<details><summary>다른 PC에서 회원가입 시 Internal Server Error / JSON 오류</summary><p>이전 배포본에는 Next.js의 App Route 실행 파일이 빠질 수 있었습니다. 수정된 next.config.ts로 새 ZIP을 만들고 대상 PC의 서버를 종료한 뒤 최신 배포본을 적용합니다. 기존 계정·영상이 있으면 09번대로 DB·파일·설정을 보존합니다. 대상 PC에서 npm 설치나 DB 초기화를 할 필요는 없습니다.</p><p>가입 오류 전에 계정만 생성됐을 수 있으므로 기존 입력 정보로 로그인을 먼저 확인합니다. 같은 아이디가 이미 있다는 메시지가 나오면 재가입 대신 로그인하세요.</p></details>
+<details><summary>포트 사용 중: EADDRINUSE</summary><p>기존 서버를 종료하거나 06번대로 포트를 바꿉니다. 아래 명령으로 PID를 확인하고, 모든 Node.js 프로세스를 일괄 종료하지 않습니다.</p><div class="codebox"><div class="codehead"><span>PowerShell · 포트 확인</span><button class="copy" type="button">복사</button></div><pre><code>netstat -ano | Select-String ':7777'</code></pre></div></details>
+<details><summary>YouTube 검색 실패 / API_KEY_SERVICE_BLOCKED</summary><ol><li>실행 폴더의 .env에 올바른 YOUTUBE_API_KEY가 있는지 확인합니다.</li><li>키의 프로젝트에서 YouTube Data API v3를 활성화합니다.</li><li>API 제한에 YouTube Data API v3를 허용합니다. Gemini 전용 키라면 YouTube 키를 따로 만듭니다.</li><li>서버와 맞지 않는 HTTP 리퍼러·IP 제한, 할당량을 확인합니다.</li><li>변경 후 서버를 완전히 재시작합니다.</li></ol></details>
+<details><summary>한국어 요약 차단 / 설명 원문만 표시</summary><p>Gemini 키, 지원 모델, 명시적인 일일 보호 한도를 확인합니다. 한도 미설정·0이면 호출하지 않습니다. 화면의 차단 사유와 AI Studio 한도를 확인하세요. 429로 당일 차단되면 다음 태평양 날짜까지 기다립니다. 재시작해도 DB의 사용량·차단 상태는 유지됩니다.</p></details>
+<details><summary>숨기기 JSON 오류 / Unknown argument isHidden</summary><p>빈 서버 오류 응답 또는 새 스키마와 실행 중인 Prisma 클라이언트 불일치일 수 있습니다. 최신 배포 파일 전체를 적용하고 완전히 재시작합니다. 소스는 서버 종료 후 npx prisma generate → npm run build → npm run start 순으로 진행합니다. 지속되면 서버의 DB·Prisma 오류를 확인하며 DB를 초기화하지 않습니다.</p></details>
+<details><summary>Prisma 생성 시 EPERM / DLL 교체 실패</summary><p>실행 중인 서버가 엔진 DLL을 사용하고 있을 수 있습니다. 해당 프로젝트 서버를 종료한 뒤 생성·빌드를 다시 시도합니다. 실행 중인 node_modules를 덮어쓰지 않습니다.</p></details>
+<details><summary>SQLite DB를 열지 못합니다</summary><p>폴더·권한을 확인하고 포터블은 server.bat으로 실행합니다. Windows 절대 경로는 <code>file:D:/MediaServer/prisma/dev.db</code> 형식이며 <code>file:///D:/...</code>로 바꾸지 않습니다. 빈 DB로 덮어써 해결하지 마세요.</p></details>
+<details><summary>업데이트 후 계정·영상이 없거나 파일을 찾지 못합니다</summary><p>새 패키지의 빈 DB를 사용하지 않는지 확인하고 백업을 복원합니다. 목록은 보이지만 재생되지 않으면 실제 파일과 DB 경로를 확인합니다. 저장 폴더 설정만 변경해도 기존 파일은 자동 이관되지 않습니다.</p></details>
+<details><summary>DB 교체 후 Foreign key constraint failed</summary><p>이전 DB의 사용자 ID가 로그인 세션에 남아 있을 수 있습니다. 로그아웃 후 복원한 DB의 계정으로 로그인합니다. 지속되면 스키마·관계 오류를 확인합니다.</p></details>
+<details><summary>다운로드 실패 / HTTP 403 / 도구 없음</summary><p>서버 종료 후 설치 폴더의 standalone yt-dlp를 업데이트하고 재시작합니다. 링크 유효성·사이트 접근 제한도 확인합니다. FFmpeg 오류는 배포 파일 전체가 복사됐는지 확인합니다. Python 오류는 pip 래퍼 대신 공식 Windows exe를 사용합니다.</p><div class="codebox"><div class="codehead"><span>PowerShell · 설치 폴더에서</span><button class="copy" type="button">복사</button></div><pre><code>.\yt-dlp.exe --version
+.\yt-dlp.exe -U</code></pre></div><p><a href="https://github.com/yt-dlp/yt-dlp/releases" target="_blank" rel="noopener noreferrer">공식 릴리스</a>에서 교체할 수도 있습니다. 브라우저 분석 오류는 Chrome 설치 여부를 확인합니다.</p></details>
+<details><summary>숨긴 영상이 안 보이거나 전체 DB 백업이 거부됩니다</summary><p>프로그램의 시크릿 모드를 확인합니다. 등록자·관리자만 숨긴 영상을 볼 수 있고 전체 DB 백업은 관리자·시크릿 모드가 필요할 수 있습니다. 브라우저의 시크릿 창만으로 권한이 생기지 않습니다.</p></details>
+</section>
+
+<section id="checklist"><h2><span class="num">11</span>설치 완료 확인</h2><p class="lead">실제 사용할 PC에서 점검하세요. 체크 상태는 다시 열면 초기화됩니다.</p>
+<ul class="checks">
+<li><label><input type="checkbox"><span>올바른 주소·포트에서 서버 화면이 열립니다.</span></label></li>
+<li><label><input type="checkbox"><span>관리자 계정 생성과 로그인·로그아웃을 확인했습니다.</span></label></li>
+<li><label><input type="checkbox"><span>다운로드·재생·썸네일과 실제 저장 위치를 확인했습니다.</span></label></li>
+<li><label><input type="checkbox"><span>탐색을 쓴다면 검색·요약과 사용량 표시를 확인했습니다.</span></label></li>
+<li><label><input type="checkbox"><span>무료 프로젝트·실제 한도를 확인하고 보호 한도를 설정했습니다.</span></label></li>
+<li><label><input type="checkbox"><span>숨긴 영상은 시크릿 모드의 등록자·관리자에게만 보입니다.</span></label></li>
+<li><label><input type="checkbox"><span>재시작 후 계정·영상·숨기기 상태·사용량이 유지됩니다.</span></label></li>
+<li><label><input type="checkbox"><span>DB·영상·.env·로그인 키를 함께 백업했습니다.</span></label></li>
+</ul></section>
+<footer class="footer">Media Server · 현재 코드와 Windows 패키징 스크립트 기준 · 2026.10.03<br>외부 모델·가격·할당량은 변경될 수 있으므로 설정 시 공식 문서와 프로젝트 값을 확인하세요.</footer>
+<div id="status" class="sr-only" role="status" aria-live="polite"></div>
+</main></div>
+<script>
+(() => {
+  const status = document.getElementById('status');
+  document.querySelectorAll('.copy').forEach(button => button.addEventListener('click', async () => {
+    const pre = button.closest('.codebox').querySelector('pre');
+    try {
+      if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(pre.textContent);
+      else {
+        const area = document.createElement('textarea');
+        area.value = pre.textContent; area.style.position = 'fixed'; area.style.opacity = '0';
+        document.body.appendChild(area); area.select();
+        const copied = document.execCommand('copy'); area.remove(); button.focus();
+        if (!copied) throw new Error('copy unavailable');
+      }
+      button.textContent = '복사 완료'; status.textContent = '코드를 복사했습니다.';
+    } catch {
+      const range = document.createRange(); range.selectNodeContents(pre);
+      const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      button.textContent = '직접 선택'; status.textContent = '선택한 코드를 Ctrl+C로 복사하세요.';
+    }
+    window.setTimeout(() => { button.textContent = '복사'; }, 2200);
+  }));
+  let closedForPrint = [];
+  window.addEventListener('beforeprint', () => {
+    if (closedForPrint.length) return;
+    closedForPrint = Array.from(document.querySelectorAll('details:not([open])'));
+    closedForPrint.forEach(item => { item.open = true; });
+  });
+  window.addEventListener('afterprint', () => {
+    closedForPrint.forEach(item => { item.open = false; }); closedForPrint = [];
+  });
+  document.getElementById('print').addEventListener('click', () => window.print());
+})();
+</script>
+</body>
+</html>

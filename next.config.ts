@@ -1,0 +1,28 @@
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  output: "standalone",
+  // Runtime filesystem scans must not bundle the separate voice project.
+  outputFileTracingExcludes: {
+    "*": ["./local-voice-studio/**/*", "./dist/**/*"],
+  },
+  // Next 16's Turbopack standalone trace misses the App Route runtime.
+  // Without it, API routes fail on PCs without the source node_modules.
+  outputFileTracingIncludes: {
+    "/*": ["./node_modules/next/dist/compiled/next-server/app-route-turbo.runtime.prod.js"],
+  },
+  // 개발 서버(next dev)를 localhost 밖에서 열 때 허용할 주소: ngrok 무료 주소, Tailscale(이 PC 이름·주소)
+  allowedDevOrigins: ["tying-darkening-leggings.ngrok-free.dev", "sfc-202205-007", "*.ts.net", "100.112.236.117"],
+  async headers() {
+    return [
+      {
+        source: "/(.*)",
+        headers: [
+          { key: "ngrok-skip-browser-warning", value: "true" },
+        ],
+      },
+    ];
+  },
+};
+
+export default nextConfig;

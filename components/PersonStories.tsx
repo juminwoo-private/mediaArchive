@@ -1,0 +1,64 @@
+"use client";
+
+import Image from "next/image";
+import { getThumbnailSrc } from "@/lib/media-url";
+import { useDragScroll } from "@/lib/use-drag-scroll";
+
+export interface PersonStory {
+  id: string;
+  name: string;
+  count: number;
+  /** 프로필 사진 주소. 없으면 그 인물의 가장 최근 썸네일을 쓴다 */
+  photo: string | null;
+  /** 프로필에 보여줄 영상(그 인물의 가장 최근 썸네일) */
+  coverId: string;
+  coverPath: string | null;
+  /** 지난 방문 이후 새 영상이 있으면 링을 강조 */
+  hasNew: boolean;
+}
+
+interface PersonStoriesProps {
+  stories: PersonStory[];
+  selected: string;
+  onSelect: (name: string) => void;
+}
+
+/** 홈 인물 목록. 누르면 그 인물 영상만 보고, 다시 누르면 해제. 마우스로 끌어 좌우 이동 */
+export default function PersonStories({ stories, selected, onSelect }: PersonStoriesProps) {
+  const { dragging, handlers } = useDragScroll();
+  if (stories.length === 0) return null;
+
+  return (
+    <section className="story-section" aria-label="인물별 보기">
+      <div className="collection-section-head">
+        <h2 className="section-title">인물로 둘러보기</h2>
+        <span className="collection-section-note">{stories.length.toLocaleString()}명의 인물</span>
+      </div>
+      <ul className={`story-list${dragging ? " is-dragging" : ""}`} {...handlers}>
+        {stories.map(story => {
+          const thumb = story.photo ?? getThumbnailSrc(story.coverId, story.coverPath);
+          return (
+            <li key={story.name}>
+              <button
+                type="button"
+                className={`story${story.hasNew ? " has-new" : ""}`}
+                aria-pressed={selected === story.name}
+                onClick={() => onSelect(selected === story.name ? "" : story.name)}
+                title={`${story.name} · 영상 ${story.count}개`}
+              >
+                <span className="story-ring">
+                  <span className="story-avatar">
+                    {thumb ? <Image src={thumb} alt="" fill unoptimized /> : story.name.charAt(0)}
+                  </span>
+                </span>
+                <span className="story-name">{story.name}</span>
+                <span className="story-count">영상 {story.count}개</span>
+                {story.hasNew && <span className="sr-only">새 영상 있음</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

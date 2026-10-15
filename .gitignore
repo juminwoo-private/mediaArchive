@@ -1,0 +1,88 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+/dist/
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+!.env.example
+
+# local credentials and session data
+secret.key
+missav_cookies*.txt
+*cookies*.txt
+
+# local application data and backups
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+/prisma/backup/
+/public/media/
+
+# downloaded executables, models, and separate local workspaces
+/yt-dlp.exe
+/tools/
+/local-voice-studio/
+
+# local agent/editor configuration
+/.agent/
+/.claude/
+/.codex/
+/AGENTS.md
+/CLAUDE.md
+/RULES.md
+
+# temporary QA and packaging workspaces
+/.outfit-accuracy-qa-*/
+/test_pkg/
+/D*Myprojectscripts/
+
+# one-off diagnostics and captured output in the project root
+/check-job.js
+/list-users.ts
+/test*.js
+/test*.ts
+/git-upload-index.tmp*
+/curl_output*.html
+/err.html
+/fail.png
+*.log
+*.tmp
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+/app/generated/prisma

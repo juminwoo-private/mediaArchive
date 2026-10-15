@@ -1,0 +1,75 @@
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { getSessionUser, unauthorized, type SessionUser } from "@/lib/api-auth";
+import { visibleMediaWhere } from "@/lib/media-visibility";
+
+export const dynamic = "force-dynamic";
+
+type Params = { params: Promise<{ mediaId: string }> };
+
+// 끝까지 거의 다 봤으면(95% 이상 또는 남은 시간 20초 이하) 다 본 영상으로 처리해 이어보기 목록에서 뺀다
+const COMPLETE_RATIO = 0.95;
+const COMPLETE_TAIL_SEC = 20;
+
+const findVisibleMedia = (user: SessionUser, mediaId: string) =>
+  prisma.media.findFirst({ where: { id: mediaId, AND: visibleMediaWhere(user) }, select: { durationSec: true } });
+
+const mediaNotFound = () => NextResponse.json({ error: "영상을 찾을 수 없습니다" }, { status: 404 });
+
+/** 재생 위치 저장. 페이지를 떠날 때 sendBeacon(text/plain)으로도 호출되므로 본문을 직접 파싱한다 */
+export async function POST(req: Request, { params }: Params) {
+  const user = await getSessionUser();
+  if (!user) return unauthorized();
+  const { mediaId } = await params;
+  if (!await findVisibleMedia(user, mediaId)) return mediaNotFound();
+
+  let body: { position?: unknown; duration?: unknown };
+  try {
+    body = JSON.parse(await req.text());
+  } catch {
+    return NextResponse.json({ error: "잘못된 요청입니다" }, { status: 400 });
+  }
+  const position = Number(body.position);
+  const duration = Number(body.duration);
+  if (!Number.isFinite(position) || !Number.isFinite(duration) || position < 0 || duration <= 0) {
+    return NextResponse.json({ error: "잘못된 재생 위치입니다" }, { status: 400 });
+  }
+
+  const completed = position >= duration * COMPLETE_RATIO || duration - position <= COMPLETE_TAIL_SEC;
+  try {
+    await prisma.watchProgress.upsert({
+      where: { userId_mediaId: { userId: user.id, mediaId } },
+      create: { userId: user.id, mediaId, position, duration, completed },
+      update: { position, duration, completed },
+    });
+  } catch {
+    return mediaNotFound();
+  }
+  return NextResponse.json({ ok: true, completed });
+}
+
+/** 다 본 영상으로 직접 표시 (안 본 영상으로 되돌리기는 DELETE) */
+export async function PUT(_req: Request, { params }: Params) {
+  const user = await getSessionUser();
+  if (!user) return unauthorized();
+  const { mediaId } = await params;
+  const media = await findVisibleMedia(user, mediaId);
+  if (!media) return mediaNotFound();
+
+  const duration = media.durationSec ?? 0;
+  await prisma.watchProgress.upsert({
+    where: { userId_mediaId: { userId: user.id, mediaId } },
+    create: { userId: user.id, mediaId, position: duration, duration, completed: true },
+    update: { completed: true },
+  });
+  return NextResponse.json({ ok: true, completed: true });
+}
+
+/** 이어보기 목록에서 지우기 · 안 본 영상으로 되돌리기 */
+export async function DELETE(_req: Request, { params }: Params) {
+  const user = await getSessionUser();
+  if (!user) return unauthorized();
+  const { mediaId } = await params;
+  await prisma.watchProgress.deleteMany({ where: { userId: user.id, mediaId } });
+  return NextResponse.json({ ok: true });
+}

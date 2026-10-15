@@ -1,0 +1,234 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import Icon from "@/components/Icon";
+import { useToast } from "@/components/Toast";
+import { formatDuration } from "@/lib/format-media";
+
+export interface PlaylistEntry {
+  id: string;
+  title: string;
+  thumb: string | null;
+  durationSec: number | null;
+  personName: string | null;
+}
+
+interface PlaylistEditorProps {
+  playlist: { id: string; name: string };
+  initialItems: PlaylistEntry[];
+}
+
+/** 재생목록 상세 — 모두 재생, 순서 바꾸기, 빼기, 이름 바꾸기, 삭제 */
+export default function PlaylistEditor({ playlist, initialItems }: PlaylistEditorProps) {
+  const router = useRouter();
+  const toast = useToast();
+  const [items, setItems] = useState(initialItems);
+  const [name, setName] = useState(playlist.name);
+  const [editing, setEditing] = useState(false);
+  const [editName, setEditName] = useState(playlist.name);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const itemsUrl = `/api/playlists/${playlist.id}/items`;
+  const totalSec = items.reduce((sum, i) => sum + (i.durationSec ?? 0), 0);
+  const playHref = (mediaId: string) => `/play/${mediaId}?list=${playlist.id}`;
+
+  const request = async (url: string, init: RequestInit) => {
+    setBusy(true);
+    const res = await fetch(url, init).catch(() => null);
+    setBusy(false);
+    if (!res?.ok) {
+      const data = await res?.json().catch(() => null);
+      toast(data?.error ?? "요청을 처리하지 못했습니다.", "error");
+    }
+    return Boolean(res?.ok);
+  };
+
+  // 화면을 먼저 바꾸고, 저장에 실패하면 되돌린다
+  const move = async (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= items.length) return;
+    const previous = items;
+    const next = [...items];
+    [next[index], next[target]] = [next[target], next[index]];
+    setItems(next);
+    const ok = await request(itemsUrl, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mediaIds: next.map(i => i.id) }),
+    });
+    if (!ok) setItems(previous);
+  };
+
+  const removeItem = async (item: PlaylistEntry) => {
+    const ok = await request(`${itemsUrl}?mediaId=${encodeURIComponent(item.id)}`, { method: "DELETE" });
+    if (!ok) return;
+    setItems(list => list.filter(i => i.id !== item.id));
+    toast("재생목록에서 뺐습니다.", "success");
+  };
+
+  const rename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const value = editName.trim();
+    if (!value) return;
+    const ok = await request(`/api/playlists/${playlist.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: value }),
+    });
+    if (!ok) return;
+    setName(value);
+    setEditing(false);
+    toast("이름을 바꿨습니다.", "success");
+  };
+
+  const removePlaylist = async () => {
+    const ok = await request(`/api/playlists/${playlist.id}`, { method: "DELETE" });
+    if (!ok) return;
+    toast(`"${name}" 재생목록을 삭제했습니다.`, "success");
+    router.push("/playlists");
+    router.refresh();
+  };
+
+  return (
+    <div className="page-narrow">
+      <Link href="/playlists" className="back-link">
+        <Icon name="arrowLeft" size={17} />
+        재생목록
+      </Link>
+
+      <div className="page-header playlist-header">
+        <div>
+          {editing ? (
+            <form className="playlist-rename" onSubmit={rename}>
+              <input
+                className="input-field"
+                aria-label="재생목록 이름"
+                value={editName}
+                maxLength={60}
+                onChange={e => setEditName(e.target.value)}
+                onKeyDown={e => { if (e.key === "Escape") setEditing(false); }}
+                autoFocus
+              />
+              <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !editName.trim()}>저장</button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(false)}>취소</button>
+            </form>
+          ) : (
+            <h1 className="page-title">{name}</h1>
+          )}
+          <p className="page-subtitle">
+            영상 {items.length}개{totalSec > 0 ? ` · 총 ${formatDuration(totalSec)}` : ""}
+          </p>
+        </div>
+        <div className="page-header-actions">
+          {items.length > 0 && (
+            <Link href={playHref(items[0].id)} className="btn btn-primary">
+              <Icon name="play" size={16} />
+              모두 재생
+            </Link>
+          )}
+          {!editing && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="이름 바꾸기"
+              title="이름 바꾸기"
+              onClick={() => { setEditName(name); setEditing(true); }}
+            >
+              <Icon name="pencil" size={17} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="재생목록 삭제"
+            title="재생목록 삭제"
+            onClick={() => setConfirmingDelete(true)}
+          >
+            <Icon name="trash" size={17} />
+          </button>
+        </div>
+      </div>
+
+      {confirmingDelete && (
+        <div className="alert alert-warning inline-confirm" role="group" aria-label="재생목록 삭제 확인">
+          <Icon name="alertTriangle" size={18} />
+          <span className="alert-body">이 재생목록을 삭제할까요? 담긴 영상은 라이브러리에 그대로 남습니다.</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setConfirmingDelete(false)} disabled={busy}>취소</button>
+          <button type="button" className="btn btn-danger btn-sm" onClick={removePlaylist} disabled={busy}>삭제</button>
+        </div>
+      )}
+
+      {items.length === 0 ? (
+        <div className="empty-state">
+          <div className="empty-state-icon"><Icon name="listVideo" size={28} /></div>
+          <h2 className="empty-state-title">담긴 영상이 없습니다</h2>
+          <p className="empty-state-desc">재생 화면의 &quot;재생목록에 저장&quot; 버튼이나 라이브러리의 &quot;여러 개 선택&quot;으로 영상을 담아 보세요.</p>
+          <div className="empty-state-actions">
+            <Link href="/" className="btn btn-secondary">라이브러리로 이동</Link>
+          </div>
+        </div>
+      ) : (
+        <ol className="playlist-items">
+          {items.map((item, index) => {
+            const duration = formatDuration(item.durationSec);
+            return (
+              <li key={item.id} className="playlist-item">
+                <span className="playlist-item-index" aria-hidden="true">{index + 1}</span>
+                <Link href={playHref(item.id)} className="playlist-item-link">
+                  <span className="playlist-item-thumb">
+                    {item.thumb ? (
+                      <Image src={item.thumb} alt="" fill unoptimized />
+                    ) : (
+                      <span className="thumb-placeholder"><Icon name="film" size={18} strokeWidth={1.5} /></span>
+                    )}
+                    {duration && <span className="media-card-duration">{duration}</span>}
+                  </span>
+                  <span className="playlist-item-text">
+                    <span className="playlist-item-title" title={item.title}>{item.title}</span>
+                    {item.personName && <span className="playlist-item-meta">{item.personName}</span>}
+                  </span>
+                </Link>
+                <div className="playlist-item-actions">
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    onClick={() => move(index, -1)}
+                    disabled={busy || index === 0}
+                    aria-label={`${item.title} 위로 올리기`}
+                    title="위로"
+                  >
+                    <Icon name="arrowUp" size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    onClick={() => move(index, 1)}
+                    disabled={busy || index === items.length - 1}
+                    aria-label={`${item.title} 아래로 내리기`}
+                    title="아래로"
+                  >
+                    <Icon name="arrowDown" size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    onClick={() => removeItem(item)}
+                    disabled={busy}
+                    aria-label={`${item.title} 재생목록에서 빼기`}
+                    title="재생목록에서 빼기"
+                  >
+                    <Icon name="x" size={15} />
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </div>
+  );
+}

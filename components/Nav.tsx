@@ -1,0 +1,317 @@
+"use client";
+
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useSession } from "@/app/providers";
+import Icon, { type IconName } from "@/components/Icon";
+import { useToast } from "@/components/Toast";
+import { onDownloadDone, useDownloads } from "@/lib/use-downloads";
+import { startVisit } from "@/lib/use-new-since";
+import SecretModeToggle from "@/components/SecretModeToggle";
+
+interface NavLink {
+  href: string;
+  label: string;
+  icon: IconName;
+  /** 로그인해야 보이는 메뉴 / 관리자에게만 보이는 메뉴 */
+  access?: "user" | "admin";
+  /** 로그인 상태의 데스크톱 헤더에서는 프로필 메뉴 안으로 (헤더를 콘텐츠 메뉴만으로 가볍게) */
+  inUserMenu?: boolean;
+}
+
+const LINKS: NavLink[] = [
+  { href: "/", label: "홈", icon: "home" },
+  { href: "/library", label: "보관함", icon: "film" },
+  { href: "/shorts", label: "쇼츠", icon: "smartphone" },
+  { href: "/discover", label: "영상 탐색", icon: "search", access: "user" },
+  { href: "/playlists", label: "재생목록", icon: "listVideo", access: "user" },
+  { href: "/stats", label: "나의 리포트", icon: "barChart", access: "user", inUserMenu: true },
+  { href: "/downloads", label: "다운로드", icon: "download", access: "user", inUserMenu: true },
+  { href: "/manage", label: "분류 관리", icon: "tag", access: "admin", inUserMenu: true },
+  { href: "/settings", label: "설정", icon: "settings", inUserMenu: true },
+];
+
+const roleLabel = (role: string) => (role === "ADMIN" ? "관리자" : "일반 사용자");
+
+// 모바일 하단 탭에 바로 두는 메뉴
+const TAB_HREFS = new Set(["/", "/shorts", "/library", "/playlists"]);
+const subscribeNothing = () => () => {};
+
+export default function Nav() {
+  const session = useSession();
+  const pathname = usePathname();
+  const router = useRouter();
+  const toast = useToast();
+  const { active: activeDownloads } = useDownloads(Boolean(session));
+  const [open, setOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const links = LINKS.filter(link =>
+    !link.access || (link.access === "user" ? Boolean(session) : session?.role === "ADMIN")
+  );
+  const headerLinks = session ? links.filter(link => !link.inUserMenu) : links;
+  const userMenuLinks = links.filter(link => link.inUserMenu);
+  // 모바일 하단 탭은 탐색·시청 중심으로 두고, 추가·관리는 메뉴에서 연다.
+  const tabLinks = links.filter(link => TAB_HREFS.has(link.href));
+  if (!session) tabLinks.push({ href: "/login", label: "로그인", icon: "logIn" });
+  // 포털은 브라우저에서만 만들 수 있다 (서버 렌더링 결과는 탭 바 없음 → 하이드레이션 뒤 표시)
+  const isClient = useSyncExternalStore(subscribeNothing, () => true, () => false);
+
+  // 프로필 메뉴: 바깥을 누르거나 Esc로 닫기
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
+  // 백그라운드 다운로드가 끝나면 어느 화면에 있든 알리고, 목록 화면이 새 영상을 보여주도록 새로고침
+  // 다른 탭·창을 보고 있으면 허용된 경우 시스템 알림으로도 알린다
+  useEffect(() => onDownloadDone(job => {
+    const title = job.title ?? "새 영상";
+    toast(`저장 완료: ${title}`, "success");
+    if (document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      new Notification("저장 완료", { body: title, icon: "/icon-192.png" });
+    }
+    router.refresh();
+  }), [toast, router]);
+
+  // 방문 기록 + NEW 기준 정하기 (로그인 상태를 알게 된 뒤 한 번, 계정이 바뀌면 다시)
+  const visitorId = session === undefined ? undefined : session?.id ?? null;
+  useEffect(() => {
+    if (visitorId !== undefined) startVisit(visitorId);
+  }, [visitorId]);
+
+  // 드로어가 열려 있는 동안: 배경 스크롤 잠금, Esc로 닫기, 첫 항목에 포커스
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        toggleRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.body.style.overflow = "hidden";
+    drawerRef.current?.querySelector<HTMLElement>("a, button")?.focus();
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = "";
+    };
+  }, [open]);
+
+  const close = () => setOpen(false);
+
+  const handleLogout = () => {
+    fetch("/api/auth/logout", { method: "POST", headers: { "ngrok-skip-browser-warning": "true" } })
+      .then(() => {
+        try { localStorage.setItem("media-privacy-change", String(Date.now())); } catch {}
+        close(); window.location.reload();
+      });
+  };
+
+  const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+
+  const badge = (href: string) =>
+    href === "/downloads" && activeDownloads > 0 ? (
+      <span className="nav-badge" aria-label={`진행 중 ${activeDownloads}개`}>{activeDownloads}</span>
+    ) : null;
+
+  return (
+    <>
+      {/* Desktop nav */}
+      <nav className="nav-desktop" aria-label="주요 메뉴">
+        {headerLinks.map(link => (
+          <Link
+            key={link.href}
+            href={link.href}
+            className="nav-link-btn"
+            aria-current={isActive(link.href) ? "page" : undefined}
+          >
+            <Icon name={link.icon} size={17} />
+            {link.label}
+            {badge(link.href)}
+          </Link>
+        ))}
+        <span className="nav-divider" aria-hidden="true" />
+        <SecretModeToggle />
+        {session === undefined ? (
+          <span className="skeleton nav-skeleton" aria-hidden="true" />
+        ) : session ? (
+          <>
+            <div className="nav-user-menu" ref={menuRef}>
+              <button
+                type="button"
+                className="nav-user-chip"
+                onClick={() => setMenuOpen(o => !o)}
+                aria-expanded={menuOpen}
+                aria-controls="user-menu"
+                title={`${session.username} · ${roleLabel(session.role)}`}
+                aria-label={`${session.username} 메뉴${activeDownloads > 0 ? ` (다운로드 ${activeDownloads}개 진행 중)` : ""}`}
+              >
+                <span className="avatar avatar-sm" aria-hidden="true">{session.username.charAt(0)}</span>
+                <span className="nav-username">{session.username}</span>
+                {session.role === "ADMIN" && <span className="nav-role-badge">관리자</span>}
+                {activeDownloads > 0 && <span className="nav-badge" aria-hidden="true">{activeDownloads}</span>}
+                <Icon name="chevronDown" size={14} />
+              </button>
+              {menuOpen && (
+                <div id="user-menu" className="nav-user-dropdown">
+                  {userMenuLinks.map(link => (
+                    <Link
+                      key={link.href}
+                      href={link.href}
+                      className="nav-drawer-item"
+                      onClick={() => setMenuOpen(false)}
+                      aria-current={isActive(link.href) ? "page" : undefined}
+                    >
+                      <Icon name={link.icon} size={17} />
+                      {link.label}
+                      {badge(link.href)}
+                    </Link>
+                  ))}
+                  {typeof Notification !== "undefined" && Notification.permission === "default" && (
+                    <button
+                      type="button"
+                      className="nav-drawer-item"
+                      onClick={() => { setMenuOpen(false); Notification.requestPermission(); }}
+                      title="다른 탭을 보고 있을 때 다운로드가 끝나면 알려 드려요"
+                    >
+                      <Icon name="bell" size={17} />
+                      완료 알림 켜기
+                    </button>
+                  )}
+                  <button type="button" className="nav-drawer-item danger" onClick={handleLogout}>
+                    <Icon name="logOut" size={17} />
+                    로그아웃
+                  </button>
+                </div>
+              )}
+            </div>
+            <Link href="/add" className="btn btn-primary">
+              <Icon name="plus" size={17} strokeWidth={2.5} />
+              추가
+            </Link>
+          </>
+        ) : (
+          <Link href="/login" className="btn btn-primary">
+            <Icon name="logIn" size={17} />
+            로그인
+          </Link>
+        )}
+      </nav>
+
+      {/* 모바일: 시크릿 상태는 헤더에, 메뉴는 하단 탭 바의 "메뉴" 탭에서 연다 */}
+      {session?.secretMode && <span className="nav-secret-status"><Icon name="lock" size={14} />시크릿 켜짐</span>}
+
+      {/* 하단 탭 바도 헤더(backdrop-filter) 밖 body에 포털로 렌더링. 640px 이하에서만 보인다 */}
+      {isClient && createPortal(
+        <nav className="mobile-tabbar" aria-label="하단 메뉴">
+          {tabLinks.map(link => (
+            <Link
+              key={link.href}
+              href={link.href}
+              className={`mobile-tab${link.href === "/add" ? " is-add" : ""}`}
+              aria-current={isActive(link.href) ? "page" : undefined}
+            >
+              <Icon name={link.icon} size={21} strokeWidth={link.href === "/add" ? 2.5 : undefined} />
+              <span>{link.label}</span>
+            </Link>
+          ))}
+          <button
+            ref={toggleRef}
+            type="button"
+            className="mobile-tab"
+            onClick={() => setOpen(o => !o)}
+            aria-label={activeDownloads > 0 ? `메뉴 열기 (다운로드 ${activeDownloads}개 진행 중)` : "메뉴 열기"}
+            aria-expanded={open}
+            aria-controls="mobile-nav"
+          >
+            <Icon name="menu" size={21} />
+            <span>메뉴</span>
+            {activeDownloads > 0 && <span className="nav-dot" aria-hidden="true" />}
+          </button>
+        </nav>,
+        document.body
+      )}
+
+      {/* 헤더의 backdrop-filter가 fixed 요소의 기준 박스가 되지 않도록 body에 포털로 렌더링 */}
+      {open && createPortal(
+        <>
+          <div className="nav-backdrop" onClick={close} aria-hidden="true" />
+          <div id="mobile-nav" ref={drawerRef} className="nav-drawer" role="dialog" aria-modal="true" aria-label="메뉴">
+            <div className="nav-drawer-top">
+              <span className="brand-name">Media<span className="brand-accent">Archive</span></span>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => { close(); toggleRef.current?.focus(); }}
+                aria-label="메뉴 닫기"
+              >
+                <Icon name="x" size={18} />
+              </button>
+            </div>
+
+            {session && (
+              <div className="nav-drawer-user">
+                <span className="avatar" aria-hidden="true">{session.username.charAt(0)}</span>
+                <div>
+                  <strong>{session.username}</strong>
+                  <span>{roleLabel(session.role)}</span>
+                </div>
+              </div>
+            )}
+
+            {links.map(link => (
+              <Link
+                key={link.href}
+                href={link.href}
+                className="nav-drawer-item"
+                onClick={close}
+                aria-current={isActive(link.href) ? "page" : undefined}
+              >
+                <Icon name={link.icon} size={19} />
+                {link.label}
+                {badge(link.href)}
+              </Link>
+            ))}
+
+            {session ? (
+              <>
+                <SecretModeToggle mobile />
+                <button type="button" className="nav-drawer-item danger" onClick={handleLogout}>
+                  <Icon name="logOut" size={19} />
+                  로그아웃
+                </button>
+                <Link href="/add" className="btn btn-primary btn-lg btn-block nav-drawer-add" onClick={close}>
+                  <Icon name="plus" size={18} strokeWidth={2.5} />
+                  영상 추가
+                </Link>
+              </>
+            ) : (
+              <Link href="/login" className="btn btn-primary btn-lg btn-block nav-drawer-add" onClick={close}>
+                <Icon name="logIn" size={18} />
+                로그인
+              </Link>
+            )}
+          </div>
+        </>,
+        document.body
+      )}
+    </>
+  );
+}

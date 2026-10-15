@@ -1,0 +1,720 @@
+"use client";
+
+import { useState, useMemo, useEffect, useRef } from "react";
+import Link from "next/link";
+import MediaCard from "@/components/MediaCard";
+import ContinueWatching, { type ContinueItem } from "@/components/ContinueWatching";
+import PersonStories, { type PersonStory } from "@/components/PersonStories";
+import HomeHero from "@/components/HomeHero";
+import MediaRow from "@/components/MediaRow";
+import BulkActionBar from "@/components/BulkActionBar";
+import MediaTable from "@/components/MediaTable";
+import Icon, { type IconName } from "@/components/Icon";
+import { useSession } from "@/app/providers";
+import { useNewSince } from "@/lib/use-new-since";
+import type { HomeFeed } from "@/lib/home-feed";
+import { DEFAULT_SORT, SORT_OPTIONS, RESOLUTION_FILTERS, WATCH_STATES, filterAndSortMedia, findMatchedMarker, parseLibraryFilter, parseSearchQuery, toLibraryQuery, type LibraryFilter, type ResolutionFilter, type SceneMarker, type SortValue, type WatchState } from "@/lib/media-filter";
+import { useSavedFilters } from "@/lib/saved-filters";
+import { GRID_SIZES, PAGE_SIZES, VIEW_MODES, useLibraryView, type LibraryView } from "@/lib/library-view";
+import { personImageSrc } from "@/lib/media-url";
+
+const VISIBLE_FILTER_CHIPS = 8;
+// 첫 줄(데스크톱 4열) 썸네일은 LCP 후보라 지연 로딩하지 않음
+const EAGER_CARD_COUNT = 4;
+
+// 지난 방문 이후 추가된 영상인지 (since가 null이면 첫 방문이라 NEW를 표시하지 않음)
+const isAddedSince = (m: { createdAt: string | Date }, since: number | null) =>
+  since !== null && new Date(m.createdAt).getTime() > since;
+
+interface MediaItem {
+  id: string;
+  title: string;
+  thumbnailPath?: string | null;
+  sourceUrl?: string | null;
+  createdAt: string | Date;
+  person?: { id: string; name: string; profileImage?: string | null } | null;
+  tags?: { tagId: string; tag: { name: string } }[];
+  memo?: string | null;
+  recordedAt?: string | Date | null;
+  viewCount: number;
+  durationSec?: number | null;
+  fileSize?: number | null;
+  height?: number | null;
+  isFavorite?: boolean;
+  progress?: number;
+  watchState?: WatchState;
+  userId?: string | null;
+  _count?: { comments: number };
+  markers?: SceneMarker[];
+}
+
+interface FilterRowProps {
+  label: string;
+  icon: IconName;
+  items: string[];
+  selected: string;
+  onSelect: (value: string) => void;
+  /** 칩이 많을 때만 쓰는 펼치기 상태 */
+  expanded?: boolean;
+  onToggleExpanded?: () => void;
+  format?: (value: string) => string;
+}
+
+// 인물·태그·시청 상태 필터가 같은 모양이므로 한 컴포넌트로 렌더링
+function FilterRow({ label, icon, items, selected, onSelect, expanded = false, onToggleExpanded, format = v => v }: FilterRowProps) {
+  const visible = expanded ? items : items.slice(0, VISIBLE_FILTER_CHIPS);
+  return (
+    <div className="filter-row" role="group" aria-label={`${label} 필터`}>
+      <span className="filter-label">
+        <Icon name={icon} size={14} />
+        {label}
+      </span>
+      <div className="filter-chips">
+        {visible.map(item => (
+          <button
+            key={item}
+            type="button"
+            className="chip"
+            aria-pressed={selected === item}
+            onClick={() => onSelect(selected === item ? "" : item)}
+          >
+            {format(item)}
+          </button>
+        ))}
+        {items.length > VISIBLE_FILTER_CHIPS && (
+          <button type="button" className="chip chip-more" onClick={onToggleExpanded} aria-expanded={expanded}>
+            {expanded ? <>접기 <Icon name="chevronUp" size={14} /></> : `+${items.length - VISIBLE_FILTER_CHIPS} 더보기`}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface MediaGridProps {
+  mode?: "discover" | "library";
+  initialMedia: MediaItem[];
+  /** 로그인 사용자가 보다 만 영상 (최근 순) */
+  continueWatching: ContinueItem[];
+  /** 서버에서 고른 오늘의 추천 + 가로 줄 (영상 id) */
+  feed: HomeFeed;
+  /** 주소(쿼리스트링)에서 읽은 초기 검색·필터·정렬 */
+  initialFilter: LibraryFilter;
+  initialPage: number;
+}
+
+export default function MediaGrid({ initialMedia, continueWatching, feed, initialFilter, initialPage, mode = "discover" }: MediaGridProps) {
+  const session = useSession();
+  const [search, setSearch] = useState(initialFilter.q);
+  const [sortBy, setSortBy] = useState<SortValue>(initialFilter.sort);
+  const [page, setPage] = useState(initialPage);
+  const [personFilter, setPersonFilter] = useState(initialFilter.person);
+  const [tagFilter, setTagFilter] = useState(initialFilter.tag);
+  const [favOnly, setFavOnly] = useState(initialFilter.fav);
+  const [watchedFilter, setWatchedFilter] = useState(initialFilter.watched);
+  const [resFilter, setResFilter] = useState(initialFilter.res);
+  const [showAllPersons, setShowAllPersons] = useState(false);
+  const [showAllTags, setShowAllTags] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [savingName, setSavingName] = useState<string | null>(null);
+  const savedFilters = useSavedFilters();
+  const { view, update: updateView } = useLibraryView();
+  const pageSize = view.pageSize;
+  const searchRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const newSince = useNewSince();
+
+  // "/" 키로 검색창 바로 이동 (다른 입력 중일 때는 무시)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement;
+      if (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // 7번: 인물·태그 목록 수집
+  const allPersons = useMemo(() => {
+    const s = new Set<string>();
+    initialMedia.forEach(m => { if (m.person?.name) s.add(m.person.name); });
+    return Array.from(s).sort();
+  }, [initialMedia]);
+
+  const allTags = useMemo(() => {
+    const s = new Set<string>();
+    initialMedia.forEach(m => m.tags?.forEach(mt => s.add(mt.tag.name)));
+    return Array.from(s).sort();
+  }, [initialMedia]);
+
+  // 인물 스토리: 최근 추가순 목록이므로 처음 만나는 영상이 그 인물의 최신 영상. 새 영상이 있는 인물을 앞으로
+  const stories = useMemo(() => {
+    const map = new Map<string, PersonStory>();
+    for (const m of initialMedia) {
+      const person = m.person;
+      if (!person) continue;
+      const story = map.get(person.name) ?? { id: person.id, name: person.name, photo: personImageSrc(person), count: 0, coverId: m.id, coverPath: null, hasNew: false };
+      story.count++;
+      if (!story.coverPath && m.thumbnailPath) {
+        story.coverId = m.id;
+        story.coverPath = m.thumbnailPath;
+      }
+      if (isAddedSince(m, newSince)) story.hasNew = true;
+      map.set(person.name, story);
+    }
+    return [...map.values()].sort((a, b) => Number(b.hasNew) - Number(a.hasNew));
+  }, [initialMedia, newSince]);
+  const selectedStory = stories.find(s => s.name === personFilter);
+  const browseTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    const people = new Set(allPersons);
+    initialMedia.forEach(m => m.tags?.forEach(({ tag }) => {
+      if (!people.has(tag.name)) counts.set(tag.name, (counts.get(tag.name) ?? 0) + 1);
+    }));
+    return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  }, [initialMedia, allPersons]);
+
+  // 서버가 고른 추천·가로 줄의 id를 카드 데이터로 바꾼다 (즐겨찾기 등이 새로고침되면 함께 갱신)
+  const { featured, rows } = useMemo(() => {
+    const byId = new Map(initialMedia.map(m => [m.id, m]));
+    const pick = (ids: string[]) => ids.flatMap(id => byId.get(id) ?? []);
+    return {
+      featured: feed.featuredId ? byId.get(feed.featuredId) : undefined,
+      rows: feed.rows.map(row => ({ ...row, items: pick(row.ids) })),
+    };
+  }, [initialMedia, feed]);
+
+  const filter: LibraryFilter = useMemo(
+    () => ({ q: search, person: personFilter, tag: tagFilter, sort: sortBy, fav: favOnly, watched: watchedFilter, res: resFilter }),
+    [search, personFilter, tagFilter, sortBy, favOnly, watchedFilter, resFilter]
+  );
+  const sortedMedia = useMemo(() => filterAndSortMedia(initialMedia, filter), [initialMedia, filter]);
+  // 검색어가 구간·챕터 이름과 맞으면 결과에 그 장면을 함께 보여 준다
+  const searchTerms = useMemo(() => parseSearchQuery(filter.q), [filter.q]);
+  const matchedMarker = (media: { markers?: SceneMarker[] }) => findMatchedMarker(media.markers, searchTerms);
+
+  const totalPages = Math.max(1, Math.ceil(sortedMedia.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+
+  // 재생 화면으로 넘기는 목록 조건 (이전/다음 영상, "목록으로" 복귀에 사용)
+  const listQuery = toLibraryQuery(filter, mode === "library" ? { from: "library" } : {});
+
+  // 현재 조건을 주소에 반영해 뒤로 가기·새로고침 시에도 유지 (히스토리는 쌓지 않음)
+  useEffect(() => {
+    const url = `${window.location.pathname}${toLibraryQuery(filter, currentPage > 1 ? { page: String(currentPage) } : {})}`;
+    if (url !== `${window.location.pathname}${window.location.search}`) {
+      window.history.replaceState(null, "", url);
+    }
+  }, [filter, currentPage]);
+  const paged = sortedMedia.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  const pageItems = Array.from({ length: totalPages }, (_, i) => i + 1)
+    .filter(p => p === 1 || p === totalPages || Math.abs(p - currentPage) <= 2)
+    .reduce<(number | "…")[]>((acc, p, i, arr) => {
+      if (i > 0 && p - (arr[i - 1] as number) > 1) acc.push("…");
+      acc.push(p);
+      return acc;
+    }, []);
+
+  const handleSearch = (v: string) => { setSearch(v); setPage(1); };
+  const handleSort = (v: SortValue) => { setSortBy(v); setPage(1); };
+  const handlePerson = (v: string) => { setPersonFilter(v); setPage(1); };
+  const handleTag = (v: string) => { setTagFilter(v); setPage(1); };
+  const handleFavOnly = (v: boolean) => { setFavOnly(v); setPage(1); };
+  const handleWatched = (v: string) => { setWatchedFilter(v as WatchState | ""); setPage(1); };
+  const handleRes = (v: string) => { setResFilter(v as ResolutionFilter | ""); setPage(1); };
+  const clearFilters = () => { handlePerson(""); handleTag(""); handleFavOnly(false); handleWatched(""); handleRes(""); };
+  const resetFilters = () => { handleSearch(""); clearFilters(); handleSort(DEFAULT_SORT); };
+
+  // 저장한 조건 적용: 주소 형식으로 저장했으므로 같은 규칙으로 읽는다
+  const applySavedFilter = (query: string) => {
+    const saved = parseLibraryFilter(Object.fromEntries(new URLSearchParams(query)));
+    setSearch(saved.q);
+    setPersonFilter(saved.person);
+    setTagFilter(saved.tag);
+    setSortBy(saved.sort);
+    setFavOnly(saved.fav);
+    setWatchedFilter(saved.watched);
+    setResFilter(saved.res);
+    setPage(1);
+  };
+  const submitSavedFilter = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = savingName?.trim();
+    if (!name) return;
+    savedFilters.save(name, listQuery);
+    setSavingName(null);
+  };
+
+  // 여러 개 선택: 삭제 등으로 목록에서 사라진 영상은 선택에서도 뺀다
+  const visibleSelectedIds = [...selectedIds].filter(id => initialMedia.some(m => m.id === id));
+  const toggleSelect = (id: string) => setSelectedIds(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const exitSelectMode = () => { setSelectMode(false); setSelectedIds(new Set()); };
+
+  // 2번: 페이지 이동 시 목록 상단으로 스크롤
+  const goToPage = (p: number) => {
+    setPage(p);
+    resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const isFiltered = Boolean(search || personFilter || tagFilter || favOnly || watchedFilter || resFilter);
+  const isEmptyLibrary = initialMedia.length === 0;
+  // 시청 상태는 로그인 사용자만 기록되므로 그때만, 해상도는 해상도를 아는 영상이 있을 때만 필터에 보인다
+  const hasResolutions = initialMedia.some(m => m.height);
+  const hasFilterOptions = allPersons.length > 0 || allTags.length > 0 || Boolean(session) || hasResolutions;
+  const activeFilterCount = Number(Boolean(personFilter)) + Number(Boolean(tagFilter)) + Number(Boolean(watchedFilter)) + Number(Boolean(resFilter));
+  const watchedLabel = WATCH_STATES.find(s => s.value === watchedFilter)?.label;
+  const resLabel = RESOLUTION_FILTERS.find(r => r.value === resFilter)?.label;
+  // 정렬을 바꾼 것도 "전체 목록을 보겠다"는 뜻이라 피드를 접고 결과를 위로 올린다
+  const showFeed = mode === "discover" && !isEmptyLibrary && !isFiltered && sortBy === DEFAULT_SORT && currentPage === 1 && !selectMode;
+  const latestRow = rows.find(row => row.kind === "latest");
+
+  return (
+    <div className={`library-page${mode === "discover" ? " discovery-home" : ""}`}>
+      <div className="page-header library-page-header">
+        <div>
+          <p className="page-eyebrow">{mode === "discover" ? "둘러보기" : "영상 보관함"}</p>
+          <h1 className="page-title">{mode === "discover" ? "좋아하는 순간, 새로운 발견." : "전체 영상"}</h1>
+          <p className="page-subtitle">
+            {mode === "discover" ? "좋아하는 인물부터 새로운 영상까지, 한곳에서." : "인물과 태그로 찾고, 원하는 방식으로 정리하세요."}
+          </p>
+        </div>
+        {mode === "library" && (
+          <details className="library-collection-info">
+            <summary>컬렉션 현황 <Icon name="chevronDown" size={14} /></summary>
+            <dl className="library-summary" aria-label="라이브러리 현황">
+              <div><dt>영상</dt><dd>{initialMedia.length.toLocaleString()}<span>개</span></dd></div>
+              <div><dt>인물</dt><dd>{allPersons.length.toLocaleString()}<span>명</span></dd></div>
+              <div><dt>태그</dt><dd>{allTags.length.toLocaleString()}<span>개</span></dd></div>
+            </dl>
+          </details>
+        )}
+        {session && mode === "library" && (
+          <Link href="/add" className="btn btn-primary hide-desktop">
+            <Icon name="plus" size={17} strokeWidth={2.5} />
+            추가
+          </Link>
+        )}
+      </div>
+
+      {/* 검색 + 정렬 — 홈 맨 위에 두고, 검색·필터·정렬을 바꾸면 아래 피드 대신 결과 목록이 바로 올라온다 */}
+      <div className="library-toolbar" role="search">
+        <div className="input-group has-action library-search">
+          <Icon name="search" size={18} className="input-icon" />
+          <input
+            ref={searchRef}
+            type="search"
+            className="input-field"
+            placeholder="제목, 인물, 태그, 메모 검색"
+            aria-label="미디어 검색"
+            aria-describedby={search.trim() ? "library-search-hint" : undefined}
+            value={search}
+            onChange={e => handleSearch(e.target.value)}
+            onKeyDown={e => { if (e.key === "Escape") handleSearch(""); }}
+          />
+          <span className="input-action">
+            {search ? (
+              <button type="button" className="icon-btn icon-btn-sm" onClick={() => handleSearch("")} aria-label="검색어 지우기">
+                <Icon name="x" size={16} />
+              </button>
+            ) : (
+              <kbd className="kbd hide-mobile" title="/ 키로 검색창 이동">/</kbd>
+            )}
+          </span>
+        </div>
+        {hasFilterOptions && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            aria-expanded={showFilters}
+            aria-controls="library-filters"
+            onClick={() => setShowFilters(v => !v)}
+          >
+            <Icon name="slidersHorizontal" size={16} />
+            필터
+            {activeFilterCount > 0 && <span className="nav-badge" aria-label={`${activeFilterCount}개 적용됨`}>{activeFilterCount}</span>}
+          </button>
+        )}
+        {session && !showFeed && (
+          <button
+            type="button"
+            className="btn btn-secondary library-fav"
+            aria-pressed={favOnly}
+            onClick={() => handleFavOnly(!favOnly)}
+          >
+            <Icon name="heart" size={16} fill={favOnly ? "currentColor" : "none"} />
+            즐겨찾기
+          </button>
+        )}
+      </div>
+
+      {search.trim() && (
+        <p className="search-hint" id="library-search-hint">
+          띄어 쓴 단어는 모두 포함 · <kbd className="kbd">a|b</kbd> 둘 중 하나 · <kbd className="kbd">-단어</kbd> 빼기 · <kbd className="kbd">&quot;구절&quot;</kbd> 그대로 찾기
+        </p>
+      )}
+
+      {/* 저장한 조건 (이 브라우저에 저장) + 지금 조건 저장 */}
+      {!showFeed && sortedMedia.length > 0 && (savedFilters.list.length > 0 || listQuery) && (
+        <div className="saved-filters" role="group" aria-label="저장한 조건">
+          {savedFilters.list.map(saved => (
+            <span key={saved.name} className="saved-filter">
+              <button type="button" className="chip" aria-pressed={saved.query === listQuery} onClick={() => applySavedFilter(saved.query)}>
+                {saved.name}
+              </button>
+              <button type="button" className="saved-filter-remove" onClick={() => savedFilters.remove(saved.name)} aria-label={`저장한 조건 ${saved.name} 지우기`} title="지우기">
+                <Icon name="x" size={12} />
+              </button>
+            </span>
+          ))}
+          {listQuery && (savingName === null ? (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSavingName(search.trim() || personFilter || tagFilter)}>
+              <Icon name="plus" size={14} />
+              현재 조건 저장
+            </button>
+          ) : (
+            <form className="saved-filter-form" onSubmit={submitSavedFilter}>
+              <input
+                className="input-field"
+                value={savingName}
+                onChange={e => setSavingName(e.target.value)}
+                onKeyDown={e => { if (e.key === "Escape") setSavingName(null); }}
+                maxLength={30}
+                placeholder="조건 이름"
+                aria-label="저장할 조건 이름"
+                autoFocus
+              />
+              <button type="submit" className="btn btn-primary btn-sm" disabled={!savingName.trim()}>저장</button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSavingName(null)}>취소</button>
+            </form>
+          ))}
+        </div>
+      )}
+
+      {/* 7번: 인물·태그 필터 (필터 버튼으로 펼침) */}
+      {hasFilterOptions && showFilters && (
+        <div className="card filter-panel" id="library-filters">
+          {allPersons.length > 0 && (
+            <FilterRow
+              label="인물"
+              icon="user"
+              items={allPersons}
+              selected={personFilter}
+              onSelect={handlePerson}
+              expanded={showAllPersons}
+              onToggleExpanded={() => setShowAllPersons(!showAllPersons)}
+            />
+          )}
+          {allTags.length > 0 && (
+            <FilterRow
+              label="태그"
+              icon="tag"
+              items={allTags}
+              selected={tagFilter}
+              onSelect={handleTag}
+              expanded={showAllTags}
+              onToggleExpanded={() => setShowAllTags(!showAllTags)}
+              format={t => `#${t}`}
+            />
+          )}
+          {session && (
+            <FilterRow
+              label="시청 상태"
+              icon="eye"
+              items={WATCH_STATES.map(s => s.value)}
+              selected={watchedFilter}
+              onSelect={handleWatched}
+              format={v => WATCH_STATES.find(s => s.value === v)?.label ?? v}
+            />
+          )}
+          {hasResolutions && (
+            <FilterRow
+              label="해상도"
+              icon="hardDrive"
+              items={RESOLUTION_FILTERS.map(r => r.value)}
+              selected={resFilter}
+              onSelect={handleRes}
+              format={v => RESOLUTION_FILTERS.find(r => r.value === v)?.label ?? v}
+            />
+          )}
+        </div>
+      )}
+
+      {/* 추천·보다 만 영상·가로 줄 — 조건 없이 첫 페이지를 볼 때만 */}
+      {showFeed && (
+        <>
+          <nav className="discovery-jump-links" aria-label="영상 둘러보기">
+            {featured && <a href="#today-pick" aria-current="location">오늘의 발견</a>}
+            {latestRow && <a href="#new-videos">새 영상</a>}
+            {stories.length > 0 && <a href="#browse-people">인물별 보기</a>}
+            <Link href="/library">전체 영상 <Icon name="chevronRight" size={14} /></Link>
+          </nav>
+          {featured && <div id="today-pick"><HomeHero media={featured} reason={feed.featuredReason} /></div>}
+          <ContinueWatching items={continueWatching} />
+          {latestRow && <MediaRow kind={latestRow.kind} title={latestRow.title} items={latestRow.items} isNew={m => isAddedSince(m, newSince)} />}
+          {browseTags.length > 0 && (
+            <section className="discovery-topics" aria-labelledby="browse-topics-title">
+              <div>
+                <h2 id="browse-topics-title">어떤 영상이 끌리나요?</h2>
+                <p>관심 있는 주제로 바로 찾아보세요.</p>
+              </div>
+              <div className="discovery-topic-links">
+                {browseTags.map(([name, count]) => (
+                  <button key={name} type="button" onClick={() => handleTag(name)}>
+                    <span>#{name}</span><span className="discovery-topic-count">{count}</span><Icon name="chevronRight" size={15} />
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+          {stories.length > 0 && <div id="browse-people"><PersonStories stories={stories} selected={personFilter} onSelect={handlePerson} /></div>}
+          {rows.filter(row => row.kind !== "latest").map(row => (
+            <MediaRow key={row.kind} kind={row.kind} title={row.title} items={row.items} isNew={m => isAddedSince(m, newSince)} />
+          ))}
+          <div className="discovery-library-link">
+            <div><h2>마음에 드는 영상을 더 찾아보세요.</h2><p>{initialMedia.length.toLocaleString()}개의 영상을 인물과 태그로 둘러볼 수 있어요.</p></div>
+            <Link href="/library" className="btn btn-secondary">전체 영상 보기 <Icon name="chevronRight" size={16} /></Link>
+          </div>
+          {session === null && (
+            <aside className="discovery-save-note">
+              <Icon name="heart" size={20} />
+              <div><h2>좋아하는 순간을 다시 만나는 방법.</h2><p>로그인하면 즐겨찾기와 재생목록에 담고, 보던 영상도 이어볼 수 있어요.</p></div>
+              <Link href="/login" className="btn btn-primary">로그인하고 저장하기</Link>
+            </aside>
+          )}
+        </>
+      )}
+
+      {!showFeed && <>
+      {/* 10번: 총 개수 + 적용된 필터 */}
+      <div className="result-bar" ref={resultsRef} id="library-results">
+        <p className="result-count" aria-live="polite">
+          <span className="status-dot" aria-hidden="true" />
+          {isFiltered ? (
+            <span>검색 결과 <strong>{sortedMedia.length.toLocaleString()}</strong>개 / 전체 {initialMedia.length.toLocaleString()}개</span>
+          ) : (
+            <span>보관된 미디어 <strong>{initialMedia.length.toLocaleString()}</strong>개</span>
+          )}
+        </p>
+        <select className="input-field view-select result-sort" aria-label="정렬 기준" value={sortBy} onChange={e => handleSort(e.target.value as SortValue)}>
+          {SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+        {(personFilter || tagFilter || favOnly || watchedFilter || resFilter) && (
+          <div className="active-filters">
+            {favOnly && (
+              <button type="button" className="chip chip-removable" onClick={() => handleFavOnly(false)} aria-label="즐겨찾기 필터 해제">
+                즐겨찾기
+                <Icon name="x" size={13} />
+              </button>
+            )}
+            {watchedLabel && (
+              <button type="button" className="chip chip-removable" onClick={() => handleWatched("")} aria-label={`시청 상태 필터 ${watchedLabel} 해제`}>
+                {watchedLabel} 영상
+                <Icon name="x" size={13} />
+              </button>
+            )}
+            {resLabel && (
+              <button type="button" className="chip chip-removable" onClick={() => handleRes("")} aria-label={`해상도 필터 ${resLabel} 해제`}>
+                {resLabel}
+                <Icon name="x" size={13} />
+              </button>
+            )}
+            {personFilter && (
+              <button type="button" className="chip chip-removable" onClick={() => handlePerson("")} aria-label={`인물 필터 ${personFilter} 해제`}>
+                {personFilter}
+                <Icon name="x" size={13} />
+              </button>
+            )}
+            {selectedStory && (
+              <Link href={`/persons/${selectedStory.id}`} className="btn btn-ghost btn-sm">
+                <Icon name="user" size={14} />
+                인물 페이지
+              </Link>
+            )}
+            {tagFilter && (
+              <button type="button" className="chip chip-removable" onClick={() => handleTag("")} aria-label={`태그 필터 ${tagFilter} 해제`}>
+                #{tagFilter}
+                <Icon name="x" size={13} />
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={clearFilters}>
+              적용된 필터 초기화
+            </button>
+          </div>
+        )}
+        {session && sortedMedia.length > 0 && !selectMode && (
+          <button type="button" className="btn btn-ghost btn-sm result-select" onClick={() => setSelectMode(true)}>
+            <Icon name="checkSquare" size={15} />
+            여러 개 선택
+          </button>
+        )}
+        {/* 보기 방식·격자 크기·한 페이지 개수 (이 브라우저에 기억) */}
+        {sortedMedia.length > 0 && (
+          <div className="view-controls">
+            <div className="view-switch" role="group" aria-label="보기 방식">
+              {VIEW_MODES.map(mode => (
+                <button
+                  key={mode.value}
+                  type="button"
+                  className="icon-btn icon-btn-sm"
+                  aria-pressed={view.mode === mode.value}
+                  onClick={() => updateView({ mode: mode.value })}
+                  aria-label={`${mode.label} 보기`}
+                  title={`${mode.label} 보기`}
+                >
+                  <Icon name={mode.icon} size={16} />
+                </button>
+              ))}
+            </div>
+            {view.mode === "grid" && (
+              <select className="input-field view-select" aria-label="격자 크기" value={view.size} onChange={e => updateView({ size: e.target.value as LibraryView["size"] })}>
+                {GRID_SIZES.map(size => <option key={size.value} value={size.value}>크기 {size.label}</option>)}
+              </select>
+            )}
+            <select
+              className="input-field view-select"
+              aria-label="한 페이지 개수"
+              value={pageSize}
+              onChange={e => { updateView({ pageSize: Number(e.target.value) as LibraryView["pageSize"] }); setPage(1); }}
+            >
+              {PAGE_SIZES.map(size => <option key={size} value={size}>{size}개씩</option>)}
+            </select>
+          </div>
+        )}
+      </div>
+
+      {sortedMedia.length === 0 ? (
+        <div className="empty-state">
+          <div className="empty-state-icon">
+            <Icon name={isEmptyLibrary ? "film" : "search"} size={28} />
+          </div>
+          <h2 className="empty-state-title">
+            {isEmptyLibrary ? "아직 저장된 영상이 없습니다" : "검색 결과가 없습니다"}
+          </h2>
+          <p className="empty-state-desc">
+            {isEmptyLibrary
+              ? "YouTube 등에서 원하는 영상을 다운로드하고 나만의 미디어 보관함을 만들어 보세요."
+              : "입력하신 검색어나 필터 조건에 일치하는 영상이 없습니다. 조건을 변경해 보세요."}
+          </p>
+          <div className="empty-state-actions">
+            {!isEmptyLibrary ? (
+              <>
+                <button type="button" onClick={resetFilters} className="btn btn-primary">
+                  <Icon name="refresh" size={16} />
+                  검색 및 필터 초기화
+                </button>
+                <Link href="/" className="btn btn-secondary">추천 영상 둘러보기</Link>
+              </>
+            ) : session === null ? (
+              <Link href="/login" className="btn btn-primary btn-lg">
+                <Icon name="logIn" size={18} />
+                로그인하고 시작하기
+              </Link>
+            ) : (
+              <Link href="/add" className="btn btn-primary btn-lg">
+                <Icon name="plus" size={18} strokeWidth={2.5} />
+                첫 영상 추가하기
+              </Link>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          {view.mode === "table" ? (
+            <MediaTable
+              items={paged}
+              listQuery={listQuery}
+              sortBy={sortBy}
+              onSort={handleSort}
+              isNew={m => isAddedSince(m, newSince)}
+              selectMode={selectMode}
+              selectedIds={selectedIds}
+              onToggleSelect={toggleSelect}
+              matchedMarker={matchedMarker}
+            />
+          ) : (
+            <div className={`media-grid ${view.mode === "list" ? "is-list" : `is-${view.size}`}`}>
+              {paged.map((media, index) => (
+                <MediaCard
+                  key={media.id}
+                  media={media}
+                  eager={index < EAGER_CARD_COUNT}
+                  isNew={isAddedSince(media, newSince)}
+                  listQuery={listQuery}
+                  selectMode={selectMode}
+                  selected={selectedIds.has(media.id)}
+                  onToggleSelect={toggleSelect}
+                  matchedMarker={matchedMarker(media)}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* 2번: 페이지네이션 */}
+          {totalPages > 1 && (
+            <nav className="pagination" aria-label="페이지 이동">
+              <button
+                type="button"
+                className="page-btn"
+                onClick={() => goToPage(Math.max(1, currentPage - 1))}
+                disabled={currentPage === 1}
+                aria-label="이전 페이지"
+              >
+                <Icon name="chevronLeft" size={16} />
+                <span className="hide-mobile">이전</span>
+              </button>
+
+              {pageItems.map((p, i) =>
+                p === "…" ? (
+                  <span key={`ellipsis-${i}`} className="page-ellipsis" aria-hidden="true">…</span>
+                ) : (
+                  <button
+                    key={p}
+                    type="button"
+                    className="page-btn"
+                    onClick={() => goToPage(p)}
+                    aria-current={currentPage === p ? "page" : undefined}
+                    aria-label={`${p}페이지`}
+                  >
+                    {p}
+                  </button>
+                )
+              )}
+
+              <button
+                type="button"
+                className="page-btn"
+                onClick={() => goToPage(Math.min(totalPages, currentPage + 1))}
+                disabled={currentPage === totalPages}
+                aria-label="다음 페이지"
+              >
+                <span className="hide-mobile">다음</span>
+                <Icon name="chevronRight" size={16} />
+              </button>
+            </nav>
+          )}
+        </>
+      )}
+
+      </>}
+
+      {selectMode && (
+        <BulkActionBar
+          selectedIds={visibleSelectedIds}
+          onSelectAll={() => setSelectedIds(new Set(sortedMedia.map(m => m.id)))}
+          onClearSelection={() => setSelectedIds(new Set())}
+          onExit={exitSelectMode}
+        />
+      )}
+    </div>
+  );
+}

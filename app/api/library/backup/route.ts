@@ -1,0 +1,31 @@
+import fs from "fs";
+import { NextResponse } from "next/server";
+import { forbidden, getSessionUser, isAdmin } from "@/lib/api-auth";
+import { resolveDatabasePath } from "@/lib/media-files";
+import { toLocalDateString } from "@/lib/local-date";
+import { prisma } from "@/lib/prisma";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * DB 파일 백업 다운로드 (관리자 전용 — 계정 정보가 들어 있다).
+ * 복원: 서버를 끈 뒤 받은 파일로 prisma/dev.db 를 교체한다.
+ */
+export async function GET() {
+  const user = await getSessionUser();
+  if (!isAdmin(user)) return forbidden("관리자만 백업할 수 있습니다");
+  if (!user?.secretMode && await prisma.media.count({ where: { isHidden: true } })) return forbidden("숨긴 영상 정보가 포함되어 있습니다. 시크릿 모드를 켠 뒤 DB를 백업해 주세요.");
+  const dbPath = resolveDatabasePath();
+  if (!dbPath || !fs.existsSync(dbPath)) {
+    return NextResponse.json({ error: "DB 파일을 찾을 수 없습니다" }, { status: 404 });
+  }
+  // 읽는 동안 쓰기가 섞이지 않도록 전체를 한 번에 읽어 보낸다 (개인용 DB라 크기가 작음)
+  const data = fs.readFileSync(dbPath);
+  return new NextResponse(data, {
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": `attachment; filename="media-archive-${toLocalDateString()}.db"`,
+      "Content-Length": String(data.length),
+    },
+  });
+}

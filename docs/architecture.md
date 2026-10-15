@@ -1,0 +1,624 @@
+# MediaServer 프로그램 구조 문서
+
+---
+
+## 1. 전체 개요
+
+YouTube URL을 입력하면 영상을 다운로드해 서버에 저장하고, 브라우저에서 스트리밍 재생할 수 있는 **개인용 미디어 아카이브 서버**입니다.
+
+```
+사용자 브라우저
+      │
+      │ HTTP 요청
+      ▼
+┌─────────────────────────────┐
+│   Next.js 서버 (port 3000)  │
+│                             │
+│  페이지 (화면)               │
+│  API (데이터 처리)            │
+│  라이브러리 (공통 기능)        │
+└──────────┬──────────────────┘
+           │
+     ┌─────┴──────┐
+     │            │
+     ▼            ▼
+  SQLite DB    파일 시스템
+ (dev.db)    (동영상/썸네일)
+```
+
+---
+
+## 2. 기술 스택
+
+| 항목 | 사용 기술 | 역할 |
+|------|-----------|------|
+| 프레임워크 | Next.js 16.2.7 (App Router) | 서버 + 화면 통합 |
+| 언어 | TypeScript | 전체 코드 |
+| UI 라이브러리 | React 19 | 화면 컴포넌트 |
+| 스타일 | 전역 CSS 디자인 시스템 (`app/globals.css`) | 색상·간격 토큰, 버튼·카드·모달 등 공통 클래스, 반응형 |
+| 글꼴 | Pretendard (`next/font/local`, OFL-1.1) | 한글 UI 글꼴 (빌드 시 번들, 외부 CDN 불필요) |
+| 아이콘 | 자체 SVG 아이콘 (`components/Icon.tsx`) | 외부 아이콘 라이브러리 없이 사용 |
+| DB | SQLite (파일 기반) | 데이터 저장 |
+| DB ORM | Prisma 5.22 | DB 접근 추상화 |
+| 인증 | JWT (jose 라이브러리) | 로그인 세션 |
+| 비밀번호 | bcryptjs | 비밀번호 암호화 |
+| 영상 다운로드 | yt-dlp (외부 실행파일) | YouTube 다운로드 |
+| 영상 처리 | ffmpeg-static | 영상/음성 병합, 길이·해상도 읽기(`lib/media-probe.ts`) |
+| 백그라운드 작업 | `instrumentation.ts` + DB 대기열(DownloadJob) | 서버 프로세스 안에서 다운로드를 한 번에 하나씩 처리 (창을 닫아도 계속) |
+
+---
+
+## 3. 데이터베이스 구조
+
+### 사용 DB: SQLite
+
+파일 한 개(`prisma/dev.db`)가 데이터베이스 전체입니다.  
+별도 DB 서버 설치가 필요 없고 프로그램 폴더 안에 포함됩니다.  
+이 PC에서는 2026-10-14부터 개발판(`npm run dev`)도 `.env`의 `DATABASE_URL`로 배포판 DB(`dist/MediaServer-Local/prisma/dev.db`)와 로그인 키를 같이 씁니다. 자세한 내용은 `docs/troubleshooting-portable-package.md`의 "개발판과 배포판이 같은 DB 쓰기"를 보세요.
+
+---
+
+### 테이블과 관계도
+
+아래 그림은 기본 7개 테이블입니다. 즐겨찾기·이어보기·재생목록·다운로드 대기열용 5개 테이블은 그림 아래 표에 있습니다.
+
+```
+┌──────────┐         ┌──────────────┐         ┌──────────┐
+│   User   │         │    Media     │         │  Person  │
+├──────────┤         ├──────────────┤         ├──────────┤
+│ id (PK)  │◄──┐     │ id (PK)      │ ┌──────►│ id (PK)  │
+│ username │   │     │ title        │ │       │ name     │
+│ password │   │     │ filePath     │ │       │ profileImage│
+│ role     │   └─────│ userId (FK)  │ │       └──────────┘
+│ createdAt│         │ personId(FK) │─┘
+└──────────┘         │ thumbnailPath│
+      │              │ sourceUrl    │
+      │              │ memo         │
+      │              │ recordedAt   │
+      │              │ type         │
+      │              │ viewCount    │
+      │              │ durationSec  │  (길이·해상도·용량:
+      │              │ width/height │   다운로드 시 저장,
+      │              │ fileSize     │   기존 영상은 설정 화면에서 채움)
+      │              │ createdAt    │
+      │              └──────┬───────┘
+      │                     │
+      │              ┌──────┴───────┐
+      │              │   MediaTag   │  (중간 테이블)
+      │              ├──────────────┤
+      │              │ mediaId (FK) │──► Media
+      │              │ tagId (FK)   │──► Tag
+      │              └──────────────┘
+      │
+      │              ┌──────────────┐
+      └─────────────►│   Comment    │
+                     ├──────────────┤
+                     │ id (PK)      │
+                     │ content      │
+                     │ mediaId (FK) │──► Media
+                     │ userId (FK)  │──► User
+                     │ createdAt    │
+                     │ updatedAt    │
+                     └──────────────┘
+
+┌──────────┐
+│   Tag    │
+├──────────┤
+│ id (PK)  │◄── MediaTag (다대다 관계)
+│ name     │
+└──────────┘
+
+┌──────────────┐
+│   Settings   │
+├──────────────┤
+│ id (PK)      │  (독립 테이블, 앱 설정 저장)
+│ key (unique) │
+│ value        │
+│ updatedAt    │
+└──────────────┘
+```
+
+### 테이블별 설명
+
+| 테이블 | 역할 |
+|--------|------|
+| **User** | 계정 정보. 첫 가입자는 자동으로 ADMIN, 이후는 USER |
+| **Media** | 저장된 영상 1개. 파일 경로, 썸네일, 출처 URL 등 보관 |
+| **Person** | 영상에 등장하는 인물. 같은 이름이면 같은 인물로 연결 |
+| **Tag** | 태그 목록. 예: "라이브", "직캠" |
+| **MediaTag** | Media ↔ Tag 다대다 연결 (영상 하나에 태그 여러 개) |
+| **Comment** | 영상에 달린 댓글 |
+| **Settings** | 앱 설정. 현재 `DOWNLOAD_PATH` (영상 저장 경로) 키 사용 |
+| **WatchProgress** | 사용자별 재생 위치 (`userId`+`mediaId` 기본키, `position`, `duration`, `completed`). 이어서 보기·카드 진행률에 사용 |
+| **Favorite** | 사용자별 즐겨찾기 (`userId`+`mediaId` 기본키) |
+| **Playlist** | 사용자의 재생목록 (`name`, `userId`) |
+| **PlaylistItem** | 재생목록에 담긴 영상과 순서 (`playlistId`+`mediaId` 기본키, `position`) |
+| **DownloadJob** | 다운로드 대기열 작업. `status`: QUEUED → RUNNING → DONE / FAILED / CANCELED, `progress`, `options`(인물·태그·메모·날짜·자막 JSON), 완료 시 `mediaId` |
+| **MediaMarker** | 영상 구간 마커("킬링파트" 등)와 원본 챕터. `mediaId`, `kind`(`segment` 직접 저장한 구간 / `chapter` 받을 때 가져온 챕터), `label`, `startSec`, `endSec`. 영상이 지워지면 함께 삭제. `lib/media-markers.ts`가 기존 DB에 표와 `kind` 칸을 자동 생성(`prisma db push` 불필요) |
+| **PersonProfile** | 인물 소개·프로필 표 (`personId` 기본키, `wikiUrl` 나무위키 주소, `summary`, `facts` JSON `[["본명","김나영"],…]`, `fetchedAt` 나무위키에서 가져온 시각). 인물이 지워지면 함께 삭제. `lib/person-profile.ts`가 기존 DB에 자동 생성 |
+
+`Person.profileImage`에는 인물 페이지에서 올린 프로필 사진 경로(`/media/persons/<인물id>-<시각>.jpg|png|webp`)가 들어갑니다. 사진은 `/api/persons/[id]/image`로 보여 주며, 인물을 지우면 사진 파일도 지우고, 합치면 합쳐지는 인물에 사진이 없을 때 넘겨줍니다.
+
+### 핵심 관계 요약
+
+- **User → Media**: 1명이 여러 영상 보유 (1:N)
+- **Person → Media**: 1명이 여러 영상에 등장 (1:N)
+- **Media ↔ Tag**: 영상 하나에 태그 여러 개, 태그 하나가 여러 영상에 (N:M) → MediaTag로 연결
+- **Media → Comment**: 영상 하나에 댓글 여러 개 (1:N)
+- **User → Comment**: 1명이 여러 댓글 작성 (1:N)
+- **User ↔ Media (WatchProgress, Favorite)**: 사용자별 시청 위치·즐겨찾기 (N:M). 사용자나 영상이 지워지면 함께 삭제(Cascade)
+- **User → Playlist → PlaylistItem → Media**: 재생목록은 본인만 보고 고칠 수 있음. 영상이 지워지면 목록에서도 빠짐
+
+---
+
+## 4. 폴더 구조
+
+```
+D:\Myproject\
+│
+├── app/                        ← Next.js App Router (페이지 + API)
+│   ├── layout.tsx              ← 전체 공통 레이아웃 (Nav, 글꼴, 탭 제목 템플릿 "%s · Media Archive")
+│   ├── globals.css             ← 디자인 시스템 (토큰 + 공통/화면별 스타일)
+│   ├── page.tsx                ← 메인 페이지 (영상 목록)
+│   ├── providers.tsx           ← 전역 상태 (세션, Toast)
+│   ├── loading.tsx             ← 페이지 이동 중 스켈레톤
+│   ├── error.tsx               ← 예기치 못한 오류 화면 (다시 시도)
+│   ├── not-found.tsx           ← 404 화면
+│   ├── manifest.ts             ← 앱 설치 정보 (아이콘: public/icon-192.png·icon-512.png, app/apple-icon.png)
+│   │
+│   ├── add/page.tsx            ← 영상 추가 페이지 (+ layout.tsx: 탭 제목)
+│   ├── play/[id]/page.tsx      ← 영상 재생 페이지 (+ loading.tsx). ?list=재생목록id 면 재생목록 순서로 이어 재생
+│   ├── shorts/page.tsx         ← 쇼츠 (영상만, 들어올 때마다 무작위 순서, ?person=인물id 면 그 인물만, 첫 구간 마커가 있으면 그 구간을 하이라이트로)
+│   ├── persons/[id]/page.tsx   ← 인물 페이지 (프로필 사진·영상 수·조회 합계·즐겨찾기 수, 모두 재생·쇼츠로 보기, 영상 전체, 관리자는 사진 올리기·지우기)
+│   ├── stats/page.tsx          ← 나의 리포트 (WatchProgress·즐겨찾기·재생목록 집계, 로그인 필요)
+│   ├── edit/[id]/page.tsx      ← 영상 편집 페이지 (+ loading.tsx)
+│   ├── downloads/page.tsx      ← 다운로드 대기열 (+ layout.tsx: 탭 제목)
+│   ├── playlists/page.tsx      ← 내 재생목록 모음
+│   ├── playlists/[id]/page.tsx ← 재생목록 상세 (순서 바꾸기·빼기·모두 재생)
+│   ├── manage/page.tsx         ← 분류 관리 (인물·태그 이름 변경/합치기/삭제, 관리자 전용)
+│   ├── login/page.tsx          ← 로그인 페이지 (+ layout.tsx: 탭 제목)
+│   ├── register/page.tsx       ← 회원가입 페이지 (+ layout.tsx: 탭 제목)
+│   ├── settings/page.tsx       ← 설정 페이지 (+ layout.tsx: 탭 제목)
+│   │
+│   └── api/                    ← REST API
+│       ├── auth/
+│       │   ├── login/          ← POST 로그인
+│       │   ├── logout/         ← POST 로그아웃
+│       │   ├── register/       ← POST 회원가입
+│       │   └── session/        ← GET 현재 세션 조회
+│       ├── media/
+│       │   ├── route.ts        ← GET 목록, POST 다운로드 대기열에 추가
+│       │   ├── metadata/       ← POST URL 미리보기 (제목·썸네일·길이·중복 여부)
+│       │   ├── bulk/           ← POST 여러 영상 일괄 작업
+│       │   └── [id]/
+│       │       ├── route.ts    ← PATCH 수정, DELETE 삭제
+│       │       ├── view/       ← POST 조회수 증가
+│       │       ├── markers/    ← POST 구간 추가, [markerId]/ DELETE 구간 삭제 (등록자·관리자)
+│       │       └── redownload/ ← POST 재다운로드
+│       ├── downloads/          ← GET 대기열 목록, DELETE 끝난 작업 정리
+│       │   └── [id]/           ← POST 다시 시도, DELETE 취소/목록에서 지우기
+│       ├── progress/[mediaId]/ ← POST 재생 위치 저장, DELETE 이어보기에서 지우기
+│       ├── visit/              ← POST 방문 기록(오늘 날짜·마지막 방문 시각), 이전 방문 시각 반환 → NEW 기준
+│       ├── shorts-watch/[mediaId]/ ← POST 쇼츠로 본 시간(초)을 오늘 날짜에 더하기
+│       ├── favorites/[mediaId]/← POST 즐겨찾기 켜기/끄기
+│       ├── playlists/          ← GET·POST 재생목록
+│       │   └── [id]/           ← PATCH 이름 변경, DELETE 삭제
+│       │       └── items/      ← POST 추가, PUT 순서 변경, DELETE 빼기
+│       ├── taxonomy/           ← GET 인물·태그 목록 (사용 횟수 포함, 자동완성용)
+│       ├── persons/[id]/       ← PATCH 이름 변경·합치기, DELETE (관리자)
+│       │   ├── image/          ← GET 프로필 사진, POST 올리기(JPG·PNG·WebP 5MB 이하), DELETE 지우기 (올리기·지우기는 관리자)
+│       │   └── profile/        ← PUT 소개·프로필 표 저장(+ 가져온 사진), DELETE 지우기, fetch/ POST 나무위키에서 가져오기(저장 안 함) (관리자)
+│       ├── tags/[id]/          ← PATCH 이름 변경·합치기, DELETE (관리자)
+│       ├── library/
+│       │   ├── storage/        ← GET 라이브러리 용량·디스크 남은 공간
+│       │   ├── refresh-info/   ← POST 비어 있는 길이·해상도·용량 채우기
+│       │   ├── fetch-chapters/ ← GET 진행 상황 / POST 기존 영상 챕터 가져오기 시작
+│       │   ├── export/         ← GET 라이브러리 JSON 내보내기
+│       │   └── backup/         ← GET DB 파일 백업 (관리자)
+│       ├── stream/             ← GET 영상/썸네일/자막 스트리밍
+│       ├── comments/[mediaId]/ ← GET·POST 댓글
+│       │   └── [commentId]/    ← DELETE 댓글 삭제
+│       ├── settings/           ← GET·POST 앱 설정
+│       └── fs/                 ← GET 폴더 탐색 (다운로드 경로 설정용)
+│
+├── components/                 ← 재사용 UI 컴포넌트
+│   ├── Nav.tsx                 ← 상단 네비게이션 바 (데스크톱: 홈·탐색·재생목록 + 프로필 메뉴(다운로드·분류 관리·설정·로그아웃), 모바일: 하단 탭 바 + "메뉴" 탭의 드로어, 다운로드 진행 배지·완료 알림)
+│   ├── MediaGrid.tsx           ← 영상 카드 그리드 + 인물 스토리 + 검색/필터(필터 버튼으로 펼침)/즐겨찾기 + 여러 개 선택
+│   ├── MediaCard.tsx           ← 영상 카드 1개 (인물(누르면 인물 페이지)·짧은 제목 1줄·날짜/태그 한 줄, 길이·시청 진행률·즐겨찾기·NEW·선택 체크)
+│   ├── PersonStories.tsx       ← 홈 상단 인물 줄 (프로필 사진, 없으면 최신 썸네일 동그라미, 새 영상이 있으면 링 강조, 누르면 인물 필터 + 결과 막대에 "인물 페이지" 링크, 마우스로 끌어 좌우 이동)
+│   ├── PersonAvatar.tsx        ← 인물 동그라미 (프로필 사진 → 대체 이미지 → 이름 첫 글자)
+│   ├── PersonPhotoEditor.tsx   ← 인물 페이지의 프로필 사진 바꾸기·지우기 (관리자)
+│   ├── PersonProfile.tsx       ← 인물 페이지 소개·프로필 표 (관리자: 나무위키 주소로 가져오기 → 확인·수정 → 저장, 항목 추가·삭제, 정보 지우기)
+│   ├── HomeHero.tsx            ← 홈 "오늘의 추천" 배너 (소리 없는 미리보기, 지금 보기·즐겨찾기)
+│   ├── MediaRow.tsx            ← 홈 가로 줄 (최애 인물·즐겨찾기·많이 본·아직 안 본, 마우스로 끌어 좌우 이동)
+│   ├── PreviewVideo.tsx        ← 소리 없는 미리보기 영상 (lib/highlight.ts 구간 반복, 720p 사본 먼저 시도하고 없으면 원본)
+│   ├── ShortsFeed.tsx          ← 쇼츠 세로 피드 (스크롤 위치로 현재 영상 판단, 앞뒤 1개만 영상 로드, 720p 사본이 있으면 그것으로(서버가 `lowQuality` 표시만 넘김), 첫 구간 마커 또는 하이라이트 15초 후 자동 다음, 5초 넘게 보면 조회수 + 로그인 시 본 시간 서버 기록)
+│   ├── ContinueWatching.tsx    ← 홈 "이어서 보기" 줄 (마우스로 끌어 좌우 이동)
+│   ├── BulkActionBar.tsx       ← 선택한 영상 일괄 작업 막대 (태그·인물·재생목록·다시 받기·삭제)
+│   ├── MediaTable.tsx          ← 홈 "표" 보기 (길이·해상도·용량·조회·추가일 머리글로 정렬, 여러 개 선택)
+│   ├── FavoriteButton.tsx      ← 즐겨찾기 버튼 (카드용/재생 화면용)
+│   ├── VideoPlayer.tsx         ← 영상 플레이어 (이어보기·앞뒤로 넘기기(10초·1분·10분 버튼: 좁은 화면·터치 기기에서 영상 아래 줄, 전체 화면에서는 기본 재생 막대 위에 겹쳐 만지면 보이고 3초 뒤 숨음 + 전체 화면 끝내기. 기본 전체 화면 버튼은 <video>만 키워 버튼이 가려지므로 controlsList="nofullscreen"으로 빼고 플레이어 틀로 전체 화면, 휴대폰에서 가로 영상이면 가로로 고정)·자막(툴바에서 끔·파일 자막·"한국어 (자동 번역)" 고르기, 자막을 켜면 자막 배경 진하기(진하게=브라우저 기본·보통 50%·연하게 25%·없음=글자 그림자, localStorage captionBg, .video-frame[data-caption-bg] ::cue), 등록자·ADMIN에게 "번역 자막 만들기" 버튼·진행률·멈춤·"번역 안 된 N줄 다시 번역", docs/auto-subtitles.md)·단축키·재생 속도·재생 순서(끝나면 멈춤·순차·반복·랜덤, localStorage 기억, 예전 자동 재생 끔→멈춤으로 이어받음. 랜덤은 재생 화면이 넘긴 목록(queue)에서 이 탭에서 아직 안 본 영상을 고르고 다 보면 다시 섞음, sessionStorage player-shuffle-played:목록쿼리. 화면 속 화면·다른 창을 보는 중에 끝나면 카운트다운·페이지 이동 없이 같은 <video>에서 다음 영상을 바로 틀어 PiP 창을 유지(진행 저장·조회수·랜덤 기록은 그 영상 기준, 이 페이지 자막·가사 트랙은 뗌, 720p로 보던 중이면 사본이 있을 때만 720p), PiP가 닫히고 탭이 보이면 그 영상 페이지로 이동(위치 저장 후). Media Session nexttrack으로 PiP 창·OS 미디어 조작에 다음 버튼)·구간 재생·극장 모드(T)·화면 속 화면(I, 탭 전환 등으로 화면을 벗어나면 지원 브라우저에서 자동 전환: Media Session `enterpictureinpicture` + Safari `autopictureinpicture`), 화질(자동·원본·720p, 자동 = 바깥 접속(사설 IP·localhost 아님)·데이터 절약 모드·30초 안에 2번 끊김·이 기기에서 열 수 없는 형식이면 720p, 바꿀 때 위치·재생 상태 유지, 720p 사본으로 재생 중이면 영상 왼쪽 위에 "720p" 배지, 설정은 localStorage))
+│   ├── useAutoSubtitles.ts     ← (클라이언트) 자동 번역 자막: 스크립트 TextTrack(ko-auto)에 번역 줄을 4초마다 `?after=seq`로 받아 넣음, 시작·멈춤
+│   ├── PlaylistPanel.tsx       ← 재생 화면 재생목록 패널 (재생목록으로 재생 중일 때, 지금 영상 강조)
+│   ├── CollapsibleText.tsx     ← 긴 글 접기 (3줄 또는 180자 넘으면 "더보기/접기", 재생 화면 메모)
+│   ├── SegmentMarkers.tsx      ← 재생 화면 구간 목록 (누르면 그 구간만 재생 후 멈춤, 등록자·관리자는 "여기서 구간 시작 → 여기까지 → 이름" 으로 추가·삭제. 위치는 장면 막대에 표시)
+│   ├── SceneBar.tsx            ← 플레이어 아래 장면 막대 (챕터 칸·구간 강조·지금 위치, 마우스를 올리면 장면 이미지·시각·챕터 이름, 누르면 이동)
+│   ├── ChapterList.tsx         ← 재생 화면 챕터 칩 (누르면 그 시각부터 계속 재생, 등록자·관리자는 지우기)
+│   ├── SceneMatchLink.tsx      ← 홈 검색어가 구간·챕터 이름과 맞으면 카드·표에 "그 장면부터 재생"(?t=초) 링크
+│   ├── AddToPlaylist.tsx       ← 재생 화면의 "재생목록에 저장" 모달
+│   ├── PlaylistLibrary.tsx     ← 재생목록 모음 화면
+│   ├── PlaylistEditor.tsx      ← 재생목록 상세 화면
+│   ├── DownloadList.tsx        ← 다운로드 대기열 목록 (받는 중 → 대기(받을 순서, 맨 앞으로) → 끝난 작업, 진행률·취소·다시 시도)
+│   ├── TaxonomyManager.tsx     ← 분류 관리 화면
+│   ├── LibraryTools.tsx        ← 설정 화면의 저장 공간·라이브러리 도구 (영상 정보 새로고침, 챕터 가져오기 진행 표시, 내보내기)
+│   ├── TagSuggestions.tsx      ← 태그 입력 자동완성 칩
+│   ├── PersonOptions.tsx       ← 인물 입력 자동완성 (datalist)
+│   ├── LoginRequired.tsx       ← 로그인 필요 안내
+│   ├── SaveMediaAs.tsx         ← 재생 화면의 "다른 이름으로 저장"
+│   ├── EditMediaForm.tsx       ← 영상 수정 폼
+│   ├── CommentSection.tsx      ← 댓글 영역
+│   ├── ViewCounter.tsx         ← 조회수 카운터 (세션당 1회)
+│   ├── Toast.tsx               ← 알림 팝업
+│   └── Icon.tsx                ← SVG 아이콘 모음
+│
+├── lib/                        ← 공통 라이브러리
+│   ├── prisma.ts               ← DB 클라이언트 (싱글톤)
+│   ├── session.ts              ← JWT 로그인/세션 관리
+│   ├── api-auth.ts             ← API 공용 인증 헬퍼 (getSessionUser, 401/403/404 응답, 수정 권한)
+│   ├── downloader.ts           ← yt-dlp·ffmpeg 영상 다운로드 (진행률·취소·자막·원본 챕터), 챕터만 다시 읽기(fetchChapters)
+│   ├── download-queue.ts       ← 다운로드 대기열 실행기 (한 번에 1개, 추가 시각 순, 서버 시작 시 재개, 일시정지(메모리)·맨 앞으로, options.replaceMediaId면 기존 영상 파일 바꾸기)
+│   ├── download-errors.ts      ← 다운로드 오류 → 한국어 안내 문구
+│   ├── media-db.ts             ← 인물·태그 이름 정리/연결, 중복 영상 찾기, 영상 저장 트랜잭션, 다시 받은 파일로 바꾸기(replaceMediaFile)
+│   ├── media-files.ts          ← 저장 경로 해석, 자막 파일 찾기, 탐색 미리보기 경로(`영상이름.preview.jpg`)·720p 사본 경로(`영상이름.720p.mp4`)·자동 번역 상태·자막 경로(`영상이름.auto-subtitles.json`·`영상이름.ko-auto.vtt`), 영상 파일 삭제(자막·미리보기·720p 사본·자동 번역 파일 포함, 다시 받을 때도 두 파생 파일 삭제), 인물 사진 폴더(public/media/persons)·삭제, DB 파일 위치
+│   ├── media-probe.ts          ← ffmpeg로 길이·해상도, 파일 크기 읽기
+│   ├── media-filter.ts         ← 검색·필터·정렬 (URL 쿼리 ↔ 필터, 목록·재생 화면 공용). 검색 문법(모두 포함·a|b·-빼기·"구절", 제목·인물·태그·메모·구간·챕터 이름), 맞은 장면 고르기(findMatchedMarker), 시청 상태 필터(?watched=), 해상도 필터(?res= sd·fhd·qhd·uhd), 정렬 12가지(추가·조회·날짜·길이·용량·해상도 × 오름·내림)
+│   ├── library-data.ts         ← 사용자별 즐겨찾기·재생 위치 조회, 이어보기 판단, 시청 상태(안 본·보는 중·다 본)
+│   ├── similar-media.ts        ← 재생 화면 "비슷한 영상" 고르기 (같은 인물 3점 + 겹치는 태그 1점, 다 본 영상 제외, 최대 8개)
+│   ├── saved-filters.ts        ← (클라이언트) 홈 "현재 조건 저장" — 이름 + 쿼리스트링을 localStorage에 (최대 12개, 다른 탭과 동기화)
+│   ├── library-view.ts         ← (클라이언트) 홈 보기 방식(격자·목록·표)·격자 크기·한 번에 보일 개수(24·48·96)를 localStorage에
+│   ├── home-feed.ts            ← 홈 추천 배너·가로 줄 구성 (서버, 날짜별 고정 순서, 최애 인물 = 즐겨찾기 2점 + 본 영상 1점)
+│   ├── use-media-query.ts      ← (클라이언트) 미디어 쿼리 구독 (미리보기 허용: 마우스 기기·움직임 줄이기 꺼짐)
+│   ├── use-drag-scroll.ts      ← (클라이언트) 가로 줄 마우스 끌기 스크롤 (인물 스토리·가로 줄·이어서 보기 공용, 끈 직후 클릭 무시)
+│   ├── playlists.ts            ← 재생목록 이름 정리, 본인 재생목록 확인, 끝에 추가
+│   ├── use-downloads.ts        ← (클라이언트) 대기열 폴링 공유 저장소, 완료 알림
+│   ├── use-new-since.ts        ← (클라이언트) Nav가 앱을 열 때 POST /api/visit → NEW 기준 시각(탭 세션 동안 고정). 비로그인은 localStorage
+│   ├── user-activity.ts        ← (서버) 방문·쇼츠 기록 표 자동 생성(LastVisit·VisitDay·ShortsWatch), 연속 방문·쇼츠 이번 주 집계
+│   ├── count-view.ts           ← (클라이언트) 조회수 +1, 탭 세션당 영상별 1회 (ViewCounter·쇼츠 공용)
+│   ├── highlight.ts            ← 하이라이트 구간 (길이 20% 지점부터 15초, 미리보기·쇼츠 공용. 쇼츠는 첫 구간 마커 우선)
+│   ├── media-markers.ts        ← (서버) MediaMarker 표·kind 칸 자동 생성, 영상별 구간·챕터 조회, 첫 구간(쇼츠, 챕터 제외), 홈 검색용 이름 목록, 구간 제한(20개·1초~5분·이름 30자), yt-dlp 챕터 읽기(parseChapters, 100개·이름 100자)·통째로 바꾸기(saveChapters)
+│   ├── media-preview.ts        ← (서버) 탐색 미리보기: 장면 160×90을 10×10장 이어 붙인 JPG(간격 = 길이/100, 최소 2초). 처음 재생할 때 ffmpeg(키프레임만)로 한 번에 하나씩 만들고, 실패한 영상은 서버 재시작 전까지 다시 시도하지 않음
+│   ├── media-transcode.ts      ← (서버) 밖에서 볼 720p H.264 사본(`영상이름.720p.mp4`, 영상 4M 상한·AAC 128k 스테레오·faststart). 처음 재생할 때 한 번에 하나씩 만듦: 그래픽카드 풀기+만들기(CUDA·NVENC) → 그래픽카드 만들기만 → CPU(libx264) 순으로 시도, 낮은 우선순위로 실행. 이미 720p 이하 H.264 mp4는 만들지 않음. 실패·불필요한 영상은 서버 재시작 전까지 다시 시도하지 않음
+│   ├── chapter-backfill.ts     ← (서버) 기존 영상 챕터 가져오기: 챕터 없고 원본 주소 있는 영상을 하나씩 yt-dlp 정보만 읽어 저장(서버 메모리 진행 상황, 이번 실행 중 확인한 영상은 다시 안 봄)
+│   ├── person-profile.ts       ← (서버) PersonProfile 표 자동 생성, 인물 소개 조회, 항목 형식 검사(30개·라벨 30자·값 300자)
+│   ├── outfit-analysis.ts      ← (서버) 무대 착장 자동 입력: Gemini로 설명·검색어(영상 제목·인물·날짜 포함, 브랜드는 추측하지 않음), 출처 문서에서 근거 문장 추출, (결제 후 GEMINI_SEARCH_GROUNDING=on) Google 검색 그라운딩, Vision 이미지 출처 검색. 자세한 규칙은 docs/outfits.md
+│   ├── outfit-search.ts        ← (서버) 착장 출처 찾기·확인: 영상 문맥(인물 분리·제목 날짜), 네이버 블로그·뉴스 검색, 문서 읽기(내부·사설 주소와 그리로 넘겨주기 차단, 2MB·8초, EUC-KR), 근거 확인(문장이 문서에 그대로 + 문장에 브랜드 + 문장 근처 300자 안에 인물 + 문서에 행사/날짜일 때만 확인됨)
+│   ├── auto-subtitles.ts       ← (서버) 자동 번역 자막: 지금 위치부터 2분 구간씩 ffmpeg → whisper.cpp(그래픽카드, WHISPER_DIR) 받아쓰기 → Gemini Flash-Lite 한국어 번역(첫 30줄, 이후 150줄씩, 막히면 반으로 나눠 다시 보냄, 다 만든 뒤 번역 안 된 줄만 다시 번역), 한 번에 한 영상, 상태 파일로 이어 만들기. 자세한 규칙은 docs/auto-subtitles.md
+│   ├── namu-wiki.ts            ← (서버) 나무위키 문서 읽기: "개요" 문단, 프로필 표(<strong>라벨</strong> 칸 + 값 칸, rowspan 이어 붙이기, 본명·출생·신체·소속사 등 알려진 프로필 라벨이 가장 많은 표를 고름 — 문서 위쪽 "관련 문서" 틀 제외, 글자 없는 값은 뺌), 대표 사진 주소(표 안 사진 앞쪽 3개(국기 제외) → og:image 순으로 실제로 받아 보고 JPG·PNG·WebP인 첫 사진 — 그룹 문서의 SVG 로고는 건너뜀). 클래스 이름은 자주 바뀌어 쓰지 않음. namu.wiki·i.namu.wiki 주소만 요청
+│   ├── use-taxonomy.ts         ← (클라이언트) 인물·태그 목록 공유 캐시
+│   ├── missav-resolver.ts      ← 헤드리스 브라우저로 특정 사이트의 실제 스트림(m3u8) 주소 추출
+│   ├── media-form.ts           ← 화질 옵션 목록, 태그 입력 파싱 (추가·수정 화면 공용)
+│   ├── media-url.ts            ← 썸네일·인물 사진 표시 주소 계산, YouTube 영상 ID 추출
+│   ├── format-media.ts         ← 길이("3:05")·해상도("1080p") 표시 형식
+│   ├── format-file-size.ts     ← 바이트 → 읽기 쉬운 용량 문자열
+│   ├── local-date.ts           ← 로컬 시간 기준 YYYY-MM-DD
+│   └── fetch-polyfill.ts       ← 서버사이드 fetch 폴리필
+│
+├── instrumentation.ts          ← 서버 시작 시 다운로드 대기열 재개 (멈춘 RUNNING 작업 → QUEUED)
+│
+├── prisma/
+│   ├── schema.prisma           ← DB 스키마 정의
+│   └── dev.db                  ← SQLite DB 파일 (실제 데이터)
+│
+├── public/
+│   └── media/                  ← 다운로드된 영상·썸네일 파일
+│
+├── scripts/
+│   └── make-package.ps1        ← 포터블 ZIP 패키징 스크립트
+│
+└── docs/                       ← 이 문서들
+```
+
+---
+
+## 5. API 전체 목록
+
+| Method | 경로 | 기능 | 인증 필요 |
+|--------|------|------|-----------|
+| POST | `/api/auth/register` | 회원가입 (첫 계정 = ADMIN) | ✗ |
+| POST | `/api/auth/login` | 로그인, JWT 쿠키 발급 | ✗ |
+| POST | `/api/auth/logout` | 로그아웃, 쿠키 삭제 | ✗ |
+| GET | `/api/auth/session` | 현재 로그인 정보 반환 | ✗ |
+| GET | `/api/media` | 전체 영상 목록 | ✗ |
+| POST | `/api/media` | 다운로드 대기열에 추가 (202 `{job}`). 이미 저장됐거나 대기 중인 링크는 409 | ✓ |
+| PATCH | `/api/media/[id]` | 영상 정보 수정 | ✓ (본인/ADMIN) |
+| DELETE | `/api/media/[id]` | 영상 + 파일(자막 포함) 삭제 | ✓ (본인/ADMIN) |
+| POST | `/api/media/bulk` | 일괄 작업 `{ids, action: addTags·setPerson·addToPlaylist·redownload·delete, value}` → `{applied, skipped}` (수정 권한 있는 영상만). `redownload`는 value가 화질(오디오 제외, 모르면 best)이고, 원본 주소가 있고 같은 주소가 대기 중이 아닌 영상만 `options.replaceMediaId`로 대기열에 넣음 | ✓ |
+| POST | `/api/media/metadata` | URL 미리보기 (제목·썸네일·길이, 이미 저장된 영상이면 `duplicate`) | ✗ |
+| POST | `/api/media/[id]/redownload` | 재다운로드 (길이·해상도·용량 갱신, `replaceMediaFile` 공용) | ✗ (보안 작업 보류 중) |
+| POST | `/api/media/[id]/view` | 조회수 +1 | ✗ |
+| POST | `/api/media/[id]/markers` | 구간 추가 `{label, startSec, endSec}` (이름 없으면 "킬링파트", 1초~5분, 영상 길이 이내, 영상마다 구간 20개까지 — 챕터는 세지 않음) | ✓ (등록자·ADMIN) |
+| DELETE | `/api/media/[id]/markers/[markerId]` | 구간·챕터 삭제 | ✓ (등록자·ADMIN) |
+| POST | `/api/media/[id]/preview` | 탐색 미리보기가 없으면 만들기 시작 → `{status: ready·pending·unavailable}` (재생 화면이 처음 열 때 부름) | ✗ (볼 수 있는 영상만) |
+| POST | `/api/media/[id]/low-quality` | 720p 사본이 없으면 만들기 시작 → `{status: ready·pending·unavailable}` (재생 화면이 처음 열 때 부르고, pending이면 20초마다 다시 물음. 이미 720p 이하 H.264 mp4·음악 파일·실패한 영상은 unavailable) | ✗ (볼 수 있는 영상만) |
+| GET | `/api/media/[id]/auto-subtitles?after=seq` | 자동 번역 자막 상태·새 번역 줄 `{status, progress, notice, lang, lastSeq, cues}` | ✗ (볼 수 있는 영상만) |
+| POST | `/api/media/[id]/auto-subtitles` | `{startSec}` 위치부터 자동 번역 자막 만들기(이미 만든 구간 건너뜀) | ✓ (등록자·ADMIN) |
+| DELETE | `/api/media/[id]/auto-subtitles` | 자동 번역 자막 만들기 멈춤 | ✓ (등록자·ADMIN) |
+| GET | `/api/downloads` | 최근 대기열 작업 50개 + 진행 중 개수 + 일시정지 여부 `{jobs, active, paused}` | ✓ |
+| PATCH | `/api/downloads` | 대기열 일시정지·다시 시작 `{paused}` (지금 받는 작업은 끝까지, 서버 재시작 시 풀림) | ✓ |
+| DELETE | `/api/downloads` | 끝난 작업 목록에서 정리 | ✓ |
+| POST | `/api/downloads/[id]` | 실패·취소된 작업 다시 시도 | ✓ |
+| PATCH | `/api/downloads/[id]` | 대기 중인 작업을 맨 앞으로 (대기 중이 아니면 400) | ✓ |
+| DELETE | `/api/downloads/[id]` | 진행 중이면 취소, 끝났으면 목록에서 지우기 | ✓ |
+| POST | `/api/progress/[mediaId]` | 재생 위치 저장 `{position, duration}` (sendBeacon용 text 본문 허용) | ✓ |
+| PUT | `/api/progress/[mediaId]` | 다 본 영상으로 직접 표시 (카드 "다 봄" 버튼) | ✓ |
+| DELETE | `/api/progress/[mediaId]` | 이어서 보기에서 지우기 · 안 본 영상으로 되돌리기 | ✓ |
+| POST | `/api/favorites/[mediaId]` | 즐겨찾기 켜기/끄기 → `{favorite}` | ✓ |
+| GET | `/api/playlists` | 내 재생목록 (`?mediaId=`면 포함 여부 `contains`) | ✓ |
+| POST | `/api/playlists` | 재생목록 만들기 | ✓ |
+| PATCH / DELETE | `/api/playlists/[id]` | 이름 변경 / 삭제 (영상은 남음) | ✓ (본인) |
+| POST / PUT / DELETE | `/api/playlists/[id]/items` | 영상 추가 / 순서 변경 / 빼기 | ✓ (본인) |
+| GET | `/api/taxonomy` | 인물·태그 목록과 사용 횟수 | ✗ |
+| PATCH / DELETE | `/api/persons/[id]` | 인물 이름 변경(같은 이름이 있으면 합치기) / 삭제(영상의 인물 지정만 해제) | ✓ (ADMIN) |
+| GET | `/api/persons/[id]/image` | 프로필 사진 (주소에 경로 해시가 붙어 1주 캐시) | ✗ |
+| POST / DELETE | `/api/persons/[id]/image` | 프로필 사진 올리기(form-data `image`, 파일 앞부분으로 JPG·PNG·WebP 확인, 5MB 이하) / 지우기 | ✓ (ADMIN) |
+| POST | `/api/persons/[id]/profile/fetch` | 나무위키 문서(`{wikiUrl}`, `https://namu.wiki/w/…`만)에서 `{summary, facts, imageUrl}` 가져오기. 저장하지 않음 | ✓ (ADMIN) |
+| PUT / DELETE | `/api/persons/[id]/profile` | 소개·프로필 표 저장 `{wikiUrl, summary, facts, fetched, imageUrl?}` (직접 올린 사진이 없을 때만 `i.namu.wiki` 사진을 받아 프로필 사진으로) / 지우기(사진은 유지) | ✓ (ADMIN) |
+| PATCH / DELETE | `/api/tags/[id]` | 태그 이름 변경(같은 이름이 있으면 합치기) / 삭제 | ✓ (ADMIN) |
+| GET | `/api/library/storage` | 라이브러리 용량, 파일 없는 영상 수, 디스크 남은 공간 | ✓ |
+| POST | `/api/library/refresh-info` | 길이·해상도·용량이 빈 영상을 파일에서 읽어 채움 | ✓ |
+| GET / POST | `/api/library/fetch-chapters` | 기존 영상 챕터 가져오기 진행 상황 `{running, total, checked, found, failed}` / 시작 (영상은 다시 받지 않음) | ✓ |
+| GET | `/api/library/export` | 라이브러리 JSON 내보내기 (계정 정보 제외) | ✓ |
+| GET | `/api/library/backup` | DB 파일 내려받기 | ✓ (ADMIN) |
+| GET | `/api/stream?id=&type=` | 영상/썸네일/자막(`type=sub&lang=`)/탐색 미리보기(`type=preview`) 스트리밍. `type=video&q=720`이면 720p 사본(없으면 404 — 원본으로 바꿔 주지 않음, 이어 받던 Range가 어긋나므로). 내려받기(`download=1`)는 늘 원본 | ✗ |
+| GET | `/api/comments/[mediaId]` | 댓글 목록 (페이지네이션) | ✗ |
+| POST | `/api/comments/[mediaId]` | 댓글 작성 | ✓ |
+| DELETE | `/api/comments/[mediaId]/[commentId]` | 댓글 삭제 | ✓ (본인/ADMIN) |
+| GET | `/api/settings` | 앱 설정 조회 | ✗ |
+| POST | `/api/settings` | 앱 설정 저장 | ✓ |
+| GET | `/api/fs?path=` | 서버 폴더 목록 탐색 | ✗ |
+
+---
+
+## 6. 주요 기능별 흐름도
+
+### 영상 추가 흐름
+
+```
+사용자
+  │
+  │ 1. URL 입력 후 "미리보기" 클릭
+  ▼
+/api/media/metadata  ──► yt-dlp --dump-json --no-playlist --flat-playlist -I 1:2 URL
+  │                           │   (항목이 2개 이상이면 재생목록 링크 → 거절)
+  │◄──────────────────── 제목, 썸네일 URL, 길이, 이미 저장된 영상(duplicate)
+  │
+  │ 2. "다운로드 & 저장" 클릭
+  ▼
+/api/media (POST) ── 중복 링크면 409 (YouTube는 영상 ID로 비교)
+  │
+  ├─► DownloadJob(QUEUED) 저장 → 202 {job} 즉시 응답
+  │     (화면은 입력칸을 비워 다음 링크를 바로 넣을 수 있음)
+  └─► kickQueue()
+
+lib/download-queue.ts (서버 프로세스 안, 한 번에 1개, 추가 시각이 이른 것부터)
+  │
+  ├─► 일시정지면 다음 작업을 꺼내지 않음 (맨 앞으로 = 가장 이른 대기 작업보다 앞선 시각으로 바꿈)
+  ├─► 상태 RUNNING, 진행률은 1초에 한 번 DB에 기록
+  ├─► yt-dlp 실행 → 영상 다운로드 (자막 선택 시 ko/en .vtt 함께)
+  ├─► ffmpeg → 영상+음성 병합 → .mp4 (호환 안 되면 .mkv)
+  ├─► 썸네일 → public/media/ 저장
+  ├─► 파일에서 길이·해상도·용량 읽기
+  ├─► 한 트랜잭션으로 Media + Person + Tag/MediaTag 저장
+  │     (options.replaceMediaId = 다시 받기면 새 영상 대신 replaceMediaFile로 그 영상의 파일·길이·해상도·용량을 바꾸고 옛 파일 삭제)
+  └─► 상태 DONE(mediaId) / 실패 시 FAILED / 취소 시 CANCELED(부분 파일 삭제)
+
+화면(useDownloads): 진행 중이면 1.5초, 아니면 15초마다 /api/downloads 조회
+  → 메뉴 배지에 진행 중 개수, 완료되면 어느 화면에서든 "저장 완료" 알림
+서버 재시작 시(instrumentation.ts): RUNNING으로 남은 작업을 QUEUED로 되돌리고 이어서 처리
+```
+
+### 영상 재생 흐름
+
+```
+사용자 → /play/[id] 접속
+  │
+  ├─► DB에서 Media, Person, Tag 조회
+  ├─► 파일 존재 확인 (fs.existsSync)
+  │     파일 없으면 → 원본 URL로 리다이렉트
+  │
+  └─► <video src="/api/stream?id=&type=video"> 태그 렌더링
+        │    (+ 같은 이름의 .vtt 자막이 있으면 <track>)
+        │    로그인 사용자: 저장된 위치부터 이어 재생, 10초마다·일시정지·페이지 떠날 때 위치 저장
+        │    끝나면 5초 뒤 다음 영상 자동 재생 (보던 목록 또는 ?list= 재생목록 순서)
+              │
+              ▼
+        /api/stream (GET)
+              │
+              ├─► DB에서 filePath 조회
+              ├─► Range 헤더 처리 (HTTP 206 부분 응답)
+              └─► 파일 스트리밍 전송
+```
+
+### 로그인 흐름
+
+```
+사용자 → 아이디/비밀번호 입력
+  │
+  ▼
+/api/auth/login
+  │
+  ├─► DB에서 username으로 User 조회
+  ├─► bcrypt로 비밀번호 검증
+  ├─► JWT 생성 (payload: id, username, role)
+  └─► 세션 쿠키 설정 (유효기간 7일)
+        │
+        ▼
+  이후 모든 요청에 쿠키 자동 포함
+  서버에서 getSession()으로 검증
+```
+
+---
+
+## 7. 라이브러리 모듈 설명
+
+### `lib/prisma.ts` — DB 클라이언트
+
+```
+앱 전체에서 DB에 접근할 때 사용하는 단 하나의 Prisma 클라이언트.
+개발 환경에서 핫리로드 시 중복 생성되지 않도록 싱글톤 패턴 적용.
+
+사용법: import { prisma } from "@/lib/prisma"
+```
+
+### `lib/session.ts` — 인증 관리
+
+```
+함수 4개:
+  encrypt(payload)  → JWT 문자열 생성
+  decrypt(token)    → JWT 검증 + payload 반환
+  login(user)       → JWT 생성 후 쿠키에 저장
+  logout()          → 쿠키 삭제
+  getSession()      → 현재 요청의 쿠키에서 세션 읽기
+
+JWT 시크릿: secret.key 파일에서 서버 시작 시 환경변수로 주입
+```
+
+### `lib/downloader.ts` — 영상 다운로드
+
+```
+함수 2개:
+  getMetadata(url)                                   → 제목·썸네일·길이 미리보기용
+  downloadMedia(url, quality, {onProgress, signal, subtitles})
+                                                     → 실제 다운로드 + 파일 저장
+                                                       결과: filePath, thumbnailPath, title, durationSec, width, height
+
+내부 동작:
+  1. findYtDlp()  → 번들된 yt-dlp.exe 탐색 (없으면 PATH에서 찾기)
+  2. findFfmpeg() → ffmpeg-static 패키지 탐색
+  3. yt-dlp 실행 → 영상/음성 분리 파일 다운로드 (-S res,fps,vcodec:h264,acodec:aac 로 mp4 호환 형식 우선)
+  4. yt-dlp가 병합 → .mp4 (안 되면 .mkv). 직접 병합(mergeStreams) 경로는 .mkv
+  5. 썸네일 저장 → public/media/ 복사
+  6. 자막 선택 시 --write-subs --write-auto-subs --sub-langs ko,en → <영상>.<언어>.vtt
+  7. signal로 취소하면 프로세스 종료 + 받던 파일 삭제 (DownloadCanceledError)
+
+화질 옵션: best, 1080p, 720p, 480p, audio(MP3)
+```
+
+---
+
+## 8. 화면(페이지) 구성
+
+| 경로 | 화면 | 사용 컴포넌트 |
+|------|------|---------------|
+| `/` | 영상 목록 (메인). 인물 스토리, 오늘의 추천, 가로 줄, 검색(문법 안내)·필터(인물·태그·시청 상태·해상도)·정렬·즐겨찾기는 URL에 남음, 저장한 조건 칩, 보기 방식(격자·목록·표)·격자 크기·한 번에 보일 개수, 이어서 보기, 여러 개 선택(다시 받기 포함), NEW 표시, 카드 "다 봄" 표시 | MediaGrid, MediaTable, PersonStories, HomeHero, MediaRow, MediaCard, WatchedButton, ContinueWatching, BulkActionBar |
+| `/shorts` | 쇼츠 (볼 수 있는 영상을 무작위 순서로, 첫 구간 마커 또는 하이라이트 15초씩 자동으로 넘기며 재생, `?person=인물id`면 그 인물만) | ShortsFeed |
+| `/stats` | 나의 리포트 (이번 주 시청, 연속 방문, 쇼츠 이번 주, 끝까지 본 영상, 최애 TOP 3 — 모든 기기 합산) | lib/user-activity.ts (로그인 필요) |
+| `/add` | 영상 추가 (한 개: 링크 입력·미리보기 / 여러 개: 한 줄에 링크 하나 → 저장 옵션 2단계 → 대기열에 추가, 결과 요약) | DownloadList, TagSuggestions, PersonOptions (로그인 필요) |
+| `/play/[id]` | 영상 재생 (인물 이름을 누르면 인물 페이지, 장면 막대(챕터·구간·탐색 미리보기), 챕터 칩, 구간 마커, `?t=초`면 그 시각부터, 극장 모드·화면 속 화면, 재생목록 패널, 긴 메모 접기, 이전/다음 아래 "비슷한 영상") | VideoPlayer, SceneBar, ChapterList, SegmentMarkers, PlaylistPanel, CollapsibleText, FavoriteButton, AddToPlaylist, SaveMediaAs, MediaCard, CommentSection, ViewCounter |
+| `/persons/[id]` | 인물 페이지 (프로필 사진, 영상 수·조회 합계·즐겨찾기 수·최근 추가일, 모두 재생·쇼츠로 보기·라이브러리에서 찾기, 소개·프로필 표(나무위키 출처 링크), 영상 전체 최근 추가순) | PersonAvatar, PersonPhotoEditor(관리자), PersonProfile, MediaCard |
+| `/edit/[id]` | 영상 정보 수정 | EditMediaForm |
+| `/downloads` | 다운로드 대기열 (일시정지·다시 시작, 대기 순서·맨 앞으로) | DownloadList (로그인 필요) |
+| `/playlists` | 재생목록 모음 | PlaylistLibrary (로그인 필요) |
+| `/playlists/[id]` | 재생목록 상세 | PlaylistEditor (본인만) |
+| `/manage` | 분류 관리 | TaxonomyManager (관리자 전용) |
+| `/login` | 로그인 | - |
+| `/register` | 회원가입 | - |
+| `/settings` | 서버 설정 (다운로드 경로), 저장 공간, 라이브러리 도구 | LibraryTools |
+| (없는 주소) | 404 안내 | `not-found.tsx` |
+
+> 재생·수정 화면은 `loading.tsx`로 스트리밍되므로, 없는 영상 ID는 404 화면을 보여주되 HTTP 상태는 200 + `noindex`입니다 (Next.js 스트리밍 규칙).
+
+### 컴포넌트 관계
+
+```
+layout.tsx
+  └── Nav.tsx              ← 모든 페이지 상단 공통 네비게이션 (모바일: 하단 탭 바 홈·쇼츠·추가·재생목록·메뉴, "메뉴"가 드로어를 엶)
+  └── Providers
+        ├── SessionContext  ← 로그인 상태 전역 공유 (로딩 중 undefined / 비로그인 null)
+        └── ToastProvider   ← 알림 팝업 전역 공유 (alert·confirm 대신 사용)
+
+page.tsx (메인)
+  └── MediaGrid.tsx        ← 검색·필터 + 카드 그리드(격자·목록) 또는 MediaTable(표) + 페이지네이션
+        ├── PersonStories.tsx    ← 인물 스토리 줄 (선택 모드가 아닐 때)
+        ├── HomeHero.tsx         ← 오늘의 추천 (아래 세 개와 함께 검색·필터 없이, 기본 정렬(최근 추가순) 첫 페이지일 때만. 검색창은 홈 맨 위)
+        ├── ContinueWatching.tsx ← 이어서 보기
+        ├── MediaRow.tsx         ← 가로 줄들 (lib/home-feed.ts가 서버에서 고른 id)
+        ├── MediaCard.tsx  ← 카드 1개 (썸네일, 인물, 짧은 제목, 검색에 맞은 장면 링크, 날짜·태그 3개 + N 한 줄, 길이, 진행률, NEW)
+        │     ├── FavoriteButton.tsx
+        │     └── WatchedButton.tsx  ← "다 봄" 켜기/끄기 (로그인 사용자)
+        └── BulkActionBar.tsx    ← "여러 개 선택" 모드일 때
+
+play/[id]/page.tsx
+  ├── VideoPlayer.tsx      ← 영상 재생 (이어보기, 자막, 단축키, 재생 순서: 멈춤·순차·반복·랜덤, 극장 모드·화면 속 화면)
+  │     ├── SceneBar.tsx / ChapterList.tsx / SegmentMarkers.tsx  ← 구간·챕터 목록은 VideoPlayer가 들고 셋이 함께 씀
+  ├── PlaylistPanel.tsx    ← 재생목록으로 재생 중일 때 목록
+  ├── CollapsibleText.tsx  ← 긴 메모 접기
+  ├── FavoriteButton.tsx / AddToPlaylist.tsx
+  ├── SaveMediaAs.tsx      ← 파일로 저장
+  ├── ViewCounter.tsx      ← 조회수 (sessionStorage로 중복 방지)
+  └── CommentSection.tsx   ← 댓글 목록 + 작성 (삭제는 화면 내 확인)
+
+edit/[id]/page.tsx
+  └── EditMediaForm.tsx    ← 제목·인물·태그·메모 수정 폼 (자동완성, 파일 탐색 모달, 삭제는 화면 내 확인)
+
+add/page.tsx, downloads/page.tsx
+  └── DownloadList.tsx     ← 대기열 (lib/use-downloads.ts 공유 폴링)
+
+공통 아이콘: 위 컴포넌트 모두 Icon.tsx 사용
+```
+
+---
+
+## 9. 파일 저장 구조
+
+영상과 썸네일은 두 가지 경로에 저장될 수 있습니다.
+
+```
+기본 경로: public/media/
+  → 웹에서 /media/파일명 으로 직접 접근 가능
+  → filePath = "/media/파일명.mp4"
+
+커스텀 경로: 설정 페이지에서 지정한 경로
+  → 예: D:\Videos\
+  → filePath = "D:\Videos\파일명.mp4"
+  → 웹에서 직접 접근 불가 → /api/stream 을 통해 서버가 전달
+
+썸네일: 항상 public/media/ 에 복사하여 저장
+  → 커스텀 경로 사용 중이어도 썸네일만 public/media/로 이동
+
+자막: 영상과 같은 폴더에 {영상파일명}.{언어}.vtt (예: ….ko.vtt, ….en.vtt)
+  → 영상 삭제·다시 받기 시 함께 삭제
+```
+
+### 파일명 형식
+
+```
+{날짜}_{영상제목}_{화질}_{유튜브ID}.mp4   (병합 형식이 맞지 않으면 .mkv)
+예: 2025-07-17_권은비 Hello Stranger_best_CqvYFlVX0fw.mp4
+
+썸네일:
+{날짜}_{영상제목}_{화질}_{유튜브ID}.webp
+```
+
+---
+
+## 10. 인증·권한 구조
+
+```
+권한 2종:
+  ADMIN  → 첫 번째 가입 계정. 모든 영상 수정/삭제, 분류 관리, DB 백업 가능
+  USER   → 이후 가입 계정. 본인 영상만 수정/삭제 가능
+  재생목록·즐겨찾기·재생 위치는 계정별 (관리자도 남의 재생목록은 못 봄)
+
+세션 방식: JWT 쿠키 (유효기간 7일)
+  쿠키명: session
+  payload: { id, username, role, expires }
+
+보호된 API:
+  - 영상 추가 / 수정 / 삭제 / 일괄 작업
+  - 다운로드 대기열, 재생 위치, 즐겨찾기, 재생목록
+  - 댓글 작성 / 삭제
+  - 설정 변경, 저장 공간·내보내기
+  - (관리자) 인물·태그 관리, DB 백업
+  ※ 재다운로드는 아직 인증 없음 — 보안 작업은 사용자 요청으로 보류 중
+```

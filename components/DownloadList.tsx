@@ -1,0 +1,133 @@
+"use client";
+
+import Link from "next/link";
+import Image from "next/image";
+import Icon from "@/components/Icon";
+import { useToast } from "@/components/Toast";
+import { formatFileSize } from "@/lib/format-file-size";
+import { getFriendlyErrorMessage } from "@/lib/download-errors";
+import { QUALITY_OPTIONS } from "@/lib/media-form";
+import { refreshDownloads, type DownloadJobView } from "@/lib/use-downloads";
+
+const STATUS_LABELS: Record<DownloadJobView["status"], string> = {
+  QUEUED: "대기 중",
+  RUNNING: "다운로드 중",
+  DONE: "완료",
+  FAILED: "실패",
+  CANCELED: "취소됨",
+};
+
+const qualityLabel = (value: string) => QUALITY_OPTIONS.find(o => o.value === value)?.label ?? value;
+
+interface DownloadListProps {
+  jobs: DownloadJobView[];
+  /** 영상 추가 화면처럼 좁은 곳에서는 작업 버튼만 간단히 */
+  compact?: boolean;
+}
+
+/** 다운로드 대기열 목록 — 진행률, 대기 순서·맨 앞으로, 취소·다시 시도·삭제, 완료 시 바로 재생 */
+export default function DownloadList({ jobs, compact = false }: DownloadListProps) {
+  const toast = useToast();
+  // 대기열은 추가 시각이 이른 것부터 받으므로, 받는 중 → 대기(받을 순서대로) → 끝난 작업(최근 순)으로 보여 준다
+  const queued = jobs.filter(j => j.status === "QUEUED").sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const queueOrder = new Map(queued.map((j, index) => [j.id, index + 1]));
+  const ordered = [
+    ...jobs.filter(j => j.status === "RUNNING"),
+    ...queued,
+    ...jobs.filter(j => j.status !== "RUNNING" && j.status !== "QUEUED"),
+  ];
+
+  const act = async (job: DownloadJobView, method: "POST" | "PATCH" | "DELETE", message: string) => {
+    const res = await fetch(`/api/downloads/${job.id}`, { method }).catch(() => null);
+    if (!res?.ok) {
+      const data = await res?.json().catch(() => null);
+      toast(data?.error ?? "작업을 처리하지 못했습니다.", "error");
+      return;
+    }
+    toast(message, "success");
+    await refreshDownloads();
+  };
+
+  return (
+    <ul className={`download-list${compact ? " is-compact" : ""}`}>
+      {ordered.map(job => {
+        const active = job.status === "QUEUED" || job.status === "RUNNING";
+        const name = job.title || job.url;
+        const position = queueOrder.get(job.id);
+        return (
+          <li key={job.id} className={`download-item is-${job.status.toLowerCase()}`}>
+            <span className="download-thumb">
+              {job.thumbnailUrl ? <Image src={job.thumbnailUrl} alt="" fill unoptimized /> : (
+                <span className="thumb-placeholder"><Icon name="film" size={18} strokeWidth={1.5} /></span>
+              )}
+            </span>
+            <div className="download-body">
+              <p className="download-title" title={name}>{name}</p>
+              <p className="download-meta">
+                <span className={`status-badge is-${job.status.toLowerCase()}`}>{STATUS_LABELS[job.status]}</span>
+                {position && <span>{position === 1 ? "다음 차례" : `${position}번째`}</span>}
+                <span>{qualityLabel(job.quality)}</span>
+                {job.totalBytes ? <span>{formatFileSize(job.totalBytes)}</span> : null}
+                {job.status === "RUNNING" && <span className="download-percent">{job.progress.toFixed(1)}%</span>}
+              </p>
+              {job.status === "RUNNING" && (
+                <div
+                  className={job.progress > 0 ? "progress" : "progress is-indeterminate"}
+                  role="progressbar"
+                  aria-label={`${name} 다운로드 진행률`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(job.progress)}
+                >
+                  <div className="progress-bar" style={job.progress > 0 ? { width: `${job.progress}%` } : undefined} />
+                </div>
+              )}
+              {job.status === "FAILED" && job.error && <p className="download-error">{getFriendlyErrorMessage(job.error)}</p>}
+            </div>
+            <div className="download-actions">
+              {job.status === "DONE" && job.mediaId && (
+                <Link href={`/play/${job.mediaId}`} className="btn btn-primary btn-sm">
+                  <Icon name="play" size={14} />
+                  재생
+                </Link>
+              )}
+              {(job.status === "FAILED" || job.status === "CANCELED") && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => act(job, "POST", "다시 대기열에 넣었습니다.")}>
+                  <Icon name="refresh" size={14} />
+                  다시 시도
+                </button>
+              )}
+              {position && position > 1 && (
+                <button
+                  type="button"
+                  className="icon-btn icon-btn-sm"
+                  onClick={() => act(job, "PATCH", "다음 차례로 올렸습니다.")}
+                  aria-label={`${name} 맨 앞으로`}
+                  title="맨 앞으로"
+                >
+                  <Icon name="arrowUp" size={15} />
+                </button>
+              )}
+              {active ? (
+                <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => act(job, "DELETE", "다운로드를 취소했습니다.")}>
+                  <Icon name="x" size={14} />
+                  취소
+                </button>
+              ) : !compact && (
+                <button
+                  type="button"
+                  className="icon-btn icon-btn-sm"
+                  onClick={() => act(job, "DELETE", "목록에서 지웠습니다.")}
+                  aria-label={`${name} 목록에서 지우기`}
+                  title="목록에서 지우기"
+                >
+                  <Icon name="trash" size={15} />
+                </button>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

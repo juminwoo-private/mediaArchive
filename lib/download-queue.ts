@@ -1,0 +1,176 @@
+// 백그라운드 다운로드 대기열 (서버 전용)
+// 작업은 DownloadJob 테이블에 저장되고, 서버 프로세스 안에서 한 번에 하나씩 처리한다.
+// 브라우저 창을 닫아도 계속 진행되며, 서버가 재시작되면 중단된 작업을 다시 대기 상태로 돌린다.
+import { prisma } from "@/lib/prisma";
+import { DownloadCanceledError, downloadMedia } from "@/lib/downloader";
+import { createMediaWithRelations, findDuplicateMedia, replaceMediaFile } from "@/lib/media-db";
+import { resolveMediaPath } from "@/lib/media-files";
+import { saveChapters } from "@/lib/media-markers";
+import { probeMediaInfo } from "@/lib/media-probe";
+
+export type JobStatus = "QUEUED" | "RUNNING" | "DONE" | "FAILED" | "CANCELED";
+
+export interface JobOptions {
+  personName?: string;
+  tagsString?: string;
+  memo?: string;
+  recordedAt?: string | null;
+  subtitles?: boolean;
+  /** 다시 받기: 새 영상을 만들지 않고 이 영상의 파일을 바꾼다 (DownloadJob.options에 담아 DB 변경 없음) */
+  replaceMediaId?: string;
+}
+
+// 진행률을 DB에 너무 자주 쓰지 않도록 최소 간격을 둔다
+const PROGRESS_WRITE_INTERVAL_MS = 1000;
+
+interface QueueState {
+  running: boolean;
+  recovered: boolean;
+  /** 일시정지: 지금 받는 작업은 끝까지 받고 다음 작업을 시작하지 않는다 (메모리에만 두어 서버 재시작 시 풀림) */
+  paused: boolean;
+  controllers: Map<string, AbortController>;
+}
+
+// 개발 서버 핫 리로드에도 대기열 상태가 하나로 유지되도록 globalThis에 보관
+const globalQueue = globalThis as unknown as { __downloadQueue?: QueueState };
+const state: QueueState = globalQueue.__downloadQueue ??= { running: false, recovered: false, paused: false, controllers: new Map() };
+state.paused ??= false; // 핫 리로드 전에 만들어진 상태에는 paused가 없다
+
+export function isQueuePaused(): boolean {
+  return state.paused;
+}
+
+/** 대기열을 멈추거나 다시 시작한다 */
+export function setQueuePaused(paused: boolean): void {
+  state.paused = paused;
+  if (!paused) kickQueue();
+}
+
+/** 대기 중인 작업을 맨 앞으로: 대기열은 추가 시각 순이므로 가장 이른 대기 작업보다 앞선 시각으로 바꾼다 */
+export async function moveJobToFront(jobId: string): Promise<boolean> {
+  const job = await prisma.downloadJob.findUnique({ where: { id: jobId } });
+  if (job?.status !== "QUEUED") return false;
+  const first = await prisma.downloadJob.findFirst({ where: { status: "QUEUED" }, orderBy: { createdAt: "asc" } });
+  if (first && first.id !== jobId) {
+    await prisma.downloadJob.update({ where: { id: jobId }, data: { createdAt: new Date(first.createdAt.getTime() - 1) } });
+  }
+  return true;
+}
+
+/** 대기열 처리를 시작한다 (이미 처리 중이거나 일시정지면 아무것도 하지 않음) */
+export function kickQueue(): void {
+  if (state.running || state.paused) return;
+  state.running = true;
+  processQueue()
+    .catch(err => console.error("[queue] stopped by error:", err))
+    .finally(() => { state.running = false; });
+}
+
+async function processQueue() {
+  if (!state.recovered) {
+    // 서버가 꺼지면서 중단된 작업을 다시 대기시킨다
+    await prisma.downloadJob.updateMany({ where: { status: "RUNNING" }, data: { status: "QUEUED", progress: 0 } });
+    state.recovered = true;
+  }
+  while (!state.paused) {
+    const job = await prisma.downloadJob.findFirst({ where: { status: "QUEUED" }, orderBy: { createdAt: "asc" } });
+    if (!job) return;
+    await runJob(job.id);
+  }
+}
+
+async function runJob(jobId: string) {
+  const job = await prisma.downloadJob.update({ where: { id: jobId }, data: { status: "RUNNING", progress: 0, error: null } });
+  const options: JobOptions = JSON.parse(job.options || "{}");
+  const controller = new AbortController();
+  state.controllers.set(jobId, controller);
+
+  let lastWrite = 0;
+  const onProgress = (progress: number, totalBytes?: number) => {
+    const now = Date.now();
+    if (now - lastWrite < PROGRESS_WRITE_INTERVAL_MS && progress < 100) return;
+    lastWrite = now;
+    prisma.downloadJob
+      .update({ where: { id: jobId }, data: { progress, ...(totalBytes ? { totalBytes } : {}) } })
+      .catch(() => {});
+  };
+
+  try {
+    if (options.replaceMediaId) {
+      // 다시 받기: 받는 동안 영상이 지워졌으면 실패로 남긴다
+      const existing = await prisma.media.findUnique({ where: { id: options.replaceMediaId } });
+      if (!existing) throw new Error("다시 받을 영상이 삭제되었습니다.");
+      const result = await downloadMedia(job.url, job.quality, { onProgress, signal: controller.signal, subtitles: options.subtitles });
+      if (!result.filePath) throw new Error("다운로드한 파일을 찾을 수 없습니다.");
+      const media = await replaceMediaFile(existing, result);
+      await prisma.downloadJob.update({ where: { id: jobId }, data: { status: "DONE", progress: 100, mediaId: media.id, title: media.title } });
+      return;
+    }
+
+    const duplicate = await findDuplicateMedia(job.url);
+    if (duplicate) throw new Error(duplicate.isHidden ? "이 링크는 추가할 수 없습니다." : `이미 등록된 링크입니다. (제목: ${duplicate.title})`);
+
+    const result = await downloadMedia(job.url, job.quality, {
+      onProgress,
+      signal: controller.signal,
+      subtitles: options.subtitles,
+    });
+    if (!result.filePath) throw new Error("다운로드한 파일을 찾을 수 없습니다.");
+
+    // 길이·해상도를 모르는 경우(일부 사이트)와 파일 크기는 저장된 파일에서 확인
+    const probed = await probeMediaInfo(resolveMediaPath(result.filePath));
+    const userExists = job.userId
+      ? await prisma.user.findUnique({ where: { id: job.userId }, select: { id: true } })
+      : null;
+
+    const media = await createMediaWithRelations({
+      title: result.title,
+      filePath: result.filePath,
+      thumbnailPath: result.thumbnailPath || null,
+      sourceUrl: job.url,
+      memo: options.memo,
+      recordedAt: options.recordedAt,
+      personName: options.personName,
+      tagsString: options.tagsString,
+      userId: userExists ? job.userId : null,
+      durationSec: result.durationSec ?? probed.durationSec,
+      width: result.width ?? probed.width,
+      height: result.height ?? probed.height,
+      fileSize: probed.fileSize,
+    });
+    if (result.chapters?.length) await saveChapters(media.id, result.chapters);
+
+    await prisma.downloadJob.update({
+      where: { id: jobId },
+      data: { status: "DONE", progress: 100, mediaId: media.id, title: media.title },
+    });
+  } catch (error) {
+    const canceled = controller.signal.aborted || error instanceof DownloadCanceledError;
+    await prisma.downloadJob.update({
+      where: { id: jobId },
+      data: canceled
+        ? { status: "CANCELED", error: null }
+        : { status: "FAILED", error: error instanceof Error ? error.message : String(error) },
+    }).catch(() => {});
+  } finally {
+    state.controllers.delete(jobId);
+  }
+}
+
+/** 대기 중이면 바로 취소, 진행 중이면 프로세스를 종료해 취소한다 */
+export async function cancelJob(jobId: string): Promise<boolean> {
+  const job = await prisma.downloadJob.findUnique({ where: { id: jobId } });
+  if (!job || (job.status !== "QUEUED" && job.status !== "RUNNING")) return false;
+  if (job.status === "QUEUED") {
+    await prisma.downloadJob.update({ where: { id: jobId }, data: { status: "CANCELED" } });
+    return true;
+  }
+  const controller = state.controllers.get(jobId);
+  if (controller) {
+    controller.abort();
+  } else {
+    // 서버 재시작 등으로 실행 정보가 없으면 상태만 정리
+    await prisma.downloadJob.update({ where: { id: jobId }, data: { status: "CANCELED" } });
+  }
+  return true;
+}

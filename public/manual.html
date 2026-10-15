@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>개인용 미디어 아카이브 - 사용자 매뉴얼</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --primary-hover: #1d4ed8;
+            --bg-color: #f8fafc;
+            --text-main: #1e293b;
+            --text-muted: #64748b;
+            --card-bg: #ffffff;
+            --border: #e2e8f0;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            line-height: 1.6;
+            margin: 0;
+            padding: 0;
+        }
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 40px 20px;
+        }
+        h1 {
+            text-align: center;
+            font-size: 2.2rem;
+            color: var(--primary);
+            margin-bottom: 10px;
+        }
+        .subtitle {
+            text-align: center;
+            color: var(--text-muted);
+            margin-bottom: 40px;
+        }
+        .card {
+            background-color: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 30px;
+            margin-bottom: 30px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+        }
+        .card h2 {
+            margin-top: 0;
+            color: var(--primary);
+            border-bottom: 2px solid var(--bg-color);
+            padding-bottom: 10px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .step-list {
+            padding-left: 20px;
+        }
+        .step-list li {
+            margin-bottom: 15px;
+        }
+        .step-title {
+            font-weight: bold;
+            font-size: 1.1rem;
+            display: block;
+            margin-bottom: 5px;
+        }
+        .highlight {
+            background-color: #eff6ff;
+            color: var(--primary);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-weight: 600;
+        }
+        .note {
+            background-color: #fffbeb;
+            border-left: 4px solid #f59e0b;
+            padding: 15px;
+            margin: 20px 0;
+            border-radius: 0 8px 8px 0;
+            color: #92400e;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🎬 개인용 미디어 아카이브 매뉴얼</h1>
+    <p class="subtitle">웹 기반 동영상 다운로드 및 체계적인 관리 프로그램 사용 안내서</p>
+
+    <div class="card">
+        <h2>1. 프로그램 소개</h2>
+        <p>이 프로그램은 <strong>유튜브(YouTube)</strong> 등의 스트리밍 사이트에서 동영상을 직접 다운로드하고, 사용자가 원하는 <strong>인물 이름, 태그, 메모</strong> 등의 정보를 추가해 나만의 영상 라이브러리를 구축하고 감상할 수 있는 개인용 미디어 플랫폼입니다.</p>
+    </div>
+
+    <div class="card">
+        <h2>2. 영상 추가 및 다운로드 (Add Media)</h2>
+        <p>새로운 영상을 다운로드하고 정보를 입력하는 방법입니다.</p>
+        <ol class="step-list">
+            <li>
+                <span class="step-title">URL 입력 및 미리보기</span>
+                상단 메뉴에서 <span class="highlight">Add Media</span> 페이지로 이동합니다. 다운로드하고자 하는 동영상의 URL을 입력한 후 <strong>'Preview(미리보기)'</strong> 버튼을 클릭합니다. 시스템이 영상을 분석하여 원본 썸네일과 제목을 화면에 표시합니다.
+            </li>
+            <li>
+                <span class="step-title">메타데이터(정보) 입력</span>
+                영상을 쉽게 찾고 분류하기 위해 정보를 입력합니다.
+                <ul>
+                    <li><strong>Person Name:</strong> 영상에 등장하는 인물의 이름을 입력합니다.</li>
+                    <li><strong>Tags:</strong> 콤마(,)로 구분하여 태그를 입력합니다. (예: <code>직캠, 레전드, 4k</code>)</li>
+                    <li><strong>Memo:</strong> 영상에 대한 개인적인 메모나 설명을 작성합니다.</li>
+                    <li><strong>Quality:</strong> 다운로드할 화질을 선택합니다 (Best, 1080p, 720p, 오디오 전용 등).</li>
+                </ul>
+            </li>
+            <li>
+                <span class="step-title">다운로드 시작</span>
+                모든 정보를 입력한 후 <strong>'Download'</strong> 버튼을 클릭합니다. 화면에 다운로드 진행률(%)이 표시되며 완료될 때까지 브라우저 창을 유지해 주세요.
+            </li>
+        </ol>
+        <div class="note">
+            <strong>💡 알아두기:</strong> 다운로드된 영상은 기본적으로 프로그램 폴더 내의 <code>public/media</code> 경로에 고해상도 mp4 또는 mkv 형식으로 영구 저장됩니다.
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>3. 영상 라이브러리 및 감상 (Home & Play)</h2>
+        <ul class="step-list" style="list-style-type: none; padding-left: 0;">
+            <li>
+                <span class="step-title">홈 화면 (Home)</span>
+                프로그램 메인 화면에서는 지금까지 다운로드한 모든 영상이 갤러리 형태로 표시됩니다. 썸네일과 함께 입력했던 인물, 태그 정보가 직관적으로 보여집니다.
+            </li>
+            <li style="margin-top: 20px;">
+                <span class="step-title">영상 감상 (Play)</span>
+                홈 화면에서 원하는 영상을 클릭하면 <strong>재생 전용 페이지</strong>로 이동합니다. 이곳에서 끊김 없이 고화질로 로컬에 저장된 영상을 스트리밍 할 수 있으며, 감상 중 언제라도 추가 메모를 남기거나 댓글 기능을 활용해 기록할 수 있습니다.
+            </li>
+        </ul>
+    </div>
+
+    <div class="card">
+        <h2>4. 정보 수정 및 관리 (Edit)</h2>
+        <p>다운로드가 완료된 이후에도 정보(메타데이터)를 수정할 수 있습니다.</p>
+        <p>각 영상의 메뉴를 클릭하여 <span class="highlight">Edit</span> 페이지에 진입하면, 인물 이름, 태그, 메모, 촬영일자 등을 변경하여 라이브러리를 더욱 깔끔하게 관리할 수 있습니다.</p>
+    </div>
+
+    <div class="card">
+        <h2>5. 환경 설정 (Settings)</h2>
+        <p>영상이 저장되는 하드디스크 경로를 변경하고 싶을 때 사용합니다.</p>
+        <ol class="step-list">
+            <li>상단 메뉴에서 <span class="highlight">Settings</span> 페이지로 이동합니다.</li>
+            <li><strong>Video Download Path</strong> 입력칸에 영상을 저장할 새로운 폴더의 절대 경로를 입력합니다. (예: <code>D:\Videos\Archive</code>)</li>
+            <li>경로를 비워두고 저장하면, 다시 기본 폴더(<code>public/media</code>)로 저장 위치가 복구됩니다.</li>
+        </ol>
+    </div>
+
+    <p style="text-align: center; color: var(--text-muted); margin-top: 40px; font-size: 0.9rem;">
+        ※ 이 프로그램은 개발 전용 환경에서 작동하며, 다운로드한 콘텐츠의 저작권 및 사용 책임은 사용자에게 있습니다.
+    </p>
+</div>
+
+</body>
+</html>
