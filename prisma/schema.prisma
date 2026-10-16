@@ -74,6 +74,21 @@ model Media {
   shortsWatches ShortsWatch[]
   markers       MediaMarker[]
   outfits       MediaOutfit[]
+  searchFields  LibrarySearchField[]
+}
+
+// Unicode 정규화한 검색 필드. 원본 제목·메모 등은 바꾸지 않는다.
+model LibrarySearchField {
+  mediaId String
+  slot    Int
+  text    String
+  media   Media @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@id([mediaId, slot])
+}
+
+model LibrarySearchDirty {
+  mediaId String @id
 }
 
 // 기존 DB에는 lib/media-outfits.ts가 비파괴적으로 준비한다. 사진도 DB 백업에 포함한다.

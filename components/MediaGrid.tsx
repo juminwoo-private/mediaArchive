@@ -131,6 +131,24 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
   const { view, update: updateView } = useLibraryView();
   const [serverPageSize, setServerPageSize] = useState<LibraryView["pageSize"]>((serverPaging?.pageSize || view.pageSize) as LibraryView["pageSize"]);
   const pageSize = serverPaging ? serverPageSize : view.pageSize;
+  const serverQuery = toLibraryQuery(initialFilter, { ...(initialPage > 1 ? { page: String(initialPage) } : {}), ...(serverPaging && serverPaging.pageSize !== 24 ? { size: String(serverPaging.pageSize) } : {}) });
+  const [lastServerQuery, setLastServerQuery] = useState(serverQuery);
+  const [requestedQueries, setRequestedQueries] = useState<string[]>([]);
+
+  // 메뉴·뒤로 가기 등 외부 이동은 서버 조건을 따른다. 직접 보낸 응답은
+  // 요청 뒤에 더 입력한 검색어를 지우지 않도록 확인만 하고 로컬 입력을 유지한다.
+  if (serverQuery !== lastServerQuery) {
+    const ownRequest = requestedQueries.indexOf(serverQuery);
+    setLastServerQuery(serverQuery);
+    setRequestedQueries(ownRequest < 0 ? [] : requestedQueries.slice(ownRequest + 1));
+    if (ownRequest < 0) {
+      setSearch(initialFilter.q); setSortBy(initialFilter.sort); setPage(initialPage);
+      setPersonFilter(initialFilter.person); setTagFilter(initialFilter.tag); setFavOnly(initialFilter.fav);
+      setWatchedFilter(initialFilter.watched); setResFilter(initialFilter.res); setDaysFilter(initialFilter.days || 0);
+      if (serverPaging) setServerPageSize(serverPaging.pageSize as LibraryView["pageSize"]);
+      setSelectedIds(new Set());
+    }
+  }
   const searchRef = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
   const newSince = useNewSince();
@@ -217,9 +235,10 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
 
   // 현재 조건을 주소에 반영해 뒤로 가기·새로고침 시에도 유지 (히스토리는 쌓지 않음)
   useEffect(() => {
-    const url = `${window.location.pathname}${toLibraryQuery(filter, { ...(currentPage > 1 ? { page: String(currentPage) } : {}), ...(pageSize !== 24 ? { size: String(pageSize) } : {}) })}`;
+    const query = toLibraryQuery(filter, { ...(currentPage > 1 ? { page: String(currentPage) } : {}), ...(pageSize !== 24 ? { size: String(pageSize) } : {}) });
+    const url = `${window.location.pathname}${query}`;
     if (url !== `${window.location.pathname}${window.location.search}`) {
-      if (serverPaging) { const timer = setTimeout(() => startTransition(() => router.replace(url, { scroll: false })), 250); return () => clearTimeout(timer); }
+      if (serverPaging) { const timer = setTimeout(() => { setRequestedQueries(previous => [...previous.filter(value => value !== query), query]); startTransition(() => router.replace(url, { scroll: false })); }, 250); return () => clearTimeout(timer); }
       window.history.replaceState(null, "", url);
     }
   }, [filter, currentPage, pageSize, serverPaging, router]);

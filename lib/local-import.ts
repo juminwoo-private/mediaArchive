@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
-import { isAllowedMediaPath, validateMediaFilePath } from "@/lib/allowed-paths";
+import { isAllowedMediaPath, validateMediaFilePath, visibleLocalMediaFile } from "@/lib/allowed-paths";
 import { resolveMediaPath } from "@/lib/media-files";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { createMediaWithRelations } from "@/lib/media-db";
@@ -15,6 +15,7 @@ const canonical = (file: string) => { try { return fs.realpathSync(resolveMediaP
 export async function scanLocalFolder(folder: string, user: SessionUser) {
   if (user.role !== "ADMIN" || !await isAllowedMediaPath(folder) || !fs.statSync(folder).isDirectory()) throw new Error("설정한 미디어 폴더 안의 디렉터리만 읽을 수 있습니다");
   const registered = await prisma.media.findMany({ where: visibleMediaWhere(user), select: { id: true, filePath: true, fileSize: true, title: true } });
+  const visibleFile = await visibleLocalMediaFile(user);
   const known = new Set(registered.map(m => canonical(m.filePath)));
   const items: { path: string; name: string; bytes: number; status: "new" | "registered" | "candidate" }[] = [];
   const dirs = [canonical(folder)]; const seen = new Set<string>(); let truncated = false;
@@ -24,7 +25,7 @@ export async function scanLocalFolder(folder: string, user: SessionUser) {
       if (entry.isSymbolicLink()) continue; // 링크를 통해 허용 폴더 밖으로 나가지 않는다.
       const file = path.join(dir, entry.name);
       if (entry.isDirectory()) { if (seen.size + dirs.length < 1000) dirs.push(file); continue; }
-      if (!entry.isFile() || !mediaExtension.test(file) || /\.720p\.mp4$/i.test(file)) continue;
+      if (!entry.isFile() || !mediaExtension.test(file) || /\.720p\.mp4$/i.test(file) || !visibleFile(file)) continue;
       const bytes = fs.statSync(file).size;
       items.push({ path: file, name: entry.name, bytes, status: known.has(canonical(file)) ? "registered" : registered.some(m => m.fileSize === bytes) ? "candidate" : "new" });
       if (items.length >= 1000) { truncated = true; break; }

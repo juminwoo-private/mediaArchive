@@ -129,7 +129,7 @@ export function toLibraryQuery(filter: LibraryFilter, extra: Record<string, stri
   return query ? `?${query}` : "";
 }
 
-const normalizeText = (value: string) => value.normalize("NFC").toLowerCase();
+export const normalizeText = (value: string) => value.normalize("NFC").toLowerCase();
 
 export interface SearchTerm {
   /** 이 중 하나라도 들어 있으면 맞음 */

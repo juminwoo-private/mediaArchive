@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { parseSearchQuery, RESOLUTION_FILTERS, type LibraryFilter } from "@/lib/media-filter";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import type { SessionUser } from "@/lib/api-auth";
+import { refreshLibrarySearch } from "@/lib/library-search";
 
 export function libraryWhere(filter: LibraryFilter, user: SessionUser | null): Prisma.MediaWhereInput {
   const conditions: Prisma.MediaWhereInput[] = [visibleMediaWhere(user)];
@@ -18,7 +19,7 @@ export function libraryWhere(filter: LibraryFilter, user: SessionUser | null): P
   const res = RESOLUTION_FILTERS.find(r => r.value === filter.res);
   if (res) conditions.push({ height: { gte: res.min, ...(Number.isFinite(res.max) ? { lte: res.max } : {}) } });
   for (const term of parseSearchQuery(filter.q).slice(0, 30)) {
-    const any: Prisma.MediaWhereInput[] = term.any.slice(0, 20).flatMap(text => [{ title: { contains: text } }, { AND: [{ memo: { not: null } }, { memo: { contains: text } }] }, { person: { is: { name: { contains: text } } } }, { tags: { some: { tag: { name: { contains: text } } } } }, { markers: { some: { label: { contains: text } } } }]);
+    const any: Prisma.MediaWhereInput[] = term.any.slice(0, 20).map(text => ({ searchFields: { some: { text: { contains: text } } } }));
     conditions.push(term.exclude ? { NOT: { OR: any } } : { OR: any });
   }
   return { AND: conditions };
@@ -34,6 +35,7 @@ export const libraryItemSelect = {
 } satisfies Prisma.MediaSelect;
 
 export async function queryLibrary(filter: LibraryFilter, user: SessionUser | null, page = 1, pageSize = 24) {
+  if (parseSearchQuery(filter.q).length) await refreshLibrarySearch();
   const where = libraryWhere(filter, user);
   const [field, order] = filter.sort.split("_");
   const direction = order === "asc" ? "asc" : "desc";

@@ -27,6 +27,8 @@ test("Windows package installer updates code, preserves live data, and rolls bac
     try {
       execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(project, "scripts/install-local-package.ps1"), "-ProjectRoot", root, "-PackageDir", live, "-StageDir", stage, "-Port", "59139"], { windowsHide: true, stdio: ["ignore", out, err] });
       return fs.readFileSync(path.join(root, "installer-stdout.log"), "utf8");
+    } catch (error) {
+      throw new Error(`Installer failed:\n${fs.readFileSync(path.join(root, "installer-stdout.log"), "utf8")}\n${fs.readFileSync(path.join(root, "installer-stderr.log"), "utf8")}`, { cause: error });
     } finally { fs.closeSync(out); fs.closeSync(err); }
   };
   try {

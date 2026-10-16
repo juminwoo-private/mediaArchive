@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { prisma } from "@/lib/prisma";
-import { PUBLIC_MEDIA_DIR, resolveMediaPath } from "@/lib/media-files";
+import { PUBLIC_MEDIA_DIR, resolveMediaPath, SUBTITLE_FILE } from "@/lib/media-files";
+import { visibleMediaWhere } from "@/lib/media-visibility";
+import type { SessionUser } from "@/lib/api-auth";
 
 const within = (root: string, value: string) => {
   const rel = path.relative(root, value);
@@ -24,6 +26,21 @@ export function canonicalMediaPath(value: string, allowMissing = false): string 
 export async function isAllowedMediaPath(value: string, allowMissing = false) {
   try { const full = canonicalMediaPath(value, allowMissing); return (await allowedMediaRoots()).some(root => within(root, full)); }
   catch { return false; }
+}
+
+/** 파일 탐색과 가져오기가 같은 숨김·휴지통 규칙을 사용한다. 경로 별칭도 정규화한다. */
+export async function visibleLocalMediaFile(user: SessionUser) {
+  const excluded = await prisma.media.findMany({ where: { NOT: visibleMediaWhere(user) }, select: { filePath: true, thumbnailPath: true } });
+  const normalize = (value: string) => {
+    try { return canonicalMediaPath(value, true).toLowerCase(); }
+    catch { return path.resolve(resolveMediaPath(value)).toLowerCase(); }
+  };
+  const blockedPaths = new Set(excluded.flatMap(media => [media.filePath, media.thumbnailPath].filter((value): value is string => !!value && !/^https?:/i.test(value)).map(normalize)));
+  const blockedStems = excluded.map(media => { const value = normalize(media.filePath); return value.slice(0, -path.extname(value).length); });
+  return (file: string) => {
+    const value = normalize(file);
+    return !blockedPaths.has(value) && !(SUBTITLE_FILE.test(value) && blockedStems.some(stem => value.startsWith(stem + ".")));
+  };
 }
 export async function validateMediaFilePath(value: unknown, thumbnail = false) {
   if (typeof value !== "string" || !value.trim()) return thumbnail ? null : "영상 파일 경로를 입력하세요";

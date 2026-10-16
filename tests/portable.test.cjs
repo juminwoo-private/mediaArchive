@@ -89,6 +89,26 @@ test("portable package runs registration and sessions without source dependencie
     assert.equal(session.data.session.username, credentials.username);
     const home = await fetch(base, { headers: { Cookie: cookie }, signal: AbortSignal.timeout(10000) });
     assert.equal(home.status, 200);
+    // 독립 배포판의 생성된 Prisma 모델·검색 색인·수정 트리거까지 실제 HTTP로 검사한다.
+    execFileSync(process.execPath, ["-e", `
+      const { PrismaClient } = require('@prisma/client');
+      const db = new PrismaClient();
+      (async () => { try {
+        const user = await db.user.findFirst({ where: { role: 'ADMIN' } });
+        await db.media.create({ data: { id: 'portable-index-fixture', title: 'CAF\\u00c9 portable-unicode-match', type: 'VIDEO', filePath: '/media/fixture.mp4', userId: user.id } });
+      } finally { await db.$disconnect(); } })().catch(error => { console.error(error.message); process.exitCode = 1; });
+    `], { cwd: isolatedDir, env: { ...process.env, DATABASE_URL: `file:${path.join(isolatedDir, "prisma/dev.db").replaceAll("\\", "/")}` }, timeout: 15000, windowsHide: true });
+    const search = async q => {
+      const response = await fetch(`${base}/library?q=${encodeURIComponent(q)}`, { headers: { Cookie: cookie }, signal: AbortSignal.timeout(10000) });
+      const html = await response.text();
+      assert.equal(response.status, 200, html.slice(0, 500) + "\n" + logs);
+      return html;
+    };
+    assert.match(await search("CAFÉ"), /portable-unicode-match/);
+    const edited = await fetch(`${base}/api/media/portable-index-fixture`, { method: "PATCH", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify({ title: "ÉTÉ portable-updated-match" }), signal: AbortSignal.timeout(10000) });
+    assert.equal(edited.status, 200, await edited.text());
+    assert.match(await search("été"), /portable-updated-match/);
+    assert.doesNotMatch(await search("café"), /portable-updated-match/);
     const login = await request("/api/auth/login", credentials);
     assert.equal(login.response.status, 200, JSON.stringify(login.data));
     assert.equal(login.data.success, true);

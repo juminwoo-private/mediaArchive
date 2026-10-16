@@ -7,8 +7,10 @@ const { execFileSync } = require("node:child_process");
 const { PrismaClient } = require("@prisma/client");
 const { modules, root } = require("./helpers.cjs");
 let db, folder, load, owner;
+const savedMediaDirectory = process.env.MEDIA_ARCHIVE_MEDIA_DIR;
 test.before(async () => {
   folder = fs.mkdtempSync(path.join(os.tmpdir(), "archive-workflows-"));
+  process.env.MEDIA_ARCHIVE_MEDIA_DIR = folder;
   db = new PrismaClient({ datasources: { db: { url: "file:" + path.join(folder, "test.db").replaceAll("\\", "/") } } });
   const sql = execFileSync(process.execPath, [path.join(root, "node_modules/prisma/build/index.js"), "migrate", "diff", "--from-empty", "--to-schema-datamodel", path.join(root, "prisma/schema.prisma"), "--script"], { encoding: "utf8" });
   for (const statement of sql.split(";").map(s => s.trim()).filter(Boolean)) await db.$executeRawUnsafe(statement);
@@ -24,7 +26,7 @@ test.before(async () => {
   await db.settings.create({ data: { key: "DOWNLOAD_PATH", value: folder } });
   load = modules({ "@/lib/prisma": { prisma: db }, "@/lib/media-probe": { probeMediaInfo: async file => ({ fileSize: fs.statSync(file).size, durationSec: 10, width: 100, height: 100 }) } });
 });
-test.after(async () => { await db.$disconnect(); fs.rmSync(folder, { recursive: true, force: true }); });
+test.after(async () => { await db.$disconnect(); fs.rmSync(folder, { recursive: true, force: true }); if (savedMediaDirectory === undefined) delete process.env.MEDIA_ARCHIVE_MEDIA_DIR; else process.env.MEDIA_ARCHIVE_MEDIA_DIR = savedMediaDirectory; });
 
 test("영상 1,000개에서 서버 검색·정렬·페이지가 기존 조건과 일치하고 필요한 필드만 반환한다", async () => {
   const query = load("lib/library-query.ts"), filters = load("lib/media-filter.ts"), visibility = load("lib/media-visibility.ts");
@@ -51,6 +53,80 @@ test("스마트 조건은 계정별로 저장·조회·삭제되며 날짜·시�
   assert.match((await views.savedViews(owner.id))[0].query, /days=7/);
   await views.removeView("other", "최근 미시청"); assert.equal((await views.savedViews(owner.id)).length, 1);
   await views.removeView(owner.id, "최근 미시청"); assert.equal((await views.savedViews(owner.id)).length, 0);
+});
+
+test("서버 검색은 Unicode 대소문자·NFC·제외 조건을 기존 검색과 동일하게 처리한다", async () => {
+  const query = load("lib/library-query.ts"), filters = load("lib/media-filter.ts");
+  await db.media.createMany({ data: [
+    { id: "unicode-title", title: "CAFÉ concert", type: "VIDEO", filePath: "fixture", userId: owner.id },
+    { id: "unicode-memo", title: "memo fixture", memo: "ÉTÉ vacation", type: "VIDEO", filePath: "fixture", userId: owner.id },
+    { id: "unicode-nfd", title: "한글 공연".normalize("NFD"), type: "VIDEO", filePath: "fixture", userId: owner.id },
+    { id: "unicode-hidden", title: "CAFÉ hidden", type: "VIDEO", filePath: "fixture", userId: owner.id, isHidden: true },
+  ] });
+  try {
+    const all = await db.media.findMany({ where: { isHidden: false, deletedAt: null }, include: { person: true, tags: { include: { tag: true } }, markers: true }, orderBy: { createdAt: "desc" } });
+    for (const q of ["CAFÉ", "été", "한글", "cafe", "-café", "café|été"]) {
+      const filter = { ...filters.EMPTY_FILTER, q };
+      const expected = filters.filterAndSortMedia(all, filter);
+      const result = await query.queryLibrary(filter, owner, 1, 24);
+      assert.equal(result.total, expected.length, q);
+      assert.deepEqual(new Set(result.items.map(m => m.id)), new Set(expected.slice(0, 24).map(m => m.id)), q);
+    }
+  } finally { await db.media.deleteMany({ where: { id: { startsWith: "unicode-" } } }); }
+});
+
+test("폴더 미리보기는 일반 모드의 숨긴 원본·경로 별칭·휴지통을 차단하고 시크릿 모드 권한을 유지한다", async () => {
+  const local = load("lib/local-import.ts");
+  const privateFile = path.join(folder, "hidden-private.mp4"), trashFile = path.join(folder, "trash.mp4"), publicFile = path.join(folder, "public-fixture.mp4");
+  for (const file of [privateFile, trashFile, publicFile]) fs.writeFileSync(file, "fixture");
+  await db.media.createMany({ data: [
+    { id: "scan-private", title: "private", type: "VIDEO", filePath: "/media/hidden-private.mp4", userId: owner.id, isHidden: true },
+    { id: "scan-trash", title: "trash", type: "VIDEO", filePath: trashFile, userId: owner.id, deletedAt: new Date() },
+    { id: "scan-public", title: "public", type: "VIDEO", filePath: publicFile, userId: owner.id },
+  ] });
+  try {
+    const normal = await local.scanLocalFolder(folder, owner);
+    assert.ok(normal.items.some(i => i.path === publicFile));
+    assert.ok(!normal.items.some(i => i.path === privateFile || i.path === trashFile));
+    const secret = await local.scanLocalFolder(folder, { ...owner, secretMode: true });
+    assert.ok(secret.items.some(i => i.path === privateFile && i.status === "registered"));
+    assert.ok(!secret.items.some(i => i.path === trashFile));
+    await assert.rejects(local.scanLocalFolder(folder, { ...owner, role: "USER" }));
+  } finally {
+    await db.media.deleteMany({ where: { id: { startsWith: "scan-" } } });
+    for (const file of [privateFile, trashFile, publicFile]) fs.unlinkSync(file);
+  }
+});
+
+test("정규화 검색 색인은 제목·메모·인물·태그·구간의 추가·수정·삭제를 반영한다", async () => {
+  const query = load("lib/library-query.ts"), filters = load("lib/media-filter.ts");
+  const count = async q => (await query.queryLibrary({ ...filters.EMPTY_FILTER, q }, owner)).total;
+  await db.person.create({ data: { id: "search-person", name: "ÉLODIE" } });
+  await db.tag.create({ data: { id: "search-tag", name: "ÜBER" } });
+  await db.media.create({ data: { id: "search-updates", title: "CAFÉ", memo: "ÉTÉ", type: "VIDEO", filePath: "fixture", personId: "search-person", userId: owner.id, tags: { create: { tagId: "search-tag" } }, markers: { create: { id: "search-marker", label: "RÉSUMÉ", startSec: 1, endSec: 2 } } } });
+  try {
+    for (const q of ["café", "été", "élodie", "über", "résumé"]) assert.equal(await count(q), 1, q);
+    assert.equal(await db.librarySearchDirty.count(), 0);
+    await db.media.update({ where: { id: "search-updates" }, data: { title: "À BIENTÔT", memo: "CRÈME" } });
+    await db.person.update({ where: { id: "search-person" }, data: { name: "ÅSA" } });
+    await db.tag.update({ where: { id: "search-tag" }, data: { name: "FÜR" } });
+    await db.mediaMarker.update({ where: { id: "search-marker" }, data: { label: "DÉBUT" } });
+    for (const q of ["café", "été", "élodie", "über", "résumé"]) assert.equal(await count(q), 0, q);
+    for (const q of ['"à bientôt"', "crème", "åsa", "für", "début"]) assert.equal(await count(q), 1, q);
+    await db.mediaTag.deleteMany({ where: { mediaId: "search-updates" } });
+    await db.mediaMarker.delete({ where: { id: "search-marker" } });
+    assert.equal(await count("für"), 0); assert.equal(await count("début"), 0);
+    await db.mediaTag.create({ data: { mediaId: "search-updates", tagId: "search-tag" } });
+    assert.equal(await count("für"), 1);
+    const results = await Promise.all([count("åsa"), count("crème"), count("für")]);
+    assert.deepEqual(results, [1, 1, 1]);
+  } finally {
+    await db.media.delete({ where: { id: "search-updates" } });
+    await db.person.delete({ where: { id: "search-person" } });
+    await db.tag.delete({ where: { id: "search-tag" } });
+  }
+  assert.equal(await db.librarySearchField.count({ where: { mediaId: "search-updates" } }), 0);
+  assert.equal(await db.librarySearchDirty.count({ where: { mediaId: "search-updates" } }), 0);
 });
 
 test("폴더 등록은 원본을 유지하고 같은 내용의 다른 파일을 중복 등록하지 않는다", async () => {
