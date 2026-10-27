@@ -91,6 +91,9 @@ foreach ($name in $standaloneItems) {
 $toolsDir = Join-Path $PackageDir "scripts"
 New-Item -ItemType Directory -Path $toolsDir -Force | Out-Null
 Copy-Item -LiteralPath "$ProjectRoot\scripts\reset-password.cjs" -Destination $toolsDir -Force
+foreach ($name in @('align-lyrics.py', 'setup-lyrics-align.ps1')) {
+    Copy-Item -LiteralPath (Join-Path "$ProjectRoot\scripts" $name) -Destination $toolsDir -Force
+}
 
 # Static assets (CSS/JS bundles)
 $staticDst = "$PackageDir\.next\static"

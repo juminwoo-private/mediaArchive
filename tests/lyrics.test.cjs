@@ -92,3 +92,17 @@ test("기존 포터블 DB에 가사 컬럼을 추가해도 기존 데이터가 �
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
+
+test("겹치는 시간 가사도 다음 줄에서 끝나며 현재 가사 한 구간만 영상에 표시한다", () => {
+  const source = parseLyrics("WEBVTT\n\n00:00:01.000 --> 00:00:09.000\n첫 줄\n\n00:00:03.000 --> 00:00:05.000\n둘째 줄\n\n00:00:06.000 --> 00:00:08.000\n셋째 줄");
+  for (const offset of [-1000, 0, 1500]) {
+    const displayed = parseLyrics(lyricsToVtt(source.cues, offset, 12)).cues;
+    for (let time = 0; time <= 12; time += .25) {
+      const active = displayed.filter(cue => cue.start <= time && time < cue.end);
+      assert.ok(active.length <= 1, `겹친 가사: ${time}`);
+      const index = activeLyricIndex(source.cues, time, offset);
+      assert.equal(active[0]?.text, index < 0 ? undefined : source.cues[index].text);
+    }
+  }
+  assert.deepEqual(parseLyrics(lyricsToVtt([{ start: 1, end: 8, text: "이전" }, { start: 1, end: 3, text: "현재" }], 0, 10)).cues, [{ start: 1, end: 3, text: "현재" }]);
+});

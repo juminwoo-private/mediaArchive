@@ -54,6 +54,7 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
   const [targets, setTargets] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [saveError, setSaveError] = useState("");
   const autoFill = useSyncExternalStore(subscribeAutoFill, readAutoFill, () => false) && aiConfigured;
   const [wearerSelections, setWearerSelections] = useState<Record<string, string>>({});
   const [searchWarning, setSearchWarning] = useState("");
@@ -144,6 +145,31 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
     setBusy(label); setMessage("");
     try { await work(); } catch (error) { setMessage(error instanceof Error ? error.message : "처리하지 못했습니다"); }
     finally { setBusy(""); }
+  }
+
+  async function saveInfo() {
+    if (!draft || !selected || busy) return;
+    setBusy("정보 저장 중"); setMessage(""); setSaveError("");
+    try {
+      const fields = parseOutfitFields(withOutfitProducts(draft, outfitProducts(draft)));
+      const data = await request(`${base}/${selected.id}`, "PATCH", fields);
+      setOutfits(list => list.map(item => item.id === selected.id ? data.outfit : item));
+      forgetDraft(selected.id); setDraft(null); clearFound(); setMessage("착장 정보를 저장했습니다.");
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "저장하지 못했습니다. 다시 시도해 주세요.");
+    } finally { setBusy(""); }
+  }
+
+  async function uploadProductImage(product: OutfitProduct, file: File): Promise<string> {
+    if (!selected) throw new Error("착장 사진을 먼저 선택해 주세요.");
+    setBusy("제품 사진 첨부 중");
+    try {
+      const body = new FormData(); body.set("image", file);
+      const response = await fetch(`${base}/${selected.id}/products/${product.id}/image`, { method: "POST", body });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.imageUrl) throw new Error(data?.error || "사진을 첨부하지 못했습니다. 다시 시도해 주세요.");
+      return data.imageUrl;
+    } finally { setBusy(""); }
   }
 
   async function capture(body: unknown) {
@@ -243,7 +269,7 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => onSeek(selected.timeSec)}><Icon name="play" size={14} />{formatDuration(selected.timeSec)} 장면으로 이동</button>
           </div>
           <div className="outfit-info">
-            {draft ? <form className="outfit-form" onSubmit={event => { event.preventDefault(); run("정보 저장 중", async () => { const fields = parseOutfitFields(withOutfitProducts(draft, outfitProducts(draft))); const data = await request(`${base}/${selected.id}`, "PATCH", fields); setOutfits(list => list.map(item => item.id === selected.id ? data.outfit : item)); forgetDraft(selected.id); setDraft(null); clearFound(); setMessage("착장 정보를 저장했습니다."); }); }}>
+            {draft ? <form className="outfit-form" noValidate onChange={() => setSaveError("")} onSubmit={event => { event.preventDefault(); void saveInfo(); }}>
               <div className="outfit-section-label"><h3>착장 정보 편집</h3><button type="button" className="btn btn-ghost btn-sm" disabled={Boolean(busy)} onClick={() => { saveCurrentDraft(); setDraft(null); }}>편집 닫기</button><button type="button" className="btn btn-ghost btn-sm" disabled={Boolean(busy)} onClick={() => { if (window.confirm("이 사진의 저장하지 않은 초안을 버릴까요?")) { forgetDraft(selected.id); setDraft(null); } }}>초안 버리기</button></div>
               <p className="field-hint">사진별 초안을 이 기기에 임시 저장합니다. 다른 사진으로 이동하거나 새 장면을 추가해도 복구할 수 있습니다.</p>
               <div className="outfit-actions">
@@ -274,12 +300,14 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
               {pages.length > 0 && <ul className="outfit-search-results">{pages.map(page => <li key={page.url}><a href={page.url} target="_blank" rel="noopener noreferrer">{page.title || "검색 출처 열기"}<Icon name="externalLink" size={13} /></a><button type="button" className="btn btn-ghost btn-sm" onClick={() => update("sourceUrl", page.url)}>출처로 입력</button></li>)}</ul>}
               <label className="field"><span className="field-label">착장 설명</span><textarea className="input-field" rows={3} maxLength={1500} value={draft.description} disabled={Boolean(busy)} onChange={event => update("description", event.target.value)} placeholder="보이는 의상의 색상·형태·특징" /></label>
               <label className="field"><span className="field-label">상품 검색어</span><input className="input-field" maxLength={200} value={draft.searchQuery} disabled={Boolean(busy)} onChange={event => update("searchQuery", event.target.value)} placeholder="예: 블랙 크롭 재킷 실버 장식" /></label>
-              <OutfitProducts products={outfitProducts(draft)} artist={artist} people={people} selectedWearerId={selectedWearerId} onSelectWearer={selectWearer} busy={Boolean(busy)} focusId={focusProductId} onChange={products => setDraft(current => current ? withOutfitProducts(current, products) : current)} renderFocus={product => <OutfitProductFocus key={`${product.id}-${product.wearerId || ""}`} product={product} src={`${base}/${selected.id}`} base={base} outfitId={selected.id} outfits={outfits} allowed={people.find(person => person.id === product.wearerId)?.bounds} busy={Boolean(busy)} enabled={aiConfigured && (!people.length || people.some(person => person.id === product.wearerId))} initiallyOpen={product.id === focusProductId} canAddScene={outfits.length < MAX_OUTFITS} onAddScene={addReferenceScene} onChange={bounds => {
+              <OutfitProducts products={outfitProducts(draft)} artist={artist} people={people} selectedWearerId={selectedWearerId} onSelectWearer={selectWearer} busy={Boolean(busy)} onUploadImage={uploadProductImage} focusId={focusProductId} onChange={products => setDraft(current => current ? withOutfitProducts(current, products) : current)} renderFocus={product => <OutfitProductFocus key={`${product.id}-${product.wearerId || ""}`} product={product} src={`${base}/${selected.id}`} base={base} outfitId={selected.id} outfits={outfits} allowed={people.find(person => person.id === product.wearerId)?.bounds} busy={Boolean(busy)} enabled={aiConfigured && (!people.length || people.some(person => person.id === product.wearerId))} initiallyOpen={product.id === focusProductId} canAddScene={outfits.length < MAX_OUTFITS} onAddScene={addReferenceScene} onChange={bounds => {
                 setDraft(current => current ? withOutfitProducts(current, outfitProducts(current).map(item => item.id === product.id ? { ...item, detailBounds: bounds, photoRequests: "", evidence: "", sourceTitle: "", status: item.status === "confirmed" ? "estimated" : item.status } : item)) : current);
                 clearFound();
               }} onAnalyze={references => inspectProduct(product, references)} />} />
               <p className="outfit-hint">제품마다 브랜드·상품명·확인 상태·출처·판매 링크를 등록할 수 있습니다. 출처 확인됨은 브랜드·상품명·출처가 모두 필요합니다.</p>
-              <button type="submit" className="btn btn-primary" disabled={Boolean(busy)}>착장 정보 저장</button>
+              {saveError && <p className="outfit-save-error" role="alert">저장하지 못했습니다. {saveError} 입력한 내용은 유지됩니다.</p>}
+              {busy === "정보 저장 중" && <p role="status">착장 정보를 저장하고 있습니다.</p>}
+              <button type="submit" className="btn btn-primary" disabled={Boolean(busy)}>{busy === "정보 저장 중" ? "저장 중…" : "착장 정보 저장"}</button>
             </form> : <>
               <p className="outfit-description">{selected.description || "의상 설명과 확인된 상품 정보를 추가해 보세요."}</p>
               <OutfitProducts products={outfitProducts(selected)} artist={artist} people={people} selectedWearerId={selectedWearerId} onSelectWearer={selectWearer} onRequestPhotos={canEdit && !busy ? openPhotoRequest : undefined} />

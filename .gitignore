@@ -88,6 +88,8 @@ missav_cookies*.txt
 
 # typescript
 *.tsbuildinfo
+__pycache__/
+*.pyc
 next-env.d.ts
 
 /app/generated/prisma

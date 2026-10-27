@@ -10,10 +10,18 @@ const MAX_SUMMARY = 800;
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
 export type Fact = [label: string, value: string];
+export interface WikiMember {
+  name: string;
+  wikiUrl: string | null;
+  birthDate: string;
+  nationality: string;
+  position: string;
+}
 
 export interface WikiProfile {
   summary: string;
   facts: Fact[];
+  members: WikiMember[];
   /** 대표 사진 주소 (i.namu.wiki). 없으면 null */
   imageUrl: string | null;
 }
@@ -140,6 +148,84 @@ const PROFILE_LABELS = new Set([
   "소속사", "소속 그룹", "소속 유닛", "포지션", "데뷔", "데뷔일", "데뷔 음반", "활동 기간", "직업", "장르", "리더", "유통사", "팬덤",
 ]);
 
+const MEMBER_LABEL = /^(멤버|구성원|구성 멤버|현재 멤버)$/;
+const attr = (html: string, name: string) => decodeEntities(html.match(new RegExp(`\\b${name}=['\"]([^'\"]*)['\"]`, "i"))?.[1] ?? "");
+function memberLinks(html: string): WikiMember[] {
+  return [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].flatMap((link) => {
+    const href = attr(link[1], "href"), name = toText(link[2]);
+    const wikiUrl = normalizeNamuUrl(href.startsWith("/w/") ? `https://namu.wiki${href}` : href);
+    return wikiUrl && name && name.length <= 40 && !/국기|\d{4}|편집|대한민국|일본|중국/.test(name)
+      ? [{ name, wikiUrl, birthDate: "", nationality: "", position: "" }] : [];
+  });
+}
+
+function memberDetails(member: WikiMember, html: string, label = "") {
+  const text = toText(html);
+  const birth = text.match(/((?:19|20)\d{2})\s*[.년/-]\s*(\d{1,2})\s*[.월/-]\s*(\d{1,2})/);
+  if (birth) member.birthDate = `${birth[1]}.${birth[2].padStart(2, "0")}.${birth[3].padStart(2, "0")}`;
+  const flags = [...html.matchAll(/<img\b[^>]*>/gi)].map(m => attr(m[0], "alt").match(/^(.+?)\s*국기$/)?.[1]).filter(Boolean);
+  if (flags.length) member.nationality = [...new Set(flags)].join(" · ");
+  if (/국적/.test(label) && text) member.nationality = text.slice(0, 100);
+  if (/포지션|역할/.test(label)) member.position = text.slice(0, 150);
+  else if (!label) {
+    const position = text.split("\n").filter(line => /리더|보컬|댄서|래퍼|센터|막내|비주얼/.test(line) && !/\d{4}/.test(line)).join(" · ");
+    if (position) member.position = position.slice(0, 150);
+  }
+}
+
+/** 그룹 기본 표와 분리된 '멤버' 표도 읽는다. 관련 문서·전 멤버·케미 표는 대상이 아니다. */
+function parseMembers(html: string, profileTable: string): WikiMember[] {
+  const sections: string[] = [];
+  const headings = [...html.matchAll(/<h([2-4])\b[^>]*>[\s\S]*?<\/h\1>/gi)];
+  for (const [index, heading] of headings.entries()) {
+    const title = toText(heading[0]).replace(/^[^\p{L}]+/u, "").trim();
+    if (MEMBER_LABEL.test(title)) sections.push(html.slice(heading.index + heading[0].length, headings[index + 1]?.index));
+  }
+  const members: WikiMember[] = [];
+  const add = (values: WikiMember[]) => {
+    for (const member of values) {
+      const found = members.find(m => m.wikiUrl === member.wikiUrl || m.name === member.name);
+      if (!found && members.length < 50) members.push(member);
+      else if (found) for (const field of ["birthDate", "nationality", "position"] as const) if (!found[field]) found[field] = member[field];
+    }
+  };
+  for (const section of sections) for (const table of findTables(section)) {
+    const rows = (table.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) ?? []).map(row => [...row.matchAll(/<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map(c => c[2]));
+    const header = rows.findIndex(row => row.some(cell => /^(이름|성명|멤버)$/.test(toText(cell))) && row.some(cell => /생년월일|국적|포지션/.test(toText(cell))));
+    if (header >= 0) {
+      const labels = rows[header].map(toText), nameAt = labels.findIndex(label => /^(이름|성명|멤버)$/.test(label));
+      for (const row of rows.slice(header + 1)) {
+        if (row.length !== labels.length) continue;
+        const member = memberLinks(row[nameAt])[0];
+        if (!member) continue;
+        row.forEach((cell, index) => memberDetails(member, cell, labels[index]));
+        add([member]);
+      }
+      continue;
+    }
+    // 가로형 표: 사진 줄 → 이름 줄 → 같은 열의 생년월일·국적·포지션.
+    const namesIn = (row: string[]) => row.map(cell => memberLinks(cell).filter(m => toText(cell) === m.name));
+    const isNames = (row: string[]) => row.length >= 2 && namesIn(row).every(list => list.length === 1);
+    for (const [at, row] of rows.entries()) {
+      if (!isNames(row)) continue;
+      const group = namesIn(row).map(list => list[0]);
+      for (const detail of rows.slice(at + 1)) {
+        if (isNames(detail)) break;
+        const labelled = detail.length === group.length + 1;
+        if (detail.length !== group.length && !labelled) continue;
+        group.forEach((member, index) => memberDetails(member, detail[index + (labelled ? 1 : 0)], labelled ? toText(detail[0]) : ""));
+      }
+      add(group);
+    }
+  }
+  // 이름만 기본 프로필 표에 기재된 문서도 지원한다.
+  if (!members.length) for (const row of profileTable.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) ?? []) {
+    const cells = [...row.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(c => c[1]);
+    if (cells.length >= 2 && MEMBER_LABEL.test(toText(cells[0]))) add(memberLinks(cells.slice(1).join("\n")));
+  }
+  return members;
+}
+
 export function parseNamuPage(html: string): Omit<WikiProfile, "imageUrl"> & { imageUrls: string[] } {
   // 알려진 프로필 라벨이 가장 많은 표 (같으면 앞쪽). 하나도 없으면 라벨 줄이 4개 이상인 첫 표, 그것도 없으면 라벨 줄이 가장 많은 표
   const tables = findTables(html).map(table => {
@@ -150,7 +236,7 @@ export function parseNamuPage(html: string): Omit<WikiProfile, "imageUrl"> & { i
   const byKnown = tables.reduce((a, b) => (b.known > a.known ? b : a), empty);
   const best = byKnown.known > 0 ? byKnown
     : tables.find(t => t.facts.length >= 4) ?? tables.reduce((a, b) => (b.facts.length > a.facts.length ? b : a), empty);
-  return { summary: parseSummary(html), facts: best.facts, imageUrls: parseImages(html, best.html) };
+  return { summary: parseSummary(html), facts: best.facts, members: parseMembers(html, best.html), imageUrls: parseImages(html, best.html) };
 }
 
 async function fetchLimited(url: string, accept: string): Promise<Buffer> {
@@ -171,7 +257,7 @@ async function fetchLimited(url: string, accept: string): Promise<Buffer> {
 export async function fetchNamuProfile(url: string): Promise<WikiProfile> {
   const html = (await fetchLimited(url, "text/html")).toString("utf8");
   const { imageUrls, ...profile } = parseNamuPage(html);
-  if (!profile.summary && profile.facts.length === 0) throw new Error("문서에서 정보를 찾지 못했습니다. 직접 입력해 주세요");
+  if (!profile.summary && profile.facts.length === 0 && !profile.members.length) throw new Error("문서에서 정보를 찾지 못했습니다. 직접 입력해 주세요");
   return { ...profile, imageUrl: await firstUsableImage(imageUrls) };
 }
 

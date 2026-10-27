@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "node scripts/run-next.js start",
     "lint": "eslint",
+    "setup:lyrics-align": "powershell -ExecutionPolicy Bypass -File scripts/setup-lyrics-align.ps1",
     "package": "powershell -ExecutionPolicy Bypass -File scripts/make-package.ps1",
     "package:local": "powershell -ExecutionPolicy Bypass -File scripts/make-package.ps1 -UseCurrentLibrary"
   },

@@ -9,8 +9,9 @@ import { useToast } from "@/components/Toast";
 import { useTaxonomy } from "@/lib/use-taxonomy";
 import { refreshDownloads } from "@/lib/use-downloads";
 import { QUALITY_OPTIONS } from "@/lib/media-form";
+import { useSession } from "@/app/providers";
 
-type Mode = "idle" | "tags" | "person" | "playlist" | "redownload" | "delete";
+type Mode = "idle" | "tags" | "person" | "playlist" | "redownload" | "delete" | "hide" | "unhide";
 
 interface BulkActionBarProps {
   selectedIds: string[];
@@ -21,10 +22,11 @@ interface BulkActionBarProps {
   onExit: () => void;
 }
 
-/** 여러 개 선택 모드의 하단 작업 막대: 태그 추가·인물 지정·재생목록에 추가·다시 받기·삭제 */
+/** 여러 개 선택 모드의 하단 작업 막대: 분류·재생목록·숨김·다시 받기·삭제 */
 export default function BulkActionBar({ selectedIds, onSelectAll, onClearSelection, onExit }: BulkActionBarProps) {
   const router = useRouter();
   const toast = useToast();
+  const session = useSession();
   const { personNames, tagNames } = useTaxonomy();
   const [mode, setMode] = useState<Mode>("idle");
   const [value, setValue] = useState("");
@@ -54,12 +56,16 @@ export default function BulkActionBar({ selectedIds, onSelectAll, onClearSelecti
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: selectedIds, action, value: actionValue }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) throw new Error(data?.error || "작업을 완료하지 못했습니다. 다시 시도해 주세요.");
       const skippedNote = data.skipped > 0 ? ` (${skippedReason} ${data.skipped}개 제외)` : "";
       toast(doneMessage(data.applied) + skippedNote, "success");
       setMode("idle");
-      if (action === "delete") onClearSelection();
+      if (["delete", "hide", "unhide"].includes(action)) onClearSelection();
+      if (["hide", "unhide"].includes(action) && data.applied > 0) {
+        try { localStorage.setItem("media-privacy-change", String(Date.now())); } catch { /* 저장소를 사용할 수 없어도 현재 목록은 새로고침한다. */ }
+        window.dispatchEvent(new Event("media-privacy-change"));
+      }
       if (action === "redownload") refreshDownloads();
       router.refresh();
     } catch (err) {
@@ -75,8 +81,8 @@ export default function BulkActionBar({ selectedIds, onSelectAll, onClearSelecti
         <span className="bulk-count" aria-live="polite">
           <strong>{count}</strong>개 선택
         </span>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onSelectAll}>전체 선택</button>
-        {count > 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={onClearSelection}>선택 해제</button>}
+        <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={onSelectAll}>전체 선택</button>
+        {count > 0 && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={onClearSelection}>선택 해제</button>}
         <span className="bulk-spacer" />
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => open("tags")} disabled={!count || busy} aria-pressed={mode === "tags"}>
           <Icon name="tag" size={15} />태그 추가
@@ -87,16 +93,30 @@ export default function BulkActionBar({ selectedIds, onSelectAll, onClearSelecti
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => open("playlist")} disabled={!count || busy} aria-pressed={mode === "playlist"}>
           <Icon name="listPlus" size={15} />재생목록
         </button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => open("hide")} disabled={!count || busy} aria-pressed={mode === "hide"}>
+          <Icon name="eyeOff" size={15} />숨기기
+        </button>
+        {session?.secretMode && <button type="button" className="btn btn-secondary btn-sm" onClick={() => open("unhide")} disabled={!count || busy} aria-pressed={mode === "unhide"}>
+          <Icon name="eye" size={15} />숨기기 해제
+        </button>}
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => { open("redownload"); setValue("best"); }} disabled={!count || busy} aria-pressed={mode === "redownload"}>
           <Icon name="download" size={15} />다시 받기
         </button>
         <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => open("delete")} disabled={!count || busy} aria-pressed={mode === "delete"}>
           <Icon name="trash" size={15} />삭제
         </button>
-        <button type="button" className="icon-btn icon-btn-sm" onClick={onExit} aria-label="선택 모드 끝내기" title="선택 모드 끝내기">
+        <button type="button" className="icon-btn icon-btn-sm" disabled={busy} onClick={onExit} aria-label="선택 모드 끝내기" title="선택 모드 끝내기">
           <Icon name="x" size={16} />
         </button>
       </div>
+
+      {(mode === "hide" || mode === "unhide") && <div className="bulk-bar-form" role="group" aria-label={mode === "hide" ? "선택 영상 숨기기 확인" : "선택 영상 숨기기 해제 확인"}>
+        <span>{mode === "hide" ? `선택한 ${count}개 영상을 숨깁니다. 숨긴 영상은 일반 목록에서 사라지고 시크릿 모드에서 등록자·관리자만 볼 수 있습니다.` : `선택한 ${count}개 영상의 숨기기를 해제해 일반 목록에도 표시합니다.`}</span>
+        <button type="button" className="btn btn-primary btn-sm" disabled={!count || busy} onClick={() => run(mode, "", n => mode === "hide" ? `${n}개 영상을 숨겼습니다. 시크릿 모드에서 확인할 수 있습니다.` : `${n}개 영상의 숨기기를 해제했습니다.`, "변경할 수 없거나 이미 같은 상태인")}>
+          {busy ? <><span className="spinner" />변경 중…</> : mode === "hide" ? "선택 영상 숨기기" : "숨기기 해제 적용"}
+        </button>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setMode("idle")}>취소</button>
+      </div>}
 
       {mode === "tags" && (
         <form className="bulk-bar-form" onSubmit={e => { e.preventDefault(); run("addTags", value, n => `${n}개 영상에 태그를 추가했습니다.`); }}>

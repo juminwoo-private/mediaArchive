@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Icon from "@/components/Icon";
+import LyricsSyncTools from "@/components/LyricsSyncTools";
+import LyricsAutoSync from "@/components/LyricsAutoSync";
 import { useToast } from "@/components/Toast";
 import { formatDuration } from "@/lib/format-media";
 import { MAX_LYRICS_OFFSET_MS, type ParsedLyrics } from "@/lib/lyrics";
@@ -17,9 +19,15 @@ interface Props {
   canEdit: boolean;
   onOffsetChange: (value: number) => void;
   onSeek: (seconds: number) => void;
+  title: string;
+  duration?: number;
+  dirty: boolean;
+  onLyricsChange: (value: string) => void;
+  onLyricsSaved: (value: string) => void;
+  onRevert: () => void;
 }
 
-export default function LyricsPanel({ mediaId, lyrics, activeIndex, offsetMs, savedOffsetMs, canEdit, onOffsetSaved, onOffsetChange, onSeek }: Props) {
+export default function LyricsPanel({ mediaId, lyrics, activeIndex, offsetMs, savedOffsetMs, canEdit, onOffsetSaved, onOffsetChange, onSeek, title, duration, dirty, onLyricsChange, onLyricsSaved, onRevert }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const toast = useToast();
   const [follow, setFollow] = useState(true);
@@ -33,13 +41,14 @@ export default function LyricsPanel({ mediaId, lyrics, activeIndex, offsetMs, sa
     if (list && active) list.scrollTo({ top: active.offsetTop - (list.clientHeight - active.clientHeight) / 2, behavior: "smooth" });
   }, [activeIndex, follow]);
 
-  const saveOffset = async () => {
+  const save = async (includeLyrics = false) => {
     setSaving(true);
     try {
-      const res = await fetch(`/api/media/${mediaId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lyricsOffsetMs: offsetMs }) });
+      const res = await fetch(`/api/media/${mediaId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lyricsOffsetMs: offsetMs, ...(includeLyrics ? { lyrics: lyrics.text } : {}) }) });
       if (!res.ok) { const data = await res.json(); throw new Error(data.error || "가사 시간을 저장하지 못했습니다."); }
       onOffsetSaved(offsetMs);
-      toast("이 영상의 가사 시간을 저장했습니다.", "success");
+      if (includeLyrics) onLyricsSaved(lyrics.text);
+      toast(includeLyrics ? "시간 가사를 저장했습니다. 다음 재생에도 적용됩니다." : "이 영상의 가사 시간을 저장했습니다.", "success");
     } catch (error) { toast((error as Error).message, "error"); }
     finally { setSaving(false); }
   };
@@ -53,6 +62,14 @@ export default function LyricsPanel({ mediaId, lyrics, activeIndex, offsetMs, sa
           {canEdit && <Link href={`/edit/${mediaId}#edit-lyrics-title`} className="btn btn-secondary btn-sm"><Icon name="pencil" size={14} />가사 수정</Link>}
         </div>
       </div>
+      {!timed && <p className="lyrics-timing-notice">이 가사는 시간 정보가 없어 영상 위에 표시하지 않습니다. 시간 가사를 적용하면 재생 시점에 해당하는 줄만 나옵니다.</p>}
+      {canEdit && <>
+        <fieldset className="lyrics-sync-editor" disabled={saving}><LyricsAutoSync mediaId={mediaId} lyrics={lyrics} onApply={onLyricsChange} /><LyricsSyncTools title={title} lyrics={lyrics} duration={duration} onApply={onLyricsChange} /></fieldset>
+        {dirty && <div className="lyrics-preview-notice" role="status"><span>시간 가사 미리보기 중 · 아직 저장하지 않았습니다.</span><div className="lyrics-panel-actions">
+          <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => save(true)}>{saving ? "저장 중..." : "시간 가사 저장"}</button>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={saving} onClick={onRevert}>미리보기 취소</button>
+        </div></div>}
+      </>}
       {timed ? (
         <>
           <div className="lyrics-sync">
@@ -61,7 +78,7 @@ export default function LyricsPanel({ mediaId, lyrics, activeIndex, offsetMs, sa
               <button type="button" className="btn btn-secondary btn-sm" disabled={saving || offsetMs <= -MAX_LYRICS_OFFSET_MS} onClick={() => onOffsetChange(Math.max(-MAX_LYRICS_OFFSET_MS, offsetMs - 500))}>0.5초 일찍</button>
               <button type="button" className="btn btn-secondary btn-sm" disabled={saving || offsetMs >= MAX_LYRICS_OFFSET_MS} onClick={() => onOffsetChange(Math.min(MAX_LYRICS_OFFSET_MS, offsetMs + 500))}>0.5초 늦게</button>
               <button type="button" className="btn btn-ghost btn-sm" disabled={saving || offsetMs === 0} onClick={() => onOffsetChange(0)}>초기화</button>
-              {canEdit && <button type="button" className="btn btn-primary btn-sm" disabled={saving || offsetMs === savedOffsetMs} onClick={saveOffset}>{saving ? "저장 중..." : "싱크 저장"}</button>}
+              {canEdit && <button type="button" className="btn btn-primary btn-sm" disabled={saving || dirty || offsetMs === savedOffsetMs} onClick={() => save()}>{saving ? "저장 중..." : "싱크 저장"}</button>}
             </div>
             <p className="field-hint">가사 줄을 클릭하면 해당 위치로 이동합니다.{!canEdit && " 시간 조절은 이번 재생에만 적용됩니다."}</p>
           </div>

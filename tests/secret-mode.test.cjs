@@ -100,6 +100,45 @@ test("숨기기 권한·입력 검사, 일반 모드 접근 차단, 시크릿 �
   assert.equal((await db.media.findUnique({ where: { id: "public" } })).isHidden, false);
 });
 
+test("다중 선택 숨기기·해제: 권한·일반/시크릿 모드·중복 선택·같은 상태·휴지통을 올바르게 처리한다", async () => {
+  const api = load('app/api/media/bulk/route.ts');
+  const rows = [
+    { id: 'bulk-one', userId: owner.id }, { id: 'bulk-two', userId: owner.id },
+    { id: 'bulk-other', userId: other.id }, { id: 'bulk-trash', userId: owner.id, deletedAt: new Date() },
+  ];
+  await db.media.createMany({ data: rows.map(row => ({ ...row, title: row.id, memo: '원문 유지', type: 'VIDEO', filePath: `/media/${folder}/owner.mp4` })) });
+  const post = (ids, action) => api.POST(req({ ids, action }, 'POST'));
+  try {
+    user = null;
+    assert.equal((await post(['bulk-one'], 'hide')).status, 401);
+    user = owner;
+    let response = await post(['bulk-one', 'bulk-two', 'bulk-other', 'bulk-trash', 'missing', 'other-hidden'], 'hide');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { applied: 2, skipped: 4 });
+    assert.equal((await db.media.findUnique({ where: { id: 'bulk-one' } })).isHidden, true);
+    assert.equal((await db.media.findUnique({ where: { id: 'bulk-other' } })).isHidden, false);
+    assert.equal((await db.media.findUnique({ where: { id: 'bulk-trash' } })).isHidden, false);
+    response = await post(['bulk-one', 'bulk-two'], 'unhide');
+    assert.deepEqual(await response.json(), { applied: 0, skipped: 2 });
+    user = { ...owner, secretMode: true };
+    response = await post(['bulk-one', 'bulk-one', 'bulk-two', 'other-hidden'], 'unhide');
+    assert.deepEqual(await response.json(), { applied: 2, skipped: 1 });
+    response = await post(['bulk-one', 'bulk-two'], 'hide');
+    assert.deepEqual(await response.json(), { applied: 2, skipped: 0 });
+    response = await post(['bulk-one', 'bulk-two'], 'hide');
+    assert.deepEqual(await response.json(), { applied: 0, skipped: 2 });
+    user = admin;
+    assert.deepEqual(await (await post(['bulk-other'], 'hide')).json(), { applied: 1, skipped: 0 });
+    assert.deepEqual(await (await post(['bulk-other'], 'unhide')).json(), { applied: 0, skipped: 1 });
+    user = { ...admin, secretMode: true };
+    assert.deepEqual(await (await post(['bulk-other'], 'unhide')).json(), { applied: 1, skipped: 0 });
+    const one = await db.media.findUnique({ where: { id: 'bulk-one' } });
+    assert.equal(one.memo, '원문 유지'); assert.equal(one.deletedAt, null);
+    assert.ok(fs.existsSync(path.join(mediaDir, 'owner.mp4')));
+    assert.equal((await post([], 'hide')).status, 400);
+  } finally { await db.media.deleteMany({ where: { id: { startsWith: 'bulk-' } } }); }
+});
+
 test("영상·썸네일·자막·다운로드는 일반 모드와 다른 사용자를 차단하고 허용된 Range 응답은 캐시하지 않는다", async () => {
   const api = load("app/api/stream/route.ts");
   for (const value of [null, owner, admin, { ...other, secretMode: true }]) {

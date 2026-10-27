@@ -42,6 +42,7 @@ test("Windows package installer updates code, preserves live data, and rolls bac
       ".env": "existing-config", "secret.key": "existing-key", "server.bat": "existing-launcher", "start.bat": "existing-start",
       "app/page.tsx": "traced-source", "tests/stale.test.cjs": "traced-test", "missav_cookies_fixture.txt": "private-cookie",
     })) write(live, relative, contents);
+    fs.closeSync(fs.openSync(sourcePath, "w"));
     execFileSync(process.execPath, [require.resolve("prisma/build/index.js"), "db", "push", "--schema", path.join(live, "prisma/schema.prisma"), "--skip-generate"], { env: { ...process.env, DATABASE_URL: `file:${sourcePath.replaceAll("\\", "/")}` }, windowsHide: true, stdio: "pipe" });
     await db.$queryRawUnsafe("PRAGMA journal_mode=WAL");
     const user = await db.user.create({ data: { username: "deployed-user", password: "stored-hash", role: "ADMIN" } });
@@ -105,7 +106,7 @@ test("Windows package installer updates code, preserves live data, and rolls bac
     assert.equal((await db.watchProgress.findFirst()).position, 137);
   } finally {
     runningFixture?.kill();
-    execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-NetTCPConnection -LocalPort 59139 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }"], { windowsHide: true, stdio: "pipe" });
+    if (runningFixture) execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-NetTCPConnection -LocalPort 59139 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }; exit 0"], { windowsHide: true, stdio: "pipe" });
     execFileSync("powershell.exe", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.CommandLine.Contains('${path.join(live, "server.js").replaceAll("'", "''")}') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`], { windowsHide: true, stdio: "pipe" });
     await db.$disconnect();
     assert.equal(path.dirname(root), tempRoot);

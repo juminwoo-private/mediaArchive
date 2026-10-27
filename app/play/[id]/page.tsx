@@ -18,7 +18,7 @@ import Icon from "@/components/Icon";
 import CommentSection from "@/components/CommentSection";
 import ViewCounter from "@/components/ViewCounter";
 import SaveMediaAs from "@/components/SaveMediaAs";
-import VideoPlayer from "@/components/VideoPlayer";
+import { PersistentPlayerSlot } from "@/components/PersistentPlayer";
 import FavoriteButton from "@/components/FavoriteButton";
 import AddToPlaylist from "@/components/AddToPlaylist";
 import MediaVisibilityButton from "@/components/MediaVisibilityButton";
@@ -264,9 +264,10 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
         {thumb && (
           <div className="play-stage-glow" style={{ backgroundImage: `url(${JSON.stringify(thumb)})` }} aria-hidden="true" />
         )}
-        <VideoPlayer
+        <PersistentPlayerSlot
           key={media.id}
           mediaId={media.id}
+          title={media.title}
           src={`/api/stream?id=${media.id}&type=video`}
           poster={thumb ?? undefined}
           subtitles={subtitles}

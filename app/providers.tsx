@@ -4,6 +4,7 @@ import "@/lib/fetch-polyfill";
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { ToastProvider } from "@/components/Toast";
+import { PersistentPlayerProvider } from "@/components/PersistentPlayer";
 
 export interface Session {
   id: string;
@@ -42,7 +43,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   return (
     <SessionContext.Provider value={session}>
       <ToastProvider>
-        {children}
+        <PersistentPlayerProvider>{children}</PersistentPlayerProvider>
       </ToastProvider>
     </SessionContext.Provider>
   );

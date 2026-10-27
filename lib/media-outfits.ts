@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import type { SessionUser } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { buildOutfitContext } from "@/lib/outfit-search";
-import { EMPTY_OUTFIT, MAX_OUTFITS, outfitProducts, withOutfitProducts, parseOutfitProducts, parseOutfitPeople, parseOutfitFields, resetWearerEvidence, type Outfit, type OutfitFields, type OutfitItem, type OutfitProduct } from "@/lib/outfits-shared";
+import { EMPTY_OUTFIT, MAX_OUTFITS, productImageUrl, outfitProducts, withOutfitProducts, parseOutfitProducts, parseOutfitPeople, parseOutfitFields, resetWearerEvidence, type Outfit, type OutfitFields, type OutfitItem, type OutfitProduct } from "@/lib/outfits-shared";
 
 let ready: Promise<void> | undefined;
 export function ensureOutfitSchema(): Promise<void> {
@@ -25,6 +25,11 @@ export function ensureOutfitSchema(): Promise<void> {
         if (!current.some(existing => existing.name === column)) throw error;
       });
     }
+    await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "OutfitProductImage" (
+      "outfitId" TEXT NOT NULL, "productId" TEXT NOT NULL, "image" BLOB NOT NULL, "contentType" TEXT NOT NULL,
+      PRIMARY KEY ("outfitId", "productId"),
+      FOREIGN KEY ("outfitId") REFERENCES "MediaOutfit"("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`);
   })().catch(error => { ready = undefined; throw error; });
   return ready;
 }
@@ -74,11 +79,20 @@ export async function updateOutfit(mediaId: string, id: string, fields: OutfitFi
     return product;
   });
   if (fields.products?.length) fields = withOutfitProducts(fields, fields.products);
-  const count = await prisma.$executeRaw`UPDATE "MediaOutfit" SET "description" = ${fields.description}, "searchQuery" = ${fields.searchQuery},
+  const count = await prisma.$transaction(async tx => {
+    const count = await tx.$executeRaw`UPDATE "MediaOutfit" SET "description" = ${fields.description}, "searchQuery" = ${fields.searchQuery},
     "brand" = ${fields.brand}, "product" = ${fields.product}, "sourceUrl" = ${fields.sourceUrl}, "shopUrl" = ${fields.shopUrl},
     "status" = ${fields.status}, "commerce" = ${fields.commerce}, "advertiser" = ${fields.advertiser},
     "products" = COALESCE(${fields.products === undefined ? null : JSON.stringify(fields.products)}, "products"),
     "people" = ${JSON.stringify(fields.people ?? [])} WHERE "mediaId" = ${mediaId} AND "id" = ${id}`;
+    if (count && fields.products !== undefined) {
+      const images = await tx.$queryRaw<{ productId: string }[]>`SELECT "productId" FROM "OutfitProductImage" WHERE "outfitId" = ${id}`;
+      for (const image of images) if (!fields.products.some(product => product.id === image.productId && product.imageUrl.split("?")[0] === productImageUrl(mediaId, id, image.productId))) {
+        await tx.$executeRaw`DELETE FROM "OutfitProductImage" WHERE "outfitId" = ${id} AND "productId" = ${image.productId}`;
+      }
+    }
+    return count;
+  });
   return count ? (await getOutfits(mediaId)).find(row => row.id === id) ?? null : null;
 }
 

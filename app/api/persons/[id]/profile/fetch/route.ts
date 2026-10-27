@@ -4,7 +4,7 @@ import { fetchNamuProfile, normalizeNamuUrl } from "@/lib/namu-wiki";
 
 export const dynamic = "force-dynamic";
 
-/** 나무위키 문서에서 소개·프로필 표·사진 주소를 가져와 돌려준다 (관리자). 저장은 하지 않고 편집 화면에 채운다 */
+/** 나무위키 문서에서 소개·프로필 표·그룹 멤버·사진 주소를 가져온다 (관리자). 저장 전 편집 화면에 채운다 */
 export async function POST(req: Request) {
   if (!isAdmin(await getSessionUser())) return forbidden("관리자만 가져올 수 있습니다");
   const body = await req.json().catch(() => null);

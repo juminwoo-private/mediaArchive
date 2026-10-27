@@ -10,6 +10,7 @@ const nextConfig: NextConfig = {
   // Without it, API routes fail on PCs without the source node_modules.
   outputFileTracingIncludes: {
     "/*": ["./node_modules/next/dist/compiled/next-server/app-route-turbo.runtime.prod.js"],
+    "/api/media/*/lyrics-sync": ["./scripts/align-lyrics.py"],
   },
   // 개발 서버(next dev)를 localhost 밖에서 열 때 허용할 주소: ngrok 무료 주소, Tailscale(이 PC 이름·주소)
   allowedDevOrigins: ["tying-darkening-leggings.ngrok-free.dev", "sfc-202205-007", "*.ts.net", "100.112.236.117"],

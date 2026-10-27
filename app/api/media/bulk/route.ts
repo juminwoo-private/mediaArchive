@@ -9,7 +9,7 @@ import { kickQueue, type JobOptions } from "@/lib/download-queue";
 
 export const dynamic = "force-dynamic";
 
-type BulkAction = "addTags" | "setPerson" | "addToPlaylist" | "delete" | "redownload";
+type BulkAction = "addTags" | "setPerson" | "addToPlaylist" | "delete" | "redownload" | "hide" | "unhide";
 
 /**
  * 여러 영상 한 번에 편집 { ids, action, value }
@@ -38,6 +38,15 @@ export async function POST(req: Request) {
   const skipped = ids.length - editable.length;
 
   switch (action) {
+    case "hide":
+    case "unhide": {
+      const isHidden = action === "hide";
+      const result = await prisma.media.updateMany({
+        where: { id: { in: editableIds }, AND: [visibleMediaWhere(user), { isHidden: !isHidden }, ...(user.role === "ADMIN" ? [] : [{ userId: user.id }])] },
+        data: { isHidden },
+      });
+      return NextResponse.json({ applied: result.count, skipped: new Set(ids).size - result.count });
+    }
     case "addTags":
       if (!text.trim()) return NextResponse.json({ error: "추가할 태그를 입력하세요" }, { status: 400 });
       await prisma.$transaction(tx => addTags(tx, editableIds, text));

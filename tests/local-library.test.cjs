@@ -14,6 +14,7 @@ test("local package preserves a WAL library and connects original files without 
   const sourcePath = path.join(root, "prisma/dev.db");
   const destination = path.join(root, "package's folder/dev.db");
   fs.mkdirSync(path.dirname(sourcePath), { recursive: true });
+  fs.closeSync(fs.openSync(sourcePath, "w"));
   const schema = path.join(root, "prisma/schema.prisma");
   fs.copyFileSync(path.resolve(__dirname, "../prisma/schema.prisma"), schema);
   const url = filename => `file:${filename.replaceAll("\\", "/")}`;

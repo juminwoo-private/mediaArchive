@@ -5,7 +5,7 @@ import { getThumbnailSrc } from "@/lib/media-url";
 import LoginRequired from "@/components/LoginRequired";
 import PlaylistLibrary from "@/components/PlaylistLibrary";
 import { visibleMediaWhere } from "@/lib/media-visibility";
-import SmartPlaylists from "@/components/SmartPlaylists";
+import { smartPlaylistSummaries } from "@/lib/smart-playlists";
 
 export const metadata: Metadata = { title: "재생목록" };
 export const dynamic = "force-dynamic";
@@ -25,7 +25,8 @@ export default async function PlaylistsPage() {
   });
 
   return (
-    <><SmartPlaylists /><PlaylistLibrary
+    <PlaylistLibrary
+      smartPlaylists={await smartPlaylistSummaries(user)}
       playlists={playlists.map(p => {
         const first = p.items[0]?.media;
         return {
@@ -36,6 +37,6 @@ export default async function PlaylistsPage() {
           firstMediaId: first?.id ?? null,
         };
       })}
-    /></>
+    />
   );
 }

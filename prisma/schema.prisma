@@ -38,7 +38,7 @@ model PersonProfile {
   personId  String    @id
   wikiUrl   String?
   summary   String    @default("")
-  facts     String    @default("[]") // JSON [["본명", "김나영"], ...]
+  facts     String    @default("[]") // JSON 항목 배열 또는 { facts: [...], members: [...] }
   fetchedAt DateTime? // 마지막으로 나무위키에서 가져온 시각
   person    Person    @relation(fields: [personId], references: [id], onDelete: Cascade)
 }
@@ -110,8 +110,20 @@ model MediaOutfit {
   people      String   @default("[]") // 사진 속 인물 영역·이름. 제품은 wearerId로 연결
   createdAt   DateTime @default(now())
   media       Media    @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  productImages OutfitProductImage[]
 
   @@index([mediaId])
+}
+
+// 제품 첨부 사진도 SQLite 백업에 포함. 런타임은 lib/media-outfits.ts가 비파괴적으로 준비한다.
+model OutfitProductImage {
+  outfitId    String
+  productId   String
+  image       Bytes
+  contentType String
+  outfit      MediaOutfit @relation(fields: [outfitId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([outfitId, productId])
 }
 
 // 영상의 구간 마커("킬링파트" 등)와 원본 챕터. 쇼츠는 첫 구간을 하이라이트로 튼다.

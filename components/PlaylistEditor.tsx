@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
 import { formatDuration } from "@/lib/format-media";
+import PlaylistAddMedia from "@/components/PlaylistAddMedia";
 
 export interface PlaylistEntry {
   id: string;
@@ -31,6 +32,8 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
   const [editName, setEditName] = useState(playlist.name);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
 
   const itemsUrl = `/api/playlists/${playlist.id}/items`;
   const totalSec = items.reduce((sum, i) => sum + (i.durationSec ?? 0), 0);
@@ -124,6 +127,9 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
           </p>
         </div>
         <div className="page-header-actions">
+          <button type="button" className="btn btn-secondary" ref={addButton} disabled={busy} aria-expanded={adding} aria-controls={adding ? "playlist-add-media" : undefined} onClick={() => setAdding(true)}>
+            <Icon name="listPlus" size={16} />곡·영상 추가
+          </button>
           {items.length > 0 && (
             <Link href={playHref(items[0].id)} className="btn btn-primary">
               <Icon name="play" size={16} />
@@ -162,14 +168,16 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
         </div>
       )}
 
+      {adding && <PlaylistAddMedia playlistId={playlist.id} items={items} busy={busy} setBusy={setBusy} onClose={() => { setAdding(false); requestAnimationFrame(() => addButton.current?.focus()); }} onAdded={added => setItems(previous => {
+        const existing = new Set(previous.map(item => item.id));
+        return [...previous, ...added.filter(item => !existing.has(item.id))];
+      })} />}
+
       {items.length === 0 ? (
         <div className="empty-state">
           <div className="empty-state-icon"><Icon name="listVideo" size={28} /></div>
           <h2 className="empty-state-title">담긴 영상이 없습니다</h2>
-          <p className="empty-state-desc">재생 화면의 &quot;재생목록에 저장&quot; 버튼이나 라이브러리의 &quot;여러 개 선택&quot;으로 영상을 담아 보세요.</p>
-          <div className="empty-state-actions">
-            <Link href="/" className="btn btn-secondary">라이브러리로 이동</Link>
-          </div>
+          <p className="empty-state-desc">위의 &quot;곡·영상 추가&quot; 버튼으로 보관함에서 원하는 항목을 담아 보세요.</p>
         </div>
       ) : (
         <ol className="playlist-items">

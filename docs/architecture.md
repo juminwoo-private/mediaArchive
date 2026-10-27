@@ -234,9 +234,10 @@ D:\Myproject\
 │   ├── PreviewVideo.tsx        ← 소리 없는 미리보기 영상 (lib/highlight.ts 구간 반복, 720p 사본 먼저 시도하고 없으면 원본)
 │   ├── ShortsFeed.tsx          ← 쇼츠 세로 피드 (스크롤 위치로 현재 영상 판단, 앞뒤 1개만 영상 로드, 720p 사본이 있으면 그것으로(서버가 `lowQuality` 표시만 넘김), 첫 구간 마커 또는 하이라이트 15초 후 자동 다음, 5초 넘게 보면 조회수 + 로그인 시 본 시간 서버 기록)
 │   ├── ContinueWatching.tsx    ← 홈 "이어서 보기" 줄 (마우스로 끌어 좌우 이동)
-│   ├── BulkActionBar.tsx       ← 선택한 영상 일괄 작업 막대 (태그·인물·재생목록·다시 받기·삭제)
+│   ├── BulkActionBar.tsx       ← 선택한 영상 일괄 작업 막대 (태그·인물·재생목록·숨기기·시크릿 모드의 숨기기 해제·다시 받기·삭제). 숨김 변경 후 선택 해제, 목록 갱신 및 다른 탭에 개인정보 상태 변경 통지
 │   ├── MediaTable.tsx          ← 홈 "표" 보기 (길이·해상도·용량·조회·추가일 머리글로 정렬, 여러 개 선택)
 │   ├── FavoriteButton.tsx      ← 즐겨찾기 버튼 (카드용/재생 화면용)
+│   ├── PersistentPlayer.tsx    ← 공통 재생 영역과 재생 화면의 위치 연결. 페이지 이동 시 같은 플레이어를 작은 창에 유지, 쇼츠에서는 일시정지하고 숨김 변경 시 종료
 │   ├── VideoPlayer.tsx         ← 영상 플레이어 (이어보기·앞뒤로 넘기기(10초·1분·10분 버튼: 좁은 화면·터치 기기에서 영상 아래 줄, 전체 화면에서는 기본 재생 막대 위에 겹쳐 만지면 보이고 3초 뒤 숨음 + 전체 화면 끝내기. 기본 전체 화면 버튼은 <video>만 키워 버튼이 가려지므로 controlsList="nofullscreen"으로 빼고 플레이어 틀로 전체 화면, 휴대폰에서 가로 영상이면 가로로 고정)·자막(툴바에서 끔·파일 자막·"한국어 (자동 번역)" 고르기, 자막을 켜면 자막 배경 진하기(진하게=브라우저 기본·보통 50%·연하게 25%·없음=글자 그림자, localStorage captionBg, .video-frame[data-caption-bg] ::cue), 등록자·ADMIN에게 "번역 자막 만들기" 버튼·진행률·멈춤·"번역 안 된 N줄 다시 번역", docs/auto-subtitles.md)·단축키·재생 속도·재생 순서(끝나면 멈춤·순차·반복·랜덤, localStorage 기억, 예전 자동 재생 끔→멈춤으로 이어받음. 랜덤은 재생 화면이 넘긴 목록(queue)에서 이 탭에서 아직 안 본 영상을 고르고 다 보면 다시 섞음, sessionStorage player-shuffle-played:목록쿼리. 화면 속 화면·다른 창을 보는 중에 끝나면 카운트다운·페이지 이동 없이 같은 <video>에서 다음 영상을 바로 틀어 PiP 창을 유지(진행 저장·조회수·랜덤 기록은 그 영상 기준, 이 페이지 자막·가사 트랙은 뗌, 720p로 보던 중이면 사본이 있을 때만 720p), PiP가 닫히고 탭이 보이면 그 영상 페이지로 이동(위치 저장 후). Media Session nexttrack으로 PiP 창·OS 미디어 조작에 다음 버튼)·구간 재생·극장 모드(T)·화면 속 화면(I, 탭 전환 등으로 화면을 벗어나면 지원 브라우저에서 자동 전환: Media Session `enterpictureinpicture` + Safari `autopictureinpicture`), 화질(자동·원본·720p, 자동 = 바깥 접속(사설 IP·localhost 아님)·데이터 절약 모드·30초 안에 2번 끊김·이 기기에서 열 수 없는 형식이면 720p, 바꿀 때 위치·재생 상태 유지, 720p 사본으로 재생 중이면 영상 왼쪽 위에 "720p" 배지, 설정은 localStorage))
 │   ├── useAutoSubtitles.ts     ← (클라이언트) 자동 번역 자막: 스크립트 TextTrack(ko-auto)에 번역 줄을 4초마다 `?after=seq`로 받아 넣음, 시작·멈춤
 │   ├── PlaylistPanel.tsx       ← 재생 화면 재생목록 패널 (재생목록으로 재생 중일 때, 지금 영상 강조)
@@ -289,7 +290,7 @@ D:\Myproject\
 │   ├── media-preview.ts        ← (서버) 탐색 미리보기: 장면 160×90을 10×10장 이어 붙인 JPG(간격 = 길이/100, 최소 2초). 처음 재생할 때 ffmpeg(키프레임만)로 한 번에 하나씩 만들고, 실패한 영상은 서버 재시작 전까지 다시 시도하지 않음
 │   ├── media-transcode.ts      ← (서버) 밖에서 볼 720p H.264 사본(`영상이름.720p.mp4`, 영상 4M 상한·AAC 128k 스테레오·faststart). 처음 재생할 때 한 번에 하나씩 만듦: 그래픽카드 풀기+만들기(CUDA·NVENC) → 그래픽카드 만들기만 → CPU(libx264) 순으로 시도, 낮은 우선순위로 실행. 이미 720p 이하 H.264 mp4는 만들지 않음. 실패·불필요한 영상은 서버 재시작 전까지 다시 시도하지 않음
 │   ├── chapter-backfill.ts     ← (서버) 기존 영상 챕터 가져오기: 챕터 없고 원본 주소 있는 영상을 하나씩 yt-dlp 정보만 읽어 저장(서버 메모리 진행 상황, 이번 실행 중 확인한 영상은 다시 안 봄)
-│   ├── person-profile.ts       ← (서버) PersonProfile 표 자동 생성, 인물 소개 조회, 항목 형식 검사(30개·라벨 30자·값 300자)
+│   ├── person-profile.ts       ← (서버) PersonProfile 표 자동 생성, 인물 소개·그룹 멤버 조회, 항목 형식 검사(30개·라벨 30자·값 300자). 멤버는 최대 50명, 이름·생년월일·국적·포지션·나무위키 링크를 저장. facts JSON의 기존 배열과 확장 { facts, members }를 모두 읽어 DB 구조 변경 없이 유지
 │   ├── outfit-analysis.ts      ← (서버) 무대 착장 자동 입력: Gemini로 설명·검색어(영상 제목·인물·날짜 포함, 브랜드는 추측하지 않음), 출처 문서에서 근거 문장 추출, (결제 후 GEMINI_SEARCH_GROUNDING=on) Google 검색 그라운딩, Vision 이미지 출처 검색. 자세한 규칙은 docs/outfits.md
 │   ├── outfit-search.ts        ← (서버) 착장 출처 찾기·확인: 영상 문맥(인물 분리·제목 날짜), 네이버 블로그·뉴스 검색, 문서 읽기(내부·사설 주소와 그리로 넘겨주기 차단, 2MB·8초, EUC-KR), 근거 확인(문장이 문서에 그대로 + 문장에 브랜드 + 문장 근처 300자 안에 인물 + 문서에 행사/날짜일 때만 확인됨)
 │   ├── auto-subtitles.ts       ← (서버) 자동 번역 자막: 지금 위치부터 2분 구간씩 ffmpeg → whisper.cpp(그래픽카드, WHISPER_DIR) 받아쓰기 → Gemini Flash-Lite 한국어 번역(첫 30줄, 이후 150줄씩, 막히면 반으로 나눠 다시 보냄, 다 만든 뒤 번역 안 된 줄만 다시 번역), 한 번에 한 영상, 상태 파일로 이어 만들기. 자세한 규칙은 docs/auto-subtitles.md
@@ -332,7 +333,7 @@ D:\Myproject\
 | POST | `/api/media` | 다운로드 대기열에 추가 (202 `{job}`). 이미 저장됐거나 대기 중인 링크는 409 | ✓ |
 | PATCH | `/api/media/[id]` | 영상 정보 수정 | ✓ (본인/ADMIN) |
 | DELETE | `/api/media/[id]` | 영상 + 파일(자막 포함) 삭제 | ✓ (본인/ADMIN) |
-| POST | `/api/media/bulk` | 일괄 작업 `{ids, action: addTags·setPerson·addToPlaylist·redownload·delete, value}` → `{applied, skipped}` (수정 권한 있는 영상만). `redownload`는 value가 화질(오디오 제외, 모르면 best)이고, 원본 주소가 있고 같은 주소가 대기 중이 아닌 영상만 `options.replaceMediaId`로 대기열에 넣음 | ✓ |
+| POST | `/api/media/bulk` | 일괄 작업 `{ids, action: addTags·setPerson·addToPlaylist·hide·unhide·redownload·delete, value}` → `{applied, skipped}` (수정 권한 있는 영상만). `hide`·`unhide`는 현재 접근 가능한 영상의 숨김 상태만 변경하고 실제 변경 개수를 반환. `redownload`는 value가 화질(오디오 제외, 모르면 best)이고, 원본 주소가 있고 같은 주소가 대기 중이 아닌 영상만 `options.replaceMediaId`로 대기열에 넣음 | ✓ |
 | POST | `/api/media/metadata` | URL 미리보기 (제목·썸네일·길이, 이미 저장된 영상이면 `duplicate`) | ✗ |
 | POST | `/api/media/[id]/redownload` | 재다운로드 (길이·해상도·용량 갱신, `replaceMediaFile` 공용) | ✗ (보안 작업 보류 중) |
 | POST | `/api/media/[id]/view` | 조회수 +1 | ✗ |
@@ -354,9 +355,11 @@ D:\Myproject\
 | DELETE | `/api/progress/[mediaId]` | 이어서 보기에서 지우기 · 안 본 영상으로 되돌리기 | ✓ |
 | POST | `/api/favorites/[mediaId]` | 즐겨찾기 켜기/끄기 → `{favorite}` | ✓ |
 | GET | `/api/playlists` | 내 재생목록 (`?mediaId=`면 포함 여부 `contains`) | ✓ |
-| POST | `/api/playlists` | 재생목록 만들기 | ✓ |
+| POST | `/api/playlists` | 이름만으로 빈 재생목록 만들기 (영상 선택 불필요) | ✓ |
+| GET / POST / PATCH / DELETE | `/api/library/views` | 내 스마트 조건 조회 / 저장 / ID 기준 이름·전체 조건 수정 / 삭제. 다른 계정의 목록은 수정 불가 | ✓ (본인) |
 | PATCH / DELETE | `/api/playlists/[id]` | 이름 변경 / 삭제 (영상은 남음) | ✓ (본인) |
 | POST / PUT / DELETE | `/api/playlists/[id]/items` | 영상 추가 / 순서 변경 / 빼기 | ✓ (본인) |
+| GET | `/api/playlists/[id]/candidates` | 재생목록 안에서 추가할 보관함 항목 검색·페이지 조회 (숨김 권한 적용) | ✓ (본인) |
 | GET | `/api/taxonomy` | 인물·태그 목록과 사용 횟수 | ✗ |
 | PATCH / DELETE | `/api/persons/[id]` | 인물 이름 변경(같은 이름이 있으면 합치기) / 삭제(영상의 인물 지정만 해제) | ✓ (ADMIN) |
 | GET | `/api/persons/[id]/image` | 프로필 사진 (주소에 경로 해시가 붙어 1주 캐시) | ✗ |
@@ -518,8 +521,8 @@ JWT 시크릿: secret.key 파일에서 서버 시작 시 환경변수로 주입
 | `/persons/[id]` | 인물 페이지 (프로필 사진, 영상 수·조회 합계·즐겨찾기 수·최근 추가일, 모두 재생·쇼츠로 보기·라이브러리에서 찾기, 소개·프로필 표(나무위키 출처 링크), 영상 전체 최근 추가순) | PersonAvatar, PersonPhotoEditor(관리자), PersonProfile, MediaCard |
 | `/edit/[id]` | 영상 정보 수정 | EditMediaForm |
 | `/downloads` | 다운로드 대기열 (일시정지·다시 시작, 대기 순서·맨 앞으로) | DownloadList (로그인 필요) |
-| `/playlists` | 재생목록 모음 | PlaylistLibrary (로그인 필요) |
-| `/playlists/[id]` | 재생목록 상세 | PlaylistEditor (본인만) |
+| `/playlists` | 상단에 이름 입력·재생목록 추가 폼을 항상 표시하여 영상 선택 없이 빈 목록 생성. 생성 실패 시 입력값·오류 표시 유지. 일반·스마트 재생목록을 같은 카드 영역에 표시. 썸네일·실시간 조건 기준 영상 수·종류 배지·조건 요약·바로 재생, 이름 검색과 전체/일반/스마트 필터. 스마트 목록 이름·조건 수정, 생성·수정 후 해당 카드로 초점 이동. 영상이 0개여도 카드 유지, 빈 일반 목록에 보관함 이동 경로 제공 | PlaylistLibrary, SmartPlaylists (로그인 필요) |
+| `/playlists/[id]` | 재생목록 상세. 보관함 검색 후 여러 곡·영상을 선택해 목록에 추가하고 기존 항목 표시 | PlaylistEditor, PlaylistAddMedia (본인만) |
 | `/manage` | 분류 관리 | TaxonomyManager (관리자 전용) |
 | `/login` | 로그인 | - |
 | `/register` | 회원가입 | - |

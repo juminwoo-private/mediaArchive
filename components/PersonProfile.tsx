@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
+import type { WikiMember } from "@/lib/namu-wiki";
 
 type Fact = [string, string];
 
@@ -11,6 +12,7 @@ export interface PersonProfileView {
   wikiUrl: string | null;
   summary: string;
   facts: Fact[];
+  members: WikiMember[];
   /** 마지막으로 나무위키에서 가져온 날짜 (표시용 문자열) */
   fetchedOn: string | null;
 }
@@ -27,6 +29,7 @@ interface Draft {
   wikiUrl: string;
   summary: string;
   facts: Fact[];
+  members: WikiMember[];
   /** 나무위키에서 가져온 내용이 들어 있으면 true */
   fetched: boolean;
   imageUrl: string | null;
@@ -37,6 +40,7 @@ const toDraft = (profile: PersonProfileView | null): Draft => ({
   wikiUrl: profile?.wikiUrl ?? "",
   summary: profile?.summary ?? "",
   facts: profile?.facts.length ? profile.facts : [["", ""]],
+  members: profile?.members ?? [],
   fetched: false,
   imageUrl: null,
   useImage: true,
@@ -49,7 +53,7 @@ export default function PersonProfile({ personId, profile, canEdit, hasPhoto }: 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const hasContent = Boolean(profile && (profile.summary || profile.facts.length));
+  const hasContent = Boolean(profile && (profile.summary || profile.facts.length || profile.members.length));
   if (!draft && !hasContent && !profile?.wikiUrl && !canEdit) return null;
 
   const request = async (url: string, init: RequestInit) => {
@@ -76,8 +80,8 @@ export default function PersonProfile({ personId, profile, canEdit, hasPhoto }: 
       body: JSON.stringify({ wikiUrl: draft.wikiUrl }),
     });
     if (!data) return;
-    setDraft({ ...draft, wikiUrl: data.wikiUrl, summary: data.summary, facts: data.facts.length ? data.facts : [["", ""]], fetched: true, imageUrl: data.imageUrl });
-    toast(`항목 ${data.facts.length}개를 가져왔습니다. 확인한 뒤 저장해 주세요`, "info");
+    setDraft({ ...draft, wikiUrl: data.wikiUrl, summary: data.summary, facts: data.facts.length ? data.facts : [["", ""]], members: data.members ?? [], fetched: true, imageUrl: data.imageUrl });
+    toast(`가져온 정보: 항목 ${data.facts.length}개${data.members?.length ? ` · 멤버 ${data.members.length}명` : ""}. 확인한 뒤 저장해 주세요`, "info");
   };
 
   const save = async () => {
@@ -89,6 +93,7 @@ export default function PersonProfile({ personId, profile, canEdit, hasPhoto }: 
         wikiUrl: draft.wikiUrl,
         summary: draft.summary,
         facts: draft.facts,
+        members: draft.members,
         fetched: draft.fetched,
         imageUrl: !hasPhoto && draft.useImage ? draft.imageUrl : null,
       }),
@@ -166,6 +171,18 @@ export default function PersonProfile({ personId, profile, canEdit, hasPhoto }: 
             </button>
           )}
 
+          {draft.members.length > 0 && <div className="person-members">
+            <h3>멤버 {draft.members.length}명</h3>
+            <p className="field-hint">위키의 멤버 표에 기재된 정보입니다. 확인·수정한 뒤 저장해 주세요.</p>
+            <div className="person-member-grid">{draft.members.map((member, index) => <fieldset className="person-member" key={index}>
+              <legend>{member.name}</legend>
+              {([['name', '이름'], ['birthDate', '생년월일'], ['nationality', '국적'], ['position', '포지션']] as const).map(([field, label]) => <label className="field-label" key={field}>{label}
+                <input className="input-field" aria-label={`멤버 ${index + 1} ${label}`} value={member[field]} maxLength={field === "position" ? 150 : field === "nationality" ? 100 : 40} onChange={e => setDraft({ ...draft, members: draft.members.map((m, at) => at === index ? { ...m, [field]: e.target.value } : m) })} />
+              </label>)}
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDraft({ ...draft, members: draft.members.filter((_, at) => at !== index) })}>{member.name} 제외</button>
+            </fieldset>)}</div>
+          </div>}
+
           <div className="person-profile-actions">
             <button type="submit" className="btn btn-primary" disabled={busy}>저장</button>
             <button type="button" className="btn btn-ghost" onClick={() => setDraft(null)} disabled={busy}>취소</button>
@@ -207,7 +224,14 @@ export default function PersonProfile({ personId, profile, canEdit, hasPhoto }: 
           ))}
         </dl>
       )}
-      {!hasContent && canEdit && <p className="person-profile-empty">나무위키 주소를 넣으면 소개와 프로필 표를 가져올 수 있어요. 직접 적어도 됩니다.</p>}
+      {profile && profile.members.length > 0 && <section className="person-members" aria-label="그룹 멤버">
+        <h3>멤버 <span>{profile.members.length}명</span></h3>
+        <ul className="person-member-grid">{profile.members.map((member, index) => <li className="person-member" key={index}>
+          <h4>{member.wikiUrl ? <a href={member.wikiUrl} target="_blank" rel="noreferrer">{member.name} <Icon name="externalLink" size={13} /></a> : member.name}</h4>
+          <dl>{([['birthDate', '생년월일'], ['nationality', '국적'], ['position', '포지션']] as const).filter(([field]) => member[field]).map(([field, label]) => <div className="person-fact" key={field}><dt>{label}</dt><dd>{member[field]}</dd></div>)}</dl>
+        </li>)}</ul>
+      </section>}
+      {!hasContent && canEdit && <p className="person-profile-empty">나무위키 주소를 넣으면 소개와 프로필 표·그룹 멤버를 가져올 수 있어요. 직접 적어도 됩니다.</p>}
 
       {profile?.wikiUrl && (
         <p className="person-profile-source">

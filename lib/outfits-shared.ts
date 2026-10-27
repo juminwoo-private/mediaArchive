@@ -151,7 +151,8 @@ export function fillOutfitDraft(fields: OutfitFields, suggestions: OutfitSuggest
 export function parseOutfitProducts(value: unknown): OutfitProduct[] {
   if (!Array.isArray(value) || value.length > MAX_OUTFIT_PRODUCTS) throw new Error(`착용 제품은 ${MAX_OUTFIT_PRODUCTS}개까지 등록할 수 있습니다`);
   const ids = new Set<string>();
-  return value.map(item => {
+  return value.map((item, index) => {
+    try {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("제품 정보를 확인해 주세요");
     const raw = item as Record<string, unknown>;
     if (typeof raw.id !== "string" || !/^[\w-]{1,80}$/.test(raw.id) || ids.has(raw.id)) throw new Error("제품 ID를 확인해 주세요");
@@ -163,7 +164,8 @@ export function parseOutfitProducts(value: unknown): OutfitProduct[] {
       if (typeof raw[key] !== "string" || raw[key].length > (key === "imageUrl" ? 2000 : 200)) throw new Error("제품 상세 정보를 확인해 주세요");
       details[key] = raw[key].trim();
     }
-    if (details.imageUrl && !safeOutfitUrl(details.imageUrl)) throw new Error("제품 사진은 http 또는 https 주소를 입력해 주세요");
+    details.imageUrl = normalizeOutfitImageUrl(details.imageUrl);
+    if (details.imageUrl && !safeOutfitUrl(details.imageUrl) && !isUploadedProductImageUrl(details.imageUrl)) throw new Error("제품 사진은 이미지의 http·https 주소를 입력하거나 사진 파일을 첨부해 주세요");
     if (raw.wearerId !== undefined && (typeof raw.wearerId !== "string" || (raw.wearerId && !/^[\w-]{1,80}$/.test(raw.wearerId)))) throw new Error("착용 인물을 확인해 주세요");
     if (raw.wearerConfirmed !== undefined && typeof raw.wearerConfirmed !== "boolean") throw new Error("인물 연결 확인 상태를 확인해 주세요");
     if (raw.wearerConfirmed && !raw.wearerId) throw new Error("착용 인물을 선택한 뒤 연결을 확인해 주세요");
@@ -177,7 +179,16 @@ export function parseOutfitProducts(value: unknown): OutfitProduct[] {
       ...(details.evidence ? { evidence: details.evidence } : {}), ...(details.sourceTitle ? { sourceTitle: details.sourceTitle } : {}),
       ...(raw.wearerId ? { wearerId: raw.wearerId } : {}), ...(raw.wearerConfirmed !== undefined ? { wearerConfirmed: raw.wearerConfirmed } : {}),
       ...(raw.detailBounds !== undefined ? { detailBounds: parseOutfitBounds(raw.detailBounds) } : {}), ...(details.photoRequests ? { photoRequests: details.photoRequests } : {}) };
+    } catch (error) { throw new Error(`${index + 1}번 제품: ${error instanceof Error ? error.message : "입력 내용을 확인해 주세요"}`); }
   });
+}
+
+export const MAX_PRODUCT_IMAGE_BYTES = 5 * 1024 * 1024;
+export const productImageUrl = (mediaId: string, outfitId: string, productId: string) => `/api/media/${mediaId}/outfits/${outfitId}/products/${productId}/image`;
+export const isUploadedProductImageUrl = (value: string) => /^\/api\/media\/[\w-]{1,100}\/outfits\/[\w-]{1,100}\/products\/[\w-]{1,80}\/image(?:\?v=\d+)?$/.test(value);
+export function normalizeOutfitImageUrl(value: string): string {
+  const text = value.trim();
+  return text.match(/^!?\[[^\]\n]*\]\((https?:\/\/\S+)\)$/)?.[1] ?? text;
 }
 
 export function safeOutfitUrl(value: string): boolean {
@@ -192,6 +203,7 @@ export function parseOutfitFields(value: unknown): OutfitFields {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("착장 정보를 확인해 주세요");
   const raw = value as Record<string, unknown>;
   const result = { ...EMPTY_OUTFIT };
+  if (raw.products !== undefined) result.products = parseOutfitProducts(raw.products);
   for (const key of ["description", "searchQuery", "brand", "product", "sourceUrl", "shopUrl", "advertiser"] as const) {
     const limit = key.endsWith("Url") ? 2000 : key === "description" ? 1500 : 200;
     if (typeof raw[key] !== "string" || raw[key].length > limit) throw new Error("입력 내용이 없거나 너무 깁니다");
@@ -204,7 +216,6 @@ export function parseOutfitFields(value: unknown): OutfitFields {
   for (const key of ["sourceUrl", "shopUrl"] as const) if (result[key] && !safeOutfitUrl(result[key])) throw new Error("링크는 http 또는 https 주소를 입력해 주세요");
   if (result.status === "confirmed" && (!result.sourceUrl || !result.brand || !result.product)) throw new Error("확인된 착용품은 브랜드·상품명·확인 출처를 입력해 주세요");
   if (result.commerce !== "none" && (!result.shopUrl || !result.advertiser)) throw new Error("광고·제휴 상품은 판매 링크와 광고주·제휴사명을 입력해 주세요");
-  if (raw.products !== undefined) result.products = parseOutfitProducts(raw.products);
   if (raw.people !== undefined) {
     result.people = parseOutfitPeople(raw.people);
     if (result.products?.some(product => product.wearerId && !result.people!.some(person => person.id === product.wearerId))) throw new Error("제품의 착용 인물이 사진의 태그에 없습니다");

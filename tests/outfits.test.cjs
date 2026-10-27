@@ -716,6 +716,73 @@ test("판별 가능한 제품은 특징 검색어를 반환하고 검색 미연�
   await assert.rejects(() => analysis.inspectOutfitProduct([], {}, product), /사진/);
 });
 
+test("제품 사진 WebP 직접 주소·마크다운 링크·가격을 저장하고 실패한 제품 번호를 안내한다", async () => {
+  const shared = load("lib/outfits-shared.ts");
+  const url = "https://img.ltwebstatic.com/v4/j/pi/2025/07/12/28/1752301968358f62e4861549e26fdd965a8b47af06_thumbnail_1074x.webp";
+  user = owner;
+  const product = { ...shared.newOutfitProduct(), imageUrl: `[${url}](${url})`, price: "8,72 £", product: "테스트 제품" };
+  const route = load("app/api/media/[id]/outfits/[outfitId]/route.ts");
+  const response = await route.PATCH(request({ ...shared.EMPTY_OUTFIT, products: [product] }, "PATCH"), params());
+  assert.equal(response.status, 200);
+  const saved = (await response.json()).outfit.products[0];
+  assert.equal(saved.imageUrl, url); assert.equal(saved.price, "8,72 £");
+  assert.throws(() => shared.parseOutfitFields({ ...shared.EMPTY_OUTFIT, products: [product, { ...product, id: "invalid-product", imageUrl: "not a link" }] }), /2번 제품.*사진/);
+  assert.throws(() => shared.parseOutfitFields(shared.withOutfitProducts(shared.EMPTY_OUTFIT, [{ ...product, status: "confirmed", brand: "" }])), /1번 제품.*브랜드/);
+});
+
+test("제품 파일 첨부: 실제 이미지 저장·재조회, 접근 권한, 잘못된 파일·크기·ID 검사", async () => {
+  const route = load("app/api/media/[id]/outfits/[outfitId]/products/[productId]/image/route.ts");
+  const images = load("lib/outfit-product-images.ts"), shared = load("lib/outfits-shared.ts");
+  const image = Buffer.from(await load("lib/media-outfits.ts").outfitImage("public", publicOutfit.id));
+  const context = (id = "public", productId = "photo-product") => ({ params: Promise.resolve({ id, outfitId: publicOutfit.id, productId }) });
+  const upload = (bytes = image, filename = "product.jpg") => {
+    const form = new FormData(); form.set("image", new File([bytes], filename, { type: "image/jpeg" }));
+    return new Request("http://local/image", { method: "POST", body: form });
+  };
+  user = null;
+  assert.equal((await route.POST(upload(), context())).status, 401);
+  user = other;
+  assert.equal((await route.POST(upload(), context())).status, 403);
+  user = owner;
+  assert.equal((await route.POST(upload(Buffer.from('<svg>not an image</svg>')), context())).status, 400);
+  assert.equal((await route.POST(upload(Buffer.alloc(shared.MAX_PRODUCT_IMAGE_BYTES + 1)), context())).status, 400);
+  assert.equal((await route.POST(upload(), context("public", "../bad"))).status, 400);
+  const response = await route.POST(upload(), context());
+  assert.equal(response.status, 200);
+  const { imageUrl } = await response.json();
+  const product = { ...shared.newOutfitProduct(), id: "photo-product", product: "첨부 사진 제품", imageUrl };
+  const save = await load("app/api/media/[id]/outfits/[outfitId]/route.ts").PATCH(request({ ...shared.EMPTY_OUTFIT, products: [product] }, "PATCH"), params());
+  assert.equal(save.status, 200);
+  assert.equal((await save.json()).outfit.products[0].imageUrl, imageUrl);
+  user = null;
+  const downloaded = await route.GET(request({}), context());
+  assert.equal(downloaded.status, 200); assert.equal(downloaded.headers.get("content-type"), "image/jpeg");
+  assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), image);
+  assert.equal(await images.getProductImage("foreign", publicOutfit.id, "photo-product"), null);
+  assert.equal(downloaded.headers.get("cache-control"), "private, no-store");
+
+  const destination = path.join(tempDir, "product-photo-snapshot.db");
+  await copyLocalLibrary({ root: tempDir, databaseUrl: `file:${path.join(tempDir, "test.db")}`, destination, snapshotOnly: true });
+  const snapshot = new PrismaClient({ datasources: { db: { url: `file:${destination.replaceAll("\\", "/")}` } } });
+  try {
+    const rows = await snapshot.$queryRawUnsafe('SELECT image FROM "OutfitProductImage" WHERE "outfitId" = ? AND "productId" = ?', publicOutfit.id, "photo-product");
+    assert.deepEqual(Buffer.from(rows[0].image), image);
+  } finally { await snapshot.$disconnect(); }
+  user = owner;
+  await load("lib/media-outfits.ts").updateOutfit("public", publicOutfit.id, { ...shared.EMPTY_OUTFIT, products: [] });
+  assert.equal((await route.GET(request({}), context())).status, 404);
+});
+
+test("제품 첨부 사진 수를 동시 요청에서도 제한하고 착장 삭제 때 함께 지운다", async () => {
+  const outfits = load("lib/media-outfits.ts"), images = load("lib/outfit-product-images.ts");
+  const image = Buffer.from(await outfits.outfitImage("hidden", hiddenOutfit.id));
+  const attempts = await Promise.allSettled(Array.from({ length: 15 }, (_, index) => images.saveProductImage("hidden", hiddenOutfit.id, `p-${index}`, image)));
+  assert.equal(attempts.filter(r => r.status === "fulfilled").length, 12);
+  const stored = await db.$queryRawUnsafe('SELECT "productId" FROM "OutfitProductImage" WHERE "outfitId" = ?', hiddenOutfit.id);
+  await images.saveProductImage("hidden", hiddenOutfit.id, stored[0].productId, image);
+  assert.equal((await images.getProductImage("hidden", hiddenOutfit.id, stored[0].productId)).contentType, "image/jpeg");
+});
+
 test("동시 저장 제한·사진 포함 SQLite 스냅샷·영상 삭제 후 사진 정리를 확인한다", async () => {
   const outfits = load("lib/media-outfits.ts");
   const image = Buffer.from(await outfits.outfitImage("public", publicOutfit.id));
@@ -734,6 +801,7 @@ test("동시 저장 제한·사진 포함 SQLite 스냅샷·영상 삭제 후 �
   const photoApi = load("app/api/media/[id]/outfits/[outfitId]/route.ts");
   assert.equal((await photoApi.DELETE(request({}), params("hidden", hiddenOutfit.id))).status, 200);
   assert.equal(await outfits.outfitImage("hidden", hiddenOutfit.id), null);
+  assert.deepEqual(await db.$queryRawUnsafe('SELECT * FROM "OutfitProductImage" WHERE "outfitId" = ?', hiddenOutfit.id), []);
   await db.media.delete({ where: { id: "public" } });
   assert.equal((await outfits.getOutfits("public")).length, 0);
   assert.ok(fs.existsSync(clip));

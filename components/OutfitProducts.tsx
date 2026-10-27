@@ -3,13 +3,14 @@
 import { useState, type ReactNode } from "react";
 import Image from "next/image";
 import Icon from "@/components/Icon";
-import { MAX_OUTFIT_PRODUCTS, OUTFIT_CATEGORIES, OUTFIT_COMMERCE, OUTFIT_STATUS, needsMorePhotos, newOutfitProduct, outfitPersonName, resetWearerEvidence, type OutfitProduct, type OutfitPerson } from "@/lib/outfits-shared";
+import { MAX_OUTFIT_PRODUCTS, MAX_PRODUCT_IMAGE_BYTES, OUTFIT_CATEGORIES, OUTFIT_COMMERCE, OUTFIT_STATUS, needsMorePhotos, newOutfitProduct, normalizeOutfitImageUrl, outfitPersonName, resetWearerEvidence, type OutfitProduct, type OutfitPerson } from "@/lib/outfits-shared";
 
 interface Props {
   products: OutfitProduct[];
   artist: string;
   busy?: boolean;
   onChange?: (products: OutfitProduct[]) => void;
+  onUploadImage?: (product: OutfitProduct, file: File) => Promise<string>;
   people?: OutfitPerson[];
   selectedWearerId?: string;
   onSelectWearer?: (id: string) => void;
@@ -20,8 +21,19 @@ interface Props {
   onRequestPhotos?: (product: OutfitProduct) => void;
 }
 
-export default function OutfitProducts({ products, artist, busy = false, onChange, people = [], selectedWearerId = "", onSelectWearer, renderFocus, focusId = "", onRequestPhotos }: Props) {
+export default function OutfitProducts({ products, artist, busy = false, onChange, onUploadImage, people = [], selectedWearerId = "", onSelectWearer, renderFocus, focusId = "", onRequestPhotos }: Props) {
   const [failedImages, setFailedImages] = useState<string[]>([]);
+  const [photoMessages, setPhotoMessages] = useState<Record<string, string>>({});
+  async function uploadImage(item: OutfitProduct, file: File) {
+    if (!onUploadImage || busy) return;
+    try {
+      if (file.size > MAX_PRODUCT_IMAGE_BYTES) throw new Error("사진은 5MB 이하로 첨부해 주세요.");
+      setPhotoMessages(current => ({ ...current, [item.id]: "사진을 첨부하고 있습니다." }));
+      const imageUrl = await onUploadImage(item, file);
+      update(item.id, "imageUrl", imageUrl);
+      setPhotoMessages(current => ({ ...current, [item.id]: "사진 파일을 저장했습니다. 아래 착장 정보 저장을 눌러 제품에 연결해 주세요." }));
+    } catch (error) { setPhotoMessages(current => ({ ...current, [item.id]: error instanceof Error ? error.message : "사진을 첨부하지 못했습니다." })); }
+  }
   const visible = products.filter(item => !selectedWearerId || (selectedWearerId === "unassigned" ? !item.wearerId : item.wearerId === selectedWearerId));
   const wearerName = (item: OutfitProduct) => { const person = people.find(person => person.id === item.wearerId); return person ? outfitPersonName(person) : "착용자 미지정"; };
   const update = (id: string, key: keyof OutfitProduct, value: string) => onChange?.(products.map(item => {
@@ -38,7 +50,7 @@ export default function OutfitProducts({ products, artist, busy = false, onChang
   const image = (item: OutfitProduct) => item.imageUrl && !failedImages.includes(item.imageUrl)
     ? <Image src={item.imageUrl} alt={`${item.brand} ${item.product || item.category} 제품 사진`.trim()} width={240} height={240} unoptimized referrerPolicy="no-referrer" onError={() => setFailedImages(current => [...current, item.imageUrl])} />
     : <span className="outfit-product-placeholder"><Icon name="image" size={24} /><span>{item.category}</span><small>{item.imageUrl ? "사진을 불러올 수 없습니다" : "제품 사진 미등록"}</small></span>;
-  const field = (item: OutfitProduct, key: Exclude<keyof OutfitProduct, "wearerConfirmed" | "detailBounds">, label: string, placeholder = "", maxLength = 200) => <label className="field"><span className="field-label">{label}</span><input className="input-field" value={item[key] ?? ""} disabled={busy} maxLength={maxLength} type={key.endsWith("Url") ? "url" : "text"} placeholder={placeholder} onChange={event => update(item.id, key, event.target.value)} /></label>;
+  const field = (item: OutfitProduct, key: Exclude<keyof OutfitProduct, "wearerConfirmed" | "detailBounds">, label: string, placeholder = "", maxLength = 200) => <label className="field"><span className="field-label">{label}</span><input className="input-field" value={item[key] ?? ""} disabled={busy} maxLength={maxLength} type={key.endsWith("Url") && key !== "imageUrl" ? "url" : "text"} placeholder={placeholder} onChange={event => update(item.id, key, key === "imageUrl" ? normalizeOutfitImageUrl(event.target.value) : event.target.value)} /></label>;
 
   return <section className="outfit-products" aria-label="품목별 착용 제품">
     <div className="outfit-products-heading"><div><h3>착용 제품 <span>{visible.length}</span></h3><p>{selectedWearerId ? `${people.find(person => person.id === selectedWearerId) ? outfitPersonName(people.find(person => person.id === selectedWearerId)!) : "착용자 미지정"}의 제품` : "사진 속 인물별 착용 제품을 살펴보세요."}</p></div>
@@ -59,6 +71,13 @@ export default function OutfitProducts({ products, artist, busy = false, onChang
         {renderFocus?.(item)}
         <div className="outfit-field-grid">{field(item, "color", "색상", "예: 아이보리")}{field(item, "price", "표시 가격", "확인한 가격·통화 입력")}</div>
         <details className="outfit-product-links-editor"><summary>사진·출처·판매 링크</summary><div>
+          <div className="outfit-product-photo-input">
+            {onUploadImage && <label className="field"><span className="field-label">제품 사진 파일 첨부</span><input className="input-field" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void uploadImage(item, file); }} /></label>}
+            <p className="outfit-hint">JPG·PNG·WebP, 최대 5MB. 첨부한 사진 파일은 즉시 저장됩니다. 링크를 사용할 때는 상품 페이지 대신 이미지 파일의 직접 주소를 넣어 주세요.</p>
+            {item.imageUrl && <><div className="outfit-product-upload-preview">{image(item)}</div><button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => update(item.id, "imageUrl", "")}>제품 사진 제외</button></>}
+            {item.imageUrl && failedImages.includes(item.imageUrl) && <p className="outfit-save-error" role="alert">이 주소에서 사진을 불러오지 못했습니다. 사진 파일을 직접 첨부해 주세요.</p>}
+            {photoMessages[item.id] && <p role="status" className="outfit-hint">{photoMessages[item.id]}</p>}
+          </div>
           {field(item, "imageUrl", "제품 사진 주소", "https://…", 2000)}
           {field(item, "sourceUrl", "확인 출처 링크", "https://…", 2000)}
           {field(item, "shopUrl", "판매·제휴 상품 링크", "https://…", 2000)}

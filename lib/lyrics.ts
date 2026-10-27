@@ -114,7 +114,8 @@ export function lyricsToVtt(cues: LyricCue[], offsetMs: number, duration?: numbe
   const blocks = cues.flatMap((cue, i) => {
     const start = Math.max(0, cue.start + offset);
     const shiftedEnd = cue.end !== undefined ? cue.end + offset : cues[i + 1] ? cues[i + 1].start + offset : duration ?? start + 86400;
-    const end = Math.min(duration ?? Infinity, shiftedEnd);
+    // 다음 줄이 시작되면 이전 줄을 끝내 겹치는 VTT도 현재 가사만 표시한다.
+    const end = Math.min(duration ?? Infinity, shiftedEnd, cues[i + 1] ? cues[i + 1].start + offset : Infinity);
     if (!cue.text || end <= start || (duration !== undefined && start >= duration)) return [];
     const escaped = cue.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     return [`${timestamp(start)} --> ${timestamp(end)}\n${escaped}`];

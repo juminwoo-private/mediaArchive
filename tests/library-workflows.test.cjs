@@ -55,6 +55,137 @@ test("스마트 조건은 계정별로 저장·조회·삭제되며 날짜·시�
   await views.removeView(owner.id, "최근 미시청"); assert.equal((await views.savedViews(owner.id)).length, 0);
 });
 
+test("영상 선택 없이 빈 재생목록을 생성·조회하고 나중에 영상을 담을 수 있다", async () => {
+  let currentUser = null;
+  const apiLoad = modules({
+    '@/lib/prisma': { prisma: db },
+    '@/lib/api-auth': {
+      getSessionUser: async () => currentUser,
+      unauthorized: () => Response.json({ error: '로그인 필요' }, { status: 401 }),
+      notFound: error => Response.json({ error }, { status: 404 }),
+    },
+  });
+  const api = apiLoad('app/api/playlists/route.ts');
+  const post = name => api.POST(new Request('http://local/api/playlists', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) }));
+  const get = async () => (await (await api.GET(new Request('http://local/api/playlists'))).json()).playlists;
+  let id;
+  try {
+    assert.equal((await post('새 목록')).status, 401);
+    currentUser = { ...owner, id: 'other', role: 'USER' };
+    assert.equal((await post('   ')).status, 400);
+    const response = await post('  나중에 담을 목록  ');
+    assert.equal(response.status, 201);
+    const { playlist } = await response.json();
+    id = playlist.id;
+    assert.equal(playlist.name, '나중에 담을 목록'); assert.equal(playlist.count, 0);
+    const stored = await db.playlist.findUnique({ where: { id }, include: { items: true } });
+    assert.equal(stored.userId, 'other'); assert.equal(stored.items.length, 0);
+    assert.equal((await get()).find(p => p.id === id).count, 0);
+    currentUser = owner;
+    assert.ok(!(await get()).some(p => p.id === id));
+    currentUser = { ...owner, id: 'other', role: 'USER' };
+    const itemsApi = apiLoad('app/api/playlists/[id]/items/route.ts');
+    const added = await itemsApi.POST(new Request(`http://local/api/playlists/${id}/items`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mediaId: 'video-1' }) }), { params: Promise.resolve({ id }) });
+    assert.equal(added.status, 200);
+    assert.equal((await added.json()).added, 1);
+    assert.equal((await get()).find(p => p.id === id).count, 1);
+  } finally {
+    if (id) await db.playlist.delete({ where: { id } });
+  }
+});
+
+test("재생목록 내 보관함 검색은 소유권·숨김 권한을 지키고 검색과 페이지 이동을 지원한다", async () => {
+  let currentUser = null;
+  const apiLoad = modules({
+    '@/lib/prisma': { prisma: db },
+    '@/lib/api-auth': {
+      getSessionUser: async () => currentUser,
+      unauthorized: () => Response.json({ error: '로그인 필요' }, { status: 401 }),
+      notFound: error => Response.json({ error }, { status: 404 }),
+    },
+  });
+  const api = apiLoad('app/api/playlists/[id]/candidates/route.ts');
+  const playlist = await db.playlist.create({ data: { name: '검색 검증', userId: owner.id } });
+  const get = query => api.GET(new Request(`http://local/api/playlists/${playlist.id}/candidates?${query}`), { params: Promise.resolve({ id: playlist.id }) });
+  await db.media.createMany({ data: [
+    { id: 'candidate-public', title: '고유검색 라이브', type: 'VIDEO', filePath: 'fixture', userId: owner.id, personId: 'person', thumbnailPath: 'https://example.com/p.jpg', durationSec: 42 },
+    { id: 'candidate-hidden', title: '고유검색 비공개', type: 'VIDEO', filePath: 'fixture', userId: owner.id, isHidden: true },
+    { id: 'candidate-trash', title: '고유검색 삭제됨', type: 'VIDEO', filePath: 'fixture', userId: owner.id, deletedAt: new Date() },
+  ] });
+  try {
+    assert.equal((await get('q=고유검색')).status, 401);
+    currentUser = { ...owner, id: 'other', role: 'USER' };
+    assert.equal((await get('q=고유검색')).status, 404);
+    currentUser = owner;
+    let data = await (await get('q=고유검색')).json();
+    assert.equal(data.total, 1);
+    assert.deepEqual(data.items[0], { id: 'candidate-public', title: '고유검색 라이브', thumb: 'https://example.com/p.jpg', durationSec: 42, personName: 'Artist' });
+    data = await (await get('page=2')).json();
+    assert.equal(data.page, 2); assert.equal(data.items.length, 24); assert.ok(data.total > 24);
+    currentUser = { ...owner, secretMode: true };
+    data = await (await get('q=고유검색')).json();
+    assert.deepEqual(new Set(data.items.map(item => item.id)), new Set(['candidate-public', 'candidate-hidden']));
+  } finally {
+    await db.playlist.delete({ where: { id: playlist.id } });
+    await db.media.deleteMany({ where: { id: { startsWith: 'candidate-' } } });
+  }
+});
+
+test("스마트 카드의 표지·영상 수는 시청 상태에 따라 갱신되고 숨김·휴지통·다른 계정 목록을 제외한다", async () => {
+  const views = load('lib/saved-views.ts'), smart = load('lib/smart-playlists.ts');
+  await db.media.createMany({ data: [
+    { id: 'smart-visible', title: 'smartcase public', type: 'VIDEO', filePath: 'fixture', thumbnailPath: 'https://example.com/public.webp', userId: owner.id },
+    { id: 'smart-hidden', title: 'smartcase private', type: 'VIDEO', filePath: 'fixture', thumbnailPath: 'https://example.com/private.webp', userId: owner.id, isHidden: true },
+    { id: 'smart-trash', title: 'smartcase trash', type: 'VIDEO', filePath: 'fixture', userId: owner.id, deletedAt: new Date() },
+  ] });
+  await views.saveView(owner.id, '동적 카드 검증', '?q=smartcase&watched=unwatched');
+  const id = (await views.savedViews(owner.id)).find(v => v.name === '동적 카드 검증').id;
+  try {
+    let card = (await smart.smartPlaylistSummaries(owner)).find(v => v.id === id);
+    assert.equal(card.count, 1); assert.equal(card.firstMediaId, 'smart-visible'); assert.equal(card.cover, 'https://example.com/public.webp');
+    assert.deepEqual(await smart.smartPlaylistSummaries({ ...owner, id: 'other' }), []);
+    await db.watchProgress.create({ data: { userId: owner.id, mediaId: 'smart-visible', completed: true, position: 100, duration: 100 } });
+    card = (await smart.smartPlaylistSummaries(owner)).find(v => v.id === id);
+    assert.equal(card.count, 0); assert.equal(card.cover, null); assert.equal(card.firstMediaId, null);
+    assert.equal(card.name, '동적 카드 검증');
+    card = (await smart.smartPlaylistSummaries({ ...owner, secretMode: true })).find(v => v.id === id);
+    assert.equal(card.count, 1); assert.equal(card.firstMediaId, 'smart-hidden');
+    await db.media.create({ data: { id: 'smart-new', title: 'smartcase new', type: 'VIDEO', filePath: 'fixture', userId: owner.id } });
+    card = (await smart.smartPlaylistSummaries(owner)).find(v => v.id === id);
+    assert.equal(card.count, 1); assert.equal(card.firstMediaId, 'smart-new');
+  } finally {
+    await views.removeView(owner.id, '동적 카드 검증');
+    await db.media.deleteMany({ where: { id: { startsWith: 'smart-' } } });
+  }
+});
+
+test("스마트 목록 수정 API는 ID를 유지하고 이름·전체 조건을 변경하며 다른 계정·중복 이름을 보호한다", async () => {
+  const views = load('lib/saved-views.ts');
+  await views.saveView(owner.id, '수정 전', '?person=Artist');
+  await views.saveView(owner.id, '중복 이름', '?watched=watched');
+  const id = (await views.savedViews(owner.id)).find(v => v.name === '수정 전').id;
+  let currentUser = null;
+  const api = modules({ '@/lib/prisma': { prisma: db }, '@/lib/api-auth': { getSessionUser: async () => currentUser, unauthorized: () => Response.json({ error: '로그인 필요' }, { status: 401 }) } })('app/api/library/views/route.ts');
+  const patch = body => api.PATCH(new Request('http://local/api/library/views', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+  try {
+    assert.equal((await patch({ id, name: '수정 후', query: '' })).status, 401);
+    currentUser = { ...owner, id: 'other' };
+    assert.equal((await patch({ id, name: '가로채기', query: '' })).status, 404);
+    currentUser = owner;
+    const query = '?person=Artist&q=Alpha&tag=Live&watched=watching&fav=1&res=uhd&days=14&sort=height_asc';
+    const response = await patch({ id, name: '수정 후', query });
+    assert.equal(response.status, 200);
+    const updated = (await response.json()).views.find(v => v.id === id);
+    assert.equal(updated.name, '수정 후');
+    for (const [key, value] of new URLSearchParams(query)) assert.equal(new URLSearchParams(updated.query).get(key), value);
+    assert.equal((await patch({ id, name: '중복 이름', query: '' })).status, 400);
+    assert.equal((await views.savedViews(owner.id)).find(v => v.id === id).name, '수정 후');
+    assert.equal((await patch({ id, name: '', query: '' })).status, 400);
+  } finally {
+    await views.removeView(owner.id, '수정 전'); await views.removeView(owner.id, '수정 후'); await views.removeView(owner.id, '중복 이름');
+  }
+});
+
 test("서버 검색은 Unicode 대소문자·NFC·제외 조건을 기존 검색과 동일하게 처리한다", async () => {
   const query = load("lib/library-query.ts"), filters = load("lib/media-filter.ts");
   await db.media.createMany({ data: [
