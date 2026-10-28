@@ -5,6 +5,7 @@ export interface LyricCue {
   start: number;
   end?: number;
   text: string;
+  estimated?: boolean;
 }
 
 export interface ParsedLyrics {
@@ -46,7 +47,8 @@ export function parseLyrics(raw: string): ParsedLyrics {
       const start = vttTime(timing[1]);
       const end = vttTime(timing[2]);
       if (end <= start) throw new Error("자막 종료 시간은 시작 시간보다 뒤여야 합니다.");
-      cues.push({ start, end, text: captionText(lines.slice(timingIndex + 1).join("\n")) });
+      const content = lines.slice(timingIndex + 1).join("\n");
+      cues.push({ start, end, text: captionText(content), ...(/^<c\.estimated>/.test(content) ? { estimated: true } : {}) });
     }
   } else if (/\[\d{1,}:/.test(text)) {
     format = "lrc";
@@ -118,7 +120,7 @@ export function lyricsToVtt(cues: LyricCue[], offsetMs: number, duration?: numbe
     const end = Math.min(duration ?? Infinity, shiftedEnd, cues[i + 1] ? cues[i + 1].start + offset : Infinity);
     if (!cue.text || end <= start || (duration !== undefined && start >= duration)) return [];
     const escaped = cue.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    return [`${timestamp(start)} --> ${timestamp(end)}\n${escaped}`];
+    return [`${timestamp(start)} --> ${timestamp(end)}\n${cue.estimated ? `<c.estimated>${escaped}</c>` : escaped}`];
   });
   return `WEBVTT\n\n${blocks.join("\n\n")}\n`;
 }

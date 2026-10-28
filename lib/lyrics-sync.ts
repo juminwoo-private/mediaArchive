@@ -9,7 +9,7 @@ import { probeMediaInfo } from "@/lib/media-probe";
 import { whisperPaths } from "@/lib/auto-subtitles";
 import { scheduleWork } from "@/lib/background-work";
 import { parseLyrics } from "@/lib/lyrics";
-import { alignLyrics, lyricsSource, preciseLyricsAlignment, preciseRetryAnchors, retryPreciseLyricsAlignment, lyricsRetryRanges, retryLyricsAlignment, savedLyricsAlignment, type LyricsRetryRange, type RecognizedWord, type LyricsAlignment } from "@/lib/lyrics-alignment";
+import { alignLyrics, lyricsSource, preciseLyricsAlignment, preciseRetryAnchors, retryPreciseLyricsAlignment, estimateMissingLyrics, lyricsRetryRanges, retryLyricsAlignment, savedLyricsAlignment, type LyricsRetryRange, type RecognizedWord, type LyricsAlignment } from "@/lib/lyrics-alignment";
 
 interface SyncMedia { id: string; filePath: string; durationSec: number | null; }
 interface SyncJob {
@@ -17,6 +17,7 @@ interface SyncJob {
   sourceLyrics: string; progress: number; notice: string; result?: LyricsAlignment; controller: AbortController;
   retryBase?: string;
   precision?: boolean;
+  fillEstimates?: boolean;
 }
 const host = globalThis as unknown as { __lyricsSync?: Map<string, SyncJob> };
 const jobs = host.__lyricsSync ??= new Map<string, SyncJob>();
@@ -30,6 +31,10 @@ function precisionPaths() {
   return [python, path.join(modelDir, "model.pt"), path.join(root, "ready.json"), script].every(file => fs.existsSync(file)) ? { python, modelDir, script, vocals: fs.existsSync(path.join(modelDir, "955717e8-8726e21a.th")) } : null;
 }
 const keyFor = (mediaId: string, userId: string) => `${mediaId}:${userId}`;
+function makeJobRoom(key: string) {
+  if (jobs.size >= 40) for (const [id, job] of jobs) if (!["queued", "running"].includes(job.status)) { jobs.delete(id); if (jobs.size < 40) break; }
+  if (jobs.size >= 40 && !jobs.has(key)) throw new Error("분석 대기열이 가득 찼습니다. 잠시 후 다시 시도해 주세요.");
+}
 function restoreLegacyResult(job: SyncJob | undefined, savedLyrics?: string | null) {
   if (!job?.result?.unmatchedLines.length || job.result.lyrics.includes("\nNOTE MEDIA_ARCHIVE_LYRICS_SOURCE\n") || parseLyrics(job.sourceLyrics).format !== "plain") return;
   const before = job.result;
@@ -52,7 +57,7 @@ export function cancelLyricsSync(mediaId: string, userId: string) {
   job.controller.abort(); job.status = "cancelled"; job.notice = "분석을 취소했습니다. 기존 가사는 유지합니다.";
   return true;
 }
-export function requestLyricsSync(media: SyncMedia, userId: string, raw: string, retryOnly = false, precision = false) {
+export function requestLyricsSync(media: SyncMedia, userId: string, raw: string, retryOnly = false, precision = false, fillEstimates = false) {
   const sourceLyrics = parseLyrics(raw).text;
   if (!sourceLyrics) throw new Error("먼저 같은 곡의 원문 가사를 등록해 주세요.");
   const whisper = whisperPaths(), ffmpeg = findFfmpeg(), precise = precision ? precisionPaths() : null;
@@ -69,10 +74,9 @@ export function requestLyricsSync(media: SyncMedia, userId: string, raw: string,
   }
   const base = retryOnly || precision ? (previous?.result && (previous.sourceLyrics === sourceLyrics || previous.result.lyrics.trim() === sourceLyrics)
     ? previous.result : savedLyricsAlignment(sourceLyrics)) : null;
-  if (retryOnly && (!base || !base.unmatchedLines.length)) throw new Error("다시 분석할 미감지 가사가 없습니다. 부분 결과를 미리보기로 적용한 뒤 시도해 주세요.");
-  if (jobs.size >= 40) for (const [key, job] of jobs) if (!["queued", "running"].includes(job.status)) { jobs.delete(key); if (jobs.size < 40) break; }
-  if (jobs.size >= 40 && !jobs.has(key)) throw new Error("분석 대기열이 가득 찼습니다. 잠시 후 다시 시도해 주세요.");
-  const job: SyncJob = { id: randomUUID(), sourceLyrics, precision, status: "queued", progress: 0, notice: precision ? "원문 기준 정밀 정렬을 기다리고 있습니다. 기존 싱크도 다시 보정합니다." : retryOnly ? "미감지 가사의 재분석을 기다리고 있습니다. 기존 시간은 유지합니다." : "로컬 음성 분석을 기다리고 있습니다.", controller: new AbortController(),
+  if (retryOnly && (!base || !(base.unmatchedLines.length || base.estimatedLines?.length))) throw new Error("다시 분석할 미감지 가사가 없습니다. 부분 결과를 미리보기로 적용한 뒤 시도해 주세요.");
+  makeJobRoom(key);
+  const job: SyncJob = { id: randomUUID(), sourceLyrics, precision, fillEstimates, status: "queued", progress: 0, notice: precision ? "원문 기준 정밀 정렬을 기다리고 있습니다. 기존 싱크도 다시 보정합니다." : retryOnly ? "미감지 가사의 재분석을 기다리고 있습니다. 기존 시간은 유지합니다." : "로컬 음성 분석을 기다리고 있습니다.", controller: new AbortController(),
     ...(base ? { result: base, ...(retryOnly ? { retryBase: base.lyrics } : {}) } : {}) };
   jobs.set(key, job);
   void (precise ? runPrecision(media, videoPath, job, precise, ffmpeg) : runJob(media, videoPath, job, whisper!, ffmpeg)).catch(error => {
@@ -80,6 +84,25 @@ export function requestLyricsSync(media: SyncMedia, userId: string, raw: string,
     job.status = "failed"; job.notice = error instanceof Error ? error.message : "자동 싱크를 만들지 못했습니다.";
   });
   return lyricsSyncInfo(media.id, userId);
+}
+
+export function estimateLyricsSync(media: SyncMedia, userId: string, raw: string) {
+  const key = keyFor(media.id, userId), previous = jobs.get(key);
+  if (previous && ["queued", "running"].includes(previous.status)) throw new Error("진행 중인 분석을 마친 뒤 추정 시간을 배정해 주세요.");
+  const source = parseLyrics(raw).text;
+  const base = previous?.result && (previous.sourceLyrics === source || previous.result.lyrics.trim() === source) ? previous.result : savedLyricsAlignment(source);
+  if (!base) throw new Error("먼저 자동 싱크 분석 결과를 만들어 주세요.");
+  const result = estimateMissingLyrics(base.lyrics, media.durationSec ?? NaN);
+  makeJobRoom(key);
+  jobs.set(key, { id: randomUUID(), sourceLyrics: source, precision: previous?.precision, result, status: "done", progress: 1,
+    notice: `음성으로 찾은 ${result.matchedLines}줄의 시간은 유지하고 ${result.estimatedLines?.length ?? 0}줄에 추정 시간을 배정했습니다. 미리보기로 확인한 뒤 저장하세요.`, controller: new AbortController() });
+  return lyricsSyncInfo(media.id, userId);
+}
+
+function addEstimates(job: SyncJob, duration: number) {
+  if (job.fillEstimates && job.result?.unmatchedLines.length) job.result = estimateMissingLyrics(job.result.lyrics, duration);
+  if (job.result?.estimatedLines?.length) job.notice += ` ${job.result.estimatedLines.length}줄은 앞뒤 가사 사이에 추정 시간을 자동 배정했습니다.`;
+  if (job.fillEstimates && job.result?.unmatchedLines.length) job.notice += ` ${job.result.unmatchedLines.length}줄은 배정할 시간 공간이 부족해 남았습니다.`;
 }
 
 async function runPrecision(media: SyncMedia, videoPath: string, job: SyncJob, precise: NonNullable<ReturnType<typeof precisionPaths>>, ffmpeg: string) {
@@ -109,6 +132,7 @@ async function runPrecision(media: SyncMedia, videoPath: string, job: SyncJob, p
         : `원문 기준 정밀 정렬 · ${job.result.totalLines}줄 중 ${job.result.matchedLines}줄. 누락 구간과 기존 싱크를 다시 계산했습니다. 미리보기로 확인한 뒤 저장하세요.`;
       if (data.vocalUsed === true) job.notice += " 반주를 분리한 보컬도 함께 대조했습니다.";
       if (data.vocalFailed === true) job.notice += " 보컬 분리를 완료하지 못해 원음 분석 결과를 유지했습니다.";
+      addEstimates(job, duration);
     });
   } finally {
     if (path.dirname(tmp) === os.tmpdir() && path.basename(tmp).startsWith("archive-lyrics-precision-")) fs.rmSync(tmp, { recursive: true, force: true });
@@ -160,7 +184,8 @@ async function runJob(media: SyncMedia, videoPath: string, job: SyncJob, whisper
     const previousCount = job.result?.matchedLines ?? 0;
     job.result = job.retryBase ? retryLyricsAlignment(job.retryBase, attempts, duration) : alignLyrics(job.sourceLyrics, words, duration);
     job.status = "done"; job.progress = 1;
-    job.notice = `${job.retryBase ? `${job.result.matchedLines - previousCount}줄을 추가로 찾았습니다. 기존 시간은 유지했습니다. ` : ""}${job.result.totalLines}줄 중 ${job.result.matchedLines}줄의 시간을 찾았습니다.${job.result.unmatchedLines.length ? " 확실히 대조되지 않은 줄은 표시하지 않습니다." : ""} 미리보기로 재생해 확인한 뒤 저장하세요.`;
+    job.notice = `${job.retryBase ? `${job.result.matchedLines - previousCount}줄을 추가로 찾았습니다. 기존 시간은 유지했습니다. ` : ""}${job.result.totalLines}줄 중 ${job.result.matchedLines}줄의 시간을 찾았습니다.${job.result.unmatchedLines.length && !job.fillEstimates ? " 확실히 대조되지 않은 줄은 표시하지 않습니다." : ""} 미리보기로 재생해 확인한 뒤 저장하세요.`;
+    addEstimates(job, duration);
   } finally {
     // mkdtemp로 이 작업에 만든 임시 폴더만 정리한다.
     if (path.dirname(tmp) === os.tmpdir() && path.basename(tmp).startsWith("archive-lyrics-sync-")) fs.rmSync(tmp, { recursive: true, force: true });

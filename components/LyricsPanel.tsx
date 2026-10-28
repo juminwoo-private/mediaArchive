@@ -87,7 +87,7 @@ export default function LyricsPanel({ mediaId, lyrics, activeIndex, offsetMs, sa
               <button type="button" key={index} className={`lyrics-line${activeIndex === index ? " is-active" : ""}`} aria-current={activeIndex === index ? "true" : undefined}
                 onClick={() => onSeek(Math.max(0, cue.start + offsetMs / 1000))}>
                 <span className="lyrics-line-time">{formatDuration(Math.max(0, cue.start + offsetMs / 1000))}</span>
-                <span className="lyrics-line-text">{cue.text || "간주"}</span>
+                <span className="lyrics-line-text">{cue.text || "간주"}{cue.estimated && <span className="lyrics-estimate-tag">추정</span>}</span>
               </button>
             ))}
           </div>

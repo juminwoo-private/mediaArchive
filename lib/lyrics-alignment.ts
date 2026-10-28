@@ -1,8 +1,8 @@
 import { MAX_LYRICS_LENGTH, lyricsToVtt, parseLyrics } from "@/lib/lyrics";
 
 export interface RecognizedWord { start: number; end: number; text: string; }
-export interface LyricsAlignment { lyrics: string; matchedLines: number; totalLines: number; unmatchedLines: string[]; omittedLines?: string[]; referenceFit?: ReferenceFit; }
-interface AlignedLine { index: number; start: number; end: number; }
+export interface LyricsAlignment { lyrics: string; matchedLines: number; totalLines: number; unmatchedLines: string[]; estimatedLines?: string[]; omittedLines?: string[]; referenceFit?: ReferenceFit; }
+interface AlignedLine { index: number; start: number; end: number; estimated?: boolean; }
 interface ReferenceFit { anchorCount: number; offsetSeconds: number; speed: number; }
 interface ReferenceCue { index: number; start: number; end?: number; }
 interface AlignmentDetails { reference?: ReferenceCue[]; omitted?: number[]; fit?: ReferenceFit; }
@@ -110,13 +110,14 @@ function preciseCandidates(lines: string[], data: unknown, duration: number) {
 
 function alignedResult(original: string, lines: string[], aligned: AlignedLine[], duration: number, details: AlignmentDetails = {}): LyricsAlignment {
   const known = new Map(aligned.map(line => [line.index, line]));
-  const cues = aligned.map(line => ({ start: line.start, end: line.end, text: lines[line.index] }));
+  const cues = aligned.map(line => ({ start: line.start, end: line.end, text: lines[line.index], ...(line.estimated ? { estimated: true } : {}) }));
   const omitted = new Set(details.omitted ?? []);
   const lyrics = lyricsToVtt(cues, 0, duration) + `\nNOTE MEDIA_ARCHIVE_LYRICS_SOURCE\n${JSON.stringify(original)}\n\nNOTE MEDIA_ARCHIVE_LYRICS_ALIGNMENT\n${JSON.stringify(aligned)}\n`
     + (details.reference?.length ? `\nNOTE MEDIA_ARCHIVE_LYRICS_REFERENCE\n${JSON.stringify(details.reference)}\n` : "")
     + (details.fit ? `\nNOTE MEDIA_ARCHIVE_LYRICS_EXCERPT\n${JSON.stringify({ omitted: [...omitted], fit: details.fit })}\n` : "");
   parseLyrics(lyrics);
-  return { lyrics, matchedLines: aligned.length, totalLines: lines.length, unmatchedLines: lines.filter((_, index) => !known.has(index) && !omitted.has(index)),
+  const estimated = aligned.filter(line => line.estimated).map(line => lines[line.index]);
+  return { lyrics, matchedLines: aligned.length - estimated.length, totalLines: lines.length, unmatchedLines: lines.filter((_, index) => !known.has(index) && !omitted.has(index)), ...(estimated.length ? { estimatedLines: estimated } : {}),
     ...(details.fit ? { omittedLines: lines.filter((_, index) => omitted.has(index)), referenceFit: details.fit } : {}) };
 }
 
@@ -137,7 +138,7 @@ function existingAlignment(raw: string) {
             || !Number.isFinite(line.start) || !Number.isFinite(line.end) || line.end <= line.start
             || Math.abs(line.start - cue.start) > .001 || Math.abs(line.end - (cue.end ?? NaN)) > .001 || lines[line.index] !== cue.text
             || (aligned.length && (line.index <= aligned.at(-1)!.index || line.start < aligned.at(-1)!.end))) throw new Error("invalid");
-          seen.add(line.index); aligned.push({ index: line.index, start: cue.start, end: cue.end! });
+          seen.add(line.index); aligned.push({ index: line.index, start: cue.start, end: cue.end!, ...(line.estimated === true || cue.estimated ? { estimated: true } : {}) });
         }
       }
     } catch { aligned = []; }
@@ -149,7 +150,7 @@ function existingAlignment(raw: string) {
     for (const cue of parsed.cues) {
       const found = lines.findIndex((line, at) => at >= index && line === cue.text);
       if (found < 0 || cue.end === undefined || (aligned.length && cue.start < aligned.at(-1)!.end)) return { ...source, aligned: [] };
-      aligned.push({ index: found, start: cue.start, end: cue.end }); index = found + 1;
+      aligned.push({ index: found, start: cue.start, end: cue.end, ...(cue.estimated ? { estimated: true } : {}) }); index = found + 1;
     }
   }
   return { ...source, aligned };
@@ -166,12 +167,14 @@ export function savedLyricsAlignment(raw: string): LyricsAlignment | null {
     if (Array.isArray(data.omitted) && data.omitted.length <= lines.length && data.omitted.every((index: number) => Number.isInteger(index) && index >= 0 && index < lines.length && !known.has(index))
       && Number.isInteger(data.fit?.anchorCount) && data.fit.anchorCount >= 3 && Number.isFinite(data.fit.offsetSeconds) && data.fit.speed >= .5 && data.fit.speed <= 2) { omitted = data.omitted; fit = data.fit; }
   } catch {}
-  return { lyrics: parsed.text, matchedLines: aligned.length, totalLines: lines.length, unmatchedLines: lines.filter((_, index) => !known.has(index) && !omitted.includes(index)), ...(fit ? { omittedLines: lines.filter((_, index) => omitted.includes(index)), referenceFit: fit } : {}) };
+  const estimated = aligned.filter(line => line.estimated).map(line => lines[line.index]);
+  return { lyrics: parsed.text, matchedLines: aligned.length - estimated.length, totalLines: lines.length, unmatchedLines: lines.filter((_, index) => !known.has(index) && !omitted.includes(index)), ...(estimated.length ? { estimatedLines: estimated } : {}), ...(fit ? { omittedLines: lines.filter((_, index) => omitted.includes(index)), referenceFit: fit } : {}) };
 }
 
 /** 완료된 줄 사이에 있는 미감지 가사만 대상으로 삼는다. */
 export function lyricsRetryRanges(raw: string, duration: number): LyricsRetryRange[] {
-  const { aligned, lines } = existingAlignment(raw);
+  const source = existingAlignment(raw), { lines } = source;
+  const aligned = source.aligned.filter(line => !line.estimated);
   if (!aligned.length) throw new Error("유지할 시간 가사가 없습니다. 먼저 자동 싱크를 만들어 주세요.");
   const ranges: LyricsRetryRange[] = [];
   let fromLine = 0, start = 0;
@@ -183,7 +186,39 @@ export function lyricsRetryRanges(raw: string, duration: number): LyricsRetryRan
 }
 
 export function preciseRetryAnchors(raw: string) {
-  return existingAlignment(raw).aligned;
+  return existingAlignment(raw).aligned.filter(line => !line.estimated);
+}
+
+function retainedDetails(raw: string, previous: LyricsAlignment, reference: ReferenceCue[]): AlignmentDetails {
+  if (!previous.referenceFit) return { reference };
+  const excerpt = JSON.parse(parseLyrics(raw).text.match(/(?:^|\n\n)NOTE MEDIA_ARCHIVE_LYRICS_EXCERPT\n([^\n]+)/)![1]);
+  return { reference, omitted: excerpt.omitted, fit: previous.referenceFit };
+}
+
+/** Fill missing rows proportionally between audio-confirmed anchors, explicitly marked as estimates. */
+export function estimateMissingLyrics(raw: string, duration: number): LyricsAlignment {
+  const { original, lines, reference } = existingAlignment(raw);
+  const previous = savedLyricsAlignment(raw), aligned = preciseRetryAnchors(raw);
+  if (!previous || !aligned.length) throw new Error("먼저 음성으로 시간을 찾은 가사가 있어야 추정 시간을 배정할 수 있습니다.");
+  if (!Number.isFinite(duration) || duration <= 0 || duration > 1200 || aligned.some(line => line.end > duration + .05)) throw new Error("영상 길이를 확인한 뒤 추정 시간을 배정해 주세요.");
+  const details = retainedDetails(raw, previous, reference), omitted = new Set(details.omitted ?? []);
+  const boundaries = [{ index: -1, start: 0, end: 0 }, ...aligned, { index: lines.length, start: duration, end: duration }];
+  for (let at = 1; at < boundaries.length; at++) {
+    const left = boundaries[at - 1], right = boundaries[at];
+    const indexes = Array.from({ length: right.index - left.index - 1 }, (_, index) => left.index + index + 1).filter(index => !omitted.has(index));
+    const span = Math.min(duration, right.start) - left.end;
+    if (!indexes.length || span < indexes.length * .2) continue;
+    const weights = indexes.map(index => Math.max(1, [...normalize(lines[index])].length)), total = weights.reduce((sum, value) => sum + value, 0);
+    let elapsed = 0;
+    indexes.forEach((index, position) => {
+      const start = Math.round((left.end + span * elapsed / total) * 1000) / 1000;
+      elapsed += weights[position];
+      const end = Math.round(Math.min(right.start, start + 45, left.end + span * elapsed / total) * 1000) / 1000;
+      if (end - start >= .2) aligned.push({ index, start, end, estimated: true });
+    });
+  }
+  aligned.sort((a, b) => a.index - b.index);
+  return alignedResult(original, lines, aligned, duration, details);
 }
 
 function insertable(line: AlignedLine, aligned: AlignedLine[]) {
@@ -192,7 +227,7 @@ function insertable(line: AlignedLine, aligned: AlignedLine[]) {
 }
 
 export function retryPreciseLyricsAlignment(raw: string, data: unknown, duration: number): LyricsAlignment {
-  const { original, lines, aligned, reference } = existingAlignment(raw);
+  const { original, lines, reference } = existingAlignment(raw), aligned = preciseRetryAnchors(raw);
   const previous = savedLyricsAlignment(raw);
   if (!previous) throw new Error("유지할 시간 가사를 확인해 주세요.");
   const excerpt = previous.referenceFit ? JSON.parse(parseLyrics(raw).text.match(/(?:^|\n\n)NOTE MEDIA_ARCHIVE_LYRICS_EXCERPT\n([^\n]+)/)![1]) : null;
@@ -203,11 +238,12 @@ export function retryPreciseLyricsAlignment(raw: string, data: unknown, duration
   }
   if (!added) return previous;
   aligned.sort((a, b) => a.index - b.index);
-  return alignedResult(original, lines, aligned, duration, { reference, ...(excerpt ? { omitted: excerpt.omitted, fit: previous.referenceFit } : {}) });
+  const result = alignedResult(original, lines, aligned, duration, { reference, ...(excerpt ? { omitted: excerpt.omitted, fit: previous.referenceFit } : {}) });
+  return previous.estimatedLines?.length ? estimateMissingLyrics(result.lyrics, duration) : result;
 }
 
 export function retryLyricsAlignment(raw: string, attempts: { range: LyricsRetryRange; words: RecognizedWord[] }[], duration: number): LyricsAlignment {
-  const { original, lines, aligned, reference } = existingAlignment(raw);
+  const { original, lines, reference } = existingAlignment(raw), aligned = preciseRetryAnchors(raw);
   const previous = savedLyricsAlignment(raw);
   if (!previous) throw new Error("유지할 시간 가사를 확인해 주세요.");
   let added = 0;
@@ -225,7 +261,8 @@ export function retryLyricsAlignment(raw: string, attempts: { range: LyricsRetry
   }
   if (!added) return previous;
   aligned.sort((a, b) => a.index - b.index);
-  return alignedResult(original, lines, aligned, duration, { reference });
+  const result = alignedResult(original, lines, aligned, duration, retainedDetails(raw, previous, reference));
+  return previous.estimatedLines?.length ? estimateMissingLyrics(result.lyrics, duration) : result;
 }
 
 /** 음성에서 인식한 단어의 시각과 가사를 순서대로 대조한다. 인식되지 않은 줄의 시간을 임의로 만들지 않는다. */

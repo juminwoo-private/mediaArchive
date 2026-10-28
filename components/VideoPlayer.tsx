@@ -881,6 +881,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         )}
 
         {useLow && <span className="player-quality-badge">720p</span>}
+        {!inPlace && showLyrics && parsedLyrics.cues[lyricIndex]?.estimated && <span className="player-estimate-badge">추정 시간 가사</span>}
 
         {resumeNotice && (
           <div className="player-notice" role="status">
