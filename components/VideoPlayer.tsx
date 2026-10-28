@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import { formatDuration } from "@/lib/format-media";
 import LyricsPanel from "@/components/LyricsPanel";
+import MiniPlayerLyrics from "@/components/MiniPlayerLyrics";
 import SegmentMarkers, { type Marker } from "@/components/SegmentMarkers";
 import SceneBar from "@/components/SceneBar";
 import ChapterList from "@/components/ChapterList";
@@ -197,6 +198,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const lastSavedRef = useRef(0);
   const osdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  const [pipActive, setPipActive] = useState(false);
   const [fsControls, setFsControls] = useState(false);
   const fsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 구간 재생 중이면 그 구간 (끝에서 멈춤)
@@ -335,8 +337,21 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
 
   // 자동 번역 자막 트랙은 첫 줄이 도착할 때 생기므로 줄 수가 바뀌어도 다시 적용한다
   useEffect(() => {
-    applyCaptions(videoRef.current, captionLang, lyricTrackRef.current, showLyrics, Boolean(inPlace));
-  }, [captionLang, showLyrics, parsedLyrics, offsetMs, duration, inPlace, auto.cueCount]);
+    // The mini player has a separate lyric area; fullscreen and PiP still use native captions.
+    applyCaptions(videoRef.current, captionLang, lyricTrackRef.current, showLyrics && (!mini || fullscreen || pipActive), Boolean(inPlace));
+  }, [captionLang, showLyrics, parsedLyrics, offsetMs, duration, inPlace, auto.cueCount, mini, fullscreen, pipActive]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const changed = () => setPipActive(document.pictureInPictureElement === video);
+    video.addEventListener("enterpictureinpicture", changed);
+    video.addEventListener("leavepictureinpicture", changed);
+    return () => {
+      video.removeEventListener("enterpictureinpicture", changed);
+      video.removeEventListener("leavepictureinpicture", changed);
+    };
+  }, []);
 
   // ── 조작 ──────────────────────────────────────────────────────
   const togglePlay = useCallback(() => {
@@ -881,7 +896,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         )}
 
         {useLow && <span className="player-quality-badge">720p</span>}
-        {!inPlace && showLyrics && parsedLyrics.cues[lyricIndex]?.estimated && <span className="player-estimate-badge">추정 시간 가사</span>}
+        {!inPlace && (!mini || fullscreen || pipActive) && showLyrics && parsedLyrics.cues[lyricIndex]?.estimated && <span className="player-estimate-badge">추정 시간 가사</span>}
 
         {resumeNotice && (
           <div className="player-notice" role="status">
@@ -915,6 +930,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           </div>
         )}
       </div>
+
+      {mini && !inPlace && showLyrics && parsedLyrics.cues.length > 0 && <MiniPlayerLyrics cue={parsedLyrics.cues[lyricIndex]} />}
 
       {mini && <div className="mini-player-controls" aria-label="재생 중인 영상">
         <button type="button" className="mini-player-title" onClick={() => void returnToVideo()} title="재생 화면으로 돌아가기">{inPlace?.title ?? title}</button>

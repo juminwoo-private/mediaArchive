@@ -2182,9 +2182,9 @@ input[type="search"]::-webkit-search-cancel-button {
 .persistent-player-slot { width: 100%; aspect-ratio: 16 / 9; }
 .persistent-player { position: absolute; z-index: 2; }
 .persistent-player.is-mini { position: fixed; width: min(320px, calc(100vw - 2rem)); right: 1rem; bottom: 1rem; z-index: 45; padding: 0.5rem; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-1); box-shadow: var(--shadow-lg); }
-html:has(.persistent-player.is-mini) { scroll-padding-bottom: 16rem; }
+html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
 .persistent-player.is-mini .player { gap: 0.35rem; }
-.persistent-player.is-mini .player > :not(.video-frame):not(.mini-player-controls) { display: none; }
+.persistent-player.is-mini .player > :not(.video-frame):not(.mini-player-controls):not(.mini-player-lyrics) { display: none; }
 .persistent-player.is-mini .video-frame { border-radius: var(--radius); }
 .persistent-player.is-mini .video-el { max-height: 180px; }
 .persistent-player.is-mini .unmute-btn { top: 0.4rem; right: 0.4rem; padding: 0.3rem 0.5rem; }
@@ -2193,6 +2193,10 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 16rem; }
 .mini-player-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: 700; }
 .mini-player-controls .icon-btn { flex-shrink: 0; min-width: 44px; min-height: 44px; }
 .mini-player-controls :is(button):focus-visible { outline: 3px solid var(--primary-strong); outline-offset: 2px; }
+.mini-player-lyrics { min-height: 3.7rem; max-height: min(10rem, 25vh); overflow-y: auto; padding: 0.55rem 0.65rem; border-radius: var(--radius); background: var(--surface-2); color: var(--foreground); scrollbar-width: thin; }
+.mini-player-lyrics p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; word-break: normal; font-size: 0.9375rem; font-weight: 600; line-height: 1.55; }
+.mini-player-lyrics-label { display: block; margin-bottom: 0.2rem; color: var(--text-secondary); font-size: 0.75rem; }
+.mini-player-lyrics:focus-visible { outline: 3px solid var(--primary-strong); outline-offset: 2px; }
 @media (max-width: 640px) { .persistent-player.is-mini { width: min(260px, calc(100vw - 1rem)); right: 0.5rem; bottom: calc(5rem + env(safe-area-inset-bottom)); } .persistent-player.is-mini .video-el { max-height: 145px; } }
 
 .play-stage-glow {
