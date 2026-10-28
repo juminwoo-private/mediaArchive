@@ -199,6 +199,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const osdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [pipActive, setPipActive] = useState(false);
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
   const [fsControls, setFsControls] = useState(false);
   const fsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 구간 재생 중이면 그 구간 (끝에서 멈춤)
@@ -337,19 +338,25 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
 
   // 자동 번역 자막 트랙은 첫 줄이 도착할 때 생기므로 줄 수가 바뀌어도 다시 적용한다
   useEffect(() => {
-    // The mini player has a separate lyric area; fullscreen and PiP still use native captions.
-    applyCaptions(videoRef.current, captionLang, lyricTrackRef.current, showLyrics && (!mini || fullscreen || pipActive), Boolean(inPlace));
-  }, [captionLang, showLyrics, parsedLyrics, offsetMs, duration, inPlace, auto.cueCount, mini, fullscreen, pipActive]);
+    // HTML lyrics stay clear of controls. Video-only PiP/iOS fullscreen still need native captions.
+    applyCaptions(videoRef.current, captionLang, lyricTrackRef.current, showLyrics && (pipActive || nativeFullscreen), Boolean(inPlace));
+  }, [captionLang, showLyrics, parsedLyrics, offsetMs, duration, inPlace, auto.cueCount, pipActive, nativeFullscreen]);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
     const changed = () => setPipActive(document.pictureInPictureElement === video);
+    const enterFullscreen = () => setNativeFullscreen(true);
+    const leaveFullscreen = () => setNativeFullscreen(false);
     video.addEventListener("enterpictureinpicture", changed);
     video.addEventListener("leavepictureinpicture", changed);
+    video.addEventListener("webkitbeginfullscreen", enterFullscreen);
+    video.addEventListener("webkitendfullscreen", leaveFullscreen);
     return () => {
       video.removeEventListener("enterpictureinpicture", changed);
       video.removeEventListener("leavepictureinpicture", changed);
+      video.removeEventListener("webkitbeginfullscreen", enterFullscreen);
+      video.removeEventListener("webkitendfullscreen", leaveFullscreen);
     };
   }, []);
 
@@ -496,10 +503,10 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   }, [listQuery, shuffleItems, currentId]);
 
   /** 목록 순서에서 지금 트는 영상의 다음 (화면 밖에서 이어 틀 때는 페이지의 next가 아니라 이것) */
-  const sequentialTarget = useCallback((): PlayTarget | null => {
+  const sequentialTarget = useCallback((wrap = false): PlayTarget | null => {
     const items = queue?.items ?? [];
     const index = items.findIndex(item => item.id === currentId);
-    const item = index >= 0 ? items[index + 1] : undefined;
+    const item = index >= 0 ? items[index + 1] ?? (wrap ? items[0] : undefined) : undefined;
     if (item && listQuery !== undefined) return { id: item.id, href: `/play/${item.id}${listQuery}`, title: item.title };
     return inPlace ? null : next;
   }, [queue, currentId, listQuery, inPlace, next]);
@@ -507,6 +514,17 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   /** 같은 <video>에서 다음 영상으로 바꿔 튼다 (화면 속 화면 창이 그대로 이어진다) */
   const playInPlace = useCallback(async (target: PlayTarget & { id: string }) => {
     saveProgress(true);
+    // A one-item queue keeps the same source URL, so restarting must seek explicitly.
+    if (target.id === currentIdRef.current) {
+      const video = videoRef.current;
+      if (!video) return;
+      segmentRef.current = null;
+      setCountdown(null); setUpNext(null); setCurrentTime(0);
+      video.currentTime = 0;
+      positionRef.current = { time: 0, playing: true, loaded: true };
+      void playVideo(video, () => showOsd("재생 버튼을 눌러 시작하세요"));
+      return;
+    }
     // 720p로 보는 중(밖에서 보는 휴대폰 등)이면 새 영상도 사본이 준비돼 있을 때만 720p
     let low = false;
     if (useLow) {
@@ -523,10 +541,10 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     try {
       if (navigator.mediaSession && typeof MediaMetadata !== "undefined") navigator.mediaSession.metadata = new MediaMetadata({ title: target.title });
     } catch { /* 제목 표시만 못 할 뿐 */ }
-  }, [saveProgress, useLow]);
+  }, [saveProgress, useLow, showOsd]);
 
   const goNext = useCallback(() => {
-    const target = upNext ?? (playMode === "shuffle" ? pickShuffle() : sequentialTarget());
+    const target = upNext ?? (playMode === "shuffle" ? pickShuffle() ?? (mini ? sequentialTarget(true) : null) : sequentialTarget(mini));
     if (target) {
       if (mini && target.id) void playInPlace({ ...target, id: target.id });
       else router.push(target.href);
@@ -534,13 +552,14 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   }, [upNext, playMode, pickShuffle, sequentialTarget, router, mini, playInPlace]);
 
   // 화면 속 화면 창·OS 미디어 조작의 "다음" 버튼 (랜덤이면 무작위, 아니면 목록의 다음)
-  const hasNextTarget = playMode === "shuffle" ? shuffleItems.length > 0 : Boolean(sequentialTarget());
+  const hasNextTarget = playMode === "shuffle" ? shuffleItems.length > 0 || (mini && Boolean(sequentialTarget(true))) : Boolean(sequentialTarget(mini));
+  const miniNextLabel = queue?.items.at(-1)?.id === currentId && (playMode !== "shuffle" || queue.items.length === 1) ? "처음 곡으로 돌아가기" : "다음 곡 재생";
   useEffect(() => {
     const session = navigator.mediaSession;
     if (!session || !hasNextTarget) return;
     try {
       session.setActionHandler("nexttrack", () => {
-        const target = playMode === "shuffle" ? pickShuffle() : sequentialTarget();
+        const target = playMode === "shuffle" ? pickShuffle() ?? (mini ? sequentialTarget(true) : null) : sequentialTarget(mini);
         if (!target) return;
         if (target.id && (mini || isAway(videoRef.current))) void playInPlace({ ...target, id: target.id });
         else router.push(target.href);
@@ -896,7 +915,10 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         )}
 
         {useLow && <span className="player-quality-badge">720p</span>}
-        {!inPlace && (!mini || fullscreen || pipActive) && showLyrics && parsedLyrics.cues[lyricIndex]?.estimated && <span className="player-estimate-badge">추정 시간 가사</span>}
+        {!inPlace && (!mini || fullscreen) && showLyrics && parsedLyrics.cues[lyricIndex]?.text && <div className={`player-current-lyrics${fullscreen && fsControls ? " is-above-seek" : ""}`} aria-label="현재 재생 가사">
+          <p className="player-current-lyrics-text">{parsedLyrics.cues[lyricIndex].text}</p>
+          {parsedLyrics.cues[lyricIndex].estimated && <span className="player-current-lyrics-label">추정 시간</span>}
+        </div>}
 
         {resumeNotice && (
           <div className="player-notice" role="status">
@@ -936,7 +958,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       {mini && <div className="mini-player-controls" aria-label="재생 중인 영상">
         <button type="button" className="mini-player-title" onClick={() => void returnToVideo()} title="재생 화면으로 돌아가기">{inPlace?.title ?? title}</button>
         <button type="button" className="icon-btn" onClick={togglePlay} disabled={pauseForShorts} aria-label={playing ? "일시정지" : "재생"} title={pauseForShorts ? "쇼츠를 보는 동안 일시정지" : undefined}><Icon name={playing ? "pause" : "play"} size={18} /></button>
-        <button type="button" className="icon-btn" onClick={goNext} disabled={pauseForShorts || !hasNextTarget} aria-label="다음 영상"><Icon name="skipForward" size={18} /></button>
+        <button type="button" className="icon-btn" onClick={goNext} disabled={pauseForShorts || !hasNextTarget} aria-label={miniNextLabel} title={miniNextLabel}><Icon name="skipForward" size={18} /></button>
         <button type="button" className="icon-btn" onClick={() => { saveProgress(true); onCloseMini?.(); }} aria-label="재생 종료"><Icon name="x" size={18} /></button>
       </div>}
 

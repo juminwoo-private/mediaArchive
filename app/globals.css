@@ -4028,7 +4028,13 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
 .lyrics-estimate-option { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; margin-top: 0.5rem; }
 .lyrics-estimate-option input { width: 1rem; height: 1rem; accent-color: var(--primary); }
 .lyrics-estimate-tag { display: inline-block; margin-left: 0.5rem; padding: 0.1rem 0.4rem; border: 1px solid var(--border-strong); border-radius: var(--radius-xs); color: var(--text-secondary); font-size: 0.75rem; }
-.player-estimate-badge { position: absolute; top: 3.1rem; left: 0.75rem; padding: 0.25rem 0.5rem; border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text-secondary); font-size: 0.75rem; pointer-events: none; }
+.player-current-lyrics { position: absolute; left: 4%; right: 4%; bottom: 5rem; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 0.2rem; text-align: center; pointer-events: none; }
+.player-current-lyrics.is-above-seek { bottom: 8.75rem; }
+.player-current-lyrics-text { max-width: 100%; margin: 0; padding: 0.35rem 0.7rem; border-radius: var(--radius-sm); background: rgba(0, 0, 0, 0.8); color: #fff; font-size: clamp(1rem, 2.5vw, 1.75rem); font-weight: 600; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; word-break: normal; text-shadow: 0 1px 3px #000; }
+.player-current-lyrics-label { padding: 0.1rem 0.4rem; border-radius: var(--radius-xs); background: rgba(0, 0, 0, 0.8); color: #fff; font-size: 0.75rem; }
+.video-frame[data-caption-bg="half"] .player-current-lyrics-text { background: rgba(0, 0, 0, 0.5); }
+.video-frame[data-caption-bg="light"] .player-current-lyrics-text { background: rgba(0, 0, 0, 0.25); }
+.video-frame[data-caption-bg="none"] .player-current-lyrics-text { background: transparent; }
 .video-el::cue(.estimated) { font-style: italic; }
 
 .lyrics-panel .card-header,
