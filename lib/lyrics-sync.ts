@@ -9,7 +9,7 @@ import { probeMediaInfo } from "@/lib/media-probe";
 import { whisperPaths } from "@/lib/auto-subtitles";
 import { scheduleWork } from "@/lib/background-work";
 import { parseLyrics } from "@/lib/lyrics";
-import { alignLyrics, lyricsSource, preciseLyricsAlignment, lyricsRetryRanges, retryLyricsAlignment, savedLyricsAlignment, type LyricsRetryRange, type RecognizedWord, type LyricsAlignment } from "@/lib/lyrics-alignment";
+import { alignLyrics, lyricsSource, preciseLyricsAlignment, preciseRetryAnchors, retryPreciseLyricsAlignment, lyricsRetryRanges, retryLyricsAlignment, savedLyricsAlignment, type LyricsRetryRange, type RecognizedWord, type LyricsAlignment } from "@/lib/lyrics-alignment";
 
 interface SyncMedia { id: string; filePath: string; durationSec: number | null; }
 interface SyncJob {
@@ -27,7 +27,7 @@ function precisionPaths() {
   if (!root) return null;
   const python = path.join(root, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
   const modelDir = path.join(root, "models"), script = path.join(process.cwd(), "scripts", "align-lyrics.py");
-  return [python, path.join(modelDir, "model.pt"), path.join(root, "ready.json"), script].every(file => fs.existsSync(file)) ? { python, modelDir, script } : null;
+  return [python, path.join(modelDir, "model.pt"), path.join(root, "ready.json"), script].every(file => fs.existsSync(file)) ? { python, modelDir, script, vocals: fs.existsSync(path.join(modelDir, "955717e8-8726e21a.th")) } : null;
 }
 const keyFor = (mediaId: string, userId: string) => `${mediaId}:${userId}`;
 function restoreLegacyResult(job: SyncJob | undefined, savedLyrics?: string | null) {
@@ -43,7 +43,7 @@ export function lyricsSyncInfo(mediaId: string, userId: string, savedLyrics?: st
   const job = jobs.get(keyFor(mediaId, userId));
   restoreLegacyResult(job, savedLyrics);
   const saved = !job && savedLyrics ? savedLyricsAlignment(savedLyrics) : null;
-  return { available: lyricsSyncAvailable(), precisionAvailable: Boolean(precisionPaths() && findFfmpeg()), precision: job?.precision ?? false, id: job?.id ?? (saved ? "saved" : ""), status: job?.status ?? (saved ? "done" : "none"), progress: job?.progress ?? (saved ? 1 : 0),
+  return { available: lyricsSyncAvailable(), precisionAvailable: Boolean(precisionPaths() && findFfmpeg()), vocalAvailable: Boolean(precisionPaths()?.vocals), precision: job?.precision ?? false, id: job?.id ?? (saved ? "saved" : ""), status: job?.status ?? (saved ? "done" : "none"), progress: job?.progress ?? (saved ? 1 : 0),
     sourceLyrics: job?.sourceLyrics ?? (saved ? parseLyrics(savedLyrics!).text : ""), notice: job?.notice ?? (saved?.unmatchedLines.length ? "저장된 가사의 미감지 부분만 다시 분석할 수 있습니다." : ""), result: job?.result ?? saved };
 }
 export function cancelLyricsSync(mediaId: string, userId: string) {
@@ -58,7 +58,6 @@ export function requestLyricsSync(media: SyncMedia, userId: string, raw: string,
   const whisper = whisperPaths(), ffmpeg = findFfmpeg(), precise = precision ? precisionPaths() : null;
   if (precision && !precise) throw new Error("정밀 정렬기를 먼저 설치해 주세요. npm run setup:lyrics-align 또는 LYRICS_ALIGN_DIR 설정을 확인해 주세요.");
   if ((!precision && !whisper) || !ffmpeg) throw new Error("로컬 음성 분석기를 찾지 못했습니다. WHISPER_DIR와 FFmpeg 설정을 확인해 주세요.");
-  if (precision && retryOnly) throw new Error("정밀 정렬은 주변의 잘못된 시간도 함께 보정합니다. 정밀 싱크로 시작해 주세요.");
   const videoPath = resolveMediaPath(media.filePath);
   if (!fs.existsSync(videoPath)) throw new Error("영상 파일을 찾을 수 없습니다.");
   const key = keyFor(media.id, userId), previous = jobs.get(key);
@@ -94,15 +93,22 @@ async function runPrecision(media: SyncMedia, videoPath: string, job: SyncJob, p
       const wav = path.join(tmp, "audio.wav"), input = path.join(tmp, "input.json"), output = path.join(tmp, "aligned.json");
       await run(ffmpeg, ["-y", "-hide_banner", "-loglevel", "error", "-i", videoPath, "-t", String(duration), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], job.controller.signal);
       const source = lyricsSource(job.sourceLyrics).reference.length ? job.sourceLyrics : job.result?.lyrics ?? job.sourceLyrics;
-      fs.writeFileSync(input, JSON.stringify({ audio: wav, duration, lines: lyricsSource(source).lines }), "utf8");
-      job.notice = "원문 가사를 음성에 직접 정렬하고 있습니다. 기존 구간의 시간도 다시 계산합니다.";
-      await run(precise.python, ["-u", precise.script, "--model-dir", precise.modelDir, "--input", input, "--output", output], job.controller.signal, progress => { job.progress = progress * .95; });
+      const sourceAudio = path.join(tmp, "stereo.wav");
+      if (precise.vocals) await run(ffmpeg, ["-y", "-hide_banner", "-loglevel", "error", "-i", videoPath, "-t", String(duration), "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", sourceAudio], job.controller.signal);
+      fs.writeFileSync(input, JSON.stringify({ audio: wav, duration, lines: lyricsSource(source).lines,
+        ...(job.retryBase ? { anchors: preciseRetryAnchors(job.retryBase) } : {}), ...(precise.vocals ? { vocals: true, sourceAudio } : {}) }), "utf8");
+      job.notice = "원문 가사와 발음을 대조하고 누락 구간을 짧게 나눠 정밀 분석하고 있습니다.";
+      await run(precise.python, ["-u", precise.script, "--model-dir", precise.modelDir, "--input", input, "--output", output], job.controller.signal, (progress, stage) => { job.progress = progress * .95; if (stage) job.notice = stage; });
       if (job.controller.signal.aborted) return;
-      job.result = preciseLyricsAlignment(source, JSON.parse(fs.readFileSync(output, "utf8")), duration);
+      const data = JSON.parse(fs.readFileSync(output, "utf8")), rows = Array.isArray(data) ? data : data.lines;
+      const previousCount = job.result?.matchedLines ?? 0;
+      job.result = job.retryBase ? retryPreciseLyricsAlignment(job.retryBase, rows, duration) : preciseLyricsAlignment(source, rows, duration);
       job.status = "done"; job.progress = 1;
-      job.notice = job.result.referenceFit
+      job.notice = job.retryBase ? `미감지 구간 정밀 재분석 · ${job.result.matchedLines - previousCount}줄을 추가로 찾았습니다. 기존 시간은 유지했습니다. ${job.result.totalLines}줄 중 ${job.result.matchedLines}줄. 미리보기로 확인한 뒤 저장하세요.` : job.result.referenceFit
         ? `라이브 시간 보정 · 음성 기준점 ${job.result.referenceFit.anchorCount}개로 ${job.result.matchedLines}줄을 맞췄습니다. 영상 밖 가사 ${job.result.omittedLines?.length ?? 0}줄은 제외했습니다. 미리보기로 확인한 뒤 저장하세요.`
         : `원문 기준 정밀 정렬 · ${job.result.totalLines}줄 중 ${job.result.matchedLines}줄. 누락 구간과 기존 싱크를 다시 계산했습니다. 미리보기로 확인한 뒤 저장하세요.`;
+      if (data.vocalUsed === true) job.notice += " 반주를 분리한 보컬도 함께 대조했습니다.";
+      if (data.vocalFailed === true) job.notice += " 보컬 분리를 완료하지 못해 원음 분석 결과를 유지했습니다.";
     });
   } finally {
     if (path.dirname(tmp) === os.tmpdir() && path.basename(tmp).startsWith("archive-lyrics-precision-")) fs.rmSync(tmp, { recursive: true, force: true });
@@ -161,7 +167,7 @@ async function runJob(media: SyncMedia, videoPath: string, job: SyncJob, whisper
   }
 }
 
-function run(command: string, args: string[], signal: AbortSignal, onProgress?: (progress: number) => void): Promise<void> {
+function run(command: string, args: string[], signal: AbortSignal, onProgress?: (progress: number, stage?: string) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(new Error("분석을 취소했습니다.")); return; }
     const child = spawn(command, args, { windowsHide: true, stdio: ["ignore", onProgress ? "pipe" : "ignore", "pipe"] });
@@ -175,7 +181,7 @@ function run(command: string, args: string[], signal: AbortSignal, onProgress?: 
       const lines = pending.split("\n"); pending = lines.pop() ?? "";
       for (const line of lines) try {
         const data = JSON.parse(line);
-        if (typeof data.progress === "number" && Number.isFinite(data.progress) && data.progress >= 0 && data.progress <= 1) onProgress?.(data.progress);
+        if (typeof data.progress === "number" && Number.isFinite(data.progress) && data.progress >= 0 && data.progress <= 1) onProgress?.(data.progress, typeof data.stage === "string" ? data.stage.slice(0, 200) : undefined);
       } catch {}
     });
     child.stderr?.on("data", () => { /* 원문·로컬 경로가 응답에 섞이지 않도록 실행 로그는 반환하지 않는다. */ });

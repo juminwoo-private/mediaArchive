@@ -83,8 +83,20 @@ function fitReference(lines: string[], reference: ReferenceCue[], candidates: (A
 /** 원문을 음성에 직접 정렬한 결과. 낮은 음소 일치도와 잘못된 시간은 적용하지 않는다. */
 export function preciseLyricsAlignment(raw: string, data: unknown, duration: number): LyricsAlignment {
   const { original, lines, reference } = lyricsSource(raw);
+  const candidates = preciseCandidates(lines, data, duration);
+  const aligned = candidates.filter(line => line.score >= .12 && line.coverage >= .25 && line.end - line.start <= 45)
+    .map(line => ({ index: line.index, start: line.start, end: Math.min(duration, line.end) }));
+  aligned.sort((a, b) => a.index - b.index);
+  const fitted = fitReference(lines, reference, candidates, duration);
+  if (fitted && (fitted.omitted.length || aligned.length / lines.length < .8)) return alignedResult(original, lines, fitted.aligned, duration, { reference, omitted: fitted.omitted, fit: fitted.fit });
+  if (aligned.some((line, index) => index && line.start < aligned[index - 1].end - .001)) throw new Error("정밀 정렬 구간이 겹칩니다. 기존 가사는 유지합니다.");
+  if (!aligned.length || aligned.length / lines.length < .4) throw new LyricsMatchError("현장 소음이나 잘린 구간 때문에 충분한 음성 기준점을 찾지 못했습니다. 시간 가사(LRC)를 등록하면 음성 기준점으로 라이브 시간을 보정할 수 있습니다. 기존 가사는 유지합니다.");
+  return alignedResult(original, lines, aligned, duration, { reference });
+}
+
+function preciseCandidates(lines: string[], data: unknown, duration: number) {
   if (!Array.isArray(data) || data.length > lines.length) throw new Error("정밀 정렬 결과를 확인하지 못했습니다.");
-  const aligned: AlignedLine[] = [], candidates: (AlignedLine & { score: number; coverage: number })[] = [], seen = new Set<number>();
+  const candidates: (AlignedLine & { score: number; coverage: number })[] = [], seen = new Set<number>();
   for (const value of data) {
     const line = value as AlignedLine & { score: number; coverage: number };
     if (!line || !Number.isInteger(line.index) || line.index < 0 || line.index >= lines.length || seen.has(line.index)
@@ -92,14 +104,8 @@ export function preciseLyricsAlignment(raw: string, data: unknown, duration: num
       || !Number.isFinite(line.score) || line.score < 0 || line.score > 1 || !Number.isFinite(line.coverage) || line.coverage < 0 || line.coverage > 1) throw new Error("정밀 정렬 결과의 시간과 행 정보를 확인해 주세요.");
     seen.add(line.index);
     candidates.push(line);
-    if (line.score >= .12 && line.coverage >= .25 && line.end - line.start <= 45) aligned.push({ index: line.index, start: line.start, end: Math.min(duration, line.end) });
   }
-  aligned.sort((a, b) => a.index - b.index);
-  const fitted = fitReference(lines, reference, candidates, duration);
-  if (fitted && (fitted.omitted.length || aligned.length / lines.length < .8)) return alignedResult(original, lines, fitted.aligned, duration, { reference, omitted: fitted.omitted, fit: fitted.fit });
-  if (aligned.some((line, index) => index && line.start < aligned[index - 1].end - .001)) throw new Error("정밀 정렬 구간이 겹칩니다. 기존 가사는 유지합니다.");
-  if (!aligned.length || aligned.length / lines.length < .4) throw new LyricsMatchError("현장 소음이나 잘린 구간 때문에 충분한 음성 기준점을 찾지 못했습니다. 시간 가사(LRC)를 등록하면 음성 기준점으로 라이브 시간을 보정할 수 있습니다. 기존 가사는 유지합니다.");
-  return alignedResult(original, lines, aligned, duration, { reference });
+  return candidates;
 }
 
 function alignedResult(original: string, lines: string[], aligned: AlignedLine[], duration: number, details: AlignmentDetails = {}): LyricsAlignment {
@@ -176,6 +182,30 @@ export function lyricsRetryRanges(raw: string, duration: number): LyricsRetryRan
   return ranges;
 }
 
+export function preciseRetryAnchors(raw: string) {
+  return existingAlignment(raw).aligned;
+}
+
+function insertable(line: AlignedLine, aligned: AlignedLine[]) {
+  return !aligned.some(saved => saved.index === line.index
+    || (saved.index < line.index ? saved.end > line.start : saved.start < line.end));
+}
+
+export function retryPreciseLyricsAlignment(raw: string, data: unknown, duration: number): LyricsAlignment {
+  const { original, lines, aligned, reference } = existingAlignment(raw);
+  const previous = savedLyricsAlignment(raw);
+  if (!previous) throw new Error("유지할 시간 가사를 확인해 주세요.");
+  const excerpt = previous.referenceFit ? JSON.parse(parseLyrics(raw).text.match(/(?:^|\n\n)NOTE MEDIA_ARCHIVE_LYRICS_EXCERPT\n([^\n]+)/)![1]) : null;
+  let added = 0;
+  for (const line of preciseCandidates(lines, data, duration).sort((a, b) => a.index - b.index)) {
+    if (line.score < .12 || line.coverage < .25 || line.end - line.start > 45 || excerpt?.omitted.includes(line.index) || !insertable(line, aligned)) continue;
+    aligned.push({ index: line.index, start: line.start, end: Math.min(duration, line.end) }); added++;
+  }
+  if (!added) return previous;
+  aligned.sort((a, b) => a.index - b.index);
+  return alignedResult(original, lines, aligned, duration, { reference, ...(excerpt ? { omitted: excerpt.omitted, fit: previous.referenceFit } : {}) });
+}
+
 export function retryLyricsAlignment(raw: string, attempts: { range: LyricsRetryRange; words: RecognizedWord[] }[], duration: number): LyricsAlignment {
   const { original, lines, aligned, reference } = existingAlignment(raw);
   const previous = savedLyricsAlignment(raw);
@@ -189,7 +219,7 @@ export function retryLyricsAlignment(raw: string, attempts: { range: LyricsRetry
       const recovered = existingAlignment(found.lyrics).aligned;
       for (const line of recovered) {
         const index = range.fromLine + line.index;
-        if (!aligned.some(saved => saved.index === index) && line.start >= range.start && line.end <= range.end) { aligned.push({ ...line, index }); added++; }
+        if (insertable({ ...line, index }, aligned) && line.start >= range.start && line.end <= range.end) { aligned.push({ ...line, index }); added++; }
       }
     } catch (error) { if (!(error instanceof LyricsMatchError)) throw error; }
   }

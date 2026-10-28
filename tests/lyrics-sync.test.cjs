@@ -12,7 +12,7 @@ function modules(stubs = {}) {
   };
   return file => read(path.join(root, file));
 }
-const load = modules(), { alignLyrics, lyricsSource, preciseLyricsAlignment, lyricsRetryRanges, retryLyricsAlignment, savedLyricsAlignment } = load("lib/lyrics-alignment.ts"), { parseLyrics, activeLyricIndex } = load("lib/lyrics.ts");
+const load = modules(), { alignLyrics, lyricsSource, preciseLyricsAlignment, preciseRetryAnchors, retryPreciseLyricsAlignment, lyricsRetryRanges, retryLyricsAlignment, savedLyricsAlignment } = load("lib/lyrics-alignment.ts"), { parseLyrics, activeLyricIndex } = load("lib/lyrics.ts");
 test("노래의 실제 단어 시각으로 가사를 대조하고 반복 후렴·도입부·간주를 구별한다", () => {
   const result = alignLyrics("[Verse]\n오늘은 떠날래!\n내일은 더 빛나\n오늘은 떠날래!", [
     { start: 0, end: 1, text: "뮤직비디오를 소개합니다" }, { start: 3, end: 5, text: "오늘은 떠날래" },
@@ -269,6 +269,52 @@ test("정밀 싱크는 원문을 별도 입력으로 전달하고 외부 요청 
     sync.cancelLyricsSync("precise-cancel", "owner");
     assert.equal((await completed("precise-cancel")).result.lyrics, before.lyrics.trim());
   } finally { fail = false; global.fetch = originalFetch; }
+});
+
+test("정밀 재분석은 기존 시간을 기준점으로 전달하고 새로 찾은 줄만 합치며 보컬 분석 정보를 처리한다", async () => {
+  const before = partialResult(), song = { ...media, id: "precise-retry", durationSec: 30 };
+  const vocalFile = path.join(dir, "models", "955717e8-8726e21a.th");
+  fs.writeFileSync(vocalFile, "fixture");
+  const whisperCount = whisperCalls.length;
+  precisionData = { lines: [{ index: 1, start: 15, end: 18, score: .4, coverage: .6 }], vocalUsed: true };
+  try {
+    sync.requestLyricsSync(song, "owner", before.lyrics, true, true);
+    const info = await completed(song.id);
+    assert.equal(info.status, "done"); assert.equal(info.result.matchedLines, 3);
+    assert.deepEqual(precisionInput.anchors, preciseRetryAnchors(before.lyrics));
+    assert.equal(precisionInput.vocals, true); assert.ok(precisionInput.sourceAudio.endsWith("stereo.wav"));
+    assert.equal(whisperCalls.length, whisperCount);
+    const cues = parseLyrics(info.result.lyrics).cues, old = parseLyrics(before.lyrics).cues;
+    assert.deepEqual(cues[0], old[0]); assert.deepEqual(cues[2], old[1]);
+    assert.match(info.notice, /1줄을 추가/); assert.match(info.notice, /보컬도 함께/);
+  } finally { precisionData = null; fs.unlinkSync(vocalFile); }
+});
+
+test("정밀 재분석은 반복 행 ID·시간 순서를 지키고 낮은 점수·기존 구간 침범을 거절한다", () => {
+  const raw = "More\nMore\n마지막 가사";
+  const before = preciseLyricsAlignment(raw, [
+    { index: 0, start: 1, end: 3, score: .5, coverage: .8 },
+    { index: 2, start: 8, end: 10, score: .5, coverage: .8 },
+  ], 12);
+  for (const item of [
+    { index: 1, start: 2, end: 5, score: .9, coverage: 1 },
+    { index: 1, start: 4, end: 9, score: .9, coverage: 1 },
+    { index: 1, start: 4, end: 6, score: .04, coverage: .1 },
+  ]) assert.equal(retryPreciseLyricsAlignment(before.lyrics, [item], 12).lyrics, before.lyrics.trim());
+  const after = retryPreciseLyricsAlignment(before.lyrics, [{ index: 1, start: 4, end: 6, score: .4, coverage: .7 }], 12);
+  assert.equal(after.matchedLines, 3);
+  assert.deepEqual(parseLyrics(after.lyrics).cues.map(cue => cue.start), [1, 4, 8]);
+  assert.throws(() => retryPreciseLyricsAlignment(before.lyrics, [{ index: 1, start: NaN, end: 6, score: .5, coverage: .7 }], 12), /時間|시간/);
+});
+
+test("정밀 재분석은 라이브의 영상 밖 가사를 다시 추가하지 않고 원음원 기준 시간을 보존한다", () => {
+  const lines = Array.from({ length: 8 }, (_, index) => `라이브 고유 가사 ${index}`), raw = timedReference(lines);
+  const before = preciseLyricsAlignment(raw, [2, 3, 4, 5].map(index => ({ index, start: (index - 2) * 10, end: (index - 2) * 10 + 2, score: .5, coverage: .7 })), 35);
+  const after = retryPreciseLyricsAlignment(before.lyrics, [{ index: 0, start: 3, end: 5, score: .8, coverage: .8 }], 35);
+  assert.deepEqual(after.omittedLines, before.omittedLines);
+  assert.deepEqual(after.referenceFit, before.referenceFit);
+  assert.equal(after.matchedLines, before.matchedLines);
+  assert.deepEqual(lyricsSource(after.lyrics).reference, lyricsSource(before.lyrics).reference);
 });
 test("이전 분석 초안이 있어도 현재 등록한 LRC의 원음원 시간을 사용해 라이브를 보정한다", async () => {
   const lines = Array.from({ length: 8 }, (_, index) => `라이브 원문 가사 ${index}`), raw = timedReference(lines);
