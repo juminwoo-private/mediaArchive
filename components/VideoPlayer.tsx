@@ -511,7 +511,15 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     return inPlace ? null : next;
   }, [queue, currentId, listQuery, inPlace, next]);
 
-  /** 같은 <video>에서 다음 영상으로 바꿔 튼다 (화면 속 화면 창이 그대로 이어진다) */
+  const previousTarget = useMemo(() => {
+    const items = queue?.items ?? [];
+    const index = items.findIndex(item => item.id === currentId);
+    if (index < 0 || listQuery === undefined) return null;
+    const item = items[index - 1] ?? items.at(-1);
+    return item ? { id: item.id, href: `/play/${item.id}${listQuery}`, title: item.title } : null;
+  }, [queue, currentId, listQuery]);
+
+  /** 같은 <video>에서 선택한 영상으로 바꿔 튼다 (화면 속 화면 창이 그대로 이어진다) */
   const playInPlace = useCallback(async (target: PlayTarget & { id: string }) => {
     saveProgress(true);
     // A one-item queue keeps the same source URL, so restarting must seek explicitly.
@@ -551,9 +559,14 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     }
   }, [upNext, playMode, pickShuffle, sequentialTarget, router, mini, playInPlace]);
 
+  const goPrevious = useCallback(() => {
+    if (previousTarget) void playInPlace(previousTarget);
+  }, [previousTarget, playInPlace]);
+
   // 화면 속 화면 창·OS 미디어 조작의 "다음" 버튼 (랜덤이면 무작위, 아니면 목록의 다음)
   const hasNextTarget = playMode === "shuffle" ? shuffleItems.length > 0 || (mini && Boolean(sequentialTarget(true))) : Boolean(sequentialTarget(mini));
   const miniNextLabel = queue?.items.at(-1)?.id === currentId && (playMode !== "shuffle" || queue.items.length === 1) ? "처음 곡으로 돌아가기" : "다음 곡 재생";
+  const miniPreviousLabel = queue?.items[0]?.id === currentId ? "마지막 곡으로 돌아가기" : "이전 곡 재생";
   useEffect(() => {
     const session = navigator.mediaSession;
     if (!session || !hasNextTarget) return;
@@ -957,6 +970,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
 
       {mini && <div className="mini-player-controls" aria-label="재생 중인 영상">
         <button type="button" className="mini-player-title" onClick={() => void returnToVideo()} title="재생 화면으로 돌아가기">{inPlace?.title ?? title}</button>
+        <button type="button" className="icon-btn" onClick={goPrevious} disabled={pauseForShorts || !previousTarget} aria-label={miniPreviousLabel} title={miniPreviousLabel}><Icon name="skipBack" size={18} /></button>
         <button type="button" className="icon-btn" onClick={togglePlay} disabled={pauseForShorts} aria-label={playing ? "일시정지" : "재생"} title={pauseForShorts ? "쇼츠를 보는 동안 일시정지" : undefined}><Icon name={playing ? "pause" : "play"} size={18} /></button>
         <button type="button" className="icon-btn" onClick={goNext} disabled={pauseForShorts || !hasNextTarget} aria-label={miniNextLabel} title={miniNextLabel}><Icon name="skipForward" size={18} /></button>
         <button type="button" className="icon-btn" onClick={() => { saveProgress(true); onCloseMini?.(); }} aria-label="재생 종료"><Icon name="x" size={18} /></button>
