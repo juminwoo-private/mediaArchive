@@ -820,7 +820,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       }
       return;
     }
-    const target = playMode === "sequential" ? sequentialTarget() : playMode === "shuffle" ? pickShuffle() : null;
+    const target = playMode === "sequential" ? sequentialTarget(mini) : playMode === "shuffle" ? pickShuffle() ?? (mini ? sequentialTarget(true) : null) : null;
     if (!target) return;
     // 화면 속 화면·다른 창에서 보는 중이면 카운트다운 화면이 보이지 않고(숨은 탭은 타이머도 늦어짐)
     // 페이지를 바꾸면 화면 속 화면 창이 닫히므로, 같은 플레이어에서 바로 다음 영상을 튼다
@@ -1034,7 +1034,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           <span className="sr-only">재생 순서</span>
           <select className="input-field player-select" value={playMode} onChange={e => changePlayMode(e.target.value as PlayMode)} title="영상이 끝난 뒤: 멈춤 · 순차 · 반복 · 랜덤">
             {(Object.keys(PLAY_MODES) as PlayMode[]).map(mode => {
-              const unavailable = (mode === "sequential" && !next) || (mode === "shuffle" && !shuffleItems.length);
+              const unavailable = (mode === "sequential" && !sequentialTarget(mini)) || (mode === "shuffle" && !shuffleItems.length);
               return <option key={mode} value={mode} disabled={unavailable}>{PLAY_MODES[mode]}{unavailable ? (mode === "sequential" ? " (다음 영상 없음)" : " (목록 없음)") : ""}</option>;
             })}
           </select>
