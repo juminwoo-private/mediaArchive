@@ -9,7 +9,7 @@ const { EventEmitter } = require("node:events");
 const ts = require("typescript");
 const root = path.resolve(__dirname, "..");
 
-const savedEnv = Object.fromEntries(["WHISPER_DIR", "GEMINI_API_KEY", "GEMINI_SUMMARY_MODEL"].map(key => [key, process.env[key]]));
+const savedEnv = Object.fromEntries(["WHISPER_DIR", "GEMINI_API_KEY", "GEMINI_SUMMARY_MODEL", "AUTO_SUBTITLE_TRANSLATOR"].map(key => [key, process.env[key]]));
 const originalFetch = global.fetch;
 let tempDir, load, quotaLeft = Infinity;
 const calls = { ffmpeg: [], whisper: [] };
@@ -70,7 +70,7 @@ test.before(() => {
   fs.mkdirSync(path.join(whisperDir, "models"), { recursive: true });
   fs.writeFileSync(path.join(whisperDir, "bin", "Release", "whisper-cli.exe"), "");
   fs.writeFileSync(path.join(whisperDir, "models", "ggml-large-v3-turbo-q8_0.bin"), "");
-  Object.assign(process.env, { WHISPER_DIR: whisperDir, GEMINI_API_KEY: "test", GEMINI_SUMMARY_MODEL: "gemini-3.5-flash-lite" });
+  Object.assign(process.env, { WHISPER_DIR: whisperDir, GEMINI_API_KEY: "test", GEMINI_SUMMARY_MODEL: "gemini-3.5-flash-lite", AUTO_SUBTITLE_TRANSLATOR: "api" });
   load = modules({
     child_process: { spawn: fakeSpawn },
     "@/lib/downloader": { findFfmpeg: () => "C:/fake/ffmpeg.exe" },

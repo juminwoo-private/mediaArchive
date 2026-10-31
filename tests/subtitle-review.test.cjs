@@ -9,7 +9,9 @@ const { modules, root } = require("./helpers.cjs");
 let folder, db, load;
 const owner = { id: "owner", role: "USER", username: "owner" };
 const originalFetch = global.fetch;
+const savedEnv = Object.fromEntries(["WHISPER_DIR", "GEMINI_API_KEY", "AUTO_SUBTITLE_TRANSLATOR"].map(key => [key, process.env[key]]));
 test.before(async () => {
+  process.env.AUTO_SUBTITLE_TRANSLATOR = "api";
   folder = fs.mkdtempSync(path.join(os.tmpdir(), "archive-transcript-"));
   db = new PrismaClient({ datasources: { db: { url: "file:" + path.join(folder, "test.db").replaceAll("\\", "/") } } });
   const sql = execFileSync(process.execPath, [path.join(root, "node_modules/prisma/build/index.js"), "migrate", "diff", "--from-empty", "--to-schema-datamodel", path.join(root, "prisma/schema.prisma"), "--script"], { encoding: "utf8" });
@@ -22,7 +24,10 @@ test.before(async () => {
   }
   load = modules({ "@/lib/prisma": { prisma: db }, "@/lib/discovery-quota": { reserveDiscoveryQuota: async () => {}, blockDiscoveryQuota: async () => {}, DiscoveryQuotaError: class extends Error {} } });
 });
-test.after(async () => { global.fetch = originalFetch; await db.$disconnect(); fs.rmSync(folder, { recursive: true, force: true }); });
+test.after(async () => {
+  global.fetch = originalFetch; await db.$disconnect(); fs.rmSync(folder, { recursive: true, force: true });
+  for (const [key, value] of Object.entries(savedEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+});
 
 test("자막 검색은 원문·번역과 시각을 반환하며 비공개·휴지통을 배제하고 수정 내용을 반영한다", async () => {
   const search = load("lib/subtitle-search.ts");

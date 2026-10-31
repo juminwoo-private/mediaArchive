@@ -1,6 +1,26 @@
 # 자동 번역 자막
 
-영어·일본어·중국어 영상의 소리를 이 PC 그래픽카드로 받아쓰고(whisper.cpp), Gemini Flash-Lite로 한국어로 번역해 재생 화면에 자막으로 보여 준다.
+영어·일본어·중국어 영상의 소리를 이 PC 그래픽카드로 받아쓰고(whisper.cpp), Gemini API 또는 로그인된 Antigravity(`agy`)의 모델로 한국어로 번역해 재생 화면에 자막으로 보여 준다.
+
+## 로그인된 Antigravity 계정으로 번역
+
+wmux 등에서 `agy`에 로그인해 사용하는 계정을 자막 번역에도 사용할 수 있다. 서버와 같은 Windows 계정에서 `agy`를 실행하고 답변이 나오는지 확인한 뒤 `.env`에 다음을 설정한다.
+
+```dotenv
+AUTO_SUBTITLE_TRANSLATOR=antigravity-cli
+# Gemini 3.8 Flash (Medium). 비워 두면 agy에 설정한 모델을 사용한다.
+ANTIGRAVITY_CLI_MODEL=gemini-3.8-flash-medium
+# 기본 설치 위치나 PATH에서 찾지 못할 때만 지정한다.
+ANTIGRAVITY_CLI_PATH=C:/Users/사용자/AppData/Local/agy/bin/agy.exe
+```
+
+기본 설치 위치에서 자동으로 찾는 경우 `ANTIGRAVITY_CLI_PATH`는 생략한다. 서버에 설정이 반영된 뒤 기존 **번역 자막 만들기** 또는 **번역 안 된 N줄 다시 번역** 버튼을 사용한다. 진행 안내에 `Antigravity`가 표시된다. 이미 받아쓴 구간과 번역한 줄은 이어서 사용한다.
+
+현재 열어 둔 wmux 대화에 글을 입력하거나 대화를 종료하지 않는다. 같은 로그인 계정으로 번역 묶음마다 별도의 `agy --print` 요청을 실행한다. 선택한 계정·모델의 사용 한도가 적용되며, API 키의 보호 한도와는 별개다. 로그인 토큰은 프로그램이 읽거나 복사하지 않고 `agy`가 직접 처리한다. 번역 요청에는 자막 원문·영상 제목·용어집만 넣으며 영상·음성 파일은 첨부하지 않는다.
+
+번역은 빈 임시 작업 폴더와 세션 전용 설정(계획 모드, 도구 권한 거부, 작업 폴더 외부 접근 제한, 슬래시 명령 확장 끔)으로 실행한다. 기존 `agy` 설정 파일은 변경하지 않는다. Windows 명령행 길이를 넘는 묶음은 나눠 번역한다. CLI 실행·로그인·한도 오류가 발생해도 API로 자동 전환하지 않으며, 기존 자막을 보존한 채 오류를 표시한다.
+
+API 방식으로 돌아가려면 `AUTO_SUBTITLE_TRANSLATOR=api`로 바꾼다. 영상 소개·착장 등 다른 Gemini API 기능의 설정은 영향을 받지 않는다. 이 연결은 현재 로그인된 `agy` 실행 파일을 사용하며, 구형 `gemini` 명령의 인증 방식을 강제하지 않는다.
 
 ## 흐름
 
@@ -37,10 +57,12 @@
 | 키 | 설명 |
 |---|---|
 | `WHISPER_DIR` | whisper.cpp 폴더. `bin\Release\whisper-cli.exe`와 `models\ggml-large-v3-turbo-q8_0.bin`이 있어야 함. 없으면 버튼이 안 보임 |
-| `GEMINI_API_KEY`, `GEMINI_SUMMARY_MODEL` | 영상 소개와 같은 Flash-Lite 모델 사용 |
-| `GEMINI_FREE_DAILY_LIMIT` | 영상 소개·착장과 같이 쓰는 하루 보호 한도. 3시간 영상은 15~30회 정도 필요. 한도에 걸리면 멈추고, 다음 날 다시 누르면 이어서 만든다 |
+| `AUTO_SUBTITLE_TRANSLATOR` | `api`(기본값) 또는 `antigravity-cli` |
+| `ANTIGRAVITY_CLI_PATH`, `ANTIGRAVITY_CLI_MODEL` | 선택 사항. `agy` 실행 파일 경로와 모델 ID. 모델을 비우면 CLI 선택 모델 사용 |
+| `GEMINI_API_KEY`, `GEMINI_SUMMARY_MODEL` | API 방식에서만 사용. 영상 소개와 같은 Flash-Lite 모델 사용 |
+| `GEMINI_FREE_DAILY_LIMIT` | API 방식의 영상 소개·착장과 같이 쓰는 하루 보호 한도. 3시간 영상은 15~30회 정도 필요. 한도에 걸리면 멈추고, 다음 날 다시 누르면 이어서 만든다 |
 
-## 성능 (RTX A2000 4GB 기준)
+## API 번역 성능 (RTX A2000 4GB 기준)
 
 - 받아쓰기 약 35배속(2분 구간 3~4초)
 - 77초 영어 영상: 버튼부터 자막 8줄 완성까지 약 13초
@@ -56,5 +78,5 @@
 ## 알려진 한계
 
 - 음성 구간 판별(Silero VAD)은 쓰지 않음. 음악이 긴 영상은 지어낸 문장이 섞일 수 있어 흔한 문장만 걸러 냄
-- 번역은 Flash-Lite라 요리 용어 등이 직역될 수 있음
+- API 기본 모델은 Flash-Lite라 요리 용어 등이 직역될 수 있음. Antigravity 방식은 선택한 CLI 모델의 결과를 사용
 - 나눠 보내도 막힌 줄(20줄 이하 묶음)은 원문으로 남음 → "번역 안 된 N줄 다시 번역"으로 다시 시도
