@@ -21,8 +21,9 @@ probe.once('error', error => {
 });
 function start() { probe.listen(port, '0.0.0.0', () => probe.close(() => {
   console.log(`Starting Next.js (${command}) on port ${port}...`);
-  // Avoid Turbopack's UTF-8 code-frame panic in the development error reporter.
-  const result = spawnSync(process.execPath, [require.resolve('next/dist/bin/next'), command, ...(command === 'dev' ? ['--webpack'] : []), '-p', String(port), '-H', '0.0.0.0'], {
+  // Keep fast development builds by default, with an explicit Webpack fallback.
+  const bundler = args.includes('--webpack') ? '--webpack' : '--turbopack';
+  const result = spawnSync(process.execPath, [require.resolve('next/dist/bin/next'), command, ...(command === 'dev' ? [bundler] : []), '-p', String(port), '-H', '0.0.0.0'], {
     stdio: 'inherit', windowsHide: true, cwd: root,
   });
   if (result.error) console.error(result.error.message);
