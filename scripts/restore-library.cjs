@@ -4,6 +4,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const os = require("node:os");
 const { PrismaClient } = require("@prisma/client");
+const { leaseProcessAlive } = require("./lease-process.cjs");
 const dataDir = () => path.resolve(process.env.MEDIA_ARCHIVE_DATA_DIR || path.join(process.cwd(), "prisma"));
 const restoreDir = () => path.join(dataDir(), "backups", "restore-staging");
 const markerPath = () => path.join(dataDir(), "restore-request.json");
@@ -65,7 +66,7 @@ async function applyPendingRestore() {
     if (tables.length) {
       const lease = (await db.$queryRawUnsafe("SELECT * FROM RuntimeLease WHERE id='server'"))[0];
       let active = Boolean(lease && lease.host !== os.hostname() && lease.expiresAt > Date.now());
-      if (lease?.host === os.hostname()) try { process.kill(lease.pid, 0); active = true; } catch (e) { if (e.code !== "ESRCH") active = true; }
+      if (lease?.host === os.hostname()) active = leaseProcessAlive(lease.pid, lease.expiresAt);
       if (active) throw new Error("기존 서버를 완전히 종료한 뒤 복원해 주세요");
     }
     await db.$executeRawUnsafe("VACUUM INTO '" + backup.replaceAll("\\", "/").replaceAll("'", "''") + "'");

@@ -21,7 +21,8 @@ probe.once('error', error => {
 });
 function start() { probe.listen(port, '0.0.0.0', () => probe.close(() => {
   console.log(`Starting Next.js (${command}) on port ${port}...`);
-  const result = spawnSync(process.execPath, [require.resolve('next/dist/bin/next'), command, '-p', String(port), '-H', '0.0.0.0'], {
+  // Avoid Turbopack's UTF-8 code-frame panic in the development error reporter.
+  const result = spawnSync(process.execPath, [require.resolve('next/dist/bin/next'), command, ...(command === 'dev' ? ['--webpack'] : []), '-p', String(port), '-H', '0.0.0.0'], {
     stdio: 'inherit', windowsHide: true, cwd: root,
   });
   if (result.error) console.error(result.error.message);

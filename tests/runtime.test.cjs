@@ -5,6 +5,28 @@ const os = require("node:os");
 const path = require("node:path");
 const { PrismaClient } = require("@prisma/client");
 const { modules } = require("./helpers.cjs");
+const vm = require("node:vm");
+
+test("Windows PID reuse does not keep an expired server lease alive", () => {
+  function check({ output = "200", error, killError, expiresAt = 100 } = {}) {
+    let inspected = false;
+    const mod = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../scripts/lease-process.cjs"), "utf8"), {
+      module: mod, Date: { now: () => 1000 },
+      process: { platform: "win32", kill() { if (killError) throw { code: killError }; } },
+      require: () => ({ execFileSync() { inspected = true; if (error) throw new Error("Unavailable"); return output; } }),
+    });
+    return { alive: mod.exports.leaseProcessAlive(1234, expiresAt), inspected };
+  }
+  assert.equal(check().alive, false, "A new process created after lease expiry is a different process");
+  assert.equal(check({ output: "50" }).alive, true, "An old live server stays protected even after lease expiry");
+  assert.equal(check({ error: true }).alive, true, "Inspection failure must not unlock a potentially live server");
+  assert.equal(check({ output: "invalid" }).alive, true);
+  assert.equal(check({ output: "missing" }).alive, false);
+  assert.equal(check({ killError: "ESRCH" }).alive, false);
+  assert.equal(check({ error: true, killError: "EPERM" }).alive, true);
+  assert.deepEqual(check({ expiresAt: 2000 }), { alive: true, inspected: false });
+});
 
 test("데이터 경로 설정은 코드 폴더와 독립적이며 기존 기본 경로도 유지한다", () => {
   const saved = { ...process.env };
