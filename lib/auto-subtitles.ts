@@ -13,6 +13,7 @@ import { autoSubtitlePath, autoSubtitleStatePath, resolveMediaPath } from "@/lib
 import { DiscoveryQuotaError, blockDiscoveryQuota, reserveDiscoveryQuota } from "@/lib/discovery-quota";
 import { scheduleWork } from "@/lib/background-work";
 import { subtitleCliPath, SubtitleCliQuotaError, SubtitleCliInputTooLongError, translateWithSubtitleCli } from "@/lib/subtitle-cli";
+import { isSubtitleSourceLanguage, type SubtitleSourceLanguage } from "@/lib/subtitle-languages";
 
 export const WINDOW_SEC = 120;
 // 처음엔 조금만 번역해 자막을 빨리 보여 주고, 그다음은 크게 묶어 Gemini 호출 수를 줄인다
@@ -149,9 +150,11 @@ export function autoSubtitleInfo(media: { id: string; filePath: string; duration
 }
 
 /** 만들기를 대기열에 넣는다. startSec = 지금 보는 위치 (거기부터 처리) */
-export function requestAutoSubtitles(media: AutoMedia, startSec: number, retryIds?: number[]): AutoSubtitleStatus {
+export function requestAutoSubtitles(media: AutoMedia, startSec: number, retryIds?: number[], sourceLanguage: SubtitleSourceLanguage = "auto"): AutoSubtitleStatus {
+  if (!isSubtitleSourceLanguage(sourceLanguage)) throw new Error("원문 언어를 확인해 주세요");
   const running = shared.jobs.get(media.id);
   if (retryIds?.length && running && (running.status === "queued" || running.status === "running")) throw new Error("현재 번역을 멈춘 뒤 선택한 줄을 다시 번역해 주세요");
+  if (running && (running.status === "queued" || running.status === "running") && sourceLanguage !== "auto" && running.state.lang !== sourceLanguage) throw new Error("현재 번역을 멈춘 뒤 원문 언어를 변경해 주세요");
   if (running && (running.status === "queued" || running.status === "running")) return running.status;
   const whisper = whisperPaths();
   const ffmpeg = findFfmpeg();
@@ -166,6 +169,17 @@ export function requestAutoSubtitles(media: AutoMedia, startSec: number, retryId
     throw new Error("같은 자막 저장 파일을 쓰는 영상이 이미 번역 중입니다. 먼저 진행 중인 작업이 끝난 뒤 다시 시도해 주세요.");
   }
   const state = readState(media.filePath) ?? emptyState();
+  const hasSavedWork = state.cues.length > 0 || state.windowsDone.length > 0;
+  if (sourceLanguage !== "auto" && state.lang && state.lang !== sourceLanguage && hasSavedWork) {
+    throw new Error("이미 받아쓴 자막이 있어 원문 언어를 변경할 수 없습니다. 기존 자막을 보존했습니다.");
+  }
+  if (!hasSavedWork && state.lang === "ko") {
+    // 이전 버전은 첫 구간을 한국어로 오인하면 빈 결과를 완료로 저장했다.
+    state.lang = null; state.complete = false; state.notice = "";
+  }
+  if (sourceLanguage !== "auto" && !hasSavedWork) {
+    state.lang = sourceLanguage; state.complete = false; state.notice = "";
+  }
   const previous = retryIds?.length ? state.cues.filter(c => retryIds.includes(c.id)).map(c => ({ id: c.id, ko: c.ko, status: c.status })) : undefined;
   if (retryIds?.length) {
     if (retryIds.length > 150 || retryIds.some(id => !Number.isInteger(id) || !state.cues.some(c => c.id === id))) throw new Error("다시 번역할 자막을 확인해 주세요 (최대 150줄)");
@@ -229,16 +243,33 @@ async function runJob(media: AutoMedia, startSec: number, job: Job, whisper: { c
   try {
     for (const window of order) {
       if (job.cancel) { job.notice = "멈췄습니다. 다시 누르면 이어서 만듭니다."; break; }
-      job.stage = "waiting-transcription";
-      const result = await scheduleWork(`subtitles:${media.id}:${window}`, "자막 받아쓰기", () => {
-        if (job.cancel) return Promise.resolve(null);
-        job.stage = "transcribing";
-        return transcribeWindow(ffmpeg, whisper, videoPath, window, state.lang, tmp);
-      });
+      let result = await queueTranscription(media.id, job, ffmpeg, whisper, videoPath, window, state.lang, tmp);
       if (!result) { job.notice = "멈췄습니다. 다시 누르면 이어서 만듭니다."; break; }
+      if (!state.lang && result.language === "ko") {
+        if (job.cancel) { job.notice = "멈췄습니다. 다시 누르면 이어서 만듭니다."; break; }
+        const secondWindow = order.find(candidate => candidate !== window);
+        if (secondWindow !== undefined) {
+          job.notice = "원문 언어를 다른 구간에서 한 번 더 확인하고 있습니다.";
+          const second = await queueTranscription(media.id, job, ffmpeg, whisper, videoPath, secondWindow, null, tmp);
+          if (!second) { job.notice = "멈췄습니다. 다시 누르면 이어서 만듭니다."; break; }
+          if (job.cancel) { job.notice = "멈췄습니다. 다시 누르면 이어서 만듭니다."; break; }
+          job.notice = "";
+          if (["ja", "en", "zh"].includes(second.language) && hasRecognizedSpeech(second.cues)) {
+            state.lang = second.language;
+            result = await queueTranscription(media.id, job, ffmpeg, whisper, videoPath, window, state.lang, tmp);
+            if (!result) { job.notice = "멈췄습니다. 다시 누르면 이어서 만듭니다."; break; }
+          } else if (second.language !== "ko" || !hasRecognizedSpeech(second.cues) || !hasRecognizedSpeech(result.cues)) {
+            state.notice = "원문 언어를 확실히 확인하지 못했습니다. 일본어 등 원문 언어를 선택한 뒤 다시 시작해 주세요.";
+            break;
+          }
+        } else if (!hasRecognizedSpeech(result.cues)) {
+          state.notice = "음성 언어를 확인하지 못했습니다. 원문 언어를 선택한 뒤 다시 시작해 주세요.";
+          break;
+        }
+      }
       if (!state.lang) {
         state.lang = result.language || "en";
-        if (state.lang === "ko") { state.complete = true; state.notice = "한국어 영상이라 번역하지 않았습니다."; break; }
+        if (state.lang === "ko") { state.complete = true; state.notice = "한국어로 감지되어 번역하지 않았습니다. 다른 언어라면 원문 언어를 직접 선택해 다시 만들어 주세요."; break; }
       }
       addCues(state, result.cues);
       state.windowsDone.push(window);
@@ -263,6 +294,19 @@ async function runJob(media: AutoMedia, startSec: number, job: Job, whisper: { c
   }
   job.status = state.complete ? "done" : "paused";
   job.notice = state.notice || job.notice;
+}
+
+function hasRecognizedSpeech(cues: { start: number; end: number; text: string }[]) {
+  return cues.some(cue => cue.end > cue.start && /[\p{L}\p{N}]/u.test(cue.text) && !HALLUCINATIONS.some(pattern => pattern.test(cue.text)));
+}
+
+function queueTranscription(mediaId: string, job: Job, ffmpeg: string, whisper: { cli: string; model: string }, videoPath: string, window: number, lang: string | null, tmp: string) {
+  job.stage = "waiting-transcription";
+  return scheduleWork(`subtitles:${mediaId}:${window}`, "자막 받아쓰기", () => {
+    if (job.cancel) return Promise.resolve(null);
+    job.stage = "transcribing";
+    return transcribeWindow(ffmpeg, whisper, videoPath, window, lang, tmp);
+  });
 }
 
 /** 2분 구간 하나를 받아쓴다. 시각은 영상 처음 기준(초) */

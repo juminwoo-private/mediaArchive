@@ -3949,6 +3949,10 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
   font-size: 0.82rem;
 }
 
+.player-source-language {
+  min-height: 2.75rem;
+}
+
 .player-toolbar .btn[aria-pressed="true"] {
   background: rgba(255, 255, 255, 0.06);
   color: var(--foreground);

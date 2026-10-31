@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { canEditMedia, forbidden, getSessionUser, notFound, unauthorized } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { autoSubtitleInfo, cancelAutoSubtitles, requestAutoSubtitles } from "@/lib/auto-subtitles";
+import { isSubtitleSourceLanguage } from "@/lib/subtitle-languages";
 
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ id: string }> };
@@ -35,7 +36,8 @@ export async function POST(req: Request, { params }: Context) {
   const startSec = typeof body?.startSec === "number" && Number.isFinite(body.startSec) && body.startSec >= 0 ? body.startSec : 0;
   try {
     if (body?.cueIds !== undefined && (!Array.isArray(body.cueIds) || !body.cueIds.every((id: unknown) => typeof id === "number"))) return NextResponse.json({ error: "자막 선택을 확인하세요" }, { status: 400 });
-    return NextResponse.json({ status: requestAutoSubtitles(found.media, startSec, body?.cueIds) });
+    if (body?.sourceLanguage !== undefined && !isSubtitleSourceLanguage(body.sourceLanguage)) return NextResponse.json({ error: "원문 언어를 확인하세요" }, { status: 400 });
+    return NextResponse.json({ status: requestAutoSubtitles(found.media, startSec, body?.cueIds, body?.sourceLanguage) });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "번역 자막을 만들 수 없습니다" }, { status: 400 });
   }

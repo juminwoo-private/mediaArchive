@@ -17,6 +17,7 @@ import { AUTO_TRACK_LABEL, AUTO_TRACK_LANG, useAutoSubtitles, type AutoSubtitleS
 import TranscriptPanel from "@/components/TranscriptPanel";
 import type { PreviewInfo } from "@/lib/media-preview";
 import { playVideo } from "@/lib/player-audio";
+import type { SubtitleSourceLanguage } from "@/lib/subtitle-languages";
 
 export interface SubtitleTrack {
   lang: string;
@@ -228,6 +229,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const [captionChoice, setCaptionChoice] = useState("off");
   const [captionBg, setCaptionBg] = useState<CaptionBg>("solid");
   const auto = useAutoSubtitles(videoRef, mediaId, autoSubtitles?.status ?? "none");
+  const [subtitleSourceLanguage, setSubtitleSourceLanguage] = useState<SubtitleSourceLanguage>("auto");
+  const showAutoSubtitleControls = Boolean(autoSubtitles?.available && autoSubtitles.canStart && (auto.status !== "done" || auto.untranslated > 0 || auto.language === "ko"));
   const autoShown = auto.cueCount > 0 || auto.active;
   const captionOptions = [...subtitles.map(track => ({ lang: track.lang, label: track.label })), ...(autoShown ? [{ lang: AUTO_TRACK_LANG, label: AUTO_TRACK_LABEL }] : [])];
   const preferredCaption = auto.cueCount > 0 ? AUTO_TRACK_LANG : subtitles[0]?.lang ?? "";
@@ -411,7 +414,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
 
   // 번역 자막 만들기: 지금 보는 위치부터 만들고, 만들어지는 대로 보이게 자동 번역 자막을 고른다
   const startAutoSubtitles = async () => {
-    if (await auto.start(videoRef.current?.currentTime ?? 0)) changeCaption(AUTO_TRACK_LANG);
+    if (await auto.start(videoRef.current?.currentTime ?? 0, subtitleSourceLanguage)) changeCaption(AUTO_TRACK_LANG);
   };
 
   const toggleFullscreen = useCallback(() => {
@@ -1015,7 +1018,16 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
             </select>
           </label>
         )}
-        {autoSubtitles?.available && autoSubtitles.canStart && (auto.status !== "done" || auto.untranslated > 0) && (auto.active ? (
+        {showAutoSubtitleControls && <label className="player-control">
+          <span className="sr-only">번역할 영상의 원문 언어</span>
+          <select className="input-field player-select player-source-language" value={subtitleSourceLanguage} disabled={auto.active} onChange={e => setSubtitleSourceLanguage(e.target.value as SubtitleSourceLanguage)} title="자동 감지가 틀렸다면 원문 언어를 직접 선택하세요">
+            <option value="auto">원문 언어 자동</option>
+            <option value="ja">원문 일본어</option>
+            <option value="en">원문 영어</option>
+            <option value="zh">원문 중국어</option>
+          </select>
+        </label>}
+        {showAutoSubtitleControls && (auto.active ? (
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => void auto.stop()} disabled={auto.cancelling} title="번역 자막 만들기를 멈춥니다. 다시 누르면 이어서 만듭니다">
             <Icon name="captions" size={16} />
             {auto.cancelling ? "멈추는 중" : <>{auto.status === "queued" ? "작업 대기 중" : auto.stage === "waiting-transcription" ? "받아쓰기 대기 중" : auto.stage === "transcribing" ? `받아쓰기 중 ${Math.round(auto.progress * 100)}%` : auto.stage === "waiting-translation" ? "번역 대기 중" : "한국어 번역 중"} · 멈춤</>}
@@ -1023,7 +1035,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         ) : (
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => void startAutoSubtitles()} title="영어·일본어·중국어 소리를 받아써 한국어 자막을 만듭니다 (지금 보는 위치부터)">
             <Icon name="captions" size={16} />
-            {auto.status === "done" ? `번역 안 된 ${auto.untranslated}줄 다시 번역` : auto.status === "paused" ? "번역 이어서 만들기" : "번역 자막 만들기"}
+            {auto.status === "done" && auto.language === "ko" ? "자막 다시 만들기" : auto.status === "done" ? `번역 안 된 ${auto.untranslated}줄 다시 번역` : auto.status === "paused" ? "번역 이어서 만들기" : "번역 자막 만들기"}
           </button>
         ))}
         {parsedLyrics.text && <button type="button" className="btn btn-ghost btn-sm" aria-expanded={showLyrics} aria-controls="player-lyrics" onClick={() => setShowLyrics(v => !v)}><Icon name="captions" size={16} />가사 {showLyrics ? "켬" : "끔"}</button>}

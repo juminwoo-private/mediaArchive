@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import type { SubtitleSourceLanguage } from "@/lib/subtitle-languages";
 
 export type AutoSubtitleStatus = "none" | "queued" | "running" | "paused" | "done" | "failed";
 /** 자동 번역 자막 트랙의 언어 표시 (자막 선택 값) */
@@ -20,6 +21,7 @@ interface AutoSubtitleInfo {
   completedWindows?: number[];
   durationSec?: number | null;
   notice: string;
+  lang?: string | null;
   lastSeq: number;
   /** 번역이 안 된(원문 그대로인) 줄 수. 다시 시작하면 이 줄만 다시 번역한다 */
   untranslated: number;
@@ -32,6 +34,7 @@ interface AutoSubtitleInfo {
  */
 export function useAutoSubtitles(videoRef: RefObject<HTMLVideoElement | null>, mediaId: string, initialStatus: AutoSubtitleStatus) {
   const [status, setStatus] = useState(initialStatus);
+  const [language, setLanguage] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [progress, setProgress] = useState(0);
   const [notice, setNotice] = useState("");
@@ -49,6 +52,7 @@ export function useAutoSubtitles(videoRef: RefObject<HTMLVideoElement | null>, m
     if (!response?.ok) return;
     const info: AutoSubtitleInfo = await response.json();
     setStatus(info.status);
+    setLanguage(info.lang ?? null);
     setCancelling(Boolean(info.cancelling));
     setProgress(info.progress);
     setNotice(info.notice);
@@ -96,9 +100,9 @@ export function useAutoSubtitles(videoRef: RefObject<HTMLVideoElement | null>, m
     return () => clearInterval(timer);
   }, [active, refresh]);
 
-  const start = useCallback(async (startSec: number) => {
+  const start = useCallback(async (startSec: number, sourceLanguage: SubtitleSourceLanguage = "auto") => {
     setNotice("");
-    const response = await fetch(`/api/media/${mediaId}/auto-subtitles`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ startSec }) }).catch(() => null);
+    const response = await fetch(`/api/media/${mediaId}/auto-subtitles`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ startSec, sourceLanguage }) }).catch(() => null);
     const data = await response?.json().catch(() => null);
     if (!response?.ok) {
       setNotice(data?.error ?? `번역 자막을 시작하지 못했습니다 (${response?.status ?? "연결 실패"})`);
@@ -114,5 +118,5 @@ export function useAutoSubtitles(videoRef: RefObject<HTMLVideoElement | null>, m
     await refresh();
   }, [mediaId, refresh]);
 
-  return { status, cancelling, progress, notice, cueCount, untranslated, active, start, stop, stage, summary, ranges, refresh, track: trackRef };
+  return { status, language, cancelling, progress, notice, cueCount, untranslated, active, start, stop, stage, summary, ranges, refresh, track: trackRef };
 }

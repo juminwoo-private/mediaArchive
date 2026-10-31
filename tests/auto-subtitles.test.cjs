@@ -35,6 +35,8 @@ function modules(stubs) {
 
 // 가짜 프로그램: ffmpeg는 wav를 만들고, whisper는 구간마다 "w{번호}-a/b" 두 줄을 일본어로 받아쓴 JSON을 만든다
 let language = "ja";
+let detectedLanguage;
+let silentWindows = new Set();
 function fakeSpawn(command, args) {
   const proc = new EventEmitter();
   proc.stderr = new EventEmitter();
@@ -47,7 +49,9 @@ function fakeSpawn(command, args) {
       const wav = args[args.indexOf("-f") + 1];
       const window = Number(path.basename(wav).match(/w(\d+)/)[1]);
       const out = args[args.indexOf("-of") + 1];
-      fs.writeFileSync(`${out}.json`, JSON.stringify({ result: { language }, transcription: [
+      const sourceLanguage = args[args.indexOf("-l") + 1];
+      const detected = detectedLanguage ? detectedLanguage(window, sourceLanguage) : language;
+      fs.writeFileSync(`${out}.json`, JSON.stringify({ result: { language: detected }, transcription: silentWindows.has(window) ? [] : [
         { offsets: { from: 1000, to: 3000 }, text: ` w${window}-a ` },
         { offsets: { from: 3000, to: 5000 }, text: ` w${window}-a ` }, // 바로 앞과 같은 줄 (버림)
         { offsets: { from: 5000, to: 7000 }, text: "ご視聴ありがとうございました" }, // 흔한 환청 (버림)
@@ -187,10 +191,87 @@ test("한국어 영상은 번역하지 않고 알린다", async () => {
     auto.requestAutoSubtitles(media, 0);
     const info = await waitFor(auto, media, ["done", "failed"]);
     assert.equal(info.status, "done");
-    assert.match(info.notice, /한국어 영상/);
+    assert.match(info.notice, /한국어로 감지/);
     assert.equal(geminiCalls, 0);
     assert.deepEqual(info.cues, []);
   } finally { language = "ja"; }
+});
+
+test("첫 구간이 한국어로 잘못 감지되면 다른 구간을 확인하고 첫 구간도 일본어로 다시 받아쓴다", async () => {
+  const auto = load("lib/auto-subtitles.ts");
+  const video = path.join(tempDir, "wrong-detection.mp4"); fs.writeFileSync(video, "video");
+  const media = { id: "wrong-detection", filePath: video, title: "일본어", durationSec: 240 };
+  const before = calls.whisper.length;
+  detectedLanguage = (window, specified) => specified === "auto" ? (window === 0 ? "ko" : "ja") : specified;
+  global.fetch = async (_url, options) => gemini(JSON.parse(JSON.parse(options.body).contents[0].parts[0].text).lines);
+  try {
+    auto.requestAutoSubtitles(media, 0);
+    const info = await waitFor(auto, media, ["done", "failed", "paused"]);
+    assert.equal(info.status, "done"); assert.equal(info.lang, "ja");
+    assert.deepEqual(info.completedWindows, [0, 1]);
+    const attempts = calls.whisper.slice(before).map(args => [Number(path.basename(args[args.indexOf("-f") + 1]).match(/w(\d+)/)[1]), args[args.indexOf("-l") + 1]]);
+    assert.deepEqual(attempts, [[0, "auto"], [1, "auto"], [0, "ja"], [1, "ja"]]);
+    assert.deepEqual(auto.autoSubtitleInfo(media, 0).cues.map(c => c.text), ["KO:w0-a", "KO:w0-b", "KO:w1-a", "KO:w1-b"]);
+  } finally { detectedLanguage = undefined; }
+});
+
+test("한국어로 잘못 완료된 빈 결과는 일본어를 직접 선택해 다시 만들고 용어집은 보존한다", async () => {
+  const auto = load("lib/auto-subtitles.ts");
+  const video = path.join(tempDir, "old-korean-result.mp4"); fs.writeFileSync(video, "video");
+  const media = { id: "old-korean-result", filePath: video, title: "일본어", durationSec: 120 };
+  const stateFile = path.join(tempDir, "old-korean-result.auto-subtitles.json");
+  fs.writeFileSync(stateFile, JSON.stringify({ version: 1, lang: "ko", windows: 1, windowsDone: [], cues: [], seq: 0, complete: true, notice: "한국어 영상이라 번역하지 않았습니다.", glossary: [{ source: "Name", target: "이름" }] }));
+  const before = calls.whisper.length;
+  detectedLanguage = (_window, specified) => specified === "auto" ? "ko" : specified;
+  global.fetch = async (_url, options) => gemini(JSON.parse(JSON.parse(options.body).contents[0].parts[0].text).lines);
+  try {
+    assert.equal(auto.requestAutoSubtitles(media, 0, undefined, "ja"), "queued");
+    const info = await waitFor(auto, media, ["done", "failed", "paused"]);
+    assert.equal(info.status, "done"); assert.equal(info.lang, "ja");
+    assert.equal(calls.whisper[before][calls.whisper[before].indexOf("-l") + 1], "ja");
+    assert.equal(auto.autoSubtitleInfo(media, 0).cues.length, 2);
+    assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, "utf8")).glossary, [{ source: "Name", target: "이름" }]);
+  } finally { detectedLanguage = undefined; }
+});
+
+test("언어 판별이 불확실하면 완료 처리하지 않고 원문 언어 선택을 안내한다", async () => {
+  const auto = load("lib/auto-subtitles.ts");
+  const video = path.join(tempDir, "silent-language.mp4"); fs.writeFileSync(video, "video");
+  const media = { id: "silent-language", filePath: video, title: "무음", durationSec: 60 };
+  language = "ko"; silentWindows = new Set([0]);
+  try {
+    auto.requestAutoSubtitles(media, 0);
+    const info = await waitFor(auto, media, ["done", "failed", "paused"]);
+    assert.equal(info.status, "paused"); assert.equal(info.lang, null);
+    assert.match(info.notice, /원문 언어를 선택/);
+    assert.deepEqual(info.completedWindows, []);
+  } finally { language = "ja"; silentWindows = new Set(); }
+});
+
+test("두 번째 구간이 무음이면 한국어라고 확정하지 않고 다시 시작할 수 있게 둔다", async () => {
+  const auto = load("lib/auto-subtitles.ts");
+  const video = path.join(tempDir, "silent-second-window.mp4"); fs.writeFileSync(video, "video");
+  const media = { id: "silent-second-window", filePath: video, title: "무음", durationSec: 240 };
+  language = "ko"; silentWindows = new Set([1]);
+  try {
+    auto.requestAutoSubtitles(media, 0);
+    const info = await waitFor(auto, media, ["done", "failed", "paused"]);
+    assert.equal(info.status, "paused"); assert.equal(info.lang, null);
+    assert.match(info.notice, /원문 언어를 선택/);
+    assert.deepEqual(info.completedWindows, []);
+  } finally { language = "ja"; silentWindows = new Set(); }
+});
+
+test("이미 받아쓴 자막의 원문 언어 변경은 거부하고 기존 자막을 보존한다", () => {
+  const auto = load("lib/auto-subtitles.ts");
+  const video = path.join(tempDir, "preserve-language.mp4"); fs.writeFileSync(video, "video");
+  const media = { id: "preserve-language", filePath: video, title: "기존", durationSec: 120 };
+  const stateFile = path.join(tempDir, "preserve-language.auto-subtitles.json");
+  const original = { version: 1, lang: "en", windows: 1, windowsDone: [0], cues: [{ id: 0, start: 1, end: 2, text: "hello", ko: "수동 수정", status: "manual", seq: 1 }], seq: 1, complete: true, notice: "" };
+  fs.writeFileSync(stateFile, JSON.stringify(original));
+  assert.throws(() => auto.requestAutoSubtitles(media, 0, undefined, "ja"), /기존 자막을 보존/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, "utf8")), original);
+  assert.throws(() => auto.requestAutoSubtitles(media, 0, undefined, "ja;bad"), /원문 언어/);
 });
 
 test("번역이 막히면 반으로 나눠 다시 보내고, 다 만든 뒤에는 번역 안 된 줄만 다시 번역한다", async () => {
