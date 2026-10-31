@@ -10,6 +10,7 @@ const POLL_MS = 4_000;
 
 interface AutoSubtitleInfo {
   status: AutoSubtitleStatus;
+  cancelling?: boolean;
   translator?: "api" | "antigravity-cli";
   progress: number;
   stage?: string;
@@ -31,6 +32,7 @@ interface AutoSubtitleInfo {
  */
 export function useAutoSubtitles(videoRef: RefObject<HTMLVideoElement | null>, mediaId: string, initialStatus: AutoSubtitleStatus) {
   const [status, setStatus] = useState(initialStatus);
+  const [cancelling, setCancelling] = useState(false);
   const [progress, setProgress] = useState(0);
   const [notice, setNotice] = useState("");
   const [cueCount, setCueCount] = useState(0);
@@ -47,6 +49,7 @@ export function useAutoSubtitles(videoRef: RefObject<HTMLVideoElement | null>, m
     if (!response?.ok) return;
     const info: AutoSubtitleInfo = await response.json();
     setStatus(info.status);
+    setCancelling(Boolean(info.cancelling));
     setProgress(info.progress);
     setNotice(info.notice);
     setUntranslated(info.untranslated);
@@ -111,5 +114,5 @@ export function useAutoSubtitles(videoRef: RefObject<HTMLVideoElement | null>, m
     await refresh();
   }, [mediaId, refresh]);
 
-  return { status, progress, notice, cueCount, untranslated, active, start, stop, stage, summary, ranges, refresh, track: trackRef };
+  return { status, cancelling, progress, notice, cueCount, untranslated, active, start, stop, stage, summary, ranges, refresh, track: trackRef };
 }

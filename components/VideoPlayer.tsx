@@ -1016,9 +1016,9 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           </label>
         )}
         {autoSubtitles?.available && autoSubtitles.canStart && (auto.status !== "done" || auto.untranslated > 0) && (auto.active ? (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void auto.stop()} title="번역 자막 만들기를 멈춥니다. 다시 누르면 이어서 만듭니다">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void auto.stop()} disabled={auto.cancelling} title="번역 자막 만들기를 멈춥니다. 다시 누르면 이어서 만듭니다">
             <Icon name="captions" size={16} />
-            {auto.status === "queued" ? "번역 대기 중" : auto.stage === "transcribing" ? `받아쓰기 중 ${Math.round(auto.progress * 100)}%` : "한국어 번역 중"} · 멈춤
+            {auto.cancelling ? "멈추는 중" : <>{auto.status === "queued" ? "작업 대기 중" : auto.stage === "waiting-transcription" ? "받아쓰기 대기 중" : auto.stage === "transcribing" ? `받아쓰기 중 ${Math.round(auto.progress * 100)}%` : auto.stage === "waiting-translation" ? "번역 대기 중" : "한국어 번역 중"} · 멈춤</>}
           </button>
         ) : (
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => void startAutoSubtitles()} title="영어·일본어·중국어 소리를 받아써 한국어 자막을 만듭니다 (지금 보는 위치부터)">
