@@ -1038,6 +1038,9 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
             {auto.status === "done" && auto.language === "ko" ? "자막 다시 만들기" : auto.status === "done" ? `번역 안 된 ${auto.untranslated}줄 다시 번역` : auto.status === "paused" ? "번역 이어서 만들기" : "번역 자막 만들기"}
           </button>
         ))}
+        {!inPlace && auto.cueCount > 0 && <a className="btn btn-ghost btn-sm" href={`/api/media/${encodeURIComponent(mediaId)}/auto-subtitles/export`} title="현재까지 만든 번역 자막을 SRT 파일로 저장합니다. 번역에 실패한 줄은 원문으로 포함될 수 있습니다.">
+          <Icon name="download" size={16} />번역 자막 저장 (SRT)
+        </a>}
         {parsedLyrics.text && <button type="button" className="btn btn-ghost btn-sm" aria-expanded={showLyrics} aria-controls="player-lyrics" onClick={() => setShowLyrics(v => !v)}><Icon name="captions" size={16} />가사 {showLyrics ? "켬" : "끔"}</button>}
         <button type="button" className="btn btn-ghost btn-sm" onClick={toggleFullscreen} title="전체 화면 (F)"><Icon name="square" size={16} />전체 화면</button>
         <button type="button" className="btn btn-ghost btn-sm hide-mobile" aria-pressed={theater} onClick={toggleTheater} title="극장 모드 (T)"><Icon name="theater" size={16} />극장 모드</button>

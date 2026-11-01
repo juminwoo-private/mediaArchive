@@ -4,9 +4,9 @@ const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { modules } = require("./helpers.cjs");
 
-function player(status, language) {
+function player(status, language, cueCount = 0) {
   const Empty = () => null;
-  const auto = { status, language, active: false, untranslated: 0, cueCount: 0, notice: "", summary: "", ranges: "", start() {}, stop() {}, refresh() {} };
+  const auto = { status, language, active: false, untranslated: 0, cueCount, notice: "", summary: "", ranges: "", start() {}, stop() {}, refresh() {} };
   const load = modules({
     "next/navigation": { useRouter: () => ({ push() {} }) },
     "@/components/Icon": { __esModule: true, default: Empty },
@@ -29,6 +29,15 @@ test("한국어로 감지된 영상은 일본어를 선택해 자막을 다시 �
   assert.match(html, /value="ja"[^>]*>원문 일본어/);
   assert.match(html, /자막 다시 만들기/);
   assert.doesNotMatch(html, /번역 안 된 0줄 다시 번역/);
+});
+
+test("자막이 있을 때 완료 또는 일시 중지 상태에서 SRT 저장을 표시한다", () => {
+  assert.doesNotMatch(player("none", null), /번역 자막 저장 \(SRT\)/);
+  for (const status of ["paused", "done"]) {
+    const html = player(status, "ja", 3);
+    assert.match(html, /번역 자막 저장 \(SRT\)/);
+    assert.match(html, /href="\/api\/media\/video\/auto-subtitles\/export"/);
+  }
 });
 
 test("처음 시작할 때 원문 언어를 선택할 수 있으며, 번역을 완료한 영상은 기존처럼 표시한다", () => {

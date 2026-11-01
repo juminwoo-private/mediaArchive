@@ -59,9 +59,11 @@ export default function LyricsPanel({ mediaId, lyrics, activeIndex, offsetMs, sa
         <h2 className="card-title" id="player-lyrics-title"><Icon name="captions" size={18} /> 가사</h2>
         <div className="lyrics-panel-actions">
           {timed && <button type="button" className="btn btn-ghost btn-sm" aria-pressed={follow} onClick={() => setFollow(v => !v)}>자동 스크롤 {follow ? "켬" : "끔"}</button>}
+          {timed && (dirty || offsetMs !== savedOffsetMs ? <button type="button" className="btn btn-ghost btn-sm" disabled title="가사와 시간 조정을 저장한 뒤 내려받으세요"><Icon name="download" size={14} />시간 가사 저장 (VTT)</button> : <a className="btn btn-ghost btn-sm" href={`/api/media/${encodeURIComponent(mediaId)}/lyrics/export`} title="저장된 시간 가사와 시간 조정을 VTT 파일로 내려받습니다"><Icon name="download" size={14} />시간 가사 저장 (VTT)</a>)}
           {canEdit && <Link href={`/edit/${mediaId}#edit-lyrics-title`} className="btn btn-secondary btn-sm"><Icon name="pencil" size={14} />가사 수정</Link>}
         </div>
       </div>
+      {timed && (dirty || offsetMs !== savedOffsetMs) && <p className="field-hint">시간 가사를 내보내려면 변경한 가사와 시간 조정을 먼저 저장해 주세요.</p>}
       {!timed && <p className="lyrics-timing-notice">이 가사는 시간 정보가 없어 영상 위에 표시하지 않습니다. 시간 가사를 적용하면 재생 시점에 해당하는 줄만 나옵니다.</p>}
       {canEdit && <>
         <fieldset className="lyrics-sync-editor" disabled={saving}><LyricsAutoSync mediaId={mediaId} lyrics={lyrics} onApply={onLyricsChange} /><LyricsSyncTools title={title} lyrics={lyrics} duration={duration} onApply={onLyricsChange} /></fieldset>
