@@ -35,7 +35,8 @@ export function findSubtitleFiles(videoPath: string): SubtitleFile[] {
       const baseLang = lang.split(/[-_]/)[0].toLowerCase();
       // 자동 번역 자막(ko-auto)·받아쓰기 원문(ja-auto 등)은 lib/auto-subtitles.ts가 만든다
       const auto = lang.toLowerCase().endsWith("-auto") ? (baseLang === "ko" ? " (자동 번역)" : " (자동 받아쓰기)") : "";
-      return { lang, label: (LANGUAGE_LABELS[baseLang] ?? lang) + auto, fullPath: path.join(dir, name) };
+      const imported = lang.match(/^und-import(\d+)$/i);
+      return { lang, label: imported ? `불러온 자막 ${imported[1]}` : (LANGUAGE_LABELS[baseLang] ?? lang) + auto, fullPath: path.join(dir, name) };
     });
 }
 

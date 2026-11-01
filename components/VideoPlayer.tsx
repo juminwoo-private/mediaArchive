@@ -228,12 +228,17 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   // 자막 선택: "off" = 끔, "default" = 켬(자동 번역 자막이 있으면 그것, 없으면 첫 자막), 그 밖에는 고른 자막의 언어 값
   const [captionChoice, setCaptionChoice] = useState("off");
   const [captionBg, setCaptionBg] = useState<CaptionBg>("solid");
+  const [importedSubtitles, setImportedSubtitles] = useState<SubtitleTrack[]>([]);
+  const [subtitleImportNotice, setSubtitleImportNotice] = useState("");
+  const [importingSubtitle, setImportingSubtitle] = useState(false);
+  const subtitleFileRef = useRef<HTMLInputElement>(null);
+  const allSubtitles = [...subtitles, ...importedSubtitles.filter(track => !subtitles.some(existing => existing.lang === track.lang))];
   const auto = useAutoSubtitles(videoRef, mediaId, autoSubtitles?.status ?? "none");
   const [subtitleSourceLanguage, setSubtitleSourceLanguage] = useState<SubtitleSourceLanguage>("auto");
   const showAutoSubtitleControls = Boolean(autoSubtitles?.available && autoSubtitles.canStart && (auto.status !== "done" || auto.untranslated > 0 || auto.language === "ko"));
   const autoShown = auto.cueCount > 0 || auto.active;
-  const captionOptions = [...subtitles.map(track => ({ lang: track.lang, label: track.label })), ...(autoShown ? [{ lang: AUTO_TRACK_LANG, label: AUTO_TRACK_LABEL }] : [])];
-  const preferredCaption = auto.cueCount > 0 ? AUTO_TRACK_LANG : subtitles[0]?.lang ?? "";
+  const captionOptions = [...allSubtitles.map(track => ({ lang: track.lang, label: track.label })), ...(autoShown ? [{ lang: AUTO_TRACK_LANG, label: AUTO_TRACK_LABEL }] : [])];
+  const preferredCaption = auto.cueCount > 0 ? AUTO_TRACK_LANG : allSubtitles[0]?.lang ?? "";
   const captionLang = captionChoice === "off" ? "" : captionChoice === "default" ? preferredCaption : captionChoice;
   const [theater, setTheater] = useState(false);
   // 화면 속 화면은 지원하는 브라우저에서만 버튼을 보인다 (서버 렌더링 때는 없음)
@@ -343,7 +348,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   useEffect(() => {
     // HTML lyrics stay clear of controls. Video-only PiP/iOS fullscreen still need native captions.
     applyCaptions(videoRef.current, captionLang, lyricTrackRef.current, showLyrics && (pipActive || nativeFullscreen), Boolean(inPlace));
-  }, [captionLang, showLyrics, parsedLyrics, offsetMs, duration, inPlace, auto.cueCount, pipActive, nativeFullscreen]);
+  }, [captionLang, showLyrics, parsedLyrics, offsetMs, duration, inPlace, auto.cueCount, pipActive, nativeFullscreen, importedSubtitles.length]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -415,6 +420,23 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   // 번역 자막 만들기: 지금 보는 위치부터 만들고, 만들어지는 대로 보이게 자동 번역 자막을 고른다
   const startAutoSubtitles = async () => {
     if (await auto.start(videoRef.current?.currentTime ?? 0, subtitleSourceLanguage)) changeCaption(AUTO_TRACK_LANG);
+  };
+
+  const importSubtitle = async (file: File) => {
+    setSubtitleImportNotice("");
+    setImportingSubtitle(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch(`/api/media/${encodeURIComponent(mediaId)}/subtitles/import`, { method: "POST", body });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "자막을 불러오지 못했습니다.");
+      setImportedSubtitles(previous => [...previous, { lang: result.lang, label: result.label, src: result.src }]);
+      changeCaption(result.lang);
+      setSubtitleImportNotice(`${result.label}을 불러와 표시합니다. (${result.count}줄)`);
+    } catch (error) {
+      setSubtitleImportNotice(error instanceof Error ? error.message : "자막을 불러오지 못했습니다.");
+    } finally { setImportingSubtitle(false); }
   };
 
   const toggleFullscreen = useCallback(() => {
@@ -906,7 +928,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           }}
         >
           {/* 화면 밖에서 다른 영상을 이어 트는 동안에는 이 페이지 영상의 자막·가사를 붙이지 않는다 (PiP 창에 자막이 보이므로) */}
-          {!inPlace && subtitles.map(track => (
+          {!inPlace && allSubtitles.map(track => (
             <track key={track.lang} kind="subtitles" src={track.src} srcLang={track.lang} label={track.label} />
           ))}
           {!inPlace && parsedLyrics.cues.length > 0 && <track ref={lyricTrackRef} kind="captions" label="가사" />}
@@ -1018,6 +1040,16 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
             </select>
           </label>
         )}
+        {!inPlace && autoSubtitles?.canStart && <>
+          <input ref={subtitleFileRef} type="file" accept=".srt,.vtt" hidden onChange={event => {
+            const file = event.target.files?.[0];
+            if (file) void importSubtitle(file);
+            event.target.value = "";
+          }} />
+          <button type="button" className="btn btn-ghost btn-sm" disabled={importingSubtitle} onClick={() => subtitleFileRef.current?.click()} title="SRT 또는 VTT 자막 파일을 이 영상에 추가합니다">
+            <Icon name="captions" size={16} />{importingSubtitle ? "자막 불러오는 중" : "자막 불러오기"}
+          </button>
+        </>}
         {showAutoSubtitleControls && <label className="player-control">
           <span className="sr-only">번역할 영상의 원문 언어</span>
           <select className="input-field player-select player-source-language" value={subtitleSourceLanguage} disabled={auto.active} onChange={e => setSubtitleSourceLanguage(e.target.value as SubtitleSourceLanguage)} title="자동 감지가 틀렸다면 원문 언어를 직접 선택하세요">
@@ -1071,6 +1103,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           단축키
         </button>
       </div>
+      {subtitleImportNotice && <p className="player-auto-notice" role="status">{subtitleImportNotice}</p>}
       {auto.notice && <p className="player-auto-notice" role="status">{auto.notice}</p>}
       {auto.active && <p className="player-auto-notice" role="status">{auto.summary}</p>}
       {auto.ranges && <details className="player-auto-notice"><summary>받아쓰기 완료 구간</summary><p>{auto.ranges}</p></details>}
