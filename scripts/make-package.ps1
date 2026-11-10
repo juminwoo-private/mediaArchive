@@ -188,6 +188,10 @@ if ($UseCurrentLibrary) {
     if ($UpdatingLocal) { node "$ProjectRoot\scripts\copy-local-library.cjs" "$dbPath" "$LivePackageDir" }
     else { node "$ProjectRoot\scripts\copy-local-library.cjs" "$dbPath" }
     if ($LASTEXITCODE -ne 0) { throw "Copying the current library failed" }
+    # The snapshot may contain search triggers that reference tables Prisma
+    # rebuilds. The application recreates them after the schema update.
+    node "$ProjectRoot\scripts\package-search-index.cjs" prepare "$dbPath"
+    if ($LASTEXITCODE -ne 0) { throw "Preparing the package search index failed" }
 }
 $previousDatabaseUrl = $env:DATABASE_URL
 # Use db push (not migrate deploy) — the base tables were created via db push,
@@ -196,6 +200,10 @@ try {
     $env:DATABASE_URL = "file:$($dbPath.Replace('\', '/'))"
     npx prisma db push --skip-generate
     if ($LASTEXITCODE -ne 0) { throw "prisma db push failed" }
+    if ($UseCurrentLibrary) {
+        node "$ProjectRoot\scripts\package-search-index.cjs" invalidate "$dbPath"
+        if ($LASTEXITCODE -ne 0) { throw "Refreshing the package search index failed" }
+    }
 } finally {
     if ($null -eq $previousDatabaseUrl) { Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue }
     else { $env:DATABASE_URL = $previousDatabaseUrl }

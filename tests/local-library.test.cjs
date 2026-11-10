@@ -7,6 +7,42 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { PrismaClient } = require("@prisma/client");
 const { copyLocalLibrary } = require("../scripts/copy-local-library.cjs");
+const { preparePackageSearch, invalidatePackageSearch } = require("../scripts/package-search-index.cjs");
+
+test("package schema update handles runtime search triggers without changing the source library", async () => {
+  const tempRoot = fs.realpathSync(os.tmpdir());
+  const root = fs.mkdtempSync(path.join(tempRoot, "media-package-search-"));
+  const sourcePath = path.join(root, "prisma", "dev.db");
+  const destination = path.join(root, "package", "dev.db");
+  const schema = path.resolve(__dirname, "../prisma/schema.prisma");
+  const url = filename => `file:${filename.replaceAll("\\", "/")}`;
+  fs.mkdirSync(path.dirname(sourcePath), { recursive: true });
+  fs.closeSync(fs.openSync(sourcePath, "w"));
+  const source = new PrismaClient({ datasources: { db: { url: url(sourcePath) } } });
+  const copy = new PrismaClient({ datasources: { db: { url: url(destination) } } });
+  try {
+    const push = dbPath => execFileSync(process.execPath, [require.resolve("prisma/build/index.js"), "db", "push", "--schema", schema, "--skip-generate"], { env: { ...process.env, DATABASE_URL: url(dbPath) }, windowsHide: true, stdio: "pipe" });
+    push(sourcePath);
+    const media = await source.media.create({ data: { title: "검색 영상", filePath: "/media/video.mp4", type: "VIDEO" } });
+    await source.$executeRawUnsafe('DROP TABLE "LibrarySearchField"');
+    await source.$executeRawUnsafe('CREATE TABLE "LibrarySearchField" (mediaId TEXT NOT NULL, slot INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(mediaId,slot), FOREIGN KEY(mediaId) REFERENCES "Media"(id) ON DELETE CASCADE)');
+    await source.$executeRawUnsafe('INSERT INTO "LibrarySearchField" VALUES (?, 0, ?)', media.id, "검색 영상");
+    await source.$executeRawUnsafe('CREATE TRIGGER "library_search_media_delete" AFTER DELETE ON Media BEGIN DELETE FROM LibrarySearchField WHERE mediaId=OLD.id; DELETE FROM LibrarySearchDirty WHERE mediaId=OLD.id; END');
+    await copyLocalLibrary({ root, databaseUrl: url(sourcePath), destination, snapshotOnly: true });
+    await preparePackageSearch(destination);
+    push(destination);
+    await invalidatePackageSearch(destination);
+    assert.equal(await copy.media.count(), 1);
+    assert.equal(await copy.librarySearchDirty.count(), 1);
+    assert.equal((await source.$queryRawUnsafe("SELECT name FROM sqlite_master WHERE type='trigger' AND name='library_search_media_delete'")).length, 1);
+    assert.equal(await source.librarySearchField.count(), 1);
+  } finally {
+    await source.$disconnect(); await copy.$disconnect();
+    assert.equal(path.dirname(root), tempRoot);
+    assert.ok(path.basename(root).startsWith("media-package-search-"));
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
 
 test("local package preserves a WAL library and connects original files without changing the source", async () => {
   const tempRoot = fs.realpathSync(os.tmpdir());
