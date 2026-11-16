@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import fs from "fs";
 import path from "path";
-import { Readable } from "node:stream";
+import { fileResponseStream } from "@/lib/file-response-stream";
 import { findSubtitleFiles, lowQualityPath, previewImagePath, resolveMediaPath } from "@/lib/media-files";
 import { getSessionUser } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
@@ -121,15 +121,13 @@ export async function GET(req: Request) {
 function streamFile(req: Request | null, fullPath: string, disposition: string, cacheHeaders: Record<string, string>, fileSize = fs.statSync(fullPath).size) {
   const contentType = CONTENT_TYPES[path.extname(fullPath).toLowerCase()] ?? "application/octet-stream";
   const range = req?.headers.get("range");
-  // 응답 취소 시 파일 읽기도 종료하고, 수신 속도에 맞춰 읽는다.
-  const toStream = (file: fs.ReadStream) => Readable.toWeb(file) as ReadableStream<Uint8Array>;
 
   if (range) {
     const parts = range.replace(/bytes=/, "").split("-");
     const start = parseInt(parts[0], 10);
     const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
     const chunksize = (end - start) + 1;
-    return new NextResponse(toStream(fs.createReadStream(fullPath, { start, end })), {
+    return new NextResponse(fileResponseStream(fullPath, start, end), {
       status: 206,
       headers: {
         "Content-Range": `bytes ${start}-${end}/${fileSize}`,
@@ -141,7 +139,7 @@ function streamFile(req: Request | null, fullPath: string, disposition: string, 
       },
     });
   }
-  return new NextResponse(toStream(fs.createReadStream(fullPath)), {
+  return new NextResponse(fileResponseStream(fullPath), {
     status: 200,
     headers: {
       "Content-Length": fileSize.toString(),
