@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
+import { useEffect, useRef } from "react";
 import Icon from "@/components/Icon";
 import FavoriteButton from "@/components/FavoriteButton";
 import PreviewVideo from "@/components/PreviewVideo";
@@ -33,6 +34,48 @@ const HERO_TAGS = 1;
 /** 홈 맨 위 "오늘의 한 장" — 살짝 기운 큰 포토카드 위로 소리 없는 미리보기가 흐른다 */
 export default function HomeHero({ media, reason }: HomeHeroProps) {
   const canPreview = useMediaQuery(HOVER_PREVIEW_OK);
+  const sleeveRef = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    const sleeve = sleeveRef.current;
+    if (!sleeve || !canPreview) return;
+    let frame = 0;
+    let x = 0;
+    let y = 0;
+
+    const update = () => {
+      frame = 0;
+      // Measure the stationary sleeve so the photo's rotation doesn't move its own target.
+      const bounds = sleeve.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      const fraction = (value: number) => Math.max(0, Math.min(1, value));
+      const across = fraction((x - bounds.left) / bounds.width);
+      const down = fraction((y - bounds.top) / bounds.height);
+      sleeve.style.setProperty("--tilt-y", `${(across - 0.5) * 12}deg`);
+      sleeve.style.setProperty("--tilt-x", `${(0.5 - down) * 9}deg`);
+      sleeve.style.setProperty("--foil-x", `${(1 - across) * 100}%`);
+      sleeve.setAttribute("data-tracking", "");
+    };
+    function move(event: PointerEvent) {
+      if (event.pointerType !== "mouse" || event.buttons) return;
+      x = event.clientX;
+      y = event.clientY;
+      if (!frame) frame = requestAnimationFrame(update);
+    }
+    const reset = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      sleeve.removeAttribute("data-tracking");
+    };
+    sleeve.addEventListener("pointermove", move);
+    sleeve.addEventListener("pointerleave", reset);
+    sleeve.addEventListener("pointercancel", reset);
+    return () => {
+      reset();
+      sleeve.removeEventListener("pointermove", move);
+      sleeve.removeEventListener("pointerleave", reset);
+      sleeve.removeEventListener("pointercancel", reset);
+    };
+  }, [canPreview]);
   const thumb = getThumbnailSrc(media.id, media.thumbnailPath);
   const duration = formatDuration(media.durationSec);
   const tags = (media.tags ?? []).map(mt => mt.tag.name);
@@ -65,12 +108,14 @@ export default function HomeHero({ media, reason }: HomeHeroProps) {
         )}
         {reason && <p className="home-hero-reason">{reason}</p>}
       </div>
-      <Link href={`/play/${media.id}`} className="home-hero-card" tabIndex={-1} aria-hidden="true">
-        <span className="home-hero-media">
-          {thumb && <Image src={thumb} alt="" fill unoptimized priority className="home-hero-img" />}
-          {canPreview && <PreviewVideo mediaId={media.id} durationSec={media.durationSec} />}
+      <Link ref={sleeveRef} href={`/play/${media.id}`} className="home-hero-sleeve" tabIndex={-1} aria-hidden="true">
+        <span className="home-hero-card">
+          <span className="home-hero-media">
+            {thumb && <Image src={thumb} alt="" fill unoptimized priority className="home-hero-img" />}
+            {canPreview && <PreviewVideo mediaId={media.id} durationSec={media.durationSec} />}
+          </span>
+          {photoCaption && <span className="home-hero-card-caption">{photoCaption}</span>}
         </span>
-        {photoCaption && <span className="home-hero-card-caption">{photoCaption}</span>}
       </Link>
     </section>
   );

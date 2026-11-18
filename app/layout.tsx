@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
+import "./photocard-motion.css";
 import Link from "next/link";
 import Providers from "./providers";
 import Nav from "@/components/Nav";

@@ -1,0 +1,97 @@
+/* The link stays still while the paper and its reflection move together. */
+.home-hero-sleeve { display: block; min-width: 0; }
+.home-hero-sleeve .home-hero-card { pointer-events: none; }
+.home-hero:has(.home-hero-actions a:focus-visible) .home-hero-card {
+  outline: 2px solid var(--primary-strong);
+  outline-offset: 3px;
+}
+
+@media (max-width: 640px) {
+  .home-hero-sleeve { order: -1; }
+}
+
+/* A short slide from the page edge marks the next shelf while browsing on a phone. */
+@supports (animation-timeline: view()) and (animation-range: entry 0% entry 100%) {
+  @media (prefers-reduced-motion: no-preference) {
+    .discovery-home :is(.media-row, .continue-section, .story-section) .section-title {
+      animation: shelf-title-enter linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 100%;
+    }
+    @keyframes shelf-title-enter {
+      from { transform: translateX(-10px); opacity: 0.8; }
+      to { transform: none; opacity: 1; }
+    }
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .home-hero-sleeve[data-tracking] .home-hero-card {
+    transform: perspective(850px) rotateX(var(--tilt-x)) rotateY(var(--tilt-y)) rotate(-0.5deg) translateY(-3px);
+    transition-duration: 140ms;
+  }
+  .home-hero-media::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    background: linear-gradient(112deg, transparent 37%, #ffd7ea38 46%, #fff6 50%, #d1f3ff30 55%, transparent 63%);
+    background-size: 220% 100%;
+    background-position: var(--foil-x, 50%) center;
+    opacity: 0;
+    transition: opacity 200ms ease;
+  }
+  .home-hero-sleeve[data-tracking] .home-hero-media::after { opacity: 0.65; }
+
+  /* Lift a portrait slightly out of the row, like picking a card from a binder. */
+  .story-list li { --fan-angle: -3deg; }
+  .story-list li:nth-child(even) { --fan-angle: 3deg; }
+  .story-photo { transform-origin: center 90%; transition: transform 230ms var(--ease-out); }
+  .story-list:not(.is-dragging) .story:is(:hover, :focus-visible) .story-photo {
+    transform: translateY(-2px) rotate(var(--fan-angle));
+  }
+  .story-list.is-dragging .story { transform: none; }
+
+  /* The two corners close around the play button, then clear the playing preview. */
+  .media-card:not(.is-selectable) .media-card-play-btn::before,
+  .media-card:not(.is-selectable) .media-card-play-btn::after {
+    content: "";
+    position: absolute;
+    width: 0.7rem;
+    height: 0.7rem;
+    border-style: solid;
+    border-color: #fff;
+    pointer-events: none;
+    opacity: 0;
+    transition: transform 220ms var(--ease-out), opacity 160ms ease;
+  }
+  .media-card-play-btn { position: relative; }
+  .media-card-play-btn::before {
+    top: -4px;
+    left: -4px;
+    border-width: 2px 0 0 2px;
+    transform: translate(-8px, -8px);
+  }
+  .media-card-play-btn::after {
+    right: -4px;
+    bottom: -4px;
+    border-width: 0 2px 2px 0;
+    transform: translate(8px, 8px);
+  }
+  .media-card:not(.is-selectable):is(:hover, :has(.media-card-title-link:focus-visible)) .media-card-play-btn::before,
+  .media-card:not(.is-selectable):is(:hover, :has(.media-card-title-link:focus-visible)) .media-card-play-btn::after {
+    opacity: 1;
+    transform: none;
+  }
+  .media-card:not(.is-selectable):has(.media-card-title-link:focus-visible) .media-card-play-overlay { opacity: 1; }
+  .media-card:not(.is-selectable):has(.preview-video.is-playing) .media-card-play-overlay { opacity: 0; }
+}
+
+@media (hover: none) and (prefers-reduced-motion: no-preference) {
+  .home-hero-sleeve:active .home-hero-card,
+  .story:active .story-photo,
+  .media-card:not(.is-selectable) .media-card-thumb:active .media-card-img {
+    transform: scale(0.98);
+  }
+}

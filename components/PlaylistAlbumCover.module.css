@@ -8,11 +8,47 @@
 }
 
 .photos {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 0.3rem;
   min-height: 0;
+}
+
+/* Pull the jacket aside just far enough to expose the disc in its sleeve. */
+@media (prefers-reduced-motion: no-preference) {
+  .cover:has(.photo)::before {
+    content: "";
+    position: absolute;
+    height: 82%;
+    aspect-ratio: 1;
+    right: 5%;
+    top: 9%;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle, var(--surface-2) 0 2%, var(--primary) 2.5% 17%, transparent 18%),
+      repeating-radial-gradient(circle, transparent 0 3px, #ffffff18 4px, transparent 5px),
+      conic-gradient(from 30deg, #24212a, #65616d 17%, #24212a 29% 61%, #64616c 73%, #24212a 87%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease, transform 350ms var(--ease-out);
+  }
+  .cover .photos {
+    transition: transform 300ms var(--ease-out);
+    transform-origin: left bottom;
+  }
+  .cover:has(.photo):focus-visible::before { opacity: 1; transform: rotate(18deg); }
+  .cover:focus-visible .photos:has(.photo) { transform: translateX(-9%) rotate(-2deg); }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .cover:has(.photo):hover::before { opacity: 1; transform: rotate(18deg); }
+  .cover:hover .photos:has(.photo) { transform: translateX(-9%) rotate(-2deg); }
+}
+
+@media (hover: none) and (prefers-reduced-motion: no-preference) {
+  .cover:active .photos:has(.photo) { transform: scale(0.98); }
 }
 
 .photos[data-count="2"],
