@@ -2,11 +2,24 @@
 
 /** 촬영일·추가일 표시. 잘못 입력된 연도나 날짜는 화면에 노출하지 않는다. */
 export function formatMediaDate(value: string | Date | null | undefined): string {
-  if (!value) return "";
+  const date = validMediaDate(value);
+  return date ? date.toLocaleDateString("ko-KR", { year: "numeric", month: "short", day: "numeric" }) : "";
+}
+
+/** 포토카드 날짜 도장: "26.08.09" (제목 앞 YYMMDD 표기와 같은 순서) */
+export function formatStampDate(value: string | Date | null | undefined): string {
+  const date = validMediaDate(value);
+  if (!date) return "";
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(date.getFullYear() % 100)}.${two(date.getMonth() + 1)}.${two(date.getDate())}`;
+}
+
+function validMediaDate(value: string | Date | null | undefined): Date | null {
+  if (!value) return null;
   const date = new Date(value);
   const year = date.getFullYear();
-  if (!Number.isFinite(date.getTime()) || year < 1900 || year > new Date().getFullYear() + 1) return "";
-  return date.toLocaleDateString("ko-KR", { year: "numeric", month: "short", day: "numeric" });
+  if (!Number.isFinite(date.getTime()) || year < 1900 || year > new Date().getFullYear() + 1) return null;
+  return date;
 }
 
 /** 초 → "3:05" / "1:02:03" */
@@ -25,6 +38,14 @@ export function displayTitle(title: string): string {
     .replace(/^\s*(?:[[【][^\]】]*[\]】]\s*)+/, "")
     .replace(/(?:\s+#[^\s]+)+\s*$/, "")
     .trim() || title;
+}
+
+/** 태그 스티커 색 번호(1~6). 같은 태그는 어느 화면에서나 같은 색 */
+export const STICKER_TONES = 6;
+export function stickerTone(name: string): number {
+  let hash = 0;
+  for (const ch of name.trim().toLowerCase()) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
+  return (hash % STICKER_TONES) + 1;
 }
 
 /** 세로 해상도 → "1080p", 2160 이상은 "4K" */

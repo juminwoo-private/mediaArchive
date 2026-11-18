@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "좋아하는 영상을 저장하고 인물·태그로 분류해 언제든 다시 보는 개인 미디어 보관함",
     start_url: "/",
     display: "standalone",
-    background_color: "#07090e",
-    theme_color: "#07090e",
+    background_color: "#f7f3ec",
+    theme_color: "#f7f3ec",
     lang: "ko",
     icons: [
       { src: "/icon-192.png", sizes: "192x192", type: "image/png" },

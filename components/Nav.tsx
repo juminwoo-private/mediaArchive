@@ -255,7 +255,7 @@ export default function Nav() {
           <div className="nav-backdrop" onClick={close} aria-hidden="true" />
           <div id="mobile-nav" ref={drawerRef} className="nav-drawer" role="dialog" aria-modal="true" aria-label="메뉴">
             <div className="nav-drawer-top">
-              <span className="brand-name">Media<span className="brand-accent">Archive</span></span>
+              <span className="brand-name">미디어<span className="brand-accent">아카이브</span></span>
               <button
                 type="button"
                 className="icon-btn"

@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/api-auth";
-import { getThumbnailSrc } from "@/lib/media-url";
 import LoginRequired from "@/components/LoginRequired";
 import PlaylistLibrary from "@/components/PlaylistLibrary";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { smartPlaylistSummaries } from "@/lib/smart-playlists";
+import { PLAYLIST_COVER_SAMPLE_SIZE, playlistCoverImages } from "@/lib/playlist-display";
 
 export const metadata: Metadata = { title: "재생목록" };
 export const dynamic = "force-dynamic";
@@ -19,8 +19,12 @@ export default async function PlaylistsPage() {
     orderBy: { updatedAt: "desc" },
     include: {
       _count: { select: { items: { where: { media: visibleMediaWhere(user) } } } },
-      // 첫 영상의 썸네일을 표지로 쓴다
-      items: { where: { media: visibleMediaWhere(user) }, orderBy: { position: "asc" }, take: 1, include: { media: { select: { id: true, thumbnailPath: true } } } },
+      items: {
+        where: { media: visibleMediaWhere(user) },
+        orderBy: { position: "asc" },
+        take: PLAYLIST_COVER_SAMPLE_SIZE,
+        select: { media: { select: { id: true, thumbnailPath: true, person: { select: { id: true } } } } },
+      },
     },
   });
 
@@ -28,13 +32,13 @@ export default async function PlaylistsPage() {
     <PlaylistLibrary
       smartPlaylists={await smartPlaylistSummaries(user)}
       playlists={playlists.map(p => {
-        const first = p.items[0]?.media;
+        const items = p.items.map(item => item.media);
         return {
           id: p.id,
           name: p.name,
           count: p._count.items,
-          cover: first ? getThumbnailSrc(first.id, first.thumbnailPath) : null,
-          firstMediaId: first?.id ?? null,
+          covers: playlistCoverImages(items),
+          firstMediaId: items[0]?.id ?? null,
         };
       })}
     />

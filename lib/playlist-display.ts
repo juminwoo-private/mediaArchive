@@ -1,13 +1,43 @@
 import { DEFAULT_SORT, parseLibraryFilter, RESOLUTION_FILTERS, SORT_OPTIONS, WATCH_STATES } from "@/lib/media-filter";
+import { getThumbnailSrc } from "@/lib/media-url";
+
+export const PLAYLIST_COVER_SAMPLE_SIZE = 8;
 
 export interface PlaylistSummary {
   id: string;
   name: string;
   count: number;
-  cover: string | null;
+  covers: string[];
   firstMediaId: string | null;
 }
 export interface SmartPlaylistSummary extends PlaylistSummary { query: string; }
+
+type CoverCandidate = {
+  id: string;
+  thumbnailPath: string | null;
+  person: { id: string } | null;
+};
+
+export function playlistCoverImages(items: CoverCandidate[]): string[] {
+  const covers: string[] = [];
+  const people = new Set<string>();
+  const paths = new Set<string>();
+  for (const { id, thumbnailPath, person } of items) {
+    if (!thumbnailPath || paths.has(thumbnailPath)) continue;
+    const src = getThumbnailSrc(id, thumbnailPath);
+    if (!src) continue;
+    if (!person) {
+      if (covers.length === 0) return [src];
+      continue;
+    }
+    if (people.has(person.id)) continue;
+    covers.push(src);
+    paths.add(thumbnailPath);
+    people.add(person.id);
+    if (covers.length === 3) break;
+  }
+  return covers;
+}
 
 export function smartPlaylistConditions(query: string): string[] {
   const filter = parseLibraryFilter(Object.fromEntries(new URLSearchParams(query)));

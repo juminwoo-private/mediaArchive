@@ -24,7 +24,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#101413",
+  themeColor: "#f7f3ec",
 };
 
 export default function RootLayout({
@@ -39,16 +39,19 @@ export default function RootLayout({
           <a href="#main" className="skip-link">본문으로 건너뛰기</a>
           <div className="container">
             <header className="header">
-              <Link href="/" className="brand-link" aria-label="Media Archive 홈">
+              <Link href="/" className="brand-link" aria-label="미디어 아카이브 홈">
+                {/* 바인더 고리에 끼운 포토카드 모양 */}
                 <span className="brand-logo-icon" aria-hidden="true">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-                    <rect x="4" y="3" width="16" height="18" rx="3" stroke="currentColor" strokeWidth="1.5" />
-                    <path d="m10 8 6 4-6 4V8Z" fill="currentColor" />
-                    <path d="M1 7v10M23 7v10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                    <rect x="6.5" y="3" width="14" height="18" rx="2.5" stroke="currentColor" strokeWidth="1.6" />
+                    <rect x="10" y="6.5" width="7" height="6.5" rx="1" fill="currentColor" opacity="0.45" />
+                    <path d="M10 16.5h7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                    <circle cx="6.5" cy="8" r="2.2" stroke="currentColor" strokeWidth="1.6" />
+                    <circle cx="6.5" cy="16" r="2.2" stroke="currentColor" strokeWidth="1.6" />
                   </svg>
                 </span>
                 <span className="brand-name">
-                  Media<span className="brand-accent">Archive</span>
+                  미디어<span className="brand-accent">아카이브</span>
                 </span>
               </Link>
               <Nav />

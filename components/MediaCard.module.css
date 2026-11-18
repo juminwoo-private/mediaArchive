@@ -1,0 +1,74 @@
+.feed {
+  min-width: 0;
+}
+
+.feed :global(.media-card-thumb) :global(.media-card-duration) {
+  right: 0.55rem;
+  left: auto;
+}
+
+.dateStamp {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  padding: 0.16rem 0.35rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font: 700 0.7rem/1.2 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: nowrap;
+}
+
+.feed :global(.media-card-meta) {
+  flex-wrap: wrap;
+}
+
+.views {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.feed :global(.media-card-footer) {
+  justify-content: flex-start;
+  gap: 0.3rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.feed :global(.media-card-footer) :global(.glass-icon-btn) {
+  position: static;
+  flex-shrink: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  opacity: 1;
+  transform: none;
+}
+
+.feed :global(.media-card-footer) :global(.media-card-watched.is-active) {
+  color: var(--success-text);
+}
+
+.feed :global(.media-card-footer) :global(.glass-icon-btn):hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--foreground);
+}
+
+.feed :global(.media-card-footer) :global(.glass-icon-btn):disabled {
+  opacity: 0.5;
+}
+
+.feed :global(.media-card-footer) :global(.media-visibility-button) {
+  margin-inline-start: auto;
+}
+
+@media (pointer: coarse) {
+  .feed :global(.media-card-footer) {
+    gap: 0.5rem;
+  }
+
+  .feed :global(.glass-icon-btn),
+  .feed :global(.media-visibility-button) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

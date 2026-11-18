@@ -9,15 +9,20 @@ import FavoriteButton from "@/components/FavoriteButton";
 import WatchedButton from "@/components/WatchedButton";
 import PreviewVideo from "@/components/PreviewVideo";
 import { getThumbnailSrc } from "@/lib/media-url";
-import { displayTitle, formatDuration, formatMediaDate } from "@/lib/format-media";
+import { displayTitle, formatDuration, formatMediaDate, formatStampDate } from "@/lib/format-media";
 import type { SceneMarker, WatchState } from "@/lib/media-filter";
 import { HOVER_PREVIEW_OK, useMediaQuery } from "@/lib/use-media-query";
 import MediaVisibilityButton from "@/components/MediaVisibilityButton";
 import PersonAvatar from "@/components/PersonAvatar";
 import SceneMatchLink from "@/components/SceneMatchLink";
+import StickerTags from "@/components/StickerTags";
+import styles from "./MediaCard.module.css";
 
 // 카드 높이를 일정하게 유지하기 위해 태그는 일부만 보여주고 나머지는 +N으로 표시
 const MAX_VISIBLE_TAGS = 3;
+const VIDEO_TYPE_TAGS = new Set([
+  "직캠", "페이스캠", "fancam", "facecam", "라이브", "live", "mv", "m/v", "뮤비", "뮤직비디오", "musicvideo",
+]);
 // 마우스를 잠깐 스치기만 할 때는 영상을 불러오지 않도록 잠시 기다린 뒤 미리보기 시작
 const PREVIEW_DELAY_MS = 450;
 
@@ -33,6 +38,9 @@ interface MediaCardProps {
     recordedAt?: string | Date | null;
     viewCount: number;
     durationSec?: number | null;
+    /** 영상 원본 크기. 세로 영상 표시에 쓴다 */
+    width?: number | null;
+    height?: number | null;
     isFavorite?: boolean;
     /** 시청 진행률(0~1). 이어볼 영상에만 있음 */
     progress?: number;
@@ -46,6 +54,8 @@ interface MediaCardProps {
   eager?: boolean;
   /** 지난 방문 이후 추가된 영상 */
   isNew?: boolean;
+  /** 홈 피드 가로 줄에서는 영상 중심의 간결한 카드 사용 */
+  variant?: "library" | "feed";
   /** 재생 화면에 넘길 목록 조건(쿼리스트링). 이전/다음 영상이 보던 목록 순서를 따르게 한다 */
   listQuery?: string;
   /** 여러 개 선택 모드: 카드를 누르면 재생 대신 선택/해제 */
@@ -56,10 +66,15 @@ interface MediaCardProps {
   matchedMarker?: SceneMarker;
 }
 
-export default function MediaCard({ media, eager = false, isNew = false, listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker }: MediaCardProps) {
+export default function MediaCard({ media, eager = false, isNew = false, variant = "library", listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker }: MediaCardProps) {
   const session = useSession();
   const canEdit = session?.role === "ADMIN" || (!!media.userId && media.userId === session?.id);
+  const inFeed = variant === "feed";
   const [thumbFailed, setThumbFailed] = useState(false);
+  // 썸네일 그림 자체가 세로면 잘라 내지 않고 가로 틀 안에 통째로 보여 준다 (카드 높이는 가로 카드와 같게)
+  const [portrait, setPortrait] = useState(false);
+  // 영상이 세로인지는 DB의 원본 크기로 판단 (유튜브 썸네일은 세로 영상도 16:9 그림이라 그림 크기로는 알 수 없음)
+  const vertical = !!media.width && !!media.height && media.height > media.width;
   const canPreview = useMediaQuery(HOVER_PREVIEW_OK);
   const [previewing, setPreviewing] = useState(false);
   const previewTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -75,10 +90,13 @@ export default function MediaCard({ media, eager = false, isNew = false, listQue
 
   const playHref = `/play/${media.id}${listQuery}`;
   const thumb = getThumbnailSrc(media.id, media.thumbnailPath);
-  const tags = media.tags ?? [];
+  const tagNames = (media.tags ?? []).map(({ tag }) => tag.name);
+  const typeTag = inFeed ? tagNames.find(name => VIDEO_TYPE_TAGS.has(name.toLowerCase().replace(/\s/g, ""))) : undefined;
   const comments = media._count?.comments ?? 0;
   const recordedDate = formatMediaDate(media.recordedAt);
   const date = recordedDate || formatMediaDate(media.createdAt);
+  const stamp = formatStampDate(media.recordedAt) || formatStampDate(media.createdAt);
+  const dateLabel = recordedDate ? "촬영일" : "추가일";
   const personName = media.person?.name ?? "인물 미상";
   const duration = formatDuration(media.durationSec);
 
@@ -89,29 +107,58 @@ export default function MediaCard({ media, eager = false, isNew = false, listQue
     onToggleSelect?.(media.id);
   };
 
+  const viewCount = (
+    <>
+      <Icon name="eye" size={13} />
+      <span className="sr-only">조회수</span>
+      {(media.viewCount || 0).toLocaleString()}
+    </>
+  );
+  const management = !selectMode && (canEdit || (session && media.watchState)) && (
+    <>
+      {media.watchState && <WatchedButton mediaId={media.id} initialWatched={media.watchState === "watched"} />}
+      {canEdit && (
+        <Link
+          href={`/edit/${media.id}`}
+          className="glass-icon-btn media-card-edit"
+          aria-label={`${media.title} 수정`}
+          title="수정 / 삭제"
+        >
+          <Icon name="pencil" size={15} />
+        </Link>
+      )}
+    </>
+  );
+
   return (
     <article
-      className={`media-card${selectMode ? " is-selectable" : ""}${selected ? " is-selected" : ""}`}
+      className={`media-card${inFeed ? ` ${styles.feed}` : ""}${selectMode ? " is-selectable" : ""}${selected ? " is-selected" : ""}`}
       onMouseEnter={startPreview}
       onMouseLeave={stopPreview}
     >
       {/* 썸네일 링크는 제목 링크와 목적지가 같으므로 탭 순서에서 제외 */}
-      <Link href={playHref} className="media-card-thumb" tabIndex={-1} aria-hidden="true" onClick={handleSelectClick}>
+      <Link href={playHref} className={`media-card-thumb${portrait ? " is-portrait" : ""}`} tabIndex={-1} aria-hidden="true" onClick={handleSelectClick}>
         {thumb && !thumbFailed ? (
-          <Image
-            src={thumb}
-            alt=""
-            fill
-            className="media-card-img"
-            unoptimized
-            loading={eager ? "eager" : "lazy"}
-            onError={() => setThumbFailed(true)}
-          />
+          <>
+            {portrait && <Image src={thumb} alt="" fill unoptimized className="media-card-img-backdrop" />}
+            <Image
+              src={thumb}
+              alt=""
+              fill
+              className="media-card-img"
+              unoptimized
+              loading={eager ? "eager" : "lazy"}
+              onLoad={e => setPortrait(e.currentTarget.naturalHeight > e.currentTarget.naturalWidth)}
+              onError={() => setThumbFailed(true)}
+            />
+          </>
         ) : (
           <span className="thumb-placeholder">
             <Icon name="film" size={32} strokeWidth={1.5} />
           </span>
         )}
+        {!inFeed && stamp && <span className="media-card-stamp" title={dateLabel}>{stamp}</span>}
+        {!inFeed && vertical && <span className="media-card-orient">세로</span>}
         {previewing && <PreviewVideo mediaId={media.id} durationSec={media.durationSec} />}
         <span className="media-card-play-overlay">
           <span className="media-card-play-btn">
@@ -119,10 +166,7 @@ export default function MediaCard({ media, eager = false, isNew = false, listQue
           </span>
         </span>
         {duration && <span className="media-card-duration">{duration}</span>}
-        <span className="media-card-pill-views">
-          <Icon name="eye" size={13} />
-          {(media.viewCount || 0).toLocaleString()}
-        </span>
+        {!inFeed && <span className="media-card-pill-views">{viewCount}</span>}
         {media.progress !== undefined && (
           <span className="media-card-progress" aria-hidden="true">
             <span style={{ width: `${Math.round(media.progress * 100)}%` }} />
@@ -143,17 +187,7 @@ export default function MediaCard({ media, eager = false, isNew = false, listQue
       ) : (
         <>
           <FavoriteButton mediaId={media.id} initialFavorite={Boolean(media.isFavorite)} variant="card" />
-          {media.watchState && <WatchedButton mediaId={media.id} initialWatched={media.watchState === "watched"} />}
-          {canEdit && (
-            <Link
-              href={`/edit/${media.id}`}
-              className="glass-icon-btn media-card-edit"
-              aria-label={`${media.title} 수정`}
-              title="수정 / 삭제"
-            >
-              <Icon name="pencil" size={15} />
-            </Link>
-          )}
+          {!inFeed && management}
         </>
       )}
 
@@ -172,6 +206,12 @@ export default function MediaCard({ media, eager = false, isNew = false, listQue
             </>
           )}
           {isNew && <span className="new-badge">NEW</span>}
+          {inFeed && stamp && (
+            <span className={styles.dateStamp} title={`${dateLabel} ${date}`}>
+              <span className="sr-only">{dateLabel} {date}</span>
+              <span aria-hidden="true">{stamp}</span>
+            </span>
+          )}
         </span>
 
         <Link href={playHref} className="media-card-title-link" onClick={handleSelectClick}>
@@ -179,19 +219,15 @@ export default function MediaCard({ media, eager = false, isNew = false, listQue
         </Link>
         {matchedMarker && !selectMode && <SceneMatchLink mediaId={media.id} listQuery={listQuery} marker={matchedMarker} />}
 
-        {/* 날짜·태그·댓글은 한 줄 보조 정보로 */}
         <div className="media-card-meta">
-          {date && <span className="meta-item" title={recordedDate ? "촬영일" : "추가일"}>
-            <Icon name="calendar" size={13} />
-            {!recordedDate && "추가 "}
-            {date}
-          </span>}
-          {tags.length > 0 && (
-            <span className="media-card-tags" title={tags.map(mt => `#${mt.tag.name}`).join(" ")}>
-              {tags.slice(0, MAX_VISIBLE_TAGS).map(mt => `#${mt.tag.name}`).join(" ")}
-              {tags.length > MAX_VISIBLE_TAGS && ` +${tags.length - MAX_VISIBLE_TAGS}`}
-            </span>
-          )}
+          {!inFeed && date && <span className="sr-only">{dateLabel} {date}</span>}
+          {inFeed ? (
+            <>
+              {typeTag && <StickerTags names={[typeTag]} max={1} />}
+              {vertical && <span className="meta-item">세로</span>}
+              <span className={`meta-item ${styles.views}`}>{viewCount}</span>
+            </>
+          ) : <StickerTags className="media-card-tags" names={tagNames} max={MAX_VISIBLE_TAGS} />}
           {comments > 0 && (
             <span className="meta-item">
               <Icon name="messageCircle" size={13} />
@@ -201,9 +237,10 @@ export default function MediaCard({ media, eager = false, isNew = false, listQue
           )}
         </div>
 
-        {canEdit && !selectMode && (
+        {(inFeed ? management : canEdit && !selectMode) && (
           <div className="media-card-footer">
-            <MediaVisibilityButton mediaId={media.id} isHidden={media.isHidden} />
+            {inFeed && management}
+            {canEdit && <MediaVisibilityButton mediaId={media.id} isHidden={media.isHidden} />}
           </div>
         )}
       </div>

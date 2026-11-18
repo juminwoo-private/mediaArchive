@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media Archive 개성 강화 검토</title>
+<style>
+  :root {
+    --bg: #f6f4f0; --paper: #fff; --ink: #1d1d22; --sub: #5d5f66; --line: #e3dfd8;
+    --pick: #e8456b; --pick-soft: #fde8ee;
+    --font: "Pretendard", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--font); line-height: 1.6; font-size: 15px; word-break: keep-all; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 28px; letter-spacing: -0.02em; }
+  h2 { font-size: 20px; margin: 48px 0 14px; letter-spacing: -0.01em; }
+  h3 { font-size: 16px; margin-bottom: 6px; }
+  p.lead { color: var(--sub); margin-top: 6px; }
+  .box { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  @media (max-width: 900px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+  ul.facts { padding-left: 18px; color: var(--ink); }
+  ul.facts li { margin: 4px 0; }
+  .shot { width: 100%; border-radius: 10px; border: 1px solid var(--line); display: block; }
+  .cap { font-size: 13px; color: var(--sub); margin-top: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; background: var(--paper); border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #f0ece6; font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  .tag { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #eee; margin-right: 4px; }
+  .tag.rec { background: var(--pick-soft); color: var(--pick); font-weight: 600; }
+  .note { font-size: 13px; color: var(--sub); }
+
+  /* ---------- 공통 목업 틀 ---------- */
+  .mock { border-radius: 14px; overflow: hidden; border: 1px solid var(--line); }
+  .mock-label { font-size: 13px; font-weight: 700; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+  .m-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; }
+  .m-nav { display: flex; gap: 12px; font-size: 12px; }
+  .m-hero { margin: 0 16px; border-radius: 12px; padding: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: center; }
+  .m-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 14px 16px 18px; }
+  .m-sec { font-size: 12px; font-weight: 700; padding: 14px 16px 0; }
+  .thumb { aspect-ratio: 16/9; border-radius: 8px; }
+
+  /* ---------- 현재: 차콜 + 세이지 ---------- */
+  .now { background: #101413; color: #f2f3ee; }
+  .now .m-logo { font-weight: 700; font-size: 14px; } .now .m-logo b { color: #b8cfbc; }
+  .now .m-nav span { color: #b4bdb6; }
+  .now .m-hero { background: #171d1a; }
+  .now .eyebrow { font-size: 11px; color: #b8cfbc; }
+  .now .htitle { font-size: 15px; font-weight: 700; margin: 4px 0; }
+  .now .btn { display: inline-block; font-size: 11px; background: #b8cfbc; color: #15251b; padding: 4px 10px; border-radius: 8px; }
+  .now .thumb { background: linear-gradient(135deg, #2a3530, #3a4a42); }
+  .now .card .t { font-size: 11px; margin-top: 6px; color: #f2f3ee; }
+  .now .card .s { font-size: 10px; color: #909e94; }
+
+  /* ---------- A: 무대 조명 ---------- */
+  .stage { background: #0b0b1a radial-gradient(ellipse 60% 50% at 15% 0%, rgba(255, 61, 139, 0.28), transparent 70%), radial-gradient(ellipse 50% 45% at 90% 10%, rgba(64, 200, 255, 0.22), transparent 70%); color: #fff; }
+  .stage .m-logo { font-weight: 900; letter-spacing: 0.08em; font-size: 14px; }
+  .stage .m-logo b { color: #ff3d8b; }
+  .stage .m-nav span { color: #c9c9e6; }
+  .stage .m-hero { background: linear-gradient(120deg, rgba(255, 61, 139, 0.18), rgba(64, 200, 255, 0.12)); border: 1px solid rgba(255, 255, 255, 0.12); }
+  .stage .eyebrow { font-size: 11px; color: #40c8ff; letter-spacing: 0.2em; font-weight: 700; }
+  .stage .htitle { font-size: 18px; font-weight: 900; margin: 4px 0; letter-spacing: -0.01em; text-transform: uppercase; }
+  .stage .btn { display: inline-block; font-size: 11px; background: #ff3d8b; color: #fff; padding: 5px 12px; border-radius: 99px; box-shadow: 0 0 14px rgba(255, 61, 139, 0.6); }
+  .stage .thumb { background: linear-gradient(160deg, #3a1f5c, #12122b 60%, #0f3a52); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+  .stage .card .t { font-size: 11px; margin-top: 6px; font-weight: 700; }
+  .stage .card .s { font-size: 10px; color: #40c8ff; letter-spacing: 0.05em; }
+
+  /* ---------- B: 포토카드 바인더 ---------- */
+  .binder { background: #f7f3ec; color: #24212a; }
+  .binder .m-logo { font-weight: 800; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+  .binder .ring { width: 18px; height: 18px; border-radius: 50%; border: 3px solid #e8456b; box-shadow: 8px 0 0 -3px #f7f3ec, 8px 0 0 0 #e8456b; }
+  .binder .m-nav span { color: #6b6672; }
+  .binder .m-hero { background: #fff; border: 1px solid #ece5da; grid-template-columns: 1fr 0.9fr; }
+  .binder .eyebrow { font-size: 11px; color: #e8456b; font-weight: 700; }
+  .binder .htitle { font-size: 16px; font-weight: 800; margin: 4px 0; }
+  .binder .btn { display: inline-block; font-size: 11px; background: #24212a; color: #fff; padding: 5px 12px; border-radius: 99px; }
+  .pc { background: #fff; border-radius: 12px; padding: 6px 6px 10px; box-shadow: 0 6px 16px -10px rgba(60, 40, 30, 0.45); border: 1px solid #efe8de; position: relative; overflow: hidden; }
+  .pc .thumb { background: linear-gradient(140deg, #f9c9d4, #c9d8ff); border-radius: 8px; }
+  .pc .who { font-size: 10px; font-weight: 800; color: #e8456b; margin: 6px 2px 0; letter-spacing: 0.02em; }
+  .pc .t { font-size: 11px; margin: 0 2px; font-weight: 600; }
+  .pc .stamp { position: absolute; top: 10px; right: 10px; font: 700 9px/1 ui-monospace, Consolas, monospace; background: rgba(255, 255, 255, 0.9); padding: 3px 5px; border-radius: 4px; color: #24212a; }
+  .pc::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.65) 45%, rgba(180, 220, 255, 0.35) 52%, transparent 65%); background-size: 250% 100%; background-position: 120% 0; transition: background-position 0.8s; pointer-events: none; }
+  .pc:hover::after { background-position: -20% 0; }
+  .hero-pc { transform: rotate(-3deg); }
+  .hero-pc .thumb { aspect-ratio: 4/5; }
+  .stickers { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
+  .stk { font-size: 10px; padding: 2px 7px; border-radius: 99px; font-weight: 600; }
+  .stk.a { background: #ffe1ea; color: #c22e56; } .stk.b { background: #e3ecff; color: #3657b3; } .stk.c { background: #e6f6ea; color: #2f7a46; }
+  .tabs { display: flex; gap: 6px; padding: 12px 16px 0; }
+  .tabs span { font-size: 10px; font-weight: 700; padding: 6px 10px 8px; border-radius: 8px 8px 0 0; background: #fff; border: 1px solid #ece5da; border-bottom: none; }
+  .tabs span:first-child { background: #e8456b; color: #fff; border-color: #e8456b; }
+
+  /* ---------- C: 티켓·필름 ---------- */
+  .ticket { background: #f3efe6; color: #141414; }
+  .ticket .m-logo { font-family: Georgia, "Times New Roman", serif; font-weight: 700; font-size: 15px; letter-spacing: 0.02em; }
+  .ticket .m-logo b { color: #d7372f; font-style: italic; }
+  .ticket .m-nav span { color: #444; text-transform: uppercase; letter-spacing: 0.08em; font-size: 10px; }
+  .ticket .m-hero { background: #fffdf8; border: 1px dashed #b9b2a3; }
+  .ticket .eyebrow { font-size: 10px; color: #d7372f; letter-spacing: 0.25em; font-weight: 700; }
+  .ticket .htitle { font-family: Georgia, serif; font-size: 18px; margin: 4px 0; }
+  .ticket .btn { display: inline-block; font-size: 11px; border: 1.5px solid #141414; padding: 4px 12px; border-radius: 4px; font-weight: 700; }
+  .ticket .thumb { background: linear-gradient(135deg, #cfc6b4, #8e8676); border-radius: 2px; filter: grayscale(0.2); }
+  .tk { background: #fffdf8; border: 1px solid #d9d2c3; border-radius: 6px; padding: 6px; position: relative; }
+  .tk .date { font: 700 10px ui-monospace, Consolas, monospace; color: #d7372f; margin-top: 6px; }
+  .tk .t { font-size: 11px; font-weight: 600; }
+  .tk .bar { height: 10px; margin-top: 6px; background: repeating-linear-gradient(90deg, #141414 0 1px, transparent 1px 3px, #141414 3px 5px, transparent 5px 6px); opacity: 0.7; }
+
+  /* ---------- 추천안 상세 목업 (B 확대) ---------- */
+  .big { background: #f7f3ec; border-radius: 16px; padding: 22px; border: 1px solid #ece5da; }
+  .big .row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  @media (max-width: 900px) { .big .row { grid-template-columns: repeat(2, 1fr); } }
+  .big .pc .thumb.v { aspect-ratio: 3/4; }
+  .big .pc .t { font-size: 13px; } .big .pc .who { font-size: 11px; }
+  .big .meta { font-size: 11px; color: #8a8490; margin: 2px 2px 0; }
+  .member { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+  .member .mc { flex: 0 0 92px; background: #fff; border-radius: 10px; border: 1px solid #ece5da; padding: 6px; text-align: center; }
+  .member .ph { aspect-ratio: 3/4; border-radius: 7px; background: linear-gradient(160deg, #ffd6e0, #d9e4ff); }
+  .member .nm { font-size: 11px; font-weight: 700; margin-top: 4px; }
+  .member .ct { font-size: 10px; color: #8a8490; }
+  .empty { border: 2px dashed #d8cfc2; border-radius: 12px; display: grid; place-items: center; color: #a69e93; font-size: 12px; aspect-ratio: 3/4.2; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Media Archive 개성 강화 검토</h1>
+  <p class="lead">2026-11-18 · 대상 <code>D:\mediaArchive</code> · 실제 화면은 DB 사본으로 7799 포트에 띄워 확인 (실DB·영상 파일은 건드리지 않음)</p>
+
+  <h2>1. 지금 화면이 평범해 보이는 이유</h2>
+  <div class="grid2">
+    <div>
+      <img class="shot" src="ui-review/current-home.jpg" alt="현재 홈 화면 (1440px)">
+      <p class="cap">현재 홈 (1440px). 차콜 바탕, 세이지 강조색, 왼쪽 글·오른쪽 썸네일 배너, 16:9 카드 줄.</p>
+    </div>
+    <div class="box">
+      <ul class="facts">
+        <li><b>색:</b> 바탕 <code>#101413</code>, 강조 <code>#b8cfbc</code>. 강조색이 회색에 가까워 버튼·배지가 눈에 잘 띄지 않고, 전체가 어둡고 가라앉아 보입니다. 메모리에 기록된 선호 "칙칙하거나 어두운 느낌 금지"와 맞지 않습니다.</li>
+        <li><b>구성:</b> 배너 + 가로 카드 줄 + 원형 인물 줄은 유튜브·넷플릭스와 같은 틀이라 이 앱만의 특징이 없습니다.</li>
+        <li><b>로고:</b> 필름 + 재생 아이콘과 "MediaArchive" 글자. 어떤 영상 앱에도 쓸 수 있는 모양입니다.</li>
+        <li><b>내용과의 거리:</b> 영상 73개, 인물 59명. 많이 쓰인 태그는 가수 15, 잇지 6, 직캠 5, 아일릿 5, 배우 5, 치어리더 4입니다. 인물 중심의 무대·직캠 모음인데, 화면에는 이 성격이 드러나지 않습니다.</li>
+        <li><b>날짜:</b> 제목 대부분이 <code>260809</code>처럼 촬영일로 시작하는데, 카드에서는 작은 회색 글자로만 보입니다.</li>
+        <li><b>세로 영상:</b> 17개가 세로(약 25%)인데, 모든 카드가 16:9로 잘려 보입니다.</li>
+        <li><b>저사양:</b> <code>backdrop-filter</code>가 16곳에 쓰였습니다. 메모리의 "저사양 PC 최적화" 기준과 어긋납니다.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>2. 방향 세 가지</h2>
+  <p class="note">세 목업 모두 같은 내용(머리글, 오늘의 추천, 카드 3장)을 그렸습니다. 카드 위에 마우스를 올려 보세요.</p>
+  <div class="grid2" style="margin-top:12px">
+    <div>
+      <div class="mock-label">지금 (비교용)</div>
+      <div class="mock now">
+        <div class="m-head"><span class="m-logo">Media<b>Archive</b></span><span class="m-nav"><span>홈</span><span>쇼츠</span><span>탐색</span></span></div>
+        <div class="m-hero"><div><div class="eyebrow">— 오늘의 발견</div><div class="htitle">무대 영상 제목</div><span class="btn">▶ 지금 보기</span></div><div class="thumb"></div></div>
+        <div class="m-row">
+          <div class="card"><div class="thumb"></div><div class="t">영상 제목 하나</div><div class="s">2026.08.09 · #가수</div></div>
+          <div class="card"><div class="thumb"></div><div class="t">영상 제목 둘</div><div class="s">2026.07.21 · #직캠</div></div>
+          <div class="card"><div class="thumb"></div><div class="t">영상 제목 셋</div><div class="s">2026.06.02 · #배우</div></div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="mock-label">A. 무대 조명 <span class="tag">어두운 바탕, 진한 색</span></div>
+      <div class="mock stage">
+        <div class="m-head"><span class="m-logo">MEDIA<b>·</b>ARCHIVE</span><span class="m-nav"><span>홈</span><span>쇼츠</span><span>탐색</span></span></div>
+        <div class="m-hero"><div><div class="eyebrow">TODAY'S STAGE</div><div class="htitle">무대 영상 제목</div><span class="btn">▶ 지금 보기</span></div><div class="thumb"></div></div>
+        <div class="m-row">
+          <div class="card"><div class="thumb"></div><div class="t">영상 제목 하나</div><div class="s">26.08.09 · LIVE</div></div>
+          <div class="card"><div class="thumb"></div><div class="t">영상 제목 둘</div><div class="s">26.07.21 · FANCAM</div></div>
+          <div class="card"><div class="thumb"></div><div class="t">영상 제목 셋</div><div class="s">26.06.02 · STAGE</div></div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="mock-label">B. 포토카드 바인더 <span class="tag rec">추천</span> <span class="tag">밝은 바탕</span></div>
+      <div class="mock binder">
+        <div class="m-head"><span class="m-logo"><span class="ring"></span>&nbsp;&nbsp;미디어 아카이브</span><span class="m-nav"><span>홈</span><span>쇼츠</span><span>탐색</span></span></div>
+        <div class="m-hero"><div><div class="eyebrow">오늘의 한 장</div><div class="htitle">무대 영상 제목</div><div class="stickers"><span class="stk a">#가수</span><span class="stk b">#직캠</span></div><div style="margin-top:8px"><span class="btn">▶ 지금 보기</span></div></div><div class="pc hero-pc"><div class="thumb"></div><span class="stamp">26.08.09</span><div class="who">인물 이름</div></div></div>
+        <div class="m-row">
+          <div class="pc"><div class="thumb"></div><span class="stamp">26.08.09</span><div class="who">인물 이름</div><div class="t">영상 제목 하나</div></div>
+          <div class="pc"><div class="thumb"></div><span class="stamp">26.07.21</span><div class="who">인물 이름</div><div class="t">영상 제목 둘</div></div>
+          <div class="pc"><div class="thumb"></div><span class="stamp">26.06.02</span><div class="who">인물 이름</div><div class="t">영상 제목 셋</div></div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="mock-label">C. 공연 티켓 <span class="tag">종이 질감, 잡지풍</span></div>
+      <div class="mock ticket">
+        <div class="m-head"><span class="m-logo">Media <b>Archive</b></span><span class="m-nav"><span>Home</span><span>Shorts</span><span>Explore</span></span></div>
+        <div class="m-hero"><div><div class="eyebrow">ADMIT ONE · TODAY</div><div class="htitle">무대 영상 제목</div><span class="btn">▶ 지금 보기</span></div><div class="thumb"></div></div>
+        <div class="m-row">
+          <div class="tk"><div class="thumb"></div><div class="date">2026.08.09 SAT</div><div class="t">영상 제목 하나</div><div class="bar"></div></div>
+          <div class="tk"><div class="thumb"></div><div class="date">2026.07.21 TUE</div><div class="t">영상 제목 둘</div><div class="bar"></div></div>
+          <div class="tk"><div class="thumb"></div><div class="date">2026.06.02 TUE</div><div class="t">영상 제목 셋</div><div class="bar"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>3. 세 방향 비교</h2>
+  <table>
+    <tr><th></th><th>A. 무대 조명</th><th>B. 포토카드 바인더</th><th>C. 공연 티켓</th></tr>
+    <tr><td>개성</td><td>강함. 다만 음악 앱·공연 앱과 비슷해 보일 수 있음</td><td>가장 강함. 인물별로 모으는 앱이라는 성격이 바로 보임</td><td>강함. 날짜 기록이 돋보임</td></tr>
+    <tr><td>"칙칙·어두움 금지" 선호</td><td>어두운 바탕이라 위험. 색은 화려함</td><td>밝은 바탕. 잘 맞음</td><td>밝은 바탕. 잘 맞음</td></tr>
+    <tr><td>영상 보기</td><td>가장 좋음 (어두운 바탕)</td><td>재생·쇼츠 화면만 어둡게 두면 문제없음</td><td>재생 화면은 따로 어둡게 둬야 함</td></tr>
+    <tr><td>저사양 PC</td><td>네온 그림자·빛 번짐이 많아 무거워짐</td><td>그림자 1겹 + 마우스 올릴 때만 반짝임. 가벼움</td><td>가장 가벼움</td></tr>
+    <tr><td>작업량</td><td>중간 (색 토큰 교체 위주)</td><td>큼 (밝은 테마 전환 + 카드·배너·인물 줄 모양 변경)</td><td>큼 (밝은 테마 + 서체·장식)</td></tr>
+    <tr><td>위험</td><td>지금과 비슷한 어두운 틀이라 "색만 바뀐" 느낌</td><td>하드코딩된 색이 약 190곳 (흰색 rgba 64, 검정 rgba 26, hex 97). 밝은 테마로 바꿀 때 하나씩 확인 필요</td><td>영어·세리프 장식이 한글 제목과 어울리지 않을 수 있음</td></tr>
+  </table>
+
+  <h2>4. 추천안 B 자세히</h2>
+  <div class="big">
+    <div class="tabs" style="padding:0 0 0 4px"><span>전체</span><span>즐겨찾기</span><span>안 본 영상</span><span>새로 추가</span></div>
+    <div style="background:#fff;border:1px solid #ece5da;border-radius:0 12px 12px 12px;padding:16px">
+      <div style="font-weight:800;font-size:14px;margin-bottom:10px">인물로 둘러보기 <span class="note" style="font-weight:400">— 원형 아이콘 대신 멤버 카드</span></div>
+      <div class="member">
+        <div class="mc"><div class="ph"></div><div class="nm">인물 A</div><div class="ct">영상 12</div></div>
+        <div class="mc"><div class="ph"></div><div class="nm">인물 B</div><div class="ct">영상 8</div></div>
+        <div class="mc"><div class="ph"></div><div class="nm">인물 C</div><div class="ct">영상 6</div></div>
+        <div class="mc"><div class="ph"></div><div class="nm">인물 D</div><div class="ct">영상 5</div></div>
+        <div class="mc"><div class="ph"></div><div class="nm">인물 E</div><div class="ct">영상 3</div></div>
+        <div class="mc"><div class="ph"></div><div class="nm">인물 F</div><div class="ct">영상 2</div></div>
+      </div>
+      <div style="font-weight:800;font-size:14px;margin:18px 0 10px">새로 추가한 영상 <span class="note" style="font-weight:400">— 세로 영상은 세로 카드로</span></div>
+      <div class="row">
+        <div class="pc"><div class="thumb"></div><span class="stamp">26.08.09</span><div class="who">인물 A</div><div class="t">가로 영상 제목</div><div class="meta">3:42 · 조회 12</div><div class="stickers"><span class="stk a">#가수</span><span class="stk b">#직캠</span></div></div>
+        <div class="pc"><div class="thumb v"></div><span class="stamp">26.07.21</span><div class="who">인물 B</div><div class="t">세로 직캠 제목</div><div class="meta">0:58 · 조회 4</div><div class="stickers"><span class="stk c">#치어리더</span></div></div>
+        <div class="pc"><div class="thumb"></div><span class="stamp">26.06.02</span><div class="who">인물 C</div><div class="t">가로 영상 제목</div><div class="meta">4:10 · 조회 7</div><div class="stickers"><span class="stk b">#배우</span></div></div>
+        <div class="empty">로딩 중일 때는<br>빈 카드 자리</div>
+      </div>
+    </div>
+  </div>
+
+  <h3 style="margin-top:22px">적용 항목 (전 → 후)</h3>
+  <table>
+    <tr><th>#</th><th>항목</th><th>지금</th><th>바꾼 뒤</th><th>고칠 파일</th></tr>
+    <tr><td>1</td><td>색</td><td>차콜 <code>#101413</code> + 세이지</td><td>크림 바탕 <code>#f7f3ec</code>, 먹색 글자, 강조색 체리 <code>#e8456b</code> 하나. 재생·쇼츠 화면만 어두운 극장 색 유지</td><td><code>app/globals.css</code> 토큰 + 하드코딩 색 약 190곳</td></tr>
+    <tr><td>2</td><td>로고</td><td>필름 + 재생 아이콘</td><td>바인더 고리 모양 마크 + 한글 "미디어 아카이브" 표기 (영문 병기는 선택)</td><td><code>app/layout.tsx</code>, 아이콘·manifest 이미지</td></tr>
+    <tr><td>3</td><td>영상 카드</td><td>16:9 썸네일 + 회색 글자</td><td>흰 테두리 포토카드, 위쪽에 인물 이름(강조색), 썸네일 위 날짜 도장 <code>26.08.09</code>, 마우스 올리면 반짝임 한 번</td><td><code>components/MediaCard.tsx</code>, CSS</td></tr>
+    <tr><td>4</td><td>세로 영상</td><td>16:9로 잘림</td><td>세로 영상은 3:4 카드. 줄 높이는 가로 카드 기준으로 맞춤</td><td><code>MediaCard.tsx</code> (이미 있는 width·height 값 사용)</td></tr>
+    <tr><td>5</td><td>홈 배너</td><td>왼쪽 글, 오른쪽 넓은 썸네일</td><td>"오늘의 한 장": 살짝 기운 큰 포토카드 + 스티커 태그. 미리보기 영상은 그대로</td><td><code>components/HomeHero.tsx</code></td></tr>
+    <tr><td>6</td><td>인물 줄</td><td>원형 프로필</td><td>3:4 멤버 카드 + 영상 개수</td><td><code>components/PersonStories.tsx</code></td></tr>
+    <tr><td>7</td><td>태그</td><td><code>#가수 #직캠</code> 회색 글자</td><td>스티커 칩. 태그 이름으로 정해지는 파스텔 3~6색</td><td><code>MediaCard.tsx</code>, CSS</td></tr>
+    <tr><td>8</td><td>목록 필터</td><td>버튼 줄</td><td>바인더 인덱스 탭 모양 (전체·즐겨찾기·안 본 영상·새로 추가)</td><td><code>components/MediaGrid.tsx</code> 바깥 모양만</td></tr>
+    <tr><td>9</td><td>로딩·빈 화면</td><td>회색 상자</td><td>점선 빈 카드 자리 ("아직 모으지 않은 카드")</td><td><code>app/loading.tsx</code>, CSS</td></tr>
+    <tr><td>10</td><td>가벼움</td><td><code>backdrop-filter</code> 16곳</td><td>불투명 또는 반투명 단색으로 교체</td><td><code>app/globals.css</code></td></tr>
+  </table>
+  <p class="note" style="margin-top:8px">기능은 빼거나 바꾸지 않습니다. 화면 구조와 데이터 흐름은 그대로 두고, 모양(CSS)과 카드·배너·인물 줄 컴포넌트의 마크업만 고칩니다.</p>
+
+  <h2>5. 정해 주실 것</h2>
+  <div class="box">
+    <ul class="facts">
+      <li><b>방향:</b> A·B·C 중 하나, 또는 섞기 (예: B를 기본으로 하고 재생·쇼츠 화면은 A의 무대 조명).</li>
+      <li><b>테마:</b> 밝은 테마 하나로 바꿀지, 지금의 어두운 테마를 남겨 두고 설정에서 고르게 할지. 둘 다 두면 하드코딩 색 정리가 필수이고 작업량이 늘어납니다.</li>
+      <li><b>강조색:</b> 체리 <code>#e8456b</code> 외에 라일락·코랄 등 다른 색을 원하시는지.</li>
+      <li><b>제목 서체:</b> 지금은 Pretendard 하나입니다. 제목용 한글 서체를 하나 더 넣을지. 넣는다면 오프라인 배포판에서도 보이도록 OFL 서체를 로컬 파일로 포함해야 합니다.</li>
+      <li><b>적용 순서:</b> 1·3·4·10(색, 카드, 세로 카드, 가벼움)을 먼저 하고 나머지는 화면을 보며 진행하는 방식을 권합니다.</li>
+    </ul>
+  </div>
+
+  <h2>6. 적용 현황 — B안 1단계 (1·3·4·10)</h2>
+  <table>
+    <tr><th>#</th><th>적용한 내용</th></tr>
+    <tr><td>1</td><td>밝은 테마 하나로 전환. 크림 바탕 <code>#f7f3ec</code>, 글자 <code>#24212a</code>, 강조색 체리 <code>#e03a62</code>(흰 글자 대비를 위해 검토안 <code>#e8456b</code>보다 조금 진하게). 색은 <code>:root</code> 토큰과 채널 토큰(<code>--ink-rgb</code>·<code>--primary-rgb</code> 등)으로 모았고, 하드코딩 색은 토큰으로 바꿈(영상·썸네일 위에 얹히는 버튼·배지는 흰색 유지). 처음에는 재생·쇼츠 화면만 어두운 극장 색이었으나, 사용자 요청(2026-11-18)으로 재생·쇼츠도 같은 밝은 테마를 씀. 영상 틀·쇼츠 영상 영역만 검정이고, 플레이어 아래 장면 막대는 밝은 바탕에 맞게 먹색 막대 + 체리 위치 점으로 바꿈. <code>themeColor</code>·manifest 색도 크림으로</td></tr>
+    <tr><td>3</td><td>포토카드: 흰 종이 테두리(6px)·옅은 그림자, 마우스를 올리면 반짝임 한 번(움직임 줄이기 설정이면 없음). 썸네일 오른쪽 위에 날짜 도장 <code>YY.MM.DD</code>(촬영일, 없으면 추가일, <code>lib/format-media.ts</code> <code>formatStampDate</code>) — 수정 버튼이 같은 자리에 나올 때는 숨김. 메타 줄의 날짜는 화면 낭독기용으로만 남김. 인물 이름은 강조색</td></tr>
+    <tr><td>4</td><td>세로 영상: 검토안의 3:4 카드 대신 줄 높이를 맞추려고 16:9 틀을 유지. 실제 썸네일(유튜브)은 세로 영상도 1280×720 그림이라 잘리는 부분이 없음을 확인. 대신 DB의 원본 크기(<code>width</code>·<code>height</code>)로 세로 영상이면 썸네일 왼쪽 아래에 "세로" 표시. 썸네일 그림 자체가 세로일 때만 잘라 내지 않고 통째로 보이게 하고 양옆에 같은 그림을 옅게 깜(blur 없음)</td></tr>
+    <tr><td>10</td><td><code>backdrop-filter</code> 모두 제거, 불투명·반투명 단색으로 교체</td></tr>
+  </table>
+  <p class="note" style="margin-top:8px">남은 항목(2 로고, 5 홈 배너, 6 멤버 카드, 7 스티커 태그, 8 인덱스 탭, 9 빈 카드 로딩)은 아래 2단계에서 적용.</p>
+
+  <h2>7. 적용 현황 — B안 2단계 (2·5·6·7·8·9)</h2>
+  <table>
+    <tr><th>#</th><th>적용한 내용</th></tr>
+    <tr><td>2</td><td>로고: 바인더 고리 두 개에 끼운 포토카드 모양(체리 바탕·흰 선), 이름은 한글 "미디어<b>아카이브</b>"(<code>app/layout.tsx</code>, 메뉴 서랍 <code>Nav.tsx</code>). 앱 아이콘(<code>favicon.ico</code>·<code>apple-icon.png</code>·<code>icon-192/512.png</code>)도 같은 모양으로 다시 만듦. 탭 제목·manifest 이름 "Media Archive"는 그대로</td></tr>
+    <tr><td>5</td><td>홈 배너 "오늘의 한 장": 왼쪽 글, 오른쪽 2.5° 기운 큰 포토카드(위에 마스킹테이프, 아래 인물 이름). 바탕은 점 무늬 속지. 미리보기 영상은 카드 안에서 그대로. 휴대폰은 카드가 위, 글이 아래</td></tr>
+    <tr><td>6</td><td>인물 줄: 원형 대신 3:4 멤버 카드(사진·이름·영상 개수), 새 영상이 있으면 사진 위 NEW, 고른 인물은 체리 테두리</td></tr>
+    <tr><td>7</td><td>태그 스티커: <code>components/StickerTags.tsx</code>. 색은 태그 이름으로 정해지는 6색(<code>lib/format-media.ts</code> <code>stickerTone</code>, 같은 태그는 어디서나 같은 색, 글자 대비 4.5:1 이상). 카드는 3개 + "+N", 배너도 3개</td></tr>
+    <tr><td>8</td><td>인덱스 탭: 검색 막대 아래 "전체·즐겨찾기·안 본 영상·새로 추가". 즐겨찾기·안 본 영상은 로그인했을 때만. "새로 추가"는 최근 30일 추가(<code>?days=30</code>). 탭은 즐겨찾기·시청 상태·기간 조건만 바꾸고 검색어·인물·태그는 그대로 둠. 이전의 검색 막대 "즐겨찾기" 버튼은 탭으로 옮김</td></tr>
+    <tr><td>9</td><td>불러오는 중(<code>app/loading.tsx</code>): 회색 상자 대신 점선 빈 카드 자리(+ 표시), 움직임 줄이기 설정이 아니면 천천히 깜빡임</td></tr>
+  </table>
+</div>
+</body>
+</html>

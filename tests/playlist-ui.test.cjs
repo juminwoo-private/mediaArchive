@@ -7,6 +7,7 @@ const { modules } = require('./helpers.cjs');
 const load = modules({
   'next/navigation': { useRouter: () => ({ refresh() {} }) },
   '@/components/Toast': { useToast: () => () => {} },
+  './PlaylistAlbumCover.module.css': { cover: 'album-cover', photos: 'album-photos', photo: 'album-photo', placeholder: 'album-placeholder', tab: 'album-tab', count: 'album-count' },
   'next/link': { __esModule: true, default: ({ children, ...props }) => React.createElement('a', props, children) },
   'next/image': { __esModule: true, default: props => {
     const attributes = { ...props }; delete attributes.fill; delete attributes.unoptimized;
@@ -17,8 +18,8 @@ const Library = load('components/PlaylistLibrary.tsx').default;
 const Editor = load('components/SmartPlaylists.tsx').default;
 const PlaylistEditor = load('components/PlaylistEditor.tsx').default;
 const display = load('lib/playlist-display.ts');
-const regular = { id: 'manual', name: '무대 모음', count: 3, cover: 'https://example.com/cover.webp', firstMediaId: 'm1' };
-const smart = { id: 'smart', name: '카리나 미시청', count: 7, cover: 'https://example.com/smart.webp', firstMediaId: 'm2', query: '?person=카리나&watched=unwatched&days=7' };
+const regular = { id: 'manual', name: '무대 모음', count: 3, covers: ['https://example.com/cover.webp', 'https://example.com/another.webp'], firstMediaId: 'm1' };
+const smart = { id: 'smart', name: '카리나 미시청', count: 7, covers: ['https://example.com/smart.webp'], firstMediaId: 'm2', query: '?person=카리나&watched=unwatched&days=7' };
 
 test('재생목록 상세 화면은 비어 있거나 영상이 있어도 곡·영상 추가 버튼을 제공한다', () => {
   for (const initialItems of [[], [{ id: 'm1', title: 'More', thumb: null, durationSec: 42, personName: '아일릿' }]]) {
@@ -37,6 +38,9 @@ test('일반·스마트 목록을 같은 카드 목록에 표시하고 표지·�
   assert.match(html, /3개/); assert.match(html, /7개/);
   assert.match(html, /인물: 카리나/); assert.match(html, /안 본 영상/); assert.match(html, /최근 7일 추가/);
   assert.match(html, /src="https:\/\/example.com\/smart.webp"/);
+  assert.match(html, /class="album-photos" data-count="2"[^>]*>.*src="https:\/\/example.com\/another.webp"/);
+  assert.match(html, /class="album-photos" data-count="1"[^>]*>.*src="https:\/\/example.com\/smart.webp"/);
+  assert.equal((html.match(/class="album-tab" aria-hidden="true">자동/g) ?? []).length, 1);
   assert.match(html, /href="\/play\/m1\?list=manual"/);
   assert.match(html, /href="\/play\/m2\?[^\"]*watched=unwatched[^\"]*from=library"/);
   assert.match(html, /카리나 미시청 스마트 목록 수정/);
@@ -58,21 +62,42 @@ test('영상이나 기존 목록이 없어도 이름만 입력해 바로 추가�
 });
 
 test('빈 일반 재생목록을 카드로 유지하고 보관함에서 영상을 담는 경로를 제공한다', () => {
-  const html = renderToStaticMarkup(React.createElement(Library, { playlists: [{ ...regular, count: 0, cover: null, firstMediaId: null }], smartPlaylists: [] }));
+  const html = renderToStaticMarkup(React.createElement(Library, { playlists: [{ ...regular, count: 0, covers: [], firstMediaId: null }], smartPlaylists: [] }));
   assert.match(html, /무대 모음 일반 재생목록 열기/);
   assert.match(html, /0개/);
   assert.match(html, /아직 담은 영상이 없습니다/);
+  assert.match(html, /class="album-placeholder"/);
   assert.match(html, /href="\/library"[^>]*>보관함에서 영상 담기/);
   assert.doesNotMatch(html, /모두 재생/);
 });
 
 test('일반 목록이 없고 스마트 목록만 있어도 빈 화면으로 오인하지 않으며 0개 목록도 찾을 수 있다', () => {
-  const html = renderToStaticMarkup(React.createElement(Library, { playlists: [], smartPlaylists: [{ ...smart, count: 0, cover: null, firstMediaId: null }] }));
+  const html = renderToStaticMarkup(React.createElement(Library, { playlists: [], smartPlaylists: [{ ...smart, count: 0, covers: [], firstMediaId: null }] }));
   assert.doesNotMatch(html, /아직 재생목록이 없습니다/);
   assert.match(html, /카리나 미시청/); assert.match(html, /0개/);
   assert.match(html, /현재 조건에 맞는 영상이 없습니다/);
   assert.match(html, /목록 보기/);
   assert.doesNotMatch(html, /href="\/play\//);
+});
+
+test('앨범 표지는 같은 인물과 같은 이미지를 거르고 확실히 다른 인물을 세 장까지 담는다', () => {
+  const media = (id, personId, thumbnailPath) => ({ id, person: personId ? { id: personId } : null, thumbnailPath });
+  const a = 'https://example.com/a.webp';
+  const b = 'https://example.com/b.webp';
+  const c = 'https://example.com/c.webp';
+  const d = 'https://example.com/d.webp';
+  const first = media('m1', 'p1', a);
+  const repeat = media('m2', 'p1', b);
+  const unknown = media('m3', null, b);
+  const duplicate = media('m4', 'p2', a);
+  const second = media('m5', 'p2', b);
+  const third = media('m6', 'p3', c);
+  const fourth = media('m7', 'p4', d);
+  const missing = media('missing', 'p5', null);
+  assert.deepEqual(display.playlistCoverImages([missing, first, repeat, unknown, duplicate, second, third, fourth]), [a, b, c]);
+  assert.deepEqual(display.playlistCoverImages([first, repeat, unknown, duplicate]), [a]);
+  assert.deepEqual(display.playlistCoverImages([missing, unknown, first]), [b]);
+  assert.deepEqual(display.playlistCoverImages([missing]), []);
 });
 
 test('스마트 수정 폼에 이름·기본 조건·추가 조건·사용자 지정 기간이 그대로 채워진다', () => {

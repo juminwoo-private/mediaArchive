@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
 import SmartPlaylists from "@/components/SmartPlaylists";
+import PlaylistAlbumCover from "@/components/PlaylistAlbumCover";
 import { smartPlaylistConditions, smartPlaylistPlayQuery, type PlaylistSummary, type SmartPlaylistSummary } from "@/lib/playlist-display";
 import { normalizeText } from "@/lib/media-filter";
 
@@ -172,18 +172,7 @@ export default function PlaylistLibrary({ playlists, smartPlaylists }: { playlis
             const key = `${p.kind}:${p.id}`;
             const href = smart ? `/library${p.query}` : `/playlists/${p.id}`;
             return <li key={key} className={`playlist-card${smart ? " is-smart" : ""}${createdKey === key ? " is-created" : ""}`}>
-              <Link href={href} className="playlist-cover" aria-label={`${p.name} ${smart ? "스마트" : "일반"} 재생목록 열기`}>
-                {p.cover ? (
-                  <Image src={p.cover} alt="" fill unoptimized />
-                ) : (
-                  <span className="thumb-placeholder"><Icon name={smart ? "slidersHorizontal" : "listVideo"} size={30} strokeWidth={1.5} /></span>
-                )}
-                <span className={`playlist-kind-badge${smart ? " is-smart" : ""}`}><Icon name={smart ? "slidersHorizontal" : "listVideo"} size={13} />{smart ? "스마트" : "일반"}</span>
-                <span className="playlist-cover-count">
-                  <Icon name="listVideo" size={14} />
-                  {p.count}개
-                </span>
-              </Link>
+              <PlaylistAlbumCover href={href} name={p.name} smart={smart} covers={p.covers} count={p.count} />
 
               <div className="playlist-card-body">
                 {!smart && editingId === p.id ? (

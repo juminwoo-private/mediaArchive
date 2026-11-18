@@ -7,6 +7,7 @@ import MediaCard from "@/components/MediaCard";
 import ContinueWatching, { type ContinueItem } from "@/components/ContinueWatching";
 import PersonStories, { type PersonStory } from "@/components/PersonStories";
 import HomeHero from "@/components/HomeHero";
+import SubtitleSearch from "@/components/SubtitleSearch";
 import MediaRow from "@/components/MediaRow";
 import BulkActionBar from "@/components/BulkActionBar";
 import MediaTable from "@/components/MediaTable";
@@ -27,6 +28,9 @@ const EAGER_CARD_COUNT = 4;
 const isAddedSince = (m: { createdAt: string | Date }, since: number | null) =>
   since !== null && new Date(m.createdAt).getTime() > since;
 
+// 인덱스 탭 "새로 추가"가 보여 주는 기간(일)
+const NEW_TAB_DAYS = 30;
+
 interface MediaItem {
   id: string;
   title: string;
@@ -40,6 +44,7 @@ interface MediaItem {
   viewCount: number;
   durationSec?: number | null;
   fileSize?: number | null;
+  width?: number | null;
   height?: number | null;
   isFavorite?: boolean;
   progress?: number;
@@ -310,15 +315,33 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
   const showFeed = mode === "discover" && !isEmptyLibrary && !isFiltered && sortBy === DEFAULT_SORT && currentPage === 1 && !selectMode;
   const latestRow = rows.find(row => row.kind === "latest");
 
+  // 인덱스 탭은 즐겨찾기·시청 상태·최근 추가 조건을 하나씩 고른다 (인물·태그·검색어는 그대로 둔다)
+  type IndexTab = "all" | "fav" | "unwatched" | "new";
+  const indexTabs: { value: IndexTab; label: string; title?: string }[] = [
+    { value: "all", label: "전체" },
+    ...(session ? [{ value: "fav" as const, label: "즐겨찾기" }, { value: "unwatched" as const, label: "안 본 영상" }] : []),
+    { value: "new", label: "새로 추가", title: `최근 ${NEW_TAB_DAYS}일에 추가한 영상` },
+  ];
+  const activeIndexTab: IndexTab | null =
+    !favOnly && !watchedFilter && !daysFilter ? "all"
+    : favOnly && !watchedFilter && !daysFilter ? "fav"
+    : !favOnly && watchedFilter === "unwatched" && !daysFilter ? "unwatched"
+    : !favOnly && !watchedFilter && daysFilter === NEW_TAB_DAYS ? "new"
+    : null;
+  const selectIndexTab = (tab: IndexTab) => {
+    setFavOnly(tab === "fav");
+    setWatchedFilter(tab === "unwatched" ? "unwatched" : "");
+    setDaysFilter(tab === "new" ? NEW_TAB_DAYS : 0);
+    setPage(1);
+  };
+
   return (
     <div className={`library-page${mode === "discover" ? " discovery-home" : ""}`}>
-      <div className="page-header library-page-header">
+      {mode === "discover" ? <h1 className="sr-only">영상 둘러보기</h1> : <div className="page-header library-page-header">
         <div>
-          <p className="page-eyebrow">{mode === "discover" ? "둘러보기" : "영상 보관함"}</p>
-          <h1 className="page-title">{mode === "discover" ? "좋아하는 순간, 새로운 발견." : "전체 영상"}</h1>
-          <p className="page-subtitle">
-            {mode === "discover" ? "좋아하는 인물부터 새로운 영상까지, 한곳에서." : "인물과 태그로 찾고, 원하는 방식으로 정리하세요."}
-          </p>
+          <p className="page-eyebrow">영상 보관함</p>
+          <h1 className="page-title">전체 영상</h1>
+          <p className="page-subtitle">인물과 태그로 찾고, 원하는 방식으로 정리하세요.</p>
         </div>
         {mode === "library" && (
           <details className="library-collection-info">
@@ -336,7 +359,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
             추가
           </Link>
         )}
-      </div>
+      </div>}
 
       {/* 검색 + 정렬 — 홈 맨 위에 두고, 검색·필터·정렬을 바꾸면 아래 피드 대신 결과 목록이 바로 올라온다 */}
       <div className="library-toolbar" role="search">
@@ -363,12 +386,12 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
             )}
           </span>
         </div>
-        {hasFilterOptions && (
+        {(hasFilterOptions || showFeed) && (
           <button
             type="button"
             className="btn btn-secondary"
             aria-expanded={showFilters}
-            aria-controls="library-filters"
+            aria-controls={[!isEmptyLibrary && "library-index-tabs", hasFilterOptions && "library-filters"].filter(Boolean).join(" ")}
             onClick={() => setShowFilters(v => !v)}
           >
             <Icon name="slidersHorizontal" size={16} />
@@ -376,18 +399,19 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
             {activeFilterCount > 0 && <span className="nav-badge" aria-label={`${activeFilterCount}개 적용됨`}>{activeFilterCount}</span>}
           </button>
         )}
-        {session && !showFeed && (
-          <button
-            type="button"
-            className="btn btn-secondary library-fav"
-            aria-pressed={favOnly}
-            onClick={() => handleFavOnly(!favOnly)}
-          >
-            <Icon name="heart" size={16} fill={favOnly ? "currentColor" : "none"} />
-            즐겨찾기
-          </button>
-        )}
+        {mode === "discover" && <div className="home-subtitle-search"><SubtitleSearch /></div>}
       </div>
+
+      {/* 바인더 인덱스 탭: 자주 쓰는 목록을 한 번에 (즐겨찾기·안 본 영상은 로그인 사용자만) */}
+      {!isEmptyLibrary && (!showFeed || showFilters) && (
+        <div className="index-tabs" id="library-index-tabs" role="group" aria-label="목록 고르기">
+          {indexTabs.map(tab => (
+            <button key={tab.value} type="button" className="index-tab" aria-pressed={activeIndexTab === tab.value} onClick={() => selectIndexTab(tab.value)} title={tab.title}>
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {search.trim() && (
         <p className="search-hint" id="library-search-hint">
@@ -395,8 +419,8 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
         </p>
       )}
 
-      {daysFilter > 0 && <button className="chip chip-removable" onClick={() => { setDaysFilter(0); setPage(1); }}>최근 {daysFilter}일 조건 해제</button>}
-      {session && savedFilters.hasLocal && <button className="btn btn-ghost btn-sm" onClick={savedFilters.importLocal}>이 기기에 저장한 조건을 계정으로 가져오기</button>}
+      {daysFilter > 0 && daysFilter !== NEW_TAB_DAYS && <button className="chip chip-removable" onClick={() => { setDaysFilter(0); setPage(1); }}>최근 {daysFilter}일 조건 해제</button>}
+      {session && savedFilters.hasLocal && (!showFeed || showFilters) && <button className="btn btn-ghost btn-sm" onClick={savedFilters.importLocal}>이 기기에 저장한 조건을 계정으로 가져오기</button>}
       {/* 로그인 시 검색 조건을 계정에 저장해 기기 간 동기화한다. */}
       {!showFeed && sortedMedia.length > 0 && (savedFilters.list.length > 0 || listQuery) && (
         <div className="saved-filters" role="group" aria-label="저장한 조건">
@@ -486,14 +510,13 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
       {/* 추천·보다 만 영상·가로 줄 — 조건 없이 첫 페이지를 볼 때만 */}
       {showFeed && (
         <>
+          {featured && <div id="today-pick"><HomeHero media={featured} reason={feed.featuredReason} /></div>}
+          <ContinueWatching items={continueWatching} />
           <nav className="discovery-jump-links" aria-label="영상 둘러보기">
-            {featured && <a href="#today-pick" aria-current="location">오늘의 발견</a>}
             {latestRow && <a href="#new-videos">새 영상</a>}
             {stories.length > 0 && <a href="#browse-people">인물별 보기</a>}
             <Link href="/library">전체 영상 <Icon name="chevronRight" size={14} /></Link>
           </nav>
-          {featured && <div id="today-pick"><HomeHero media={featured} reason={feed.featuredReason} /></div>}
-          <ContinueWatching items={continueWatching} />
           {latestRow && <MediaRow kind={latestRow.kind} title={latestRow.title} items={latestRow.items} isNew={m => isAddedSince(m, newSince)} />}
           {browseTags.length > 0 && (
             <section className="discovery-topics" aria-labelledby="browse-topics-title">

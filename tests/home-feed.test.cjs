@@ -15,7 +15,7 @@ function load(relative) {
   return mod.exports;
 }
 const { buildHomeFeed } = load("lib/home-feed.ts");
-const { formatMediaDate, displayTitle } = load("lib/format-media.ts");
+const { formatMediaDate, formatStampDate, displayTitle, stickerTone } = load("lib/format-media.ts");
 const media = (id, name = "인물") => ({ id, person: { name }, thumbnailPath: `/media/${id}.webp`, viewCount: 3 });
 
 test("추천·신규·추가 탐색 구역은 같은 영상을 반복하지 않고 최근 순서를 유지한다", () => {
@@ -54,6 +54,24 @@ test("잘못된 촬영일은 숨기고 정상 촬영일·추가일은 표시한�
   assert.equal(formatMediaDate(null), "");
   assert.equal(formatMediaDate("2999-01-01"), "");
   assert.ok(formatMediaDate("2025-07-04T12:00:00+09:00").includes("2025"));
+});
+
+test("포토카드 날짜 도장은 YY.MM.DD로 쓰고 잘못된 날짜는 비운다", () => {
+  assert.equal(formatStampDate(new Date(2026, 7, 9)), "26.08.09");
+  assert.equal(formatStampDate(new Date(2000, 0, 1)), "00.01.01");
+  assert.equal(formatStampDate("1111-01-01"), "");
+  assert.equal(formatStampDate(null), "");
+});
+
+test("태그 스티커 색은 1~6 중 하나이고 같은 태그는 늘 같은 색이다", () => {
+  const names = ["가수", "직캠", "치어리더", "배우", "잇지", "아일릿", "ITZY", "itzy "];
+  for (const name of names) {
+    const tone = stickerTone(name);
+    assert.ok(tone >= 1 && tone <= 6, `${name}: ${tone}`);
+    assert.equal(stickerTone(name), tone);
+  }
+  assert.equal(stickerTone("ITZY"), stickerTone("itzy "));
+  assert.ok(new Set(names.map(stickerTone)).size > 1, "여러 색으로 나뉜다");
 });
 
 test("목록 제목은 끝의 해시태그만 정리하고 원문이나 제목 안의 의미는 유지한다", () => {

@@ -40,7 +40,7 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
   const items = pageResult.items.map(enrich);
   const continueWatching = resume.map(p => ({ ...enrich(p.media), position: p.position }));
   return (
-    <><SubtitleSearch /><MediaGrid
+    <>{mode === "library" && <SubtitleSearch />}<MediaGrid
       mode={mode}
       initialMedia={items}
       feedMedia={media.map(enrich)}

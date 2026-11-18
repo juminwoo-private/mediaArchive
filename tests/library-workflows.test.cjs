@@ -142,11 +142,11 @@ test("스마트 카드의 표지·영상 수는 시청 상태에 따라 갱신�
   const id = (await views.savedViews(owner.id)).find(v => v.name === '동적 카드 검증').id;
   try {
     let card = (await smart.smartPlaylistSummaries(owner)).find(v => v.id === id);
-    assert.equal(card.count, 1); assert.equal(card.firstMediaId, 'smart-visible'); assert.equal(card.cover, 'https://example.com/public.webp');
+    assert.equal(card.count, 1); assert.equal(card.firstMediaId, 'smart-visible'); assert.deepEqual(card.covers, ['https://example.com/public.webp']);
     assert.deepEqual(await smart.smartPlaylistSummaries({ ...owner, id: 'other' }), []);
     await db.watchProgress.create({ data: { userId: owner.id, mediaId: 'smart-visible', completed: true, position: 100, duration: 100 } });
     card = (await smart.smartPlaylistSummaries(owner)).find(v => v.id === id);
-    assert.equal(card.count, 0); assert.equal(card.cover, null); assert.equal(card.firstMediaId, null);
+    assert.equal(card.count, 0); assert.deepEqual(card.covers, []); assert.equal(card.firstMediaId, null);
     assert.equal(card.name, '동적 카드 검증');
     card = (await smart.smartPlaylistSummaries({ ...owner, secretMode: true })).find(v => v.id === id);
     assert.equal(card.count, 1); assert.equal(card.firstMediaId, 'smart-hidden');

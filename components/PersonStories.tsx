@@ -23,7 +23,7 @@ interface PersonStoriesProps {
   onSelect: (name: string) => void;
 }
 
-/** 홈 인물 목록. 누르면 그 인물 영상만 보고, 다시 누르면 해제. 마우스로 끌어 좌우 이동 */
+/** 홈 인물 목록(3:4 멤버 카드). 누르면 그 인물 영상만 보고, 다시 누르면 해제. 마우스로 끌어 좌우 이동 */
 export default function PersonStories({ stories, selected, onSelect }: PersonStoriesProps) {
   const { dragging, handlers } = useDragScroll();
   if (stories.length === 0) return null;
@@ -46,14 +46,12 @@ export default function PersonStories({ stories, selected, onSelect }: PersonSto
                 onClick={() => onSelect(selected === story.name ? "" : story.name)}
                 title={`${story.name} · 영상 ${story.count}개`}
               >
-                <span className="story-ring">
-                  <span className="story-avatar">
-                    {thumb ? <Image src={thumb} alt="" fill unoptimized /> : story.name.charAt(0)}
-                  </span>
+                <span className="story-photo">
+                  {thumb ? <Image src={thumb} alt="" fill unoptimized /> : <span className="story-initial">{story.name.charAt(0)}</span>}
+                  {story.hasNew && <span className="story-new">NEW<span className="sr-only"> 새 영상 있음</span></span>}
                 </span>
                 <span className="story-name">{story.name}</span>
                 <span className="story-count">영상 {story.count}개</span>
-                {story.hasNew && <span className="sr-only">새 영상 있음</span>}
               </button>
             </li>
           );

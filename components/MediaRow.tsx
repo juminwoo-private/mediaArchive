@@ -71,7 +71,7 @@ export default function MediaRow({ kind, title, items, isNew }: MediaRowProps) {
       <ul ref={railRef} className={`media-row-list${dragging ? " is-dragging" : ""}`} {...handlers}>
         {items.map(media => (
           <li key={media.id}>
-            <MediaCard media={media} isNew={isNew?.(media) ?? false} />
+            <MediaCard media={media} variant={kind === "related" ? "library" : "feed"} isNew={isNew?.(media) ?? false} />
           </li>
         ))}
       </ul>

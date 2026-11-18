@@ -27,7 +27,7 @@ export function libraryWhere(filter: LibraryFilter, user: SessionUser | null): P
 
 export const libraryItemSelect = {
   id: true, title: true, thumbnailPath: true, sourceUrl: true, createdAt: true, recordedAt: true,
-  viewCount: true, durationSec: true, fileSize: true, height: true, userId: true, memo: true,
+  viewCount: true, durationSec: true, fileSize: true, width: true, height: true, userId: true, memo: true,
   person: { select: { id: true, name: true, profileImage: true } },
   tags: { select: { tagId: true, tag: { select: { name: true } } } },
   markers: { select: { label: true, startSec: true }, orderBy: { startSec: "asc" as const } },
