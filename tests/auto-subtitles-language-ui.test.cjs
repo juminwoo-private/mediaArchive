@@ -41,8 +41,8 @@ test("자막이 있을 때 완료 또는 일시 중지 상태에서 SRT 저장�
 });
 
 test("자막 불러오기는 영상 편집 권한이 있는 사용자에게 표시한다", () => {
-  assert.match(player("none", null), /자막 불러오기/);
-  assert.doesNotMatch(player("none", null, 0, false), /자막 불러오기/);
+  assert.match(player("none", null), /<details class="player-subtitle-tools"><summary[^>]*>자막 관리<\/summary>.*자막 불러오기.*<\/details>/);
+  assert.doesNotMatch(player("none", null, 0, false), /자막 관리|자막 불러오기/);
 });
 
 test("처음 시작할 때 원문 언어를 선택할 수 있으며, 번역을 완료한 영상은 기존처럼 표시한다", () => {

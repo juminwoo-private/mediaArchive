@@ -23,8 +23,8 @@ interface NavLink {
 
 const LINKS: NavLink[] = [
   { href: "/", label: "홈", icon: "home" },
-  { href: "/library", label: "보관함", icon: "film" },
-  { href: "/shorts", label: "쇼츠", icon: "smartphone" },
+  { href: "/library", label: "보관함", icon: "photoCards" },
+  { href: "/shorts", label: "쇼츠", icon: "verticalVideo" },
   { href: "/discover", label: "영상 탐색", icon: "search", access: "user" },
   { href: "/playlists", label: "재생목록", icon: "listVideo", access: "user" },
   { href: "/stats", label: "나의 리포트", icon: "barChart", access: "user", inUserMenu: true },

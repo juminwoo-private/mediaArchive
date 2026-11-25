@@ -93,11 +93,24 @@
 }
 
 .tab {
-  top: 0;
-  border-radius: 0 0 var(--radius-xs) var(--radius-xs);
+  top: 0.95rem;
+  right: 0;
+  padding: 0.25rem 0.85rem 0.25rem 0.65rem;
+  border-radius: var(--radius-xs) 0 0 var(--radius-xs);
   background: var(--sticker-1-bg);
   color: var(--sticker-1-ink);
   box-shadow: var(--shadow-sm);
+}
+
+.tab::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 0.45rem;
+  height: 0.45rem;
+  background: color-mix(in srgb, var(--sticker-1-bg), var(--sticker-1-ink) 28%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
 }
 
 .count {

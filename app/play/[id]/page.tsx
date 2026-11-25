@@ -178,7 +178,8 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
   const outfits = await getOutfits(media.id);
   const outfitStatus = outfitAnalysisStatus();
   // 검색 결과의 장면 링크(?t=초)로 들어오면 그 시각부터 재생
-  const startAt = Math.max(0, Number(typeof query.t === "string" ? query.t : 0) || 0);
+  const requestedTime = typeof query.t === "string" && query.t.trim() ? Number(query.t) : NaN;
+  const startAt = Number.isFinite(requestedTime) && requestedTime >= 0 ? requestedTime : undefined;
 
   const canEdit = canEditMedia(user, media);
   const fileExists = Boolean(media.filePath) && fs.existsSync(resolveMediaPath(media.filePath));
@@ -277,7 +278,7 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
           resumeFrom={resumePosition(userState.progress.get(media.id))}
           trackProgress={Boolean(user)}
           next={nextMedia ? { href: `/play/${nextMedia.id}${listQuery}`, title: nextMedia.title } : null}
-          queue={{ items: context.queue.map(({ id, title }) => ({ id, title })), listQuery }}
+          queue={{ items: context.queue.map(({ id, title, thumbnailPath }) => ({ id, title, poster: getThumbnailSrc(id, thumbnailPath) ?? undefined })), listQuery }}
           autoSubtitles={{ available: autoSubtitlesAvailable(), canStart: Boolean(canEdit), status: autoSubtitleInfo(media, Infinity).status }}
           markers={markers.segments}
           chapters={markers.chapters}

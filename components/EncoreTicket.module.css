@@ -1,0 +1,63 @@
+.ticket {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  margin-block: 1rem 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-1);
+}
+.stub {
+  display: grid;
+  align-content: center;
+  gap: .2rem;
+  padding: 1rem 1.4rem;
+  background: var(--primary-soft);
+  border-radius: 13px 0 0 13px;
+  border-right: 2px dashed var(--border-strong);
+  color: var(--primary-text);
+}
+.stub h2 { font-size: 1.12rem; letter-spacing: -.035em; }
+.stub time { font-size: .78rem; color: var(--text-secondary); }
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: .85rem 1.25rem;
+  color: var(--foreground);
+  border-radius: 0 13px 13px 0;
+}
+.entry:hover, .entry:focus-visible { background: var(--primary-soft); }
+.photo {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: clamp(5rem, 10vw, 9rem);
+  aspect-ratio: 16 / 10;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.photo img { object-fit: cover; }
+.copy { min-width: 0; display: grid; gap: .2rem; }
+.origin, .scene { color: var(--text-secondary); font-size: .81rem; }
+.scene { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.copy strong { font-size: 1.14rem; line-height: 1.35; overflow-wrap: anywhere; }
+.action {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: .4rem;
+  margin-inline-start: auto;
+  color: var(--primary-text);
+  font-size: .86rem;
+  font-weight: 700;
+}
+@media (max-width: 700px) {
+  .ticket { grid-template-columns: minmax(0, 1fr); }
+  .stub { display: flex; align-items: center; gap: .45rem; padding: .55rem .85rem; border: 0; border-bottom: 2px dashed var(--border-strong); border-radius: 13px 13px 0 0; }
+  .stub time { margin-inline-start: auto; }
+  .entry { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .3rem .75rem; padding: .85rem; border-radius: 0 0 13px 13px; }
+  .photo { grid-row: span 2; }
+  .action { grid-column: 2; margin: 0; }
+}

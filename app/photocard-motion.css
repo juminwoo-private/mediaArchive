@@ -1,6 +1,63 @@
 /* The link stays still while the paper and its reflection move together. */
 .home-hero-sleeve { display: block; min-width: 0; }
+.home-hero-sleeve[data-swipe] { touch-action: pan-y pinch-zoom; }
+.scene-touch-hint { display: none; }
+.scene-key-hint { display: none; }
+.home-hero-scene-options:has(button[aria-keyshortcuts]:focus-visible) + .scene-key-hint { display: inline; }
+@media (any-pointer: coarse) { .scene-touch-hint { display: inline; } }
 .home-hero-sleeve .home-hero-card { pointer-events: none; }
+
+/* A record peeks out behind the paper cover of a music feature. */
+.home-hero[data-record] .home-hero-sleeve {
+  position: relative;
+  isolation: isolate;
+  padding-inline-end: 12%;
+}
+.home-hero[data-record] .home-hero-sleeve::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  right: 0;
+  height: 97%;
+  max-width: 73%;
+  aspect-ratio: 1;
+  border: 1px solid #443b48;
+  border-radius: 50%;
+  box-shadow: 3px 8px 15px rgba(var(--ink-rgb), .16);
+  transform: translateY(-50%);
+  background:
+    radial-gradient(circle closest-side, #ede6db 0 3%, var(--sleeve-color) 3.5% 34%, transparent 35%),
+    repeating-radial-gradient(circle closest-side, transparent 0 3px, #ffffff22 3px 4px),
+    conic-gradient(from 28deg, #23212b, #575260 12%, #222027 26%, #141318 43%, #524954 62%, #201e26 78%, #47424e 90%, #23212b);
+}
+.home-hero[data-record] .home-hero-card::before {
+  background: repeating-linear-gradient(100deg, transparent 0 4px, #ffffff26 4px 5px), rgba(var(--primary-rgb), .28);
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .home-hero[data-record] .home-hero-sleeve::before { transition: transform 380ms var(--ease-out); }
+  .home-hero[data-record] .home-hero-sleeve:hover::before { transform: translate(5%, -50%) rotate(8deg); }
+}
+@media (max-width: 640px) {
+  .home-hero[data-record] .home-hero-sleeve { padding-inline-end: 9%; }
+  .home-hero[data-record] .home-hero-title[data-short] { font-size: clamp(2.25rem, 9vw, 3rem); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-hero-img[data-stage-transition] {
+    animation: home-hero-photo-in 230ms var(--ease-out) both;
+  }
+
+  @keyframes home-hero-photo-in {
+    from { opacity: 0.45; }
+    to { opacity: 1; }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-hero-media .preview-video { transition: none; }
+}
+
 .home-hero:has(.home-hero-actions a:focus-visible) .home-hero-card {
   outline: 2px solid var(--primary-strong);
   outline-offset: 3px;

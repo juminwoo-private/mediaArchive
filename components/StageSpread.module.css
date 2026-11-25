@@ -1,0 +1,31 @@
+.spread {
+  margin: 1.6rem 0;
+  padding: clamp(1rem, 2.2vw, 2rem);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: linear-gradient(105deg, var(--surface-1) 20%, var(--background) 100%);
+}
+.header { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: .6rem 1rem; margin-bottom: 1rem; }
+.kicker { color: var(--primary-text); font-size: .85rem; font-weight: 700; }
+.header h2 { margin: .12rem 0 0; font-size: clamp(1.55rem, 3vw, 2.75rem); line-height: 1.12; letter-spacing: -.045em; overflow-wrap: anywhere; }
+.compare { display: inline-flex; align-items: center; min-height: 44px; gap: .3rem; color: var(--primary-text); font-weight: 650; }
+.compare:hover { text-decoration: underline; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(.6rem, 2vw, 1.5rem); }
+.card { display: block; min-width: 0; padding: .4rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1); box-shadow: var(--shadow-sm); }
+.frame { position: relative; aspect-ratio: 2.35; overflow: hidden; border-radius: 3px; background: var(--media-bg); }
+.frame img { object-fit: cover; }
+.play { position: absolute; bottom: .5rem; right: .5rem; display: grid; place-items: center; width: 2rem; height: 2rem; color: white; background: rgb(20 17 22 / 78%); border-radius: 50%; }
+.card:is(:hover, :focus-visible) .play { background: var(--primary-text); }
+.caption { display: grid; gap: .18rem; padding: .55rem .35rem .25rem; }
+.caption span { color: var(--text-secondary); font-size: .8rem; }
+.caption strong { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 1rem; line-height: 1.4; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .frame { aspect-ratio: 1.35; }
+  .caption { padding-inline: .05rem; }
+  .caption strong { font-size: .88rem; }
+  .compare { font-size: .85rem; }
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .frame img { transition: transform .24s ease-out; }
+  .card:hover img { transform: scale(1.035); }
+}

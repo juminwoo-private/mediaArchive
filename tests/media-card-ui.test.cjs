@@ -33,10 +33,12 @@ test("홈 가로 줄은 촬영일과 관리 기능을 본문에 배치하고 영
   const [thumbnail, body] = html.split('class="media-card-body"');
   assert.match(thumbnail, /media-card-duration">3:42/);
   assert.match(thumbnail, /media-card-fav/);
-  assert.doesNotMatch(thumbnail, /26\.08\.09|media-card-pill-views|media-card-orient|media-card-watched|media-card-edit/);
+  assert.match(thumbnail, /media-card-orient">세로/);
+  assert.doesNotMatch(thumbnail, /26\.08\.09|조회수|media-card-watched|media-card-edit/);
   assert.match(body, /date-stamp[^>]+촬영일[^>]*>.*26\.08\.09/);
   assert.match(body, /조회수<\/span>25/);
   assert.match(body, /댓글<\/span>4/);
+  assert.match(body, /media-card-watch-state[^>]+data-state="watched"/);
   assert.match(body, /media-card-watched.*media-card-edit.*숨기기/);
   assert.match(body, />#MV</);
   assert.doesNotMatch(body, /#가수|#직캠|#그룹명|sticker-more/);
@@ -55,9 +57,18 @@ test("기본 카드와 관련 영상 가로 줄은 보관함의 상세 정보를
   for (const element of [card, relatedRow]) {
     const html = renderToStaticMarkup(element);
     const [thumbnail, body] = html.split('class="media-card-body"');
-    assert.match(thumbnail, /media-card-stamp.*26\.08\.09/);
-    assert.match(thumbnail, /media-card-pill-views/);
+    assert.match(thumbnail, /media-card-duration">3:42/);
+    assert.doesNotMatch(thumbnail, /26\.08\.09|조회수/);
     assert.match(thumbnail, /media-card-watched.*media-card-edit/);
+    assert.match(body, /date-stamp[^>]+촬영일[^>]*>.*26\.08\.09/);
+    assert.match(body, /media-card-facts.*조회수<\/span>25/);
     assert.match(body, /#가수.*#MV.*#직캠.*sticker-more[^>]*>\+1/);
   }
+});
+
+test("썸네일이 없는 카드도 영상 길이, 재생 링크, 안내를 표시한다", () => {
+  const html = renderToStaticMarkup(createElement(MediaCard, { media }));
+  assert.match(html, /media-card-thumb-fallback.*썸네일 없음/);
+  assert.match(html, /media-card-duration">3:42/);
+  assert.match(html, /href="\/play\/stage"/);
 });

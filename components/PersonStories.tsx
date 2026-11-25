@@ -1,6 +1,8 @@
 "use client";
 
 import Image from "next/image";
+import { useEffect, useRef } from "react";
+import Icon from "@/components/Icon";
 import { getThumbnailSrc } from "@/lib/media-url";
 import { useDragScroll } from "@/lib/use-drag-scroll";
 
@@ -26,19 +28,30 @@ interface PersonStoriesProps {
 /** 홈 인물 목록(3:4 멤버 카드). 누르면 그 인물 영상만 보고, 다시 누르면 해제. 마우스로 끌어 좌우 이동 */
 export default function PersonStories({ stories, selected, onSelect }: PersonStoriesProps) {
   const { dragging, handlers } = useDragScroll();
+  const railRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const rail = railRef.current;
+    const card = rail?.querySelector('[aria-pressed="true"]');
+    if (!rail || !card) return;
+    const viewport = rail.getBoundingClientRect();
+    const choice = card.getBoundingClientRect();
+    if (choice.left < viewport.left || choice.right > viewport.right) {
+      rail.scrollLeft += (choice.left + choice.right - viewport.left - viewport.right) / 2;
+    }
+  }, [selected]);
   if (stories.length === 0) return null;
 
   return (
     <section className="story-section" aria-label="인물별 보기">
       <div className="collection-section-head">
-        <h2 className="section-title">인물로 둘러보기</h2>
+        <h2 className="section-title"><Icon name="user" size={18} />인물별 보기</h2>
         <span className="collection-section-note">{stories.length.toLocaleString()}명의 인물</span>
       </div>
-      <ul className={`story-list${dragging ? " is-dragging" : ""}`} {...handlers}>
+      <ul ref={railRef} className={`story-list${dragging ? " is-dragging" : ""}`} {...handlers}>
         {stories.map(story => {
           const thumb = story.photo ?? getThumbnailSrc(story.coverId, story.coverPath);
           return (
-            <li key={story.name}>
+            <li key={story.id}>
               <button
                 type="button"
                 className={`story${story.hasNew ? " has-new" : ""}`}
@@ -49,6 +62,7 @@ export default function PersonStories({ stories, selected, onSelect }: PersonSto
                 <span className="story-photo">
                   {thumb ? <Image src={thumb} alt="" fill unoptimized /> : <span className="story-initial">{story.name.charAt(0)}</span>}
                   {story.hasNew && <span className="story-new">NEW<span className="sr-only"> 새 영상 있음</span></span>}
+                  {selected === story.name && <span className="story-selected"><Icon name="check" size={14} /></span>}
                 </span>
                 <span className="story-name">{story.name}</span>
                 <span className="story-count">영상 {story.count}개</span>

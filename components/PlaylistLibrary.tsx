@@ -196,8 +196,11 @@ export default function PlaylistLibrary({ playlists, smartPlaylists }: { playlis
                 ) : (
                   <Link href={href} className="playlist-card-title" ref={createdKey === key ? newCard : undefined} title={p.name} aria-label={`${p.name} ${smart ? "스마트" : "일반"} 재생목록 열기`}>{p.name}</Link>
                 )}
-                <p className="playlist-card-description">{smart ? "조건에 따라 자동 업데이트" : "직접 담은 영상 · 순서대로 재생"}</p>
-                {smart && <ul className="playlist-conditions" aria-label={`${p.name} 저장 조건`}>{smartPlaylistConditions(p.query).map(condition => <li key={condition}>{condition}</li>)}</ul>}
+                {smart ? (
+                  <p className="playlist-conditions">
+                    <span className="sr-only">저장 조건 · </span>{smartPlaylistConditions(p.query).join(" · ")}
+                  </p>
+                ) : <p className="playlist-card-description">직접 담은 영상 · 순서대로 재생</p>}
                 {p.count === 0 && <p className="playlist-card-empty">{smart ? "현재 조건에 맞는 영상이 없습니다. 조건에 맞는 영상이 생기면 여기에 표시됩니다." : "아직 담은 영상이 없습니다."}</p>}
 
                 {deletingId === key ? (

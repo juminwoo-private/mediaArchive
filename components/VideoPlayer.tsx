@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import { formatDuration } from "@/lib/format-media";
 import LyricsPanel from "@/components/LyricsPanel";
 import MiniPlayerLyrics from "@/components/MiniPlayerLyrics";
+import { useMiniPlayerAccent } from "@/components/useMiniPlayerAccent";
 import SegmentMarkers, { type Marker } from "@/components/SegmentMarkers";
 import SceneBar from "@/components/SceneBar";
 import ChapterList from "@/components/ChapterList";
@@ -41,7 +43,7 @@ export interface VideoPlayerProps {
   /** 끝나면 자동으로 넘어갈 다음 영상 (순차 재생) */
   next?: { href: string; title: string } | null;
   /** 지금 보는 목록(보관함 검색 결과·재생목록) 전체. 랜덤 재생이 여기서 고른다 */
-  queue?: { items: { id: string; title: string }[]; listQuery: string };
+  queue?: { items: { id: string; title: string; poster?: string }[]; listQuery: string };
   /** 자동 번역 자막 (lib/auto-subtitles.ts): 만들 수 있는지(받아쓰기·Gemini 연결), 이 사용자가 만들 수 있는지, 지금 상태 */
   autoSubtitles?: { available: boolean; canStart: boolean; status: AutoSubtitleStatus };
   /** 저장된 구간 마커 */
@@ -65,7 +67,7 @@ export interface VideoPlayerProps {
   mini?: boolean;
   onCloseMini?: () => void;
   pauseForShorts?: boolean;
-  onCurrentMediaChange?: (id: string) => void;
+  onPlaybackChange?: (id: string, playing: boolean, listQuery?: string) => void;
 }
 
 type QualityPref = "auto" | "original" | "720p";
@@ -97,7 +99,14 @@ function isRemoteHost(): boolean {
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 // 모바일(좁은 화면·터치) 앞뒤로 넘기기 버튼 (초)
 const SEEK_STEPS = [-600, -60, -10, 10, 60, 600];
-const seekLabel = (delta: number) => `${delta > 0 ? "+" : "-"}${Math.abs(delta) >= 60 ? `${Math.abs(delta) / 60}분` : `${Math.abs(delta)}초`}`;
+// 넘기는 양 글자: "10초" / "1분"
+const seekAmount = (delta: number) => Math.abs(delta) >= 60 ? `${Math.abs(delta) / 60}분` : `${Math.abs(delta)}초`;
+// 화면 가운데 표시용. 빼기는 하이픈(-) 대신 잘 보이는 빼기 기호(−)
+const seekLabel = (delta: number) => `${delta > 0 ? "+" : "−"}${seekAmount(delta)}`;
+// 가장 자주 쓰는 간격. 이 버튼만 숫자가 든 둥근 화살표로 크게 보인다
+const MAIN_SEEK_SECONDS = 10;
+// 전체 화면 넘기기 버튼이 손대지 않으면 사라지기까지의 시간
+const FS_CONTROLS_MS = 2000;
 const PROGRESS_SAVE_INTERVAL_MS = 10_000;
 const AUTO_NEXT_SECONDS = 5;
 const PREFS_KEY = "player-prefs";
@@ -141,10 +150,24 @@ type PlayTarget = { id?: string; href: string; title: string };
 /** 화면 밖(화면 속 화면 창·다른 창)에서 같은 <video>로 이어 트는 영상. low = 720p 사본으로 재생 */
 type InPlaceVideo = { id: string; href: string; title: string; low: boolean };
 
+// 크롬·엣지 PC의 문서 화면 속 화면 (TypeScript 기본 타입에 아직 없음). 영상만 띄우는 기본 PiP와 달리 가사를 함께 그릴 수 있다
+type DocumentPictureInPicture = { requestWindow(options?: { width?: number; height?: number }): Promise<Window>; window: Window | null };
+const documentPip = () => typeof window === "undefined" ? undefined : (window as Window & { documentPictureInPicture?: DocumentPictureInPicture }).documentPictureInPicture;
+/** 기본 화면 속 화면 또는 문서 화면 속 화면 창(영상이 그 창 문서로 옮겨 감)에 이 영상이 떠 있는지 */
+const inPip = (video: HTMLVideoElement | null) => video !== null && (document.pictureInPictureElement === video || video.ownerDocument !== document);
+
 /** 화면 속 화면으로 보거나 다른 창을 보는 중이면, 페이지를 바꾸지 않고(바꾸면 PiP 창이 닫힘) 같은 플레이어에서 다음 영상을 튼다 */
 const isAway = (video: HTMLVideoElement | null) =>
-  document.visibilityState === "hidden" || (video !== null && document.pictureInPictureElement === video);
+  document.visibilityState === "hidden" || inPip(video);
 const subscribeNothing = () => () => {};
+// 손가락으로 쓰는 기기(휴대폰·태블릿)인지. 이런 기기는 기본 전체 화면 버튼 대신 플레이어 전용 버튼을 쓴다
+const COARSE_QUERY = "(pointer: coarse)";
+const subscribeCoarse = (onChange: () => void) => {
+  const query = matchMedia(COARSE_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+};
+const isCoarsePointer = () => matchMedia(COARSE_QUERY).matches;
 
 // 재생 속도·음량·자동 다음 재생 설정은 브라우저에 기억한다 (저장소를 쓸 수 없으면 기본값)
 function loadPrefs(): PlayerPrefs {
@@ -191,15 +214,27 @@ const SHORTCUTS: [string, string][] = [
 // TypeScript 기본 타입에 아직 없는 Media Session 동작 (크롬 계열 자동 화면 속 화면)
 const ENTER_PIP_ACTION = "enterpictureinpicture" as string as MediaSessionAction;
 
-export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], preview = null, startAt = 0, lowQualityReady = false, originalQuality = "", outfits = [], outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, pauseForShorts = false, onCurrentMediaChange }: VideoPlayerProps) {
+export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], preview = null, startAt, lowQualityReady = false, originalQuality = "", outfits = [], outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, pauseForShorts = false, onPlaybackChange }: VideoPlayerProps) {
   const router = useRouter();
   const frameRef = useRef<HTMLDivElement>(null);
+  const playerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const lyricTrackRef = useRef<HTMLTrackElement>(null);
   const lastSavedRef = useRef(0);
   const osdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  // 브라우저가 플레이어 전체 화면을 허락하지 않았을 때 창 크기로 채운 상태
+  const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
+  // 기본 재생 막대의 전체 화면 버튼(또는 영상 두 번 클릭)으로 <video>만 전체 화면인 상태. 넘기기·가사는 화면 맨 위 층(popover)에 띄운다
+  const [videoFullscreen, setVideoFullscreen] = useState(false);
+  const fsLayerRef = useRef<HTMLDivElement>(null);
+  const fsUi = fullscreen || pseudoFullscreen || videoFullscreen;
   const [pipActive, setPipActive] = useState(false);
+  // 문서 화면 속 화면 창과 그 창에 가사를 그릴 자리 (열려 있을 때만)
+  const [docPip, setDocPip] = useState<{ win: Window; layer: HTMLDivElement } | null>(null);
+  const docPipRef = useRef(docPip);
+  useEffect(() => { docPipRef.current = docPip; }, [docPip]);
+  const videoHostRef = useRef<HTMLDivElement>(null);
   const [nativeFullscreen, setNativeFullscreen] = useState(false);
   const [fsControls, setFsControls] = useState(false);
   const fsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -223,7 +258,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const currentId = inPlace?.id ?? mediaId;
   const currentIdRef = useRef(mediaId);
   useEffect(() => { currentIdRef.current = currentId; }, [currentId]);
-  useEffect(() => { onCurrentMediaChange?.(currentId); }, [currentId, onCurrentMediaChange]);
+  const listQuery = queue?.listQuery;
+  useEffect(() => { onPlaybackChange?.(currentId, playing, listQuery); }, [currentId, playing, listQuery, onPlaybackChange]);
   const shuffleItems = useMemo(() => (queue?.items ?? []).filter(item => item.id !== currentId), [queue, currentId]);
   // 자막 선택: "off" = 끔, "default" = 켬(자동 번역 자막이 있으면 그것, 없으면 첫 자막), 그 밖에는 고른 자막의 언어 값
   const [captionChoice, setCaptionChoice] = useState("off");
@@ -240,9 +276,15 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const captionOptions = [...allSubtitles.map(track => ({ lang: track.lang, label: track.label })), ...(autoShown ? [{ lang: AUTO_TRACK_LANG, label: AUTO_TRACK_LABEL }] : [])];
   const preferredCaption = auto.cueCount > 0 ? AUTO_TRACK_LANG : allSubtitles[0]?.lang ?? "";
   const captionLang = captionChoice === "off" ? "" : captionChoice === "default" ? preferredCaption : captionChoice;
+  const canImportSubtitle = !inPlace && Boolean(autoSubtitles?.canStart);
+  const canExportSubtitle = !inPlace && auto.cueCount > 0;
   const [theater, setTheater] = useState(false);
   // 화면 속 화면은 지원하는 브라우저에서만 버튼을 보인다 (서버 렌더링 때는 없음)
-  const pipSupported = useSyncExternalStore(subscribeNothing, () => document.pictureInPictureEnabled === true, () => false);
+  const pipSupported = useSyncExternalStore(subscribeNothing, () => document.pictureInPictureEnabled === true || documentPip() !== undefined, () => false);
+  const touchDevice = useSyncExternalStore(subscribeCoarse, isCoarsePointer, () => false);
+  // 휴대폰 일반 화면에서 영상을 누르면 잠깐 보이는 전용 전체 화면 버튼
+  const [touchUi, setTouchUi] = useState(false);
+  const touchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ── 화질 (원본 / 720p 사본) ────────────────────────────────────
   // 저장된 화질 설정을 읽기 전(서버 렌더링 포함)에는 영상을 불러오지 않아 원본을 헛되이 받지 않는다
@@ -256,6 +298,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const useLow = lowStatus === "ready" && (quality === "720p" || (quality === "auto" && autoLow));
   const videoSrc = inPlace ? `/api/stream?id=${encodeURIComponent(inPlace.id)}&type=video${inPlace.low ? "&q=720" : ""}`
     : quality === null ? undefined : useLow ? `${src}&q=720` : src;
+  const currentPoster = inPlace ? queue?.items.find(item => item.id === currentId)?.poster : poster;
+  useMiniPlayerAccent(playerRef, videoRef, mini, currentId, videoSrc, currentPoster);
   // 화질을 바꿔 다시 불러올 때 보던 위치·재생 상태를 이어 가기 위해 기억한다
   const positionRef = useRef({ time: 0, playing: false, loaded: false });
   const stallsRef = useRef<number[]>([]);
@@ -346,14 +390,15 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
 
   // 자동 번역 자막 트랙은 첫 줄이 도착할 때 생기므로 줄 수가 바뀌어도 다시 적용한다
   useEffect(() => {
-    // HTML lyrics stay clear of controls. Video-only PiP/iOS fullscreen still need native captions.
-    applyCaptions(videoRef.current, captionLang, lyricTrackRef.current, showLyrics && (pipActive || nativeFullscreen), Boolean(inPlace));
-  }, [captionLang, showLyrics, parsedLyrics, offsetMs, duration, inPlace, auto.cueCount, pipActive, nativeFullscreen, importedSubtitles.length]);
+    // HTML lyrics stay clear of controls. Video-only PiP/iOS fullscreen still need native captions (document PiP draws HTML lyrics).
+    applyCaptions(videoRef.current, captionLang, lyricTrackRef.current, showLyrics && ((pipActive && !docPip) || nativeFullscreen), Boolean(inPlace));
+  }, [captionLang, showLyrics, parsedLyrics, offsetMs, duration, inPlace, auto.cueCount, pipActive, docPip, nativeFullscreen, importedSubtitles.length]);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    const changed = () => setPipActive(document.pictureInPictureElement === video);
+    // 문서 화면 속 화면은 이 이벤트가 없으므로 창을 열고 닫을 때 직접 보낸다 (openDocPip)
+    const changed = () => setPipActive(inPip(video));
     const enterFullscreen = () => setNativeFullscreen(true);
     const leaveFullscreen = () => setNativeFullscreen(false);
     video.addEventListener("enterpictureinpicture", changed);
@@ -439,28 +484,77 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     } finally { setImportingSubtitle(false); }
   };
 
-  const toggleFullscreen = useCallback(() => {
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    else frameRef.current?.requestFullscreen?.().then(() => {
-      // 휴대폰에서는 브라우저 기본 전체 화면처럼 가로 영상이면 가로로 돌린다 (전체 화면을 나가면 풀림)
+  // 플레이어 틀(넘기기 버튼 포함)을 전체 화면으로. 휴대폰에서는 브라우저 기본 전체 화면처럼 가로 영상이면 가로로 돌린다 (전체 화면을 나가면 풀림)
+  const enterFrameFullscreen = useCallback(() => {
+    frameRef.current?.requestFullscreen?.().then(() => {
       const video = videoRef.current;
       const orientation = screen.orientation as ScreenOrientation & { lock?: (type: string) => Promise<void> };
       if (video && video.videoWidth > video.videoHeight && matchMedia("(pointer: coarse)").matches) orientation.lock?.("landscape").catch(() => {});
     }).catch(() => {});
   }, []);
 
-  // 전체 화면의 앞뒤로 넘기기 버튼: 화면을 만지거나 마우스를 움직이면 보이고 3초 뒤 숨는다
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else if (pseudoFullscreen) setPseudoFullscreen(false);
+    else enterFrameFullscreen();
+  }, [enterFrameFullscreen, pseudoFullscreen]);
+
+  // 전체 화면의 앞뒤로 넘기기 버튼: 화면을 만지거나 마우스를 움직이면 보이고 2초 뒤 숨는다 (영상을 가리는 시간을 줄임)
   const revealFsControls = useCallback(() => {
     setFsControls(true);
     if (fsTimerRef.current) clearTimeout(fsTimerRef.current);
-    fsTimerRef.current = setTimeout(() => setFsControls(false), 3000);
+    fsTimerRef.current = setTimeout(() => setFsControls(false), FS_CONTROLS_MS);
   }, []);
+  const hideFsControls = useCallback(() => {
+    if (fsTimerRef.current) clearTimeout(fsTimerRef.current);
+    setFsControls(false);
+  }, []);
+
+  // 버튼 밖을 누르면 보이기·숨기기를 번갈아 하고, 버튼을 누르면 숨는 시간을 다시 센다.
+  // 창 크기 전체 화면일 때 화면을 누르면(사용자 동작이 있을 때만 브라우저가 허락) 진짜 전체 화면으로 올린다
+  const handleFsPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const onControls = event.target instanceof Element && event.target.closest(".player-fs-seek, .player-fs-exit");
+    if (onControls || !fsControls) revealFsControls();
+    else hideFsControls();
+    if (pseudoFullscreen && !document.fullscreenElement) enterFrameFullscreen();
+  }, [fsControls, revealFsControls, hideFsControls, pseudoFullscreen, enterFrameFullscreen]);
+  // 마우스는 움직일 때 보인다 (손가락은 누를 때만 — 누르며 살짝 움직여도 다시 켜지지 않게)
+  const handleFsPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "mouse") revealFsControls();
+  }, [revealFsControls]);
+
+  // 휴대폰: 기본 전체 화면 버튼은 영상만 키우고, 그 뒤에 플레이어 전체 화면으로 바꾸는 것을 휴대폰 브라우저가 막는다.
+  // 그래서 기본 버튼을 숨기고 이 버튼으로 바로 플레이어(넘기기·가사 포함)를 전체 화면으로 띄운다.
+  // 틀 전체 화면이 없는 iPhone은 영상 기본 전체 화면(가사는 기본 자막으로 보임)
+  const revealTouchUi = useCallback(() => {
+    setTouchUi(true);
+    if (touchTimerRef.current) clearTimeout(touchTimerRef.current);
+    touchTimerRef.current = setTimeout(() => setTouchUi(false), FS_CONTROLS_MS + 500);
+  }, []);
+  useEffect(() => () => { if (touchTimerRef.current) clearTimeout(touchTimerRef.current); }, []);
+  const enterFullscreenByTouch = useCallback(() => {
+    const video = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    if (frameRef.current?.requestFullscreen) enterFrameFullscreen();
+    else if (video?.webkitEnterFullscreen) video.webkitEnterFullscreen();
+    else { setPseudoFullscreen(true); revealFsControls(); }
+  }, [enterFrameFullscreen, revealFsControls]);
 
   useEffect(() => {
     const onChange = () => {
-      const on = document.fullscreenElement === frameRef.current;
+      // 기본 재생 막대의 전체 화면 버튼은 <video>만 키운다. 그 버튼이 사용자 동작을 써 버려 플레이어 틀로 바꿔 띄우는 것은
+      // 브라우저가 막으므로, <video> 전체 화면은 그대로 두고 넘기기 버튼·가사를 그 위 맨 위 층(popover)에 띄운다
+      const element = document.fullscreenElement;
+      const layer = fsLayerRef.current;
+      const videoOnly = Boolean(element) && element === videoRef.current;
+      setVideoFullscreen(videoOnly);
+      if (videoOnly) layer?.showPopover?.();
+      else if (layer?.matches(":popover-open")) layer.hidePopover();
+      const on = element === frameRef.current;
       setFullscreen(on);
-      if (on) revealFsControls();
+      if (on || videoOnly) {
+        setPseudoFullscreen(false);
+        revealFsControls();
+      }
     };
     document.addEventListener("fullscreenchange", onChange);
     return () => {
@@ -469,6 +563,20 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     };
   }, [revealFsControls]);
 
+  // 창 크기 전체 화면: 뒤 페이지 스크롤을 막고, Esc로 끝낸다
+  useEffect(() => {
+    if (!pseudoFullscreen) return;
+    const root = document.documentElement;
+    const previousOverflow = root.style.overflow;
+    root.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPseudoFullscreen(false); };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      root.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [pseudoFullscreen]);
+
   const toggleTheater = useCallback(() => {
     setTheater(on => {
       savePrefs({ theater: !on });
@@ -476,12 +584,66 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     });
   }, []);
 
+  // 문서 화면 속 화면: 같은 <video>를 작은 창 문서로 옮기고(재생은 그대로 이어짐) 그 위에 가사를 그린다.
+  // 창을 닫으면 원래 자리로 돌려놓는다. 기본 PiP 이벤트가 없으므로 같은 이름의 이벤트를 보내 기존 처리(상태·페이지 복귀)를 그대로 쓴다
+  const openDocPip = useCallback(async () => {
+    const video = videoRef.current;
+    const api = documentPip();
+    if (!video || !api) throw new Error("document picture-in-picture unavailable");
+    const ratio = video.videoWidth > 0 && video.videoHeight > 0 ? video.videoHeight / video.videoWidth : 9 / 16;
+    const width = ratio > 1 ? 300 : 480;
+    const win = await api.requestWindow({ width, height: Math.round(width * ratio) });
+    for (const sheet of Array.from(document.styleSheets)) {
+      try {
+        const style = win.document.createElement("style");
+        style.textContent = Array.from(sheet.cssRules, rule => rule.cssText).join("\n");
+        win.document.head.append(style);
+      } catch {
+        if (!sheet.href) continue;
+        const link = win.document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = sheet.href;
+        win.document.head.append(link);
+      }
+    }
+    win.document.title = document.title;
+    win.document.body.className = "pip-doc";
+    const layer = win.document.createElement("div");
+    layer.className = "pip-lyrics-layer";
+    // 문서를 옮기면 브라우저가 재생을 멈추는 경우가 있어, 보던 중이었으면 다시 튼다
+    const resume = (playing: boolean) => { if (playing) video.play().catch(() => {}); };
+    const wasPlaying = !video.paused;
+    win.document.body.append(video, layer);
+    resume(wasPlaying);
+    win.addEventListener("pagehide", () => {
+      const host = videoHostRef.current;
+      const playing = !video.paused;
+      if (host && video.ownerDocument !== document) host.append(video);
+      resume(playing);
+      setDocPip(null);
+      video.dispatchEvent(new Event("leavepictureinpicture"));
+    }, { once: true });
+    setDocPip({ win, layer });
+    video.dispatchEvent(new Event("enterpictureinpicture"));
+  }, []);
+  const openDocPipRef = useRef(openDocPip);
+  useEffect(() => { openDocPipRef.current = openDocPip; }, [openDocPip]);
+  // 플레이어가 사라지면(다른 페이지 등) 문서 화면 속 화면 창도 닫는다
+  useEffect(() => () => docPipRef.current?.win.close(), []);
+  useEffect(() => { docPip?.win.document.body.setAttribute("data-caption-bg", captionBg); }, [docPip, captionBg]);
+
   const togglePip = useCallback(() => {
     const video = videoRef.current;
-    if (!video || !document.pictureInPictureEnabled) return;
-    if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
-    else video.requestPictureInPicture().catch(() => showOsd("화면 속 화면을 열 수 없습니다"));
-  }, [showOsd]);
+    if (!video) return;
+    if (docPipRef.current) { docPipRef.current.win.close(); return; }
+    if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(() => {}); return; }
+    const fallback = () => {
+      if (document.pictureInPictureEnabled) video.requestPictureInPicture().catch(() => showOsd("화면 속 화면을 열 수 없습니다"));
+      else showOsd("화면 속 화면을 열 수 없습니다");
+    };
+    if (documentPip()) openDocPip().catch(fallback);
+    else fallback();
+  }, [showOsd, openDocPip]);
 
   // ── 화면을 벗어나면 자동으로 화면 속 화면 ──────────────────────
   // 브라우저는 클릭 없이 부른 requestPictureInPicture()를 막으므로 visibilitychange에서는 열 수 없다.
@@ -495,7 +657,10 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (!session) return;
     try {
       session.setActionHandler(ENTER_PIP_ACTION, () => {
-        if (!document.pictureInPictureElement) video.requestPictureInPicture().catch(() => {});
+        // 가사가 보이는 문서 화면 속 화면을 먼저, 안 되면 기본 화면 속 화면
+        if (inPip(video)) return;
+        if (documentPip()) openDocPipRef.current().catch(() => video.requestPictureInPicture().catch(() => {}));
+        else video.requestPictureInPicture().catch(() => {});
       });
     } catch {
       return; // 이 동작을 모르는 브라우저
@@ -506,7 +671,6 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   }, []);
 
   // 랜덤 재생 기록: 이 목록에서 지금 트는 영상을 본 것으로 남긴다
-  const listQuery = queue?.listQuery;
   const hasQueue = Boolean(queue?.items.length);
   useEffect(() => {
     if (listQuery === undefined || !hasQueue) return;
@@ -579,10 +743,11 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const goNext = useCallback(() => {
     const target = upNext ?? (playMode === "shuffle" ? pickShuffle() ?? (mini ? sequentialTarget(true) : null) : sequentialTarget(mini));
     if (target) {
-      if (mini && target.id) void playInPlace({ ...target, id: target.id });
+      // 전체 화면에서는 페이지를 바꾸면 전체 화면이 풀리므로 같은 플레이어에서 이어 튼다 (전체 화면을 나가면 그 영상 페이지로)
+      if ((mini || fsUi) && target.id) void playInPlace({ ...target, id: target.id });
       else router.push(target.href);
     }
-  }, [upNext, playMode, pickShuffle, sequentialTarget, router, mini, playInPlace]);
+  }, [upNext, playMode, pickShuffle, sequentialTarget, router, mini, fsUi, playInPlace]);
 
   const goPrevious = useCallback(() => {
     if (previousTarget) void playInPlace(previousTarget);
@@ -611,13 +776,14 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   }, [hasNextTarget, playMode, pickShuffle, sequentialTarget, playInPlace, router, mini]);
 
   // 화면 밖에서 이어 튼 영상이 있으면, 화면 속 화면이 닫히고 이 탭이 보일 때 그 영상의 페이지로 옮긴다.
+  // 전체 화면에서 이전·다음으로 넘긴 영상도 전체 화면을 나가면 그 페이지로 옮긴다.
   // 위치를 먼저 저장해야 새 페이지가 이어서 튼다. 숨은 탭에서 옮기면 새 페이지가 보이지 않는 채로 재생되므로 기다린다
   const returningRef = useRef(false);
   useEffect(() => {
-    if (!inPlace) return;
+    if (!inPlace || fsUi) return;
     const video = videoRef.current;
     const returnToPage = async () => {
-      if (mini || returningRef.current || document.visibilityState !== "visible" || document.pictureInPictureElement) return;
+      if (mini || returningRef.current || document.visibilityState !== "visible" || inPip(videoRef.current)) return;
       returningRef.current = true;
       const v = videoRef.current;
       if (trackProgress && v && Number.isFinite(v.duration) && v.duration > 0) {
@@ -625,13 +791,15 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       }
       router.push(inPlace.href);
     };
+    // 전체 화면을 막 나온 경우처럼 이미 화면에 보이고 화면 속 화면도 아니면 바로 옮긴다
+    void returnToPage();
     document.addEventListener("visibilitychange", returnToPage);
     video?.addEventListener("leavepictureinpicture", returnToPage);
     return () => {
       document.removeEventListener("visibilitychange", returnToPage);
       video?.removeEventListener("leavepictureinpicture", returnToPage);
     };
-  }, [inPlace, router, trackProgress, mini]);
+  }, [inPlace, fsUi, router, trackProgress, mini]);
 
   // 장면 막대·챕터·가사에서 그 시각으로 옮긴다
   const seekTo = useCallback((seconds: number) => {
@@ -757,7 +925,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       else video.pause();
       return;
     }
-    if (startAt > 0 && startAt < video.duration) {
+    if (startAt !== undefined && startAt >= 0 && startAt < video.duration) {
       video.currentTime = startAt;
       setCurrentTime(startAt);
       return;
@@ -836,6 +1004,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   };
 
   const handleEnded = () => {
+    setPlaying(false);
     saveProgress();
     if (playMode === "repeat") {
       const video = videoRef.current;
@@ -874,12 +1043,43 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     cancelUpNext();
   };
 
-  const seekButtons = SEEK_STEPS.map(delta => (
-    <button key={delta} type="button" className="btn btn-ghost btn-sm" onClick={() => seekBy(delta)}
-      aria-label={`${seekLabel(delta).slice(1)} ${delta > 0 ? "앞으로" : "뒤로"}`}>
-      {seekLabel(delta)}
-    </button>
-  ));
+  // 넘기기 버튼: 뒤로·앞으로 두 묶음. 10초는 둥근 화살표로 크게, 1분·10분은 ≪·≫ 칩으로 작게 (방향은 부호 대신 아이콘·위치로)
+  const seekButton = (delta: number) => {
+    const back = delta < 0;
+    const amount = seekAmount(delta);
+    const label = `${amount} ${back ? "뒤로" : "앞으로"}`;
+    if (Math.abs(delta) === MAIN_SEEK_SECONDS) {
+      const icon = <Icon name={back ? "rotateCcw" : "rotateCw"} size={30} strokeWidth={1.8} />;
+      return (
+        <button key={delta} type="button" className="btn btn-ghost btn-sm seek-btn is-main" onClick={() => seekBy(delta)} aria-label={label} title={label}>
+          {back && icon}
+          <span className="seek-btn-num" aria-hidden="true">{Math.abs(delta)}<span className="seek-btn-unit">초</span></span>
+          {!back && icon}
+        </button>
+      );
+    }
+    return (
+      <button key={delta} type="button" className="btn btn-ghost btn-sm seek-btn" onClick={() => seekBy(delta)} aria-label={label} title={label}>
+        {back && <Icon name="chevronsLeft" size={14} />}
+        <span aria-hidden="true">{amount}</span>
+        {!back && <Icon name="chevronsRight" size={14} />}
+      </button>
+    );
+  };
+  const seekButtons = (
+    <>
+      <span className="seek-group is-back">{SEEK_STEPS.filter(d => d < 0).map(seekButton)}</span>
+      <span className="seek-group is-forward">{SEEK_STEPS.filter(d => d > 0).map(seekButton)}</span>
+    </>
+  );
+
+  const currentCue = parsedLyrics.cues[lyricIndex];
+  const lyricsOverlay = showLyrics && currentCue?.text ? (
+    <div className={`player-current-lyrics${fsUi && fsControls ? " is-above-seek" : ""}`} aria-label="현재 재생 가사">
+      <p className="player-current-lyrics-text">{currentCue.text}</p>
+      {currentCue.estimated && <span className="player-current-lyrics-label">추정 시간</span>}
+    </div>
+  ) : null;
 
   const returnToVideo = async () => {
     const video = videoRef.current;
@@ -890,19 +1090,22 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   };
 
   return (
-    <div className={`player${theater ? " is-theater" : ""}`}>
-      <div className="video-frame" ref={frameRef} data-caption-bg={captionBg} onPointerDown={fullscreen ? revealFsControls : undefined} onPointerMove={fullscreen ? revealFsControls : undefined}>
-        {/* 기본 전체 화면 버튼은 <video>만 키워 아래 넘기기 버튼이 가려지므로 빼고, 전체 화면은 이 플레이어 틀로 한다 */}
+    <div ref={playerRef} className={`player${theater ? " is-theater" : ""}`}>
+      <div className={`video-frame${pseudoFullscreen ? " is-pseudo-fullscreen" : ""}`} ref={frameRef} data-caption-bg={captionBg} onPointerDown={fsUi ? handleFsPointerDown : touchDevice ? revealTouchUi : undefined} onPointerMove={fsUi ? handleFsPointerMove : undefined}>
+        {/* 기본 재생 막대의 전체 화면 버튼(음량 오른쪽)은 <video>만 키운다. 그때 넘기기·가사는 아래 .player-fs-layer를 맨 위 층으로 띄워 보인다(fullscreenchange 처리).
+            틀이 전체 화면(창 크기 포함)일 때는 그 버튼이 다시 <video>만 키우므로 숨기고 오른쪽 위 끝내기 버튼을 쓴다 */}
+        {/* 문서 화면 속 화면 창으로 <video>만 옮겼다 돌려놓는 자리 (React가 그리는 다른 요소와 섞이지 않게 따로 둔다) */}
+        <div className="video-host" ref={videoHostRef}>
         <video
           ref={videoRef}
           className="video-el"
           controls={!pauseForShorts}
-          controlsList="nofullscreen"
+          controlsList={fullscreen || pseudoFullscreen || touchDevice ? "nofullscreen" : undefined}
           autoPlay
           muted={isMuted}
           playsInline
           src={videoSrc}
-          poster={poster}
+          poster={currentPoster}
           onLoadedMetadata={handleLoadedMetadata}
           onTimeUpdate={handleTimeUpdate}
           onSeeking={handleSeeking}
@@ -933,6 +1136,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           ))}
           {!inPlace && parsedLyrics.cues.length > 0 && <track ref={lyricTrackRef} kind="captions" label="가사" />}
         </video>
+        </div>
 
         {isMuted && (
           <button type="button" onClick={toggleMute} className="unmute-btn" title="소리 켜기 (M)">
@@ -943,20 +1147,31 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
 
         {osd && <div className="player-osd" aria-hidden="true">{osd}</div>}
 
-        {fullscreen && (
-          <div className={`player-fs-seek${fsControls ? " is-visible" : ""}`} role="group" aria-label="앞뒤로 넘기기">
-            {seekButtons}
-            <button type="button" className="btn btn-ghost btn-sm" onClick={toggleFullscreen} aria-label="전체 화면 끝내기" title="전체 화면 끝내기 (F)">
+        {/* 평소에는 상자 없이(display: contents) 틀 안에 그려지고, <video>만 전체 화면일 때만 popover로 열려 그 위에 보인다 */}
+        <div className="player-fs-layer" ref={fsLayerRef} popover="manual">
+        {fsUi && (
+          <>
+            <div className={`player-fs-seek${fsControls ? " is-visible" : ""}`} role="group" aria-label="앞뒤로 넘기기">
+              <button type="button" className="btn btn-ghost btn-sm track-btn is-previous" onClick={goPrevious} disabled={!previousTarget} aria-label="이전 영상" title="이전 영상"><Icon name="skipBack" size={18} /></button>
+              {seekButtons}
+              <button type="button" className="btn btn-ghost btn-sm track-btn is-next" onClick={goNext} disabled={!hasNextTarget} aria-label="다음 영상" title="다음 영상 (Shift+N)"><Icon name="skipForward" size={18} /></button>
+            </div>
+            {/* 넘기려다 잘못 누르지 않도록 넘기기 줄과 떨어진 오른쪽 위에 */}
+            <button type="button" className={`player-fs-exit${fsControls ? " is-visible" : ""}`} onClick={toggleFullscreen} aria-label="전체 화면 끝내기" title="전체 화면 끝내기 (F)">
               <Icon name="minimize" size={18} />
             </button>
-          </div>
+          </>
+        )}
+        {!inPlace && !docPip && (!mini || fsUi) && lyricsOverlay}
+        </div>
+
+        {touchDevice && !fsUi && !mini && !docPip && (
+          <button type="button" className={`player-fs-enter${touchUi || !playing ? " is-visible" : ""}`} onClick={enterFullscreenByTouch} aria-label="전체 화면" title="전체 화면">
+            <Icon name="maximize" size={16} />
+          </button>
         )}
 
         {useLow && <span className="player-quality-badge">720p</span>}
-        {!inPlace && (!mini || fullscreen) && showLyrics && parsedLyrics.cues[lyricIndex]?.text && <div className={`player-current-lyrics${fullscreen && fsControls ? " is-above-seek" : ""}`} aria-label="현재 재생 가사">
-          <p className="player-current-lyrics-text">{parsedLyrics.cues[lyricIndex].text}</p>
-          {parsedLyrics.cues[lyricIndex].estimated && <span className="player-current-lyrics-label">추정 시간</span>}
-        </div>}
 
         {resumeNotice && (
           <div className="player-notice" role="status">
@@ -992,12 +1207,17 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       </div>
 
       {mini && !inPlace && showLyrics && parsedLyrics.cues.length > 0 && <MiniPlayerLyrics cue={parsedLyrics.cues[lyricIndex]} />}
+      {docPip && !inPlace && lyricsOverlay && createPortal(lyricsOverlay, docPip.layer)}
 
       {mini && <div className="mini-player-controls" aria-label="재생 중인 영상">
-        <button type="button" className="mini-player-title" onClick={() => void returnToVideo()} title="재생 화면으로 돌아가기">{inPlace?.title ?? title}</button>
-        <button type="button" className="icon-btn" onClick={goPrevious} disabled={pauseForShorts || !previousTarget} aria-label={miniPreviousLabel} title={miniPreviousLabel}><Icon name="skipBack" size={18} /></button>
-        <button type="button" className="icon-btn" onClick={togglePlay} disabled={pauseForShorts} aria-label={playing ? "일시정지" : "재생"} title={pauseForShorts ? "쇼츠를 보는 동안 일시정지" : undefined}><Icon name={playing ? "pause" : "play"} size={18} /></button>
-        <button type="button" className="icon-btn" onClick={goNext} disabled={pauseForShorts || !hasNextTarget} aria-label={miniNextLabel} title={miniNextLabel}><Icon name="skipForward" size={18} /></button>
+        <button type="button" className="mini-player-title" onClick={() => void returnToVideo()} title="재생 화면으로 돌아가기">
+          <span className="sr-only">재생 화면으로 돌아가기 · </span>
+          <span className="mini-player-title-text">{inPlace?.title ?? title}</span>
+          <Icon name="maximize" size={16} />
+        </button>
+        <button type="button" className="icon-btn" onClick={goPrevious} disabled={pauseForShorts || !previousTarget} aria-label={miniPreviousLabel} title={miniPreviousLabel}><Icon name="skipBackSolid" size={18} /></button>
+        <button type="button" className="icon-btn mini-player-play" onClick={togglePlay} disabled={pauseForShorts} aria-label={playing ? "일시정지" : "재생"} title={pauseForShorts ? "쇼츠를 보는 동안 일시정지" : undefined}><Icon name={playing ? "pauseSolid" : "play"} size={18} /></button>
+        <button type="button" className="icon-btn" onClick={goNext} disabled={pauseForShorts || !hasNextTarget} aria-label={miniNextLabel} title={miniNextLabel}><Icon name="skipForwardSolid" size={18} /></button>
         <button type="button" className="icon-btn" onClick={() => { saveProgress(true); onCloseMini?.(); }} aria-label="재생 종료"><Icon name="x" size={18} /></button>
       </div>}
 
@@ -1006,102 +1226,119 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       </div>
 
       <div className="player-toolbar">
-        <label className="player-control">
-          <span className="sr-only">재생 속도</span>
-          <select className="input-field player-select" value={speed} onChange={e => changeSpeed(Number(e.target.value))} title="재생 속도 (< / >)">
-            {SPEEDS.map(s => <option key={s} value={s}>{s === 1 ? "보통 속도" : `${s}x`}</option>)}
-          </select>
-        </label>
-        {/* 이미 가벼운 영상·음악 파일 등 720p 사본을 만들 수 없으면 원본만 있으므로 숨긴다 */}
-        {quality !== null && lowStatus !== "unavailable" && (
-          <label className="player-control">
-            <span className="sr-only">화질</span>
-            <select className="input-field player-select" value={quality} onChange={e => changeQuality(e.target.value as QualityPref)} title="화질 (자동: 밖에서 보거나 끊기면 720p)">
-              <option value="auto">자동 ({useLow ? "720p" : "원본"})</option>
-              <option value="original">원본{originalQuality ? ` (${originalQuality})` : ""}</option>
-              <option value="720p" disabled={lowStatus !== "ready"}>{lowStatus === "ready" ? "720p" : "720p 준비 중"}</option>
-            </select>
-          </label>
+        <div className="player-toolbar-row" role="group" aria-label="재생">
+          <span className="player-toolbar-label">재생</span>
+          <div className="player-toolbar-actions">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={goPrevious} disabled={!previousTarget}>
+              <Icon name="skipBack" size={15} />이전
+            </button>
+            <button type="button" className="btn btn-primary btn-sm player-play-action" onClick={togglePlay}>
+              <Icon name={playing ? "pause" : "play"} size={15} />{playing ? "일시 정지" : "재생"}
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={goNext} disabled={!hasNextTarget}
+              title="다음 영상 (Shift+N)">
+              <Icon name="skipForward" size={15} />{playMode === "shuffle" ? "랜덤" : "다음"}
+            </button>
+            <label className="player-control">
+              <span className="sr-only">재생 속도</span>
+              <select className="input-field player-select" value={speed} onChange={e => changeSpeed(Number(e.target.value))} title="재생 속도 (< / >)">
+                {SPEEDS.map(s => <option key={s} value={s}>{s === 1 ? "보통 속도" : `${s}x`}</option>)}
+              </select>
+            </label>
+            <label className="player-control">
+              <span className="sr-only">재생 순서</span>
+              <select className="input-field player-select" value={playMode} onChange={e => changePlayMode(e.target.value as PlayMode)} title="영상이 끝난 뒤: 멈춤 · 순차 · 반복 · 랜덤">
+                {(Object.keys(PLAY_MODES) as PlayMode[]).map(mode => {
+                  const unavailable = (mode === "sequential" && !sequentialTarget(mini)) || (mode === "shuffle" && !shuffleItems.length);
+                  return <option key={mode} value={mode} disabled={unavailable}>{PLAY_MODES[mode]}{unavailable ? (mode === "sequential" ? " (다음 영상 없음)" : " (목록 없음)") : ""}</option>;
+                })}
+              </select>
+            </label>
+          </div>
+        </div>
+        <div className="player-toolbar-row" role="group" aria-label="자막 및 화면">
+          <span className="player-toolbar-label">자막·화면</span>
+          <div className="player-toolbar-actions">
+            {parsedLyrics.text && <button type="button" className="btn btn-ghost btn-sm" aria-expanded={showLyrics} aria-controls="player-lyrics" onClick={() => setShowLyrics(v => !v)}><Icon name="captions" size={16} />가사 {showLyrics ? "켬" : "끔"}</button>}
+            {/* 이미 가벼운 영상·음악 파일 등 720p 사본을 만들 수 없으면 원본만 있으므로 숨긴다 */}
+            {quality !== null && lowStatus !== "unavailable" && (
+              <label className="player-control">
+                <span className="sr-only">화질</span>
+                <select className="input-field player-select" value={quality} onChange={e => changeQuality(e.target.value as QualityPref)} title="화질 (자동: 밖에서 보거나 끊기면 720p)">
+                  <option value="auto">자동 ({useLow ? "720p" : "원본"})</option>
+                  <option value="original">원본{originalQuality ? ` (${originalQuality})` : ""}</option>
+                  <option value="720p" disabled={lowStatus !== "ready"}>{lowStatus === "ready" ? "720p" : "720p 준비 중"}</option>
+                </select>
+              </label>
+            )}
+            {captionOptions.length > 0 && (
+              <label className="player-control">
+                <span className="sr-only">자막</span>
+                <select className="input-field player-select" value={captionLang} data-active={captionLang ? true : undefined} onChange={e => changeCaption(e.target.value)} title="자막 (C: 켜기·끄기)">
+                  <option value="">자막 끔</option>
+                  {captionOptions.map(option => <option key={option.lang} value={option.lang}>{option.label}</option>)}
+                </select>
+              </label>
+            )}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={toggleFullscreen} title="전체 화면 (F)"><Icon name="square" size={16} />전체 화면</button>
+            <button type="button" className="btn btn-ghost btn-sm hide-mobile" aria-pressed={theater} onClick={toggleTheater} title="극장 모드 (T)"><Icon name="theater" size={16} />극장 모드</button>
+            {pipSupported && <button type="button" className="btn btn-ghost btn-sm" onClick={togglePip} title="화면 속 화면 (I)"><Icon name="pictureInPicture" size={16} />화면 속 화면</button>}
+            <button type="button" className="btn btn-ghost btn-sm hide-mobile" aria-expanded={showHelp} onClick={() => setShowHelp(v => !v)} title="단축키 (?)">
+              <Icon name="keyboard" size={16} />
+              단축키
+            </button>
+          </div>
+        </div>
+        {(captionLang || canImportSubtitle || showAutoSubtitleControls || canExportSubtitle) && (
+          <details className="player-subtitle-tools">
+            <summary className="btn btn-ghost btn-sm">
+              <Icon name="captions" size={16} />자막 관리<Icon name="chevronDown" size={14} />
+            </summary>
+            <div className="player-toolbar-actions">
+              {captionLang && (
+                <label className="player-control">
+                  <span className="sr-only">자막 배경</span>
+                  <select className="input-field player-select" value={captionBg} onChange={e => changeCaptionBg(e.target.value as CaptionBg)} title="자막 뒤 검은 배경의 진하기 (연하게·없음이면 화면을 덜 가림)">
+                    {(Object.keys(CAPTION_BGS) as CaptionBg[]).map(value => <option key={value} value={value}>{CAPTION_BGS[value]}</option>)}
+                  </select>
+                </label>
+              )}
+              {canImportSubtitle && <>
+                <input ref={subtitleFileRef} type="file" accept=".srt,.vtt" hidden onChange={event => {
+                  const file = event.target.files?.[0];
+                  if (file) void importSubtitle(file);
+                  event.target.value = "";
+                }} />
+                <button type="button" className="btn btn-ghost btn-sm" disabled={importingSubtitle} onClick={() => subtitleFileRef.current?.click()} title="SRT 또는 VTT 자막 파일을 이 영상에 추가합니다">
+                  <Icon name="captions" size={16} />{importingSubtitle ? "자막 불러오는 중" : "자막 불러오기"}
+                </button>
+              </>}
+              {showAutoSubtitleControls && <label className="player-control">
+                <span className="sr-only">번역할 영상의 원문 언어</span>
+                <select className="input-field player-select player-source-language" value={subtitleSourceLanguage} disabled={auto.active} onChange={e => setSubtitleSourceLanguage(e.target.value as SubtitleSourceLanguage)} title="자동 감지가 틀렸다면 원문 언어를 직접 선택하세요">
+                  <option value="auto">원문 언어 자동</option>
+                  <option value="ja">원문 일본어</option>
+                  <option value="en">원문 영어</option>
+                  <option value="zh">원문 중국어</option>
+                </select>
+              </label>}
+              {showAutoSubtitleControls && (auto.active ? (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void auto.stop()} disabled={auto.cancelling} title="번역 자막 만들기를 멈춥니다. 다시 누르면 이어서 만듭니다">
+                  <Icon name="captions" size={16} />
+                  {auto.cancelling ? "멈추는 중" : <>{auto.status === "queued" ? "작업 대기 중" : auto.stage === "waiting-transcription" ? "받아쓰기 대기 중" : auto.stage === "transcribing" ? `받아쓰기 중 ${Math.round(auto.progress * 100)}%` : auto.stage === "waiting-translation" ? "번역 대기 중" : "한국어 번역 중"} · 멈춤</>}
+                </button>
+              ) : (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void startAutoSubtitles()} title="영어·일본어·중국어 소리를 받아써 한국어 자막을 만듭니다 (지금 보는 위치부터)">
+                  <Icon name="captions" size={16} />
+                  {auto.status === "done" && auto.language === "ko" ? "자막 다시 만들기" : auto.status === "done" ? `번역 안 된 ${auto.untranslated}줄 다시 번역` : auto.status === "paused" ? "번역 이어서 만들기" : "번역 자막 만들기"}
+                </button>
+              ))}
+              {canExportSubtitle && <a className="btn btn-ghost btn-sm" href={`/api/media/${encodeURIComponent(mediaId)}/auto-subtitles/export`} title="현재까지 만든 번역 자막을 SRT 파일로 저장합니다. 번역에 실패한 줄은 원문으로 포함될 수 있습니다.">
+                <Icon name="download" size={16} />번역 자막 저장 (SRT)
+              </a>}
+            </div>
+          </details>
         )}
-        {captionOptions.length > 0 && (
-          <label className="player-control">
-            <span className="sr-only">자막</span>
-            <select className="input-field player-select" value={captionLang} onChange={e => changeCaption(e.target.value)} title="자막 (C: 켜기·끄기)">
-              <option value="">자막 끔</option>
-              {captionOptions.map(option => <option key={option.lang} value={option.lang}>{option.label}</option>)}
-            </select>
-          </label>
-        )}
-        {captionLang && (
-          <label className="player-control">
-            <span className="sr-only">자막 배경</span>
-            <select className="input-field player-select" value={captionBg} onChange={e => changeCaptionBg(e.target.value as CaptionBg)} title="자막 뒤 검은 배경의 진하기 (연하게·없음이면 화면을 덜 가림)">
-              {(Object.keys(CAPTION_BGS) as CaptionBg[]).map(value => <option key={value} value={value}>{CAPTION_BGS[value]}</option>)}
-            </select>
-          </label>
-        )}
-        {!inPlace && autoSubtitles?.canStart && <>
-          <input ref={subtitleFileRef} type="file" accept=".srt,.vtt" hidden onChange={event => {
-            const file = event.target.files?.[0];
-            if (file) void importSubtitle(file);
-            event.target.value = "";
-          }} />
-          <button type="button" className="btn btn-ghost btn-sm" disabled={importingSubtitle} onClick={() => subtitleFileRef.current?.click()} title="SRT 또는 VTT 자막 파일을 이 영상에 추가합니다">
-            <Icon name="captions" size={16} />{importingSubtitle ? "자막 불러오는 중" : "자막 불러오기"}
-          </button>
-        </>}
-        {showAutoSubtitleControls && <label className="player-control">
-          <span className="sr-only">번역할 영상의 원문 언어</span>
-          <select className="input-field player-select player-source-language" value={subtitleSourceLanguage} disabled={auto.active} onChange={e => setSubtitleSourceLanguage(e.target.value as SubtitleSourceLanguage)} title="자동 감지가 틀렸다면 원문 언어를 직접 선택하세요">
-            <option value="auto">원문 언어 자동</option>
-            <option value="ja">원문 일본어</option>
-            <option value="en">원문 영어</option>
-            <option value="zh">원문 중국어</option>
-          </select>
-        </label>}
-        {showAutoSubtitleControls && (auto.active ? (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void auto.stop()} disabled={auto.cancelling} title="번역 자막 만들기를 멈춥니다. 다시 누르면 이어서 만듭니다">
-            <Icon name="captions" size={16} />
-            {auto.cancelling ? "멈추는 중" : <>{auto.status === "queued" ? "작업 대기 중" : auto.stage === "waiting-transcription" ? "받아쓰기 대기 중" : auto.stage === "transcribing" ? `받아쓰기 중 ${Math.round(auto.progress * 100)}%` : auto.stage === "waiting-translation" ? "번역 대기 중" : "한국어 번역 중"} · 멈춤</>}
-          </button>
-        ) : (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void startAutoSubtitles()} title="영어·일본어·중국어 소리를 받아써 한국어 자막을 만듭니다 (지금 보는 위치부터)">
-            <Icon name="captions" size={16} />
-            {auto.status === "done" && auto.language === "ko" ? "자막 다시 만들기" : auto.status === "done" ? `번역 안 된 ${auto.untranslated}줄 다시 번역` : auto.status === "paused" ? "번역 이어서 만들기" : "번역 자막 만들기"}
-          </button>
-        ))}
-        {!inPlace && auto.cueCount > 0 && <a className="btn btn-ghost btn-sm" href={`/api/media/${encodeURIComponent(mediaId)}/auto-subtitles/export`} title="현재까지 만든 번역 자막을 SRT 파일로 저장합니다. 번역에 실패한 줄은 원문으로 포함될 수 있습니다.">
-          <Icon name="download" size={16} />번역 자막 저장 (SRT)
-        </a>}
-        {parsedLyrics.text && <button type="button" className="btn btn-ghost btn-sm" aria-expanded={showLyrics} aria-controls="player-lyrics" onClick={() => setShowLyrics(v => !v)}><Icon name="captions" size={16} />가사 {showLyrics ? "켬" : "끔"}</button>}
-        <button type="button" className="btn btn-ghost btn-sm" onClick={toggleFullscreen} title="전체 화면 (F)"><Icon name="square" size={16} />전체 화면</button>
-        <button type="button" className="btn btn-ghost btn-sm hide-mobile" aria-pressed={theater} onClick={toggleTheater} title="극장 모드 (T)"><Icon name="theater" size={16} />극장 모드</button>
-        {pipSupported && <button type="button" className="btn btn-ghost btn-sm" onClick={togglePip} title="화면 속 화면 (I)"><Icon name="pictureInPicture" size={16} />화면 속 화면</button>}
-        <label className="player-control">
-          <span className="sr-only">재생 순서</span>
-          <select className="input-field player-select" value={playMode} onChange={e => changePlayMode(e.target.value as PlayMode)} title="영상이 끝난 뒤: 멈춤 · 순차 · 반복 · 랜덤">
-            {(Object.keys(PLAY_MODES) as PlayMode[]).map(mode => {
-              const unavailable = (mode === "sequential" && !sequentialTarget(mini)) || (mode === "shuffle" && !shuffleItems.length);
-              return <option key={mode} value={mode} disabled={unavailable}>{PLAY_MODES[mode]}{unavailable ? (mode === "sequential" ? " (다음 영상 없음)" : " (목록 없음)") : ""}</option>;
-            })}
-          </select>
-        </label>
-        {playMode === "shuffle" && shuffleItems.length > 0 ? (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={goNext} title="목록에서 무작위 영상 (Shift+N)">
-            <Icon name="skipForward" size={15} />
-            랜덤
-          </button>
-        ) : next && (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={goNext} title={`다음 영상: ${next.title} (Shift+N)`}>
-            <Icon name="skipForward" size={15} />
-            다음
-          </button>
-        )}
-        <span className="player-toolbar-spacer" />
-        <button type="button" className="btn btn-ghost btn-sm hide-mobile" aria-expanded={showHelp} onClick={() => setShowHelp(v => !v)} title="단축키 (?)">
-          <Icon name="keyboard" size={16} />
-          단축키
-        </button>
       </div>
       {subtitleImportNotice && <p className="player-auto-notice" role="status">{subtitleImportNotice}</p>}
       {auto.notice && <p className="player-auto-notice" role="status">{auto.notice}</p>}

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>앞뒤로 넘기기 버튼 검토</title>
+<style>
+  :root {
+    --bg: #f7f3ec; --paper: #fff; --ink: #24212a; --sub: #57515e; --line: #e6dfd4;
+    --cherry: #e03a62; --cherry-soft: #fde2e8;
+    --font: "Pretendard", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.6; word-break: keep-all; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 36px 16px 80px; }
+  h1 { font-size: 26px; letter-spacing: -0.02em; }
+  h2 { font-size: 19px; margin: 40px 0 12px; }
+  h3 { font-size: 16px; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  p.lead, .note { color: var(--sub); }
+  .note { font-size: 13px; }
+  .box { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+  ul.facts { padding-left: 18px; } ul.facts li { margin: 5px 0; }
+  code { background: #efe9df; padding: 1px 5px; border-radius: 4px; font-size: 0.88em; }
+  .tag { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 99px; background: #eee6da; color: var(--sub); }
+  .tag.rec { background: var(--cherry-soft); color: #9d1c3e; }
+  .option { margin-top: 22px; }
+  .option > p { margin: 2px 0 10px; color: var(--sub); }
+  table { width: 100%; border-collapse: collapse; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #f1ebe2; } tr:last-child td { border-bottom: 0; }
+
+  /* ---------- 영상 화면 흉내 ---------- */
+  .stage {
+    position: relative; height: 190px; border-radius: 14px; overflow: hidden;
+    background: radial-gradient(ellipse at 30% 30%, #8a4a5c, transparent 60%), radial-gradient(ellipse at 75% 40%, #3b5b8a, transparent 55%), #1a1418;
+    display: flex; align-items: flex-end; justify-content: center; padding: 0 12px 22px;
+  }
+  .stage .exit-corner { position: absolute; top: 12px; right: 12px; }
+  .pill { display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 999px; background: rgba(0,0,0,0.6); color: #fff; max-width: 100%; }
+  .b { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 40px; min-width: 0; padding: 0 12px; border-radius: 999px; color: #fff; font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; border: 0; background: transparent; font-family: inherit; }
+  .b:hover { background: rgba(255,255,255,0.14); }
+  .b svg { width: 18px; height: 18px; flex-shrink: 0; }
+  .icon-only { width: 40px; padding: 0; }
+  .divider { width: 1px; height: 22px; background: rgba(255,255,255,0.25); margin: 0 4px; }
+  .gap { width: 18px; }
+  /* B안: 10초는 크게, 나머지는 작게 */
+  .b.big { width: 50px; height: 50px; padding: 0; position: relative; background: rgba(255,255,255,0.12); }
+  .b.big svg { width: 34px; height: 34px; }
+  .b.big .num { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; font-weight: 800; padding-top: 2px; }
+  .b.small { height: 34px; padding: 0 10px; font-size: 12px; color: rgba(255,255,255,0.88); }
+  /* C안: 간격 고르기 */
+  .seg { display: inline-flex; padding: 3px; border-radius: 999px; background: rgba(255,255,255,0.12); }
+  .seg span { padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; color: rgba(255,255,255,0.8); }
+  .seg span.on { background: #fff; color: #1a1418; }
+
+  /* 휴대폰 일반 화면 줄 흉내 */
+  .phone { width: 360px; max-width: 100%; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 6px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+  .phone .p { height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; border-radius: 8px; font-size: 12px; font-weight: 700; color: var(--ink); }
+  .phone .p svg { width: 14px; height: 14px; }
+  .phone .p.main { background: var(--cherry-soft); color: #9d1c3e; }
+  .phone .sep { border-left: 1px solid var(--line); }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 760px) { .pair { grid-template-columns: 1fr; } .b { padding: 0 8px; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="fwd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+    <symbol id="dl" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></symbol>
+    <symbol id="dr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/></symbol>
+    <symbol id="min" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/></symbol>
+  </defs>
+</svg>
+<div class="wrap">
+  <h1>앞뒤로 넘기기 버튼 검토</h1>
+  <p class="lead">2026-11-18 · 대상 <code>components/VideoPlayer.tsx</code>(<code>SEEK_STEPS</code>, <code>seekButtons</code>), <code>app/globals.css</code>(<code>.player-fs-seek</code>, <code>.player-seek-row</code>). 아래 목업의 버튼은 마우스를 올려 볼 수 있습니다.</p>
+
+  <h2>1. 지금 버튼이 읽기 어려운 이유</h2>
+  <div class="box">
+    <ul class="facts">
+      <li><b>방향이 글자 하나로만 구분됩니다.</b> <code>-</code>와 <code>+</code>만 다르고 버튼 모양·간격이 모두 같습니다. 게다가 <code>-</code>는 빼기 기호(−)가 아닌 짧은 하이픈이라 영상 위에서 더 작게 보입니다.</li>
+      <li><b>뒤로와 앞으로 사이에 경계가 없습니다.</b> 7개 버튼이 같은 간격으로 늘어서 있어 가운데(−10초 | +10초)를 눈으로 찾아야 합니다.</li>
+      <li><b>크기 차이가 안 보입니다.</b> 가장 자주 쓰는 10초와 가끔 쓰는 10분이 같은 무게라, 손가락이 큰 이동을 잘못 누르기 쉽습니다.</li>
+      <li><b>전체 화면 끝내기 버튼이 같은 줄에 섞여 있습니다.</b> 7번째 넘기기 버튼처럼 보이고, 넘기려다 전체 화면이 꺼질 수 있습니다.</li>
+      <li>같은 버튼 묶음(<code>seekButtons</code>)이 휴대폰 일반 화면의 넘기기 줄(<code>.player-seek-row</code>)에도 쓰이므로, 고치면 두 곳이 함께 바뀝니다.</li>
+    </ul>
+  </div>
+
+  <h2>2. 개선안</h2>
+
+  <div class="option">
+    <h3>지금</h3>
+    <div class="stage">
+      <div class="pill">
+        <button class="b">-10분</button><button class="b">-1분</button><button class="b">-10초</button>
+        <button class="b">+10초</button><button class="b">+1분</button><button class="b">+10분</button>
+        <button class="b icon-only"><svg><use href="#min"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="option">
+    <h3>A. 방향별로 묶고 아이콘 붙이기 <span class="tag">작업 작음</span></h3>
+    <p>뒤로 3개는 왼쪽, 앞으로 3개는 오른쪽에 두고 가운데에 구분선을 넣습니다. 부호 대신 ≪·≫와 회전 화살표로 방향을 보여 줍니다. 전체 화면 끝내기는 오른쪽 위 모서리로 옮깁니다.</p>
+    <div class="stage">
+      <button class="b icon-only exit-corner" style="background:rgba(0,0,0,0.5)"><svg><use href="#min"/></svg></button>
+      <div class="pill">
+        <button class="b"><svg><use href="#dl"/></svg>10분</button><button class="b"><svg><use href="#dl"/></svg>1분</button><button class="b"><svg><use href="#back"/></svg>10초</button>
+        <span class="divider"></span>
+        <button class="b">10초<svg><use href="#fwd"/></svg></button><button class="b">1분<svg><use href="#dr"/></svg></button><button class="b">10분<svg><use href="#dr"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="option">
+    <h3>B. 10초는 크게, 1분·10분은 작게 <span class="tag rec">추천</span></h3>
+    <p>A안에 크기 차이를 더합니다. 가장 많이 쓰는 ±10초는 숫자가 든 둥근 화살표(유튜브·넷플릭스와 같은 모양)로 크게 가운데에, ±1분·±10분은 작은 칩으로 바깥에 둡니다. 큰 이동을 실수로 누를 일이 줄고, 방향은 화살표 모양만으로 알 수 있습니다.</p>
+    <div class="stage">
+      <button class="b icon-only exit-corner" style="background:rgba(0,0,0,0.5)"><svg><use href="#min"/></svg></button>
+      <div class="pill" style="gap:6px;padding:6px 8px">
+        <button class="b small"><svg><use href="#dl"/></svg>10분</button><button class="b small"><svg><use href="#dl"/></svg>1분</button>
+        <span class="gap"></span>
+        <button class="b big"><svg><use href="#back"/></svg><span class="num">10</span></button>
+        <button class="b big"><svg><use href="#fwd"/></svg><span class="num">10</span></button>
+        <span class="gap"></span>
+        <button class="b small">1분<svg><use href="#dr"/></svg></button><button class="b small">10분<svg><use href="#dr"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="option">
+    <h3>C. 버튼 두 개 + 간격 고르기 <span class="tag">가장 단순</span></h3>
+    <p>뒤로·앞으로 버튼 두 개만 두고, 가운데에서 넘길 간격(10초·1분·10분)을 고릅니다. 화면을 가장 적게 가리지만 간격을 바꿀 때 한 번 더 눌러야 합니다.</p>
+    <div class="stage">
+      <button class="b icon-only exit-corner" style="background:rgba(0,0,0,0.5)"><svg><use href="#min"/></svg></button>
+      <div class="pill" style="gap:8px;padding:6px 8px">
+        <button class="b big"><svg><use href="#back"/></svg><span class="num">10</span></button>
+        <span class="seg"><span class="on">10초</span><span>1분</span><span>10분</span></span>
+        <button class="b big"><svg><use href="#fwd"/></svg><span class="num">10</span></button>
+      </div>
+    </div>
+  </div>
+
+  <h2>3. 세 안 비교</h2>
+  <table>
+    <tr><th></th><th>A. 묶기 + 아이콘</th><th>B. 10초 크게 (추천)</th><th>C. 두 개 + 간격 고르기</th></tr>
+    <tr><td>방향 알아보기</td><td>좋음 (구분선 + 화살표)</td><td>가장 좋음 (모양·위치·크기)</td><td>좋음</td></tr>
+    <tr><td>잘못 누르기</td><td>조금 줄어듦</td><td>크게 줄어듦 (큰 이동은 작고 바깥에)</td><td>간격을 잊고 누르면 의도와 다르게 이동</td></tr>
+    <tr><td>누르는 횟수</td><td>1번</td><td>1번</td><td>간격을 바꿀 때 2번</td></tr>
+    <tr><td>화면 가림</td><td>지금과 비슷</td><td>지금과 비슷</td><td>가장 적음</td></tr>
+    <tr><td>휴대폰 일반 화면 줄</td><td>6칸 그대로, 아이콘만 추가</td><td>6칸 그대로, ±10초 칸만 강조색</td><td>줄 모양을 새로 짜야 함</td></tr>
+    <tr><td>작업량</td><td>작음 (CSS + 버튼 마크업)</td><td>작음~중간 (+ 숫자 든 아이콘)</td><td>중간 (간격 상태 저장 추가)</td></tr>
+  </table>
+
+  <h2>4. 휴대폰 일반 화면 넘기기 줄 (B안 적용 시)</h2>
+  <div class="pair">
+    <div>
+      <p class="note" style="margin-bottom:6px">지금</p>
+      <div class="phone"><span class="p">-10분</span><span class="p">-1분</span><span class="p">-10초</span><span class="p">+10초</span><span class="p">+1분</span><span class="p">+10분</span></div>
+    </div>
+    <div>
+      <p class="note" style="margin-bottom:6px">바꾼 뒤</p>
+      <div class="phone"><span class="p"><svg><use href="#dl"/></svg>10분</span><span class="p"><svg><use href="#dl"/></svg>1분</span><span class="p main"><svg><use href="#back"/></svg>10초</span><span class="p main sep">10초<svg><use href="#fwd"/></svg></span><span class="p">1분<svg><use href="#dr"/></svg></span><span class="p">10분<svg><use href="#dr"/></svg></span></div>
+    </div>
+  </div>
+
+  <h2>5. 고칠 내용 (B안 기준)</h2>
+  <div class="box">
+    <ul class="facts">
+      <li><code>components/VideoPlayer.tsx</code>: <code>seekButtons</code>를 뒤로·앞으로 두 묶음으로 나누고, 버튼 글자에서 +/− 부호를 빼고 아이콘을 붙입니다. 화면 낭독기용 이름("10초 뒤로" 등)과 넘기는 동작(<code>seekBy</code>)·단축키는 그대로입니다. 넘긴 뒤 화면 가운데 표시(OSD)는 빼기 기호를 <code>−</code>로 바꿉니다.</li>
+      <li>전체 화면 끝내기 버튼을 넘기기 줄에서 빼서 영상 오른쪽 위로 옮깁니다(넘기기 줄과 함께 나타나고 3초 뒤 숨김).</li>
+      <li><code>components/Icon.tsx</code>: 앞으로 회전 화살표(<code>rotateCw</code>)와 ≪·≫(<code>chevronsLeft</code>·<code>chevronsRight</code>) 아이콘을 추가합니다. 뒤로 회전 화살표는 있는 <code>rotateCcw</code>를 씁니다.</li>
+      <li><code>app/globals.css</code>: <code>.player-fs-seek</code>(전체 화면)와 <code>.player-seek-row</code>(휴대폰 일반 화면) 모양만 바꿉니다. <code>backdrop-filter</code>는 쓰지 않습니다.</li>
+      <li>기능은 빼거나 바꾸지 않습니다. 넘기는 간격 6개(±10초·±1분·±10분)도 그대로입니다.</li>
+    </ul>
+  </div>
+
+  <h2>6. 적용 현황 (2026-11-18, B안)</h2>
+  <div class="box">
+    <ul class="facts">
+      <li>위 5절 그대로 적용. 넘기기 버튼은 <code>seekButton()</code>이 만들고 <code>.seek-group.is-back</code>·<code>.is-forward</code> 두 묶음으로 나뉩니다. ±10초 버튼 안의 숫자는 전체 화면에서는 화살표 가운데, 휴대폰 줄에서는 "10초" 글자로 보입니다.</li>
+      <li>추가 요청: 기본 재생 막대의 전체 화면 버튼(음량 오른쪽)을 다시 보이게 했습니다(PC). 이 버튼은 &lt;video&gt;만 전체 화면으로 키우고 사용자 동작을 써 버려, 그 뒤 플레이어 틀로 바꾸는 요청은 크롬이 거절합니다. 그래서 &lt;video&gt; 전체 화면은 그대로 두고, 넘기기 버튼·이전/다음·끝내기·가사를 담은 층(<code>.player-fs-layer</code>)을 popover로 열어 그 위 맨 위 층에 띄웁니다(11-18 수정, 전에는 가짜 전체 화면으로 떨어지고 위쪽 메뉴 막대가 덮었음). 이때 기본 막대의 전체 화면 버튼은 끝내기 버튼으로 남습니다. 단축키 F와 툴바 "전체 화면" 버튼은 처음부터 플레이어 틀 전체 화면이며, 틀이 전체 화면일 때는 기본 버튼을 숨기고(<code>controlsList="nofullscreen"</code>) 오른쪽 위 끝내기 버튼을 씁니다.</li>
+      <li>휴대폰·태블릿(터치): 기본 전체 화면 버튼을 숨기고 영상 오른쪽 위에 전용 전체 화면 버튼을 둡니다(만지면 2.5초 보이고, 멈춤 중에는 늘 보임). 누르면 플레이어 틀 전체 화면 → 안 되면 영상 전체 화면(iPhone Safari, 이때는 기본 자막만) → 그것도 안 되면 가짜 전체 화면 순으로 시도합니다.</li>
+      <li>전체 화면 버튼 줄: 크기와 간격을 줄였고(가운데 버튼 2.6rem, 칩 1.9rem), 2초 뒤 숨습니다(전 3초). 버튼이 보일 때 화면을 다시 만지면 바로 숨습니다. 넘기기 줄 양 끝에 이전·다음 영상 버튼이 있고(없으면 흐리게), 전체 화면 중 다음 영상은 같은 플레이어에서 바꿔 틀어 전체 화면이 유지됩니다. 전체 화면을 나가면 그 영상 페이지로 이동합니다.</li>
+      <li>가사 위치: 일반 화면 아래 3.5rem(전 5rem), 휴대폰 1.75rem(전 2.75rem), 전체 화면에서 버튼이 숨으면 2.5rem, 버튼이 보이면 그 위 8rem.</li>
+      <li>화면 속 화면 가사: PC 크롬·엣지는 Document Picture-in-Picture 창에 영상과 가사를 함께 띄웁니다(창을 닫으면 원래 자리로 돌아오고 재생 유지). 지원하지 않는 브라우저는 기존 화면 속 화면 + 브라우저 자막, 안드로이드 크롬은 영상만 보입니다.</li>
+    </ul>
+  </div>
+</div>
+</body>
+</html>

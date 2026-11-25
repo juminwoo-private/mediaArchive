@@ -1,12 +1,16 @@
 import { prisma } from "@/lib/prisma";
 import MediaGrid from "@/components/MediaGrid";
-import { parseLibraryFilter, type SearchParamsRecord } from "@/lib/media-filter";
+import EncoreTicket from "@/components/EncoreTicket";
+import StageSpread from "@/components/StageSpread";
+import { parseLibraryFilter, toLibraryQuery, type SearchParamsRecord } from "@/lib/media-filter";
 import { getSessionUser } from "@/lib/api-auth";
 import { getUserMediaState, progressRatio, watchState } from "@/lib/library-data";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { buildHomeFeed } from "@/lib/home-feed";
+import { featuredMusic } from "@/lib/featured-caption";
+import { correspondingStageScene, prepareStageTiming, relatedStages } from "@/lib/stage-preview";
+import { scenePreviewPoints } from "@/lib/highlight";
 import { getMarkerLabels } from "@/lib/media-markers";
-import SubtitleSearch from "@/components/SubtitleSearch";
 import { libraryItemSelect, queryLibrary } from "@/lib/library-query";
 
 export const dynamic = "force-dynamic";
@@ -38,18 +42,83 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
     ...(user && { watchState: watchState(userState.progress.get(m.id)) }),
   });
   const items = pageResult.items.map(enrich);
+  const feed = buildHomeFeed(media, userState.favorites, userState.progress, Boolean(user));
+  const requestedStage = mode === "discover" && typeof params.stage === "string" ? params.stage : null;
+  const stage = requestedStage ? media.find(item => item.id === requestedStage) ?? await prisma.media.findFirst({
+    where: { AND: [visibleMediaWhere(user), { id: requestedStage }] }, select: libraryItemSelect,
+  }) : null;
+  const selected = stage ?? media.find(item => item.id === feed.featuredId);
+  const seeds = [...(filter.q ? items : []), ...(selected ? [selected] : [])];
+  const terms = new Set<string>();
+  for (const item of seeds) {
+    const song = featuredMusic(item.title, item.memo).song;
+    const term = song?.match(/[\p{L}\p{N}]+/gu)?.sort((a, b) => b.length - a.length)[0];
+    if (term) terms.add(term);
+  }
+  const candidates = terms.size ? await prisma.media.findMany({
+    where: { AND: [visibleMediaWhere(user), { OR: [...terms].flatMap(term => [
+      { title: { contains: term } }, { memo: { contains: term } },
+    ]) }] },
+    select: libraryItemSelect, orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+  }) : [];
+  const comparisons: { id: string; label: string }[] = [];
+  const grouped = new Set<string>();
+  for (const item of filter.q ? items : []) {
+    if (grouped.has(item.id)) continue;
+    const matches = relatedStages(item, candidates);
+    if (!matches.length) continue;
+    grouped.add(item.id);
+    matches.forEach(match => grouped.add(match.id));
+    comparisons.push({ id: item.id, label: `${item.person?.name} · ${featuredMusic(item.title, item.memo).song}` });
+  }
+  if (stage) {
+    feed.featuredId = stage.id;
+    feed.featuredReason = null;
+    feed.rows = feed.rows.map(row => ({ ...row, ids: row.ids.filter(id => id !== stage.id) }));
+  }
   const continueWatching = resume.map(p => ({ ...enrich(p.media), position: p.position }));
+  const comparisonPool = [...new Map((stage ? [...candidates, ...media] : [...media, ...candidates]).map(item => [item.id, item])).values()];
+  const alternatives = selected ? relatedStages(selected, comparisonPool) : [];
+  const feedItems = [...new Map([...media, ...(stage ? [stage] : []), ...alternatives].map(item => [item.id, item])).values()];
+  const timings = selected && alternatives.length ? await prisma.media.findMany({
+    where: { AND: [visibleMediaWhere(user), { id: { in: [selected.id, ...alternatives.map(item => item.id)] } }] },
+    select: { id: true, lyrics: true, lyricsOffsetMs: true, markers: { select: { label: true, startSec: true, endSec: true } } },
+  }) : [];
+  const timingById = new Map(timings.map(item => [item.id, prepareStageTiming(item)]));
+  const previewPoints = selected ? scenePreviewPoints(selected.durationSec, selected.markers, Infinity) : [];
+  const stageOptions = selected ? alternatives.map(item => ({
+    id: item.id,
+    scenes: Object.fromEntries(previewPoints.map(({ start }) => [start,
+      correspondingStageScene(start, selected.durationSec!, item.durationSec!, timingById.get(selected.id), timingById.get(item.id)),
+    ])),
+  })) : [];
+  const compareId = stageOptions.find(option => option.id === params.compare)?.id;
+  const requestedScene = typeof params.scene === "string" && /^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(params.scene)
+    ? Number(params.scene) : NaN;
+  const previewStart = previewPoints.find(({ start }) => start === requestedScene)?.start;
+  const initialComparison = stage ? {
+    ...(compareId !== undefined && { stageId: compareId }),
+    ...(previewStart !== undefined && { start: previewStart }),
+  } : undefined;
+  const homePage = mode === "discover" && pageResult.page === 1 && media.length > 0 && !toLibraryQuery(filter);
   return (
-    <>{mode === "library" && <SubtitleSearch />}<MediaGrid
+    <MediaGrid
+      stageSpread={homePage && !stage ? <StageSpread media={media} favorites={userState.favorites} /> : null}
+      encoreTicket={homePage
+        ? <EncoreTicket user={user} featuredId={selected?.id ?? null} /> : null}
       mode={mode}
       initialMedia={items}
-      feedMedia={media.map(enrich)}
+      feedMedia={feedItems.map(enrich)}
       serverPaging={{ total: pageResult.total, libraryTotal, pageSize }}
       facets={{ persons: persons.map(p => p.name), tags: tags.map(t => t.name) }}
       continueWatching={continueWatching}
-      feed={buildHomeFeed(media, userState.favorites, userState.progress, Boolean(user))}
+      feed={feed}
+      stageOptions={stageOptions}
+      comparisons={comparisons}
+      openComparison={Boolean(stage && alternatives.length)}
+      initialComparison={initialComparison}
       initialFilter={filter}
       initialPage={pageResult.page}
-    /></>
+    />
   );
 }

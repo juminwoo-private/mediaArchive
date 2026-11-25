@@ -7,7 +7,9 @@ import MediaCard from "@/components/MediaCard";
 import ContinueWatching, { type ContinueItem } from "@/components/ContinueWatching";
 import PersonStories, { type PersonStory } from "@/components/PersonStories";
 import HomeHero from "@/components/HomeHero";
+import type { StageOption } from "@/lib/stage-preview";
 import SubtitleSearch from "@/components/SubtitleSearch";
+import { MediaCardSkeletons } from "@/components/LibrarySkeleton";
 import MediaRow from "@/components/MediaRow";
 import BulkActionBar from "@/components/BulkActionBar";
 import MediaTable from "@/components/MediaTable";
@@ -18,7 +20,7 @@ import type { HomeFeed } from "@/lib/home-feed";
 import { DEFAULT_SORT, SORT_OPTIONS, RESOLUTION_FILTERS, WATCH_STATES, filterAndSortMedia, findMatchedMarker, parseLibraryFilter, parseSearchQuery, toLibraryQuery, type LibraryFilter, type ResolutionFilter, type SceneMarker, type SortValue, type WatchState } from "@/lib/media-filter";
 import { useSavedFilters } from "@/lib/saved-filters";
 import { GRID_SIZES, PAGE_SIZES, VIEW_MODES, useLibraryView, type LibraryView } from "@/lib/library-view";
-import { personImageSrc } from "@/lib/media-url";
+import { getThumbnailSrc, personImageSrc } from "@/lib/media-url";
 
 const VISIBLE_FILTER_CHIPS = 8;
 // 첫 줄(데스크톱 4열) 썸네일은 LCP 후보라 지연 로딩하지 않음
@@ -30,6 +32,15 @@ const isAddedSince = (m: { createdAt: string | Date }, since: number | null) =>
 
 // 인덱스 탭 "새로 추가"가 보여 주는 기간(일)
 const NEW_TAB_DAYS = 30;
+
+function sameCoverPixels(first?: Uint8ClampedArray | null, second?: Uint8ClampedArray | null) {
+  if (!first || !second) return false;
+  let difference = 0;
+  for (let i = 0; i < first.length; i += 4) {
+    difference += Math.abs(first[i] - second[i]) + Math.abs(first[i + 1] - second[i + 1]) + Math.abs(first[i + 2] - second[i + 2]);
+  }
+  return difference / (first.length / 4 * 3) <= 5;
+}
 
 interface MediaItem {
   id: string;
@@ -98,6 +109,12 @@ function FilterRow({ label, icon, items, selected, onSelect, expanded = false, o
 }
 
 interface MediaGridProps {
+  encoreTicket?: React.ReactNode;
+  stageSpread?: React.ReactNode;
+  initialComparison?: { stageId?: string; start?: number };
+  comparisons?: { id: string; label: string }[];
+  openComparison?: boolean;
+  stageOptions?: StageOption[];
   serverPaging?: { total: number; libraryTotal: number; pageSize: number };
   facets?: { persons: string[]; tags: string[] };
   feedMedia?: MediaItem[];
@@ -112,7 +129,7 @@ interface MediaGridProps {
   initialPage: number;
 }
 
-export default function MediaGrid({ initialMedia, continueWatching, feed, initialFilter, initialPage, mode = "discover", serverPaging, facets, feedMedia }: MediaGridProps) {
+export default function MediaGrid({ initialMedia, continueWatching, feed, initialFilter, initialPage, mode = "discover", serverPaging, facets, feedMedia, stageOptions = [], comparisons = [], openComparison = false, initialComparison, encoreTicket, stageSpread }: MediaGridProps) {
   const router = useRouter();
   const [navigating, startTransition] = useTransition();
   const feedSource = feedMedia ?? initialMedia;
@@ -241,13 +258,46 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
   // 현재 조건을 주소에 반영해 뒤로 가기·새로고침 시에도 유지 (히스토리는 쌓지 않음)
   useEffect(() => {
     const query = toLibraryQuery(filter, { ...(currentPage > 1 ? { page: String(currentPage) } : {}), ...(pageSize !== 24 ? { size: String(pageSize) } : {}) });
-    const url = `${window.location.pathname}${query}`;
+    const stage = new URLSearchParams(window.location.search).get("stage");
+    if (mode === "discover" && stage && stage === feed.featuredId && !query) return;
+    const url = window.location.pathname + query;
     if (url !== `${window.location.pathname}${window.location.search}`) {
       if (serverPaging) { const timer = setTimeout(() => { setRequestedQueries(previous => [...previous.filter(value => value !== query), query]); startTransition(() => router.replace(url, { scroll: false })); }, 250); return () => clearTimeout(timer); }
       window.history.replaceState(null, "", url);
     }
-  }, [filter, currentPage, pageSize, serverPaging, router]);
+  }, [filter, currentPage, pageSize, serverPaging, router, mode, feed.featuredId]);
   const paged = serverPaging ? sortedMedia : sortedMedia.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const [coverSamples, setCoverSamples] = useState(() => new Map<string, Uint8ClampedArray | null>());
+  const recordCover = (src: string, image: HTMLImageElement) => {
+    if (!src.startsWith("/api/stream?") || coverSamples.has(src)) return;
+    let pixels: Uint8ClampedArray | null = null;
+    try {
+      const thumbnail = document.createElement("canvas");
+      thumbnail.width = thumbnail.height = 8;
+      const context = thumbnail.getContext("2d");
+      if (context) {
+        context.drawImage(image, 0, 0, 8, 8);
+        pixels = context.getImageData(0, 0, 8, 8).data;
+      }
+    } catch { /* 외부 이미지의 픽셀에 접근할 수 없는 경우 저장된 주소만 비교한다. */ }
+    setCoverSamples(previous => {
+      if (previous.has(src)) return previous;
+      const next = new Map(previous);
+      next.set(src, pixels);
+      if (next.size > 240) next.delete(next.keys().next().value!);
+      return next;
+    });
+  };
+  const sharesArtist = (left?: MediaItem, right?: MediaItem) => Boolean(
+    left?.person?.id && left.person.id === right?.person?.id && left.thumbnailPath && right.thumbnailPath,
+  );
+  const sharesCover = (left: MediaItem, right: MediaItem) => {
+    if (!sharesArtist(left, right)) return false;
+    if (left.thumbnailPath === right.thumbnailPath) return true;
+    const leftSrc = getThumbnailSrc(left.id, left.thumbnailPath);
+    const rightSrc = getThumbnailSrc(right.id, right.thumbnailPath);
+    return Boolean(leftSrc && rightSrc && sameCoverPixels(coverSamples.get(leftSrc), coverSamples.get(rightSrc)));
+  };
 
   const pageItems = Array.from({ length: totalPages }, (_, i) => i + 1)
     .filter(p => p === 1 || p === totalPages || Math.abs(p - currentPage) <= 2)
@@ -304,11 +354,13 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
   };
 
   const isFiltered = Boolean(search || personFilter || tagFilter || favOnly || watchedFilter || resFilter || daysFilter);
+  const libraryTotal = serverPaging?.libraryTotal ?? initialMedia.length;
+  const canSaveFilter = isFiltered || sortBy !== DEFAULT_SORT || (mode === "library" && showFilters);
   const isEmptyLibrary = (serverPaging?.libraryTotal ?? initialMedia.length) === 0;
   // 시청 상태는 로그인 사용자만 기록되므로 그때만, 해상도는 해상도를 아는 영상이 있을 때만 필터에 보인다
   const hasResolutions = initialMedia.some(m => m.height);
   const hasFilterOptions = allPersons.length > 0 || allTags.length > 0 || Boolean(session) || hasResolutions;
-  const activeFilterCount = Number(Boolean(personFilter)) + Number(Boolean(tagFilter)) + Number(Boolean(watchedFilter)) + Number(Boolean(resFilter));
+  const activeFilterCount = [personFilter, tagFilter, favOnly, watchedFilter, resFilter, daysFilter].filter(Boolean).length;
   const watchedLabel = WATCH_STATES.find(s => s.value === watchedFilter)?.label;
   const resLabel = RESOLUTION_FILTERS.find(r => r.value === resFilter)?.label;
   // 정렬을 바꾼 것도 "전체 목록을 보겠다"는 뜻이라 피드를 접고 결과를 위로 올린다
@@ -335,14 +387,20 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
     setPage(1);
   };
 
+  const indexTabBar = !isEmptyLibrary && (
+    <div className="index-tabs" id="library-index-tabs" role="group" aria-label="목록 고르기">
+      {indexTabs.map(tab => (
+        <button key={tab.value} type="button" className="index-tab" aria-pressed={activeIndexTab === tab.value} onClick={() => selectIndexTab(tab.value)} title={tab.title}>
+          {tab.label}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <div className={`library-page${mode === "discover" ? " discovery-home" : ""}`}>
       {mode === "discover" ? <h1 className="sr-only">영상 둘러보기</h1> : <div className="page-header library-page-header">
-        <div>
-          <p className="page-eyebrow">영상 보관함</p>
-          <h1 className="page-title">전체 영상</h1>
-          <p className="page-subtitle">인물과 태그로 찾고, 원하는 방식으로 정리하세요.</p>
-        </div>
+        <h1 className="page-title">전체 영상 <span className="library-title-count" aria-label={`총 ${libraryTotal.toLocaleString()}개`}>{libraryTotal.toLocaleString()}</span></h1>
         {mode === "library" && (
           <details className="library-collection-info">
             <summary>컬렉션 현황 <Icon name="chevronDown" size={14} /></summary>
@@ -391,7 +449,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
             type="button"
             className="btn btn-secondary"
             aria-expanded={showFilters}
-            aria-controls={[!isEmptyLibrary && "library-index-tabs", hasFilterOptions && "library-filters"].filter(Boolean).join(" ")}
+            aria-controls={hasFilterOptions && showFilters ? "library-filters" : mode === "discover" && showFeed && showFilters ? "library-index-tabs" : undefined}
             onClick={() => setShowFilters(v => !v)}
           >
             <Icon name="slidersHorizontal" size={16} />
@@ -400,18 +458,70 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
           </button>
         )}
         {mode === "discover" && <div className="home-subtitle-search"><SubtitleSearch /></div>}
+        {mode === "library" && <SubtitleSearch compact />}
       </div>
 
-      {/* 바인더 인덱스 탭: 자주 쓰는 목록을 한 번에 (즐겨찾기·안 본 영상은 로그인 사용자만) */}
-      {!isEmptyLibrary && (!showFeed || showFilters) && (
-        <div className="index-tabs" id="library-index-tabs" role="group" aria-label="목록 고르기">
-          {indexTabs.map(tab => (
-            <button key={tab.value} type="button" className="index-tab" aria-pressed={activeIndexTab === tab.value} onClick={() => selectIndexTab(tab.value)} title={tab.title}>
-              {tab.label}
-            </button>
-          ))}
+      {!showFeed && (mode === "discover" || isFiltered) && <div className="library-search-summary" aria-busy={navigating}>
+        <div className="library-search-summary-head">
+            <p className="result-count" aria-live="polite">
+              <span className="status-dot" aria-hidden="true" />
+              {isFiltered ? (
+                <span>검색 결과 <strong>{(serverPaging?.total ?? sortedMedia.length).toLocaleString()}</strong>개 / 전체 {(serverPaging?.libraryTotal ?? initialMedia.length).toLocaleString()}개</span>
+              ) : (
+                <span>보관된 미디어 <strong>{(serverPaging?.libraryTotal ?? initialMedia.length).toLocaleString()}</strong>개</span>
+              )}
+            </p>
+          {isFiltered && <button type="button" className="btn btn-secondary btn-sm" onClick={() => { handleSearch(""); clearFilters(); }}>
+            <Icon name="refresh" size={14} />검색·필터 초기화
+          </button>}
         </div>
-      )}
+          {activeFilterCount > 0 && (
+            <div className="active-filters">
+              {favOnly && (
+                <button type="button" className="chip chip-removable" onClick={() => handleFavOnly(false)} aria-label="즐겨찾기 필터 해제">
+                  즐겨찾기
+                  <Icon name="x" size={13} />
+                </button>
+              )}
+              {watchedLabel && (
+                <button type="button" className="chip chip-removable" onClick={() => handleWatched("")} aria-label={`시청 상태 필터 ${watchedLabel} 해제`}>
+                  {watchedLabel} 영상
+                  <Icon name="x" size={13} />
+                </button>
+              )}
+              {resLabel && (
+                <button type="button" className="chip chip-removable" onClick={() => handleRes("")} aria-label={`해상도 필터 ${resLabel} 해제`}>
+                  {resLabel}
+                  <Icon name="x" size={13} />
+                </button>
+              )}
+              {personFilter && (
+                <button type="button" className="chip chip-removable" onClick={() => handlePerson("")} aria-label={`인물 필터 ${personFilter} 해제`}>
+                  {personFilter}
+                  <Icon name="x" size={13} />
+                </button>
+              )}
+              {selectedStory && (
+                <Link href={`/persons/${selectedStory.id}`} className="btn btn-ghost btn-sm">
+                  <Icon name="user" size={14} />
+                  인물 페이지
+                </Link>
+              )}
+              {tagFilter && (
+                <button type="button" className="chip chip-removable" onClick={() => handleTag("")} aria-label={`태그 필터 ${tagFilter} 해제`}>
+                  #{tagFilter}
+                  <Icon name="x" size={13} />
+                </button>
+              )}
+              {daysFilter > 0 && <button type="button" className="chip chip-removable" onClick={() => { setDaysFilter(0); setPage(1); }} aria-label="기간 필터 해제">
+                최근 {daysFilter}일 <Icon name="x" size={13} />
+              </button>}
+            </div>
+          )}
+      </div>}
+
+      {/* 바인더 인덱스 탭: 자주 쓰는 목록을 한 번에 (즐겨찾기·안 본 영상은 로그인 사용자만) */}
+      {mode === "discover" && (!showFeed || showFilters) && indexTabBar}
 
       {search.trim() && (
         <p className="search-hint" id="library-search-hint">
@@ -419,10 +529,9 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
         </p>
       )}
 
-      {daysFilter > 0 && daysFilter !== NEW_TAB_DAYS && <button className="chip chip-removable" onClick={() => { setDaysFilter(0); setPage(1); }}>최근 {daysFilter}일 조건 해제</button>}
       {session && savedFilters.hasLocal && (!showFeed || showFilters) && <button className="btn btn-ghost btn-sm" onClick={savedFilters.importLocal}>이 기기에 저장한 조건을 계정으로 가져오기</button>}
       {/* 로그인 시 검색 조건을 계정에 저장해 기기 간 동기화한다. */}
-      {!showFeed && sortedMedia.length > 0 && (savedFilters.list.length > 0 || listQuery) && (
+      {!showFeed && sortedMedia.length > 0 && (savedFilters.list.length > 0 || canSaveFilter || savingName !== null) && (
         <div className="saved-filters" role="group" aria-label="저장한 조건">
           {savedFilters.list.map(saved => (
             <span key={saved.name} className="saved-filter">
@@ -434,7 +543,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
               </button>
             </span>
           ))}
-          {listQuery && (savingName === null ? (
+          {(canSaveFilter || savingName !== null) && (savingName === null ? (
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSavingName(search.trim() || personFilter || tagFilter)}>
               <Icon name="plus" size={14} />
               현재 조건 저장
@@ -510,8 +619,16 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
       {/* 추천·보다 만 영상·가로 줄 — 조건 없이 첫 페이지를 볼 때만 */}
       {showFeed && (
         <>
-          {featured && <div id="today-pick"><HomeHero media={featured} reason={feed.featuredReason} /></div>}
+          {featured && <div id="today-pick"><HomeHero
+            key={`${featured.id}:${openComparison}:${initialComparison?.stageId ?? ""}:${initialComparison?.start ?? ""}`}
+            initialComparison={initialComparison}
+            initiallyOpen={openComparison} media={featured} reason={feed.featuredReason} stages={stageOptions.flatMap(option => {
+            const media = feedSource.find(item => item.id === option.id);
+            return media ? [{ media, scenes: option.scenes }] : [];
+          })} /></div>}
+          {encoreTicket}
           <ContinueWatching items={continueWatching} />
+          {stageSpread}
           <nav className="discovery-jump-links" aria-label="영상 둘러보기">
             {latestRow && <a href="#new-videos">새 영상</a>}
             {stories.length > 0 && <a href="#browse-people">인물별 보기</a>}
@@ -552,106 +669,63 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
       )}
 
       {!showFeed && <>
+      {mode === "discover" && selectedStory && !selectMode && (
+        <PersonStories stories={stories} selected={personFilter} onSelect={handlePerson} />
+      )}
       {/* 10번: 총 개수 + 적용된 필터 */}
       <div className="result-bar" ref={resultsRef} id="library-results" aria-busy={navigating}>
-        {navigating && <span role="status">목록을 불러오는 중…</span>}
-        <p className="result-count" aria-live="polite">
-          <span className="status-dot" aria-hidden="true" />
-          {isFiltered ? (
-            <span>검색 결과 <strong>{(serverPaging?.total ?? sortedMedia.length).toLocaleString()}</strong>개 / 전체 {(serverPaging?.libraryTotal ?? initialMedia.length).toLocaleString()}개</span>
-          ) : (
-            <span>보관된 미디어 <strong>{(serverPaging?.libraryTotal ?? initialMedia.length).toLocaleString()}</strong>개</span>
-          )}
-        </p>
-        <select className="input-field view-select result-sort" aria-label="정렬 기준" value={sortBy} onChange={e => handleSort(e.target.value as SortValue)}>
-          {SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
-        {(personFilter || tagFilter || favOnly || watchedFilter || resFilter) && (
-          <div className="active-filters">
-            {favOnly && (
-              <button type="button" className="chip chip-removable" onClick={() => handleFavOnly(false)} aria-label="즐겨찾기 필터 해제">
-                즐겨찾기
-                <Icon name="x" size={13} />
-              </button>
-            )}
-            {watchedLabel && (
-              <button type="button" className="chip chip-removable" onClick={() => handleWatched("")} aria-label={`시청 상태 필터 ${watchedLabel} 해제`}>
-                {watchedLabel} 영상
-                <Icon name="x" size={13} />
-              </button>
-            )}
-            {resLabel && (
-              <button type="button" className="chip chip-removable" onClick={() => handleRes("")} aria-label={`해상도 필터 ${resLabel} 해제`}>
-                {resLabel}
-                <Icon name="x" size={13} />
-              </button>
-            )}
-            {personFilter && (
-              <button type="button" className="chip chip-removable" onClick={() => handlePerson("")} aria-label={`인물 필터 ${personFilter} 해제`}>
-                {personFilter}
-                <Icon name="x" size={13} />
-              </button>
-            )}
-            {selectedStory && (
-              <Link href={`/persons/${selectedStory.id}`} className="btn btn-ghost btn-sm">
-                <Icon name="user" size={14} />
-                인물 페이지
-              </Link>
-            )}
-            {tagFilter && (
-              <button type="button" className="chip chip-removable" onClick={() => handleTag("")} aria-label={`태그 필터 ${tagFilter} 해제`}>
-                #{tagFilter}
-                <Icon name="x" size={13} />
-              </button>
-            )}
-            <button type="button" className="btn btn-ghost btn-sm" onClick={clearFilters}>
-              적용된 필터 초기화
+        <span role="status" className="sr-only">{navigating ? "목록을 불러오는 중…" : ""}</span>
+        {mode === "library" && indexTabBar}
+        <div className="result-actions">
+          <select className="input-field view-select result-sort" aria-label="정렬 기준" value={sortBy} onChange={e => handleSort(e.target.value as SortValue)}>
+            {SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          {session && sortedMedia.length > 0 && !selectMode && (
+            <button type="button" className="btn btn-ghost btn-sm result-select" onClick={() => setSelectMode(true)}>
+              <Icon name="checkSquare" size={15} />
+              여러 개 선택
             </button>
-          </div>
-        )}
-        {session && sortedMedia.length > 0 && !selectMode && (
-          <button type="button" className="btn btn-ghost btn-sm result-select" onClick={() => setSelectMode(true)}>
-            <Icon name="checkSquare" size={15} />
-            여러 개 선택
-          </button>
-        )}
-        {/* 보기 방식·격자 크기·한 페이지 개수 (이 브라우저에 기억) */}
-        {sortedMedia.length > 0 && (
-          <div className="view-controls">
-            <div className="view-switch" role="group" aria-label="보기 방식">
-              {VIEW_MODES.map(mode => (
-                <button
-                  key={mode.value}
-                  type="button"
-                  className="icon-btn icon-btn-sm"
-                  aria-pressed={view.mode === mode.value}
-                  onClick={() => updateView({ mode: mode.value })}
-                  aria-label={`${mode.label} 보기`}
-                  title={`${mode.label} 보기`}
-                >
-                  <Icon name={mode.icon} size={16} />
-                </button>
-              ))}
-            </div>
-            {view.mode === "grid" && (
-              <select className="input-field view-select" aria-label="격자 크기" value={view.size} onChange={e => updateView({ size: e.target.value as LibraryView["size"] })}>
-                {GRID_SIZES.map(size => <option key={size.value} value={size.value}>크기 {size.label}</option>)}
+          )}
+          {/* 보기 방식·격자 크기·한 페이지 개수 (이 브라우저에 기억) */}
+          {sortedMedia.length > 0 && (
+            <div className="view-controls">
+              <div className="view-switch" role="group" aria-label="보기 방식">
+                {VIEW_MODES.map(mode => (
+                  <button
+                    key={mode.value}
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    aria-pressed={view.mode === mode.value}
+                    onClick={() => updateView({ mode: mode.value })}
+                    aria-label={`${mode.label} 보기`}
+                    title={`${mode.label} 보기`}
+                  >
+                    <Icon name={mode.icon} size={16} />
+                  </button>
+                ))}
+              </div>
+              {view.mode === "grid" && (
+                <select className="input-field view-select" aria-label="격자 크기" value={view.size} onChange={e => updateView({ size: e.target.value as LibraryView["size"] })}>
+                  {GRID_SIZES.map(size => <option key={size.value} value={size.value}>크기 {size.label}</option>)}
+                </select>
+              )}
+              <select
+                className="input-field view-select"
+                aria-label="한 페이지 개수"
+                value={pageSize}
+                onChange={e => { const size = Number(e.target.value) as LibraryView["pageSize"]; updateView({ pageSize: size }); setServerPageSize(size); setPage(1); }}
+              >
+                {PAGE_SIZES.map(size => <option key={size} value={size}>{size}개씩</option>)}
               </select>
-            )}
-            <select
-              className="input-field view-select"
-              aria-label="한 페이지 개수"
-              value={pageSize}
-              onChange={e => { const size = Number(e.target.value) as LibraryView["pageSize"]; updateView({ pageSize: size }); setServerPageSize(size); setPage(1); }}
-            >
-              {PAGE_SIZES.map(size => <option key={size} value={size}>{size}개씩</option>)}
-            </select>
-          </div>
-        )}
+            </div>
+          )}
+        </div>
       </div>
 
-      {sortedMedia.length === 0 ? (
-        <div className="empty-state">
+      {navigating && sortedMedia.length === 0 ? (
+        <MediaCardSkeletons />
+      ) : sortedMedia.length === 0 ? (
+        <div className="empty-state library-empty-state" data-kind={isEmptyLibrary ? "library" : "search"}>
           <div className="empty-state-icon">
             <Icon name={isEmptyLibrary ? "film" : "search"} size={28} />
           </div>
@@ -660,8 +734,8 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
           </h2>
           <p className="empty-state-desc">
             {isEmptyLibrary
-              ? "YouTube 등에서 원하는 영상을 다운로드하고 나만의 미디어 보관함을 만들어 보세요."
-              : "입력하신 검색어나 필터 조건에 일치하는 영상이 없습니다. 조건을 변경해 보세요."}
+              ? "첫 영상을 추가하면 이곳에서 찾아보고 재생할 수 있습니다."
+              : "검색어를 바꾸거나 적용된 필터를 지워 보세요."}
           </p>
           <div className="empty-state-actions">
             {!isEmptyLibrary ? (
@@ -687,6 +761,13 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
         </div>
       ) : (
         <>
+          {!selectMode && search.trim() && search.trim() === initialFilter.q.trim() && comparisons.length > 0 && (
+            <nav className="home-hero-scene-chips" aria-label="다른 무대 비교">
+              {comparisons.map(item => <Link key={item.id} className="chip" prefetch={false} href={`/?stage=${encodeURIComponent(item.id)}#today-pick`}>
+                {item.label} · 다른 무대 비교
+              </Link>)}
+            </nav>
+          )}
           {view.mode === "table" ? (
             <MediaTable
               items={paged}
@@ -701,8 +782,14 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
             />
           ) : (
             <div className={`media-grid ${view.mode === "list" ? "is-list" : `is-${view.size}`}`}>
-              {paged.map((media, index) => (
-                <MediaCard
+              {paged.map((media, index) => {
+                const albumGrid = mode === "library" && view.mode === "grid";
+                const previous = paged[index - 1];
+                const next = paged[index + 1];
+                const joinsPrevious = albumGrid && previous && sharesCover(media, previous);
+                const joinsNext = albumGrid && next && sharesCover(media, next);
+                const albumEdge = joinsPrevious ? (joinsNext ? "middle" : "end") : joinsNext ? "start" : undefined;
+                return <MediaCard
                   key={media.id}
                   media={media}
                   eager={index < EAGER_CARD_COUNT}
@@ -712,8 +799,10 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
                   selected={selectedIds.has(media.id)}
                   onToggleSelect={toggleSelect}
                   matchedMarker={matchedMarker(media)}
-                />
-              ))}
+                  albumEdge={albumEdge}
+                  onCoverLoad={mode === "library" ? recordCover : undefined}
+                />;
+              })}
             </div>
           )}
 

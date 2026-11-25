@@ -23,6 +23,7 @@ const MAX_VISIBLE_TAGS = 3;
 const VIDEO_TYPE_TAGS = new Set([
   "직캠", "페이스캠", "fancam", "facecam", "라이브", "live", "mv", "m/v", "뮤비", "뮤직비디오", "musicvideo",
 ]);
+const WATCH_LABELS: Record<WatchState, string> = { unwatched: "안 봄", watching: "보는 중", watched: "다 봄" };
 // 마우스를 잠깐 스치기만 할 때는 영상을 불러오지 않도록 잠시 기다린 뒤 미리보기 시작
 const PREVIEW_DELAY_MS = 450;
 
@@ -64,9 +65,11 @@ interface MediaCardProps {
   onToggleSelect?: (id: string) => void;
   /** 검색어와 맞은 구간·챕터. 있으면 제목 아래 "그 장면부터 재생" 링크 */
   matchedMarker?: SceneMarker;
+  albumEdge?: "start" | "middle" | "end";
+  onCoverLoad?: (src: string, image: HTMLImageElement) => void;
 }
 
-export default function MediaCard({ media, eager = false, isNew = false, variant = "library", listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker }: MediaCardProps) {
+export default function MediaCard({ media, eager = false, isNew = false, variant = "library", listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker, albumEdge, onCoverLoad }: MediaCardProps) {
   const session = useSession();
   const canEdit = session?.role === "ADMIN" || (!!media.userId && media.userId === session?.id);
   const inFeed = variant === "feed";
@@ -133,6 +136,7 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
   return (
     <article
       className={`media-card${inFeed ? ` ${styles.feed}` : ""}${selectMode ? " is-selectable" : ""}${selected ? " is-selected" : ""}`}
+      data-album-edge={albumEdge}
       onMouseEnter={startPreview}
       onMouseLeave={stopPreview}
     >
@@ -148,17 +152,20 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
               className="media-card-img"
               unoptimized
               loading={eager ? "eager" : "lazy"}
-              onLoad={e => setPortrait(e.currentTarget.naturalHeight > e.currentTarget.naturalWidth)}
+              onLoad={e => {
+                setPortrait(e.currentTarget.naturalHeight > e.currentTarget.naturalWidth);
+                onCoverLoad?.(thumb, e.currentTarget);
+              }}
               onError={() => setThumbFailed(true)}
             />
           </>
         ) : (
-          <span className="thumb-placeholder">
+          <span className="thumb-placeholder media-card-thumb-fallback">
             <Icon name="film" size={32} strokeWidth={1.5} />
+            <span>썸네일 없음</span>
           </span>
         )}
-        {!inFeed && stamp && <span className="media-card-stamp" title={dateLabel}>{stamp}</span>}
-        {!inFeed && vertical && <span className="media-card-orient">세로</span>}
+        {vertical && <span className="media-card-orient">세로</span>}
         {previewing && <PreviewVideo mediaId={media.id} durationSec={media.durationSec} />}
         <span className="media-card-play-overlay">
           <span className="media-card-play-btn">
@@ -166,7 +173,6 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
           </span>
         </span>
         {duration && <span className="media-card-duration">{duration}</span>}
-        {!inFeed && <span className="media-card-pill-views">{viewCount}</span>}
         {media.progress !== undefined && (
           <span className="media-card-progress" aria-hidden="true">
             <span style={{ width: `${Math.round(media.progress * 100)}%` }} />
@@ -192,7 +198,9 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
       )}
 
       <div className="media-card-body">
-        {media.isHidden && <span className="badge secret-media-badge"><Icon name="lock" size={12} />시크릿 영상</span>}
+        <Link href={playHref} className="media-card-title-link" onClick={handleSelectClick}>
+          <h3 className="media-card-title" title={media.title}>{displayTitle(media.title)}</h3>
+        </Link>
         <span className="media-card-person">
           {media.person?.id && !selectMode ? (
             <Link href={`/persons/${media.person.id}`} className="media-card-person-link" title={`${personName} 인물 페이지`}>
@@ -206,7 +214,7 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
             </>
           )}
           {isNew && <span className="new-badge">NEW</span>}
-          {inFeed && stamp && (
+          {stamp && (
             <span className={styles.dateStamp} title={`${dateLabel} ${date}`}>
               <span className="sr-only">{dateLabel} {date}</span>
               <span aria-hidden="true">{stamp}</span>
@@ -214,20 +222,15 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
           )}
         </span>
 
-        <Link href={playHref} className="media-card-title-link" onClick={handleSelectClick}>
-          <h3 className="media-card-title" title={media.title}>{displayTitle(media.title)}</h3>
-        </Link>
         {matchedMarker && !selectMode && <SceneMatchLink mediaId={media.id} listQuery={listQuery} marker={matchedMarker} />}
 
-        <div className="media-card-meta">
-          {!inFeed && date && <span className="sr-only">{dateLabel} {date}</span>}
-          {inFeed ? (
-            <>
-              {typeTag && <StickerTags names={[typeTag]} max={1} />}
-              {vertical && <span className="meta-item">세로</span>}
-              <span className={`meta-item ${styles.views}`}>{viewCount}</span>
-            </>
-          ) : <StickerTags className="media-card-tags" names={tagNames} max={MAX_VISIBLE_TAGS} />}
+        <div className="media-card-facts">
+          {media.watchState && <span className="media-card-watch-state" data-state={media.watchState}>
+            {media.watchState === "watched" && <Icon name="check" size={12} />}
+            {WATCH_LABELS[media.watchState]}
+          </span>}
+          {media.isHidden && <span className="badge secret-media-badge"><Icon name="lock" size={12} />시크릿 영상</span>}
+          <span className={`meta-item ${styles.views}`}>{viewCount}</span>
           {comments > 0 && (
             <span className="meta-item">
               <Icon name="messageCircle" size={13} />
@@ -235,6 +238,12 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
               {comments}
             </span>
           )}
+        </div>
+
+        <div className="media-card-meta">
+          {inFeed
+            ? typeTag && <StickerTags names={[typeTag]} max={1} />
+            : <StickerTags className="media-card-tags" names={tagNames} max={MAX_VISIBLE_TAGS} />}
         </div>
 
         {(inFeed ? management : canEdit && !selectMode) && (

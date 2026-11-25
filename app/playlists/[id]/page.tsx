@@ -7,6 +7,8 @@ import { getThumbnailSrc } from "@/lib/media-url";
 import LoginRequired from "@/components/LoginRequired";
 import PlaylistEditor from "@/components/PlaylistEditor";
 import { visibleMediaWhere } from "@/lib/media-visibility";
+import { AUDIO_EXTENSIONS } from "@/lib/media-files";
+import { extname } from "node:path";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +25,7 @@ const getOwnPlaylist = cache(async (id: string) => {
         where: { media: visibleMediaWhere(user) },
         orderBy: { position: "asc" },
         include: {
-          media: { select: { id: true, title: true, thumbnailPath: true, durationSec: true, person: { select: { name: true } } } },
+          media: { select: { id: true, title: true, thumbnailPath: true, filePath: true, durationSec: true, person: { select: { name: true } } } },
         },
       },
     },
@@ -52,6 +54,7 @@ export default async function PlaylistPage({ params }: PageProps) {
         thumb: getThumbnailSrc(media.id, media.thumbnailPath),
         durationSec: media.durationSec,
         personName: media.person?.name ?? null,
+        audioOnly: AUDIO_EXTENSIONS.has(extname(media.filePath).toLowerCase()),
       }))}
     />
   );

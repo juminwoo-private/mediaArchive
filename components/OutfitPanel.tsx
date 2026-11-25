@@ -60,11 +60,27 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
   const [searchWarning, setSearchWarning] = useState("");
   // 보기 화면의 "사진 추가하기"로 편집을 열 때, 그 제품의 확대·보조 사진 영역을 펼쳐 둔다
   const [focusProductId, setFocusProductId] = useState("");
+  const [hoveredProduct, setHoveredProduct] = useState<string | null>(null);
+  const [focusedProduct, setFocusedProduct] = useState<string | null>(null);
   const selected = outfits.find(item => item.id === selectedId) ?? outfits[0];
   const people = (draft ?? selected)?.people ?? [];
   const requestedWearer = selected ? wearerSelections[selected.id] || "" : "";
   const selectedWearerId = requestedWearer === "unassigned" || people.some(person => person.id === requestedWearer) ? requestedWearer : "";
   const selectedPerson = people.find(person => person.id === selectedWearerId);
+  const savedProducts = selected && !draft ? outfitProducts(selected) : [];
+  const locatedProducts = savedProducts.filter(item => item.detailBounds);
+  const productMarkers = locatedProducts.flatMap((item, index) => {
+    if (!selected || !item.detailBounds || (people.length && !selectedWearerId)) return [];
+    if (selectedWearerId === "unassigned" ? item.wearerId : selectedPerson && item.wearerId !== selectedPerson.id) return [];
+    return [{
+      productId: item.id,
+      id: `outfit-${selected.id}-product-${item.id}`,
+      number: String(index + 1).padStart(2, "0"),
+      label: item.product || [item.brand, item.category].filter(Boolean).join(" "),
+      bounds: item.detailBounds,
+    }];
+  });
+  const photoMarkers = new Map(productMarkers.map(marker => [marker.productId, marker]));
   const base = `/api/media/${mediaId}/outfits`;
 
   const persistDrafts = () => {
@@ -265,7 +281,8 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
 
         {selected && <div className="outfit-detail">
           <div className="outfit-photo">
-            <OutfitPeople key={selected.id} src={`${base}/${selected.id}`} alt={selected.description || `${artist || "무대"} 착장 사진`} people={people} selectedId={selectedWearerId} busy={Boolean(busy)} onSelect={selectWearer} onChange={draft ? changePeople : undefined} />
+            <OutfitPeople key={selected.id} src={`${base}/${selected.id}`} alt={selected.description || `${artist || "무대"} 착장 사진`} people={people} selectedId={selectedWearerId} busy={Boolean(busy)} onSelect={selectWearer} onChange={draft ? changePeople : undefined}
+              productMarkers={productMarkers} activeProduct={hoveredProduct ?? focusedProduct ?? undefined} />
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => onSeek(selected.timeSec)}><Icon name="play" size={14} />{formatDuration(selected.timeSec)} 장면으로 이동</button>
           </div>
           <div className="outfit-info">
@@ -310,7 +327,11 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
               <button type="submit" className="btn btn-primary" disabled={Boolean(busy)}>{busy === "정보 저장 중" ? "저장 중…" : "착장 정보 저장"}</button>
             </form> : <>
               <p className="outfit-description">{selected.description || "의상 설명과 확인된 상품 정보를 추가해 보세요."}</p>
-              <OutfitProducts products={outfitProducts(selected)} artist={artist} people={people} selectedWearerId={selectedWearerId} onSelectWearer={selectWearer} onRequestPhotos={canEdit && !busy ? openPhotoRequest : undefined} />
+              <OutfitProducts products={savedProducts} artist={artist} people={people} selectedWearerId={selectedWearerId} onSelectWearer={selectWearer} onRequestPhotos={canEdit && !busy ? openPhotoRequest : undefined}
+                photoMarkers={photoMarkers} onPhotoHighlight={(kind, id) => {
+                  if (kind === "pointer") setHoveredProduct(id);
+                  else setFocusedProduct(id);
+                }} />
               <div className="outfit-actions">
                 {canEdit && <button type="button" className="btn btn-secondary btn-sm" disabled={Boolean(busy)} onClick={() => { setDraft(draftsRef.current[selected.id] ?? withOutfitProducts(selected, outfitProducts(selected))); clearFound(); setFocusProductId(""); }}><Icon name="pencil" size={14} />정보 편집</button>}
                 {canEdit && aiConfigured && <button type="button" className="btn btn-secondary btn-sm" disabled={Boolean(busy) || (people.length > 0 && !selectedPerson)} onClick={() => run("착장 정보 자동 입력 중", () => fillInfo(selected))}>{selectedPerson ? `${outfitPersonName(selectedPerson)} 의상 분석` : "자동 정보 입력"}</button>}

@@ -8,6 +8,7 @@ import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
 import { formatDuration } from "@/lib/format-media";
 import PlaylistAddMedia from "@/components/PlaylistAddMedia";
+import { useCurrentPlayback } from "@/components/PersistentPlayer";
 
 export interface PlaylistEntry {
   id: string;
@@ -15,6 +16,7 @@ export interface PlaylistEntry {
   thumb: string | null;
   durationSec: number | null;
   personName: string | null;
+  audioOnly?: boolean;
 }
 
 interface PlaylistEditorProps {
@@ -26,6 +28,7 @@ interface PlaylistEditorProps {
 export default function PlaylistEditor({ playlist, initialItems }: PlaylistEditorProps) {
   const router = useRouter();
   const toast = useToast();
+  const playback = useCurrentPlayback();
   const [items, setItems] = useState(initialItems);
   const [name, setName] = useState(playlist.name);
   const [editing, setEditing] = useState(false);
@@ -33,11 +36,28 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [failedArt, setFailedArt] = useState<string[]>([]);
   const addButton = useRef<HTMLButtonElement>(null);
 
   const itemsUrl = `/api/playlists/${playlist.id}/items`;
   const totalSec = items.reduce((sum, i) => sum + (i.durationSec ?? 0), 0);
-  const playHref = (mediaId: string) => `/play/${mediaId}?list=${playlist.id}`;
+  const listQuery = `?list=${playlist.id}`;
+  const playHref = (mediaId: string) => `/play/${mediaId}${listQuery}`;
+  const artworkCounts = new Map<string, number>();
+  const artworkKey = (thumb: string) => {
+    if (!thumb.startsWith("/api/stream?")) return thumb;
+    const version = new URLSearchParams(thumb.split("?")[1]).get("v");
+    return version ? `local:${version}` : thumb;
+  };
+  const artwork = items.flatMap(item => item.thumb && !failedArt.includes(item.thumb)
+    ? [{ thumb: item.thumb, key: artworkKey(item.thumb), audioOnly: item.audioOnly }]
+    : []);
+  for (const { key } of artwork) {
+    artworkCounts.set(key, (artworkCounts.get(key) ?? 0) + 1);
+  }
+  const albumCover = artwork.find(item => (artworkCounts.get(item.key) ?? 0) > 1)?.thumb
+    ?? artwork.find(item => item.audioOnly)?.thumb;
+  const cover = albumCover ?? artwork[0]?.thumb;
 
   const request = async (url: string, init: RequestInit) => {
     setBusy(true);
@@ -97,7 +117,7 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
   };
 
   return (
-    <div className="page-narrow">
+    <div className="page-narrow playlist-detail">
       <Link href="/playlists" className="back-link">
         <Icon name="arrowLeft" size={17} />
         재생목록
@@ -180,62 +200,74 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
           <p className="empty-state-desc">위의 &quot;곡·영상 추가&quot; 버튼으로 보관함에서 원하는 항목을 담아 보세요.</p>
         </div>
       ) : (
-        <ol className="playlist-items">
-          {items.map((item, index) => {
-            const duration = formatDuration(item.durationSec);
-            return (
-              <li key={item.id} className="playlist-item">
-                <span className="playlist-item-index" aria-hidden="true">{index + 1}</span>
-                <Link href={playHref(item.id)} className="playlist-item-link">
-                  <span className="playlist-item-thumb">
-                    {item.thumb ? (
-                      <Image src={item.thumb} alt="" fill unoptimized />
-                    ) : (
-                      <span className="thumb-placeholder"><Icon name="film" size={18} strokeWidth={1.5} /></span>
-                    )}
-                    {duration && <span className="media-card-duration">{duration}</span>}
-                  </span>
-                  <span className="playlist-item-text">
-                    <span className="playlist-item-title" title={item.title}>{item.title}</span>
-                    {item.personName && <span className="playlist-item-meta">{item.personName}</span>}
-                  </span>
-                </Link>
-                <div className="playlist-item-actions">
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn-sm"
-                    onClick={() => move(index, -1)}
-                    disabled={busy || index === 0}
-                    aria-label={`${item.title} 위로 올리기`}
-                    title="위로"
-                  >
-                    <Icon name="arrowUp" size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn-sm"
-                    onClick={() => move(index, 1)}
-                    disabled={busy || index === items.length - 1}
-                    aria-label={`${item.title} 아래로 내리기`}
-                    title="아래로"
-                  >
-                    <Icon name="arrowDown" size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn-sm"
-                    onClick={() => removeItem(item)}
-                    disabled={busy}
-                    aria-label={`${item.title} 재생목록에서 빼기`}
-                    title="재생목록에서 빼기"
-                  >
-                    <Icon name="x" size={15} />
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
+        <div className="playlist-jacket">
+          <div className="playlist-jacket-art" aria-hidden="true">
+            <div className="playlist-jacket-photo" data-album={Boolean(albumCover) || undefined}>
+              {cover ? (
+                <Image src={cover} alt="" fill unoptimized sizes="(max-width: 640px) 70vw, 320px"
+                  onError={() => setFailedArt(current => [...current, cover])} />
+              ) : <Icon name="listVideo" size={46} strokeWidth={1.35} />}
+            </div>
+          </div>
+          <ol className="playlist-items" aria-label="재생 순서">
+            {items.map((item, index) => {
+              const duration = formatDuration(item.durationSec);
+              const current = playback?.id === item.id && playback.listQuery === listQuery;
+              const thumb = item.thumb;
+              const showThumb = thumb && !item.audioOnly && artworkCounts.get(artworkKey(thumb)) === 1 && !failedArt.includes(thumb);
+              return (
+                <li key={item.id} className={`playlist-item${current ? " is-current" : ""}`}>
+                  <Link href={playHref(item.id)} className="playlist-item-link" aria-current={current ? "true" : undefined}>
+                    <span className="playlist-item-index" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+                    {showThumb && <span className="playlist-item-thumb">
+                      <Image src={thumb} alt="" fill unoptimized sizes="96px"
+                        onError={() => setFailedArt(current => [...current, thumb])} />
+                    </span>}
+                    <span className="playlist-item-text">
+                      <span className="playlist-item-title" title={item.title}>{item.title}</span>
+                      {(item.personName || current) && <span className="playlist-item-meta">
+                        {[item.personName, current && (playback.playing ? "재생 중" : "현재 곡")].filter(Boolean).join(" · ")}
+                      </span>}
+                    </span>
+                    {duration && <span className="playlist-item-duration">{duration}</span>}
+                  </Link>
+                  <div className="playlist-item-actions">
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn-sm"
+                      onClick={() => move(index, -1)}
+                      disabled={busy || index === 0}
+                      aria-label={`${item.title} 위로 올리기`}
+                      title="위로"
+                    >
+                      <Icon name="arrowUp" size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn-sm"
+                      onClick={() => move(index, 1)}
+                      disabled={busy || index === items.length - 1}
+                      aria-label={`${item.title} 아래로 내리기`}
+                      title="아래로"
+                    >
+                      <Icon name="arrowDown" size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn-sm"
+                      onClick={() => removeItem(item)}
+                      disabled={busy}
+                      aria-label={`${item.title} 재생목록에서 빼기`}
+                      title="재생목록에서 빼기"
+                    >
+                      <Icon name="x" size={15} />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       )}
     </div>
   );

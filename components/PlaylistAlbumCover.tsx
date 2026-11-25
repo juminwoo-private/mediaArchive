@@ -36,7 +36,7 @@ export default function PlaylistAlbumCover({ href, name, smart, covers, count }:
           </span>
         )}
       </span>
-      {smart && <span className={styles.tab} aria-hidden="true">자동</span>}
+      {smart && <span className={styles.tab} aria-hidden="true">스마트</span>}
       <span className={styles.count} aria-hidden="true"><Icon name="listVideo" size={14} />{countLabel}</span>
     </Link>
   );

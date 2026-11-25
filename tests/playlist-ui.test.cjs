@@ -3,10 +3,12 @@ const assert = require('node:assert/strict');
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 const { modules } = require('./helpers.cjs');
+let currentPlayback = null;
 
 const load = modules({
   'next/navigation': { useRouter: () => ({ refresh() {} }) },
   '@/components/Toast': { useToast: () => () => {} },
+  '@/components/PersistentPlayer': { useCurrentPlayback: () => currentPlayback },
   './PlaylistAlbumCover.module.css': { cover: 'album-cover', photos: 'album-photos', photo: 'album-photo', placeholder: 'album-placeholder', tab: 'album-tab', count: 'album-count' },
   'next/link': { __esModule: true, default: ({ children, ...props }) => React.createElement('a', props, children) },
   'next/image': { __esModule: true, default: props => {
@@ -30,17 +32,40 @@ test('재생목록 상세 화면은 비어 있거나 영상이 있어도 곡·�
   }
 });
 
+test('상세 재생목록은 공통 표지를 한 번 표시하고 해당 목록의 현재 곡만 강조한다', () => {
+  const playlist = { id: 'album', name: '새 앨범' };
+  const initialItems = [
+    { id: 'm1', title: 'More', thumb: '/api/stream?id=m1&type=thumb&v=album' },
+    { id: 'm2', title: 'Pop', thumb: '/api/stream?id=m2&type=thumb&v=album' },
+    { id: 'm3', title: '공식 뮤직비디오', thumb: 'https://example.com/mv.webp' },
+  ];
+  const render = () => renderToStaticMarkup(React.createElement(PlaylistEditor, { playlist, initialItems }));
+  try {
+    currentPlayback = { id: 'm2', listQuery: '?list=album', playing: true };
+    const html = render();
+    assert.match(html, /class="playlist-jacket-photo" data-album="true"/);
+    assert.equal((html.match(/class="playlist-item-thumb"/g) ?? []).length, 1);
+    assert.match(html, /class="playlist-item-thumb"><img[^>]+src="https:\/\/example.com\/mv.webp"/);
+    assert.match(html, /href="\/play\/m2\?list=album"[^>]*aria-current="true"/);
+    assert.match(html, /재생 중/);
+    currentPlayback = { ...currentPlayback, listQuery: '?list=other' };
+    assert.doesNotMatch(render(), /is-current|aria-current="true"/);
+  } finally {
+    currentPlayback = null;
+  }
+});
+
 test('일반·스마트 목록을 같은 카드 목록에 표시하고 표지·영상 수·조건·종류·재생 경로를 제공한다', () => {
   const html = renderToStaticMarkup(React.createElement(Library, { playlists: [regular], smartPlaylists: [smart] }));
   assert.match(html, /aria-label="저장한 재생목록"/);
   assert.match(html, /무대 모음 일반 재생목록 열기/);
   assert.match(html, /카리나 미시청 스마트 재생목록 열기/);
   assert.match(html, /3개/); assert.match(html, /7개/);
-  assert.match(html, /인물: 카리나/); assert.match(html, /안 본 영상/); assert.match(html, /최근 7일 추가/);
+  assert.match(html, /인물: 카리나 · 안 본 영상 · 최근 7일 추가/);
   assert.match(html, /src="https:\/\/example.com\/smart.webp"/);
   assert.match(html, /class="album-photos" data-count="2"[^>]*>.*src="https:\/\/example.com\/another.webp"/);
   assert.match(html, /class="album-photos" data-count="1"[^>]*>.*src="https:\/\/example.com\/smart.webp"/);
-  assert.equal((html.match(/class="album-tab" aria-hidden="true">자동/g) ?? []).length, 1);
+  assert.equal((html.match(/class="album-tab" aria-hidden="true">스마트/g) ?? []).length, 1);
   assert.match(html, /href="\/play\/m1\?list=manual"/);
   assert.match(html, /href="\/play\/m2\?[^\"]*watched=unwatched[^\"]*from=library"/);
   assert.match(html, /카리나 미시청 스마트 목록 수정/);

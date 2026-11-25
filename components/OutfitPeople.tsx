@@ -2,6 +2,7 @@
 
 import { useState, type PointerEvent } from "react";
 import Image from "next/image";
+import Icon from "@/components/Icon";
 import { MAX_OUTFIT_PEOPLE, newOutfitPerson, outfitPersonName, type OutfitBounds, type OutfitPerson } from "@/lib/outfits-shared";
 
 interface Props {
@@ -12,9 +13,11 @@ interface Props {
   busy: boolean;
   onSelect: (id: string) => void;
   onChange?: (people: OutfitPerson[]) => void;
+  productMarkers?: { id: string; number: string; label: string; bounds: OutfitBounds }[];
+  activeProduct?: string;
 }
 
-export default function OutfitPeople({ src, alt, people, selectedId, busy, onSelect, onChange }: Props) {
+export default function OutfitPeople({ src, alt, people, selectedId, busy, onSelect, onChange, productMarkers = [], activeProduct }: Props) {
   const [drawing, setDrawing] = useState(false);
   const [drag, setDrag] = useState<{ startX: number; startY: number; bounds: OutfitBounds } | null>(null);
   const selected = people.find(person => person.id === selectedId);
@@ -49,9 +52,16 @@ export default function OutfitPeople({ src, alt, people, selectedId, busy, onSel
     }} onPointerCancel={() => setDrag(null)}>
       <Image src={src} alt={alt} width={1280} height={1280} unoptimized draggable={false} />
       {people.map(person => <button key={person.id} type="button" className={`outfit-person-region${person.id === selectedId ? " is-selected" : ""}`} style={regionStyle(person.bounds)} aria-label={`${outfitPersonName(person)}의 착용 제품 보기`} aria-pressed={person.id === selectedId} disabled={busy || drawing} onClick={() => onSelect(person.id)}>
-        <span>{outfitPersonName(person)}{!person.confirmed && " · 이름 미확인"}</span>
+        <span>{person.id === selectedId && <Icon name="check" size={13} />}{outfitPersonName(person)}{!person.confirmed && " · 이름 미확인"}</span>
       </button>)}
       {drag && <div className="outfit-person-region is-preview" style={regionStyle(drag.bounds)} />}
+      {productMarkers.map(({ id, number, label, bounds }) => (
+        <a key={id} id={`${id}-marker`} href={`#${id}`} className={`outfit-photo-marker${id === activeProduct ? " is-highlighted" : ""}`}
+          style={{ left: `clamp(0.9rem, ${(bounds.x + bounds.width / 2) * 100}%, 100% - 0.9rem)`, top: `clamp(0.9rem, ${(bounds.y + bounds.height / 2) * 100}%, 100% - 0.9rem)` }}
+          title={label} aria-label={`제품 ${number} · ${label} 정보 보기`}>
+          {number}
+        </a>
+      ))}
     </div>
     <div className="outfit-person-tabs" aria-label="착용 인물 필터">
       <button type="button" aria-pressed={!selectedId} disabled={busy} onClick={() => onSelect("")}>전체</button>
