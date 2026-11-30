@@ -4,9 +4,11 @@ import { useState, useMemo, useEffect, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import MediaCard from "@/components/MediaCard";
+import BinderView from "@/components/BinderView";
 import ContinueWatching, { type ContinueItem } from "@/components/ContinueWatching";
 import PersonStories, { type PersonStory } from "@/components/PersonStories";
 import HomeHero from "@/components/HomeHero";
+import FollowedStages from "@/components/FollowedStages";
 import type { StageOption } from "@/lib/stage-preview";
 import SubtitleSearch from "@/components/SubtitleSearch";
 import { MediaCardSkeletons } from "@/components/LibrarySkeleton";
@@ -17,7 +19,7 @@ import Icon, { type IconName } from "@/components/Icon";
 import { useSession } from "@/app/providers";
 import { useNewSince } from "@/lib/use-new-since";
 import type { HomeFeed } from "@/lib/home-feed";
-import { DEFAULT_SORT, SORT_OPTIONS, RESOLUTION_FILTERS, WATCH_STATES, filterAndSortMedia, findMatchedMarker, parseLibraryFilter, parseSearchQuery, toLibraryQuery, type LibraryFilter, type ResolutionFilter, type SceneMarker, type SortValue, type WatchState } from "@/lib/media-filter";
+import { BINDER_PAGE_SIZE, DEFAULT_SORT, SORT_OPTIONS, RESOLUTION_FILTERS, WATCH_STATES, filterAndSortMedia, findMatchedMarker, parseLibraryFilter, parseSearchQuery, toLibraryQuery, type LibraryFilter, type ResolutionFilter, type SceneMarker, type SortValue, type WatchState } from "@/lib/media-filter";
 import { useSavedFilters } from "@/lib/saved-filters";
 import { GRID_SIZES, PAGE_SIZES, VIEW_MODES, useLibraryView, type LibraryView } from "@/lib/library-view";
 import { getThumbnailSrc, personImageSrc } from "@/lib/media-url";
@@ -116,7 +118,7 @@ interface MediaGridProps {
   openComparison?: boolean;
   stageOptions?: StageOption[];
   serverPaging?: { total: number; libraryTotal: number; pageSize: number };
-  facets?: { persons: string[]; tags: string[] };
+  facets?: { persons: { id: string; name: string }[]; tags: string[] };
   feedMedia?: MediaItem[];
   mode?: "discover" | "library";
   initialMedia: MediaItem[];
@@ -135,6 +137,11 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
   const feedSource = feedMedia ?? initialMedia;
   const session = useSession();
   const [search, setSearch] = useState(initialFilter.q);
+  const [artistSearch, setArtistSearch] = useState("");
+  const albumArtists = useMemo(() => {
+    const term = artistSearch.trim().toLowerCase();
+    return facets?.persons.filter(p => p.name.toLowerCase().includes(term)) ?? [];
+  }, [facets, artistSearch]);
   const [sortBy, setSortBy] = useState<SortValue>(initialFilter.sort);
   const [page, setPage] = useState(initialPage);
   const [personFilter, setPersonFilter] = useState(initialFilter.person);
@@ -151,8 +158,12 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
   const [savingName, setSavingName] = useState<string | null>(null);
   const savedFilters = useSavedFilters();
   const { view, update: updateView } = useLibraryView();
-  const [serverPageSize, setServerPageSize] = useState<LibraryView["pageSize"]>((serverPaging?.pageSize || view.pageSize) as LibraryView["pageSize"]);
-  const pageSize = serverPaging ? serverPageSize : view.pageSize;
+  const viewMode = mode === "discover" && view.mode === "binder" ? "grid" : view.mode;
+  const binder = viewMode === "binder";
+  const [serverPageSize, setServerPageSize] = useState<LibraryView["pageSize"] | null>(() =>
+    serverPaging && serverPaging.pageSize !== BINDER_PAGE_SIZE ? serverPaging.pageSize as LibraryView["pageSize"] : null,
+  );
+  const pageSize = binder ? BINDER_PAGE_SIZE : serverPageSize ?? view.pageSize;
   const serverQuery = toLibraryQuery(initialFilter, { ...(initialPage > 1 ? { page: String(initialPage) } : {}), ...(serverPaging && serverPaging.pageSize !== 24 ? { size: String(serverPaging.pageSize) } : {}) });
   const [lastServerQuery, setLastServerQuery] = useState(serverQuery);
   const [requestedQueries, setRequestedQueries] = useState<string[]>([]);
@@ -167,30 +178,16 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
       setSearch(initialFilter.q); setSortBy(initialFilter.sort); setPage(initialPage);
       setPersonFilter(initialFilter.person); setTagFilter(initialFilter.tag); setFavOnly(initialFilter.fav);
       setWatchedFilter(initialFilter.watched); setResFilter(initialFilter.res); setDaysFilter(initialFilter.days || 0);
-      if (serverPaging) setServerPageSize(serverPaging.pageSize as LibraryView["pageSize"]);
+      if (serverPaging && serverPaging.pageSize !== BINDER_PAGE_SIZE) setServerPageSize(serverPaging.pageSize as LibraryView["pageSize"]);
       setSelectedIds(new Set());
     }
   }
-  const searchRef = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
   const newSince = useNewSince();
 
-  // "/" 키로 검색창 바로 이동 (다른 입력 중일 때는 무시)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
-      const target = e.target as HTMLElement;
-      if (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
-      e.preventDefault();
-      searchRef.current?.focus();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
-
   // 7번: 인물·태그 목록 수집
   const allPersons = useMemo(() => {
-    if (facets) return facets.persons;
+    if (facets) return facets.persons.map(p => p.name);
     const s = new Set<string>();
     initialMedia.forEach(m => { if (m.person?.name) s.add(m.person.name); });
     return Array.from(s).sort();
@@ -266,7 +263,9 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
       window.history.replaceState(null, "", url);
     }
   }, [filter, currentPage, pageSize, serverPaging, router, mode, feed.featuredId]);
-  const paged = serverPaging ? sortedMedia : sortedMedia.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const paged = serverPaging
+    ? (binder ? sortedMedia.slice(0, BINDER_PAGE_SIZE) : sortedMedia)
+    : sortedMedia.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const [coverSamples, setCoverSamples] = useState(() => new Map<string, Uint8ClampedArray | null>());
   const recordCover = (src: string, image: HTMLImageElement) => {
     if (!src.startsWith("/api/stream?") || coverSamples.has(src)) return;
@@ -397,6 +396,28 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
     </div>
   );
 
+  const renderCards = () => paged.map((media, index) => {
+    const albumGrid = mode === "library" && viewMode === "grid";
+    const previous = paged[index - 1];
+    const next = paged[index + 1];
+    const joinsPrevious = albumGrid && previous && sharesCover(media, previous);
+    const joinsNext = albumGrid && next && sharesCover(media, next);
+    const albumEdge = joinsPrevious ? (joinsNext ? "middle" : "end") : joinsNext ? "start" : undefined;
+    return <MediaCard
+      key={media.id}
+      media={media}
+      eager={index < EAGER_CARD_COUNT}
+      isNew={isAddedSince(media, newSince)}
+      listQuery={listQuery}
+      selectMode={selectMode}
+      selected={selectedIds.has(media.id)}
+      onToggleSelect={toggleSelect}
+      matchedMarker={matchedMarker(media)}
+      albumEdge={albumEdge}
+      onCoverLoad={albumGrid ? recordCover : undefined}
+    />;
+  });
+
   return (
     <div className={`library-page${mode === "discover" ? " discovery-home" : ""}`}>
       {mode === "discover" ? <h1 className="sr-only">영상 둘러보기</h1> : <div className="page-header library-page-header">
@@ -424,7 +445,6 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
         <div className="input-group has-action library-search">
           <Icon name="search" size={18} className="input-icon" />
           <input
-            ref={searchRef}
             type="search"
             className="input-field"
             placeholder="제목, 인물, 태그, 메모 검색"
@@ -434,15 +454,11 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
             onChange={e => handleSearch(e.target.value)}
             onKeyDown={e => { if (e.key === "Escape") handleSearch(""); }}
           />
-          <span className="input-action">
-            {search ? (
+          {search && <span className="input-action">
               <button type="button" className="icon-btn icon-btn-sm" onClick={() => handleSearch("")} aria-label="검색어 지우기">
                 <Icon name="x" size={16} />
               </button>
-            ) : (
-              <kbd className="kbd hide-mobile" title="/ 키로 검색창 이동">/</kbd>
-            )}
-          </span>
+          </span>}
         </div>
         {(hasFilterOptions || showFeed) && (
           <button
@@ -460,6 +476,17 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
         {mode === "discover" && <div className="home-subtitle-search"><SubtitleSearch /></div>}
         {mode === "library" && <SubtitleSearch compact />}
       </div>
+
+      {!!facets?.persons.length && <details className="artist-album-directory">
+        <summary><Icon name="disc" size={18} />가수별 앨범<Icon name="chevronDown" size={16} /></summary>
+        <input type="search" className="input-field" aria-label="앨범을 볼 가수 검색" placeholder="가수 이름 검색"
+          value={artistSearch} onChange={e => setArtistSearch(e.target.value)} />
+        <nav aria-label="가수별 앨범 바로가기">
+          {albumArtists.map(p =>
+            <Link key={p.id} prefetch={false} className="btn btn-secondary" href={`/persons/${encodeURIComponent(p.id)}?albums=1#artist-albums`}>{p.name}</Link>)}
+          {!albumArtists.length && <span role="status">일치하는 가수가 없습니다.</span>}
+        </nav>
+      </details>}
 
       {!showFeed && (mode === "discover" || isFiltered) && <div className="library-search-summary" aria-busy={navigating}>
         <div className="library-search-summary-head">
@@ -570,6 +597,20 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
       {/* 7번: 인물·태그 필터 (필터 버튼으로 펼침) */}
       {hasFilterOptions && showFilters && (
         <div className="card filter-panel" id="library-filters">
+          <div className="filter-row">
+            <span className="filter-label"><Icon name="sparkles" size={14} />빠른 필터</span>
+            <div className="filter-chips" role="group" aria-label="빠른 필터">
+              {session && <>
+                <button className="chip" type="button" aria-pressed={watchedFilter === "unwatched"} onClick={() => handleWatched(watchedFilter === "unwatched" ? "" : "unwatched")}>안 본 영상</button>
+                <button className="chip" type="button" aria-pressed={favOnly} onClick={() => handleFavOnly(!favOnly)}>즐겨찾기</button>
+              </>}
+              <button className="chip" type="button" aria-pressed={daysFilter === NEW_TAB_DAYS} onClick={() => {
+                setDaysFilter(daysFilter === NEW_TAB_DAYS ? 0 : NEW_TAB_DAYS);
+                setPage(1);
+              }}>최근 30일</button>
+              <button className="chip" type="button" aria-pressed={resFilter === "uhd"} onClick={() => handleRes(resFilter === "uhd" ? "" : "uhd")}>4K 고화질</button>
+            </div>
+          </div>
           {allPersons.length > 0 && (
             <FilterRow
               label="인물"
@@ -626,9 +667,10 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
             const media = feedSource.find(item => item.id === option.id);
             return media ? [{ media, scenes: option.scenes }] : [];
           })} /></div>}
+          {stageSpread}
+          {session && !openComparison && <FollowedStages key={session.id} userId={session.id} />}
           {encoreTicket}
           <ContinueWatching items={continueWatching} />
-          {stageSpread}
           <nav className="discovery-jump-links" aria-label="영상 둘러보기">
             {latestRow && <a href="#new-videos">새 영상</a>}
             {stories.length > 0 && <a href="#browse-people">인물별 보기</a>}
@@ -690,33 +732,36 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
           {sortedMedia.length > 0 && (
             <div className="view-controls">
               <div className="view-switch" role="group" aria-label="보기 방식">
-                {VIEW_MODES.map(mode => (
+                {VIEW_MODES.filter(option => mode === "library" || option.value !== "binder").map(option => (
                   <button
-                    key={mode.value}
+                    key={option.value}
                     type="button"
                     className="icon-btn icon-btn-sm"
-                    aria-pressed={view.mode === mode.value}
-                    onClick={() => updateView({ mode: mode.value })}
-                    aria-label={`${mode.label} 보기`}
-                    title={`${mode.label} 보기`}
+                    aria-pressed={viewMode === option.value}
+                    onClick={() => {
+                      if (binder !== (option.value === "binder")) setPage(1);
+                      updateView({ mode: option.value });
+                    }}
+                    aria-label={`${option.label} 보기`}
+                    title={`${option.label} 보기`}
                   >
-                    <Icon name={mode.icon} size={16} />
+                    <Icon name={option.icon} size={16} />
                   </button>
                 ))}
               </div>
-              {view.mode === "grid" && (
+              {viewMode === "grid" && (
                 <select className="input-field view-select" aria-label="격자 크기" value={view.size} onChange={e => updateView({ size: e.target.value as LibraryView["size"] })}>
                   {GRID_SIZES.map(size => <option key={size.value} value={size.value}>크기 {size.label}</option>)}
                 </select>
               )}
-              <select
+              {!binder && <select
                 className="input-field view-select"
                 aria-label="한 페이지 개수"
                 value={pageSize}
                 onChange={e => { const size = Number(e.target.value) as LibraryView["pageSize"]; updateView({ pageSize: size }); setServerPageSize(size); setPage(1); }}
               >
                 {PAGE_SIZES.map(size => <option key={size} value={size}>{size}개씩</option>)}
-              </select>
+              </select>}
             </div>
           )}
         </div>
@@ -768,7 +813,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
               </Link>)}
             </nav>
           )}
-          {view.mode === "table" ? (
+          {viewMode === "table" ? (
             <MediaTable
               items={paged}
               listQuery={listQuery}
@@ -780,34 +825,18 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
               onToggleSelect={toggleSelect}
               matchedMarker={matchedMarker}
             />
+          ) : binder ? (
+            <BinderView page={currentPage} totalPages={totalPages} count={paged.length} onTurnPage={goToPage}>
+              {renderCards()}
+            </BinderView>
           ) : (
-            <div className={`media-grid ${view.mode === "list" ? "is-list" : `is-${view.size}`}`}>
-              {paged.map((media, index) => {
-                const albumGrid = mode === "library" && view.mode === "grid";
-                const previous = paged[index - 1];
-                const next = paged[index + 1];
-                const joinsPrevious = albumGrid && previous && sharesCover(media, previous);
-                const joinsNext = albumGrid && next && sharesCover(media, next);
-                const albumEdge = joinsPrevious ? (joinsNext ? "middle" : "end") : joinsNext ? "start" : undefined;
-                return <MediaCard
-                  key={media.id}
-                  media={media}
-                  eager={index < EAGER_CARD_COUNT}
-                  isNew={isAddedSince(media, newSince)}
-                  listQuery={listQuery}
-                  selectMode={selectMode}
-                  selected={selectedIds.has(media.id)}
-                  onToggleSelect={toggleSelect}
-                  matchedMarker={matchedMarker(media)}
-                  albumEdge={albumEdge}
-                  onCoverLoad={mode === "library" ? recordCover : undefined}
-                />;
-              })}
+            <div className={`media-grid ${viewMode === "list" ? "is-list" : `is-${view.size}`}`}>
+              {renderCards()}
             </div>
           )}
 
           {/* 2번: 페이지네이션 */}
-          {totalPages > 1 && (
+          {!binder && totalPages > 1 && (
             <nav className="pagination" aria-label="페이지 이동">
               <button
                 type="button"

@@ -41,7 +41,7 @@ function hasArtistPrefix(prefix: string, artist: string) {
   return prefix === artist || prefix.startsWith(`${artist} `) || prefix.startsWith(`${artist}(`);
 }
 
-export function relatedStages<T extends StageMedia>(featured: T, media: T[]): T[] {
+export function relatedStages<T extends StageMedia>(featured: StageMedia, media: T[]): T[] {
   if (!featured.person || !Number.isFinite(featured.durationSec) || featured.durationSec! < SCENE_PREVIEW_SEC) return [];
   const reference = featuredMusic(featured.title, featured.memo);
   if (!reference.song) return [];

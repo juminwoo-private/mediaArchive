@@ -5,10 +5,13 @@ import { featuredMusic } from "@/lib/featured-caption";
 import { displayTitle, formatMediaDate } from "@/lib/format-media";
 import { getThumbnailSrc, getYouTubeVideoId } from "@/lib/media-url";
 import { relatedStages, songKey } from "@/lib/stage-preview";
+import { highlightStart } from "@/lib/highlight";
+import { stageCompareHref } from "@/lib/share-url";
 import styles from "./StageSpread.module.css";
 
 interface Stage {
   id: string;
+  type: string;
   title: string;
   memo: string | null;
   sourceUrl: string | null;
@@ -36,7 +39,7 @@ export default function StageSpread({ media, favorites }: { media: Stage[]; favo
   const day = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86400000;
   const groups = new Map<string, Stage[]>();
   for (const item of media) {
-    if (!item.thumbnailPath || !item.person) continue;
+    if (item.type !== "VIDEO" || !item.thumbnailPath || !item.person) continue;
     const song = featuredMusic(item.title, item.memo).song;
     if (!song) continue;
     const key = songKey(song);
@@ -63,10 +66,9 @@ export default function StageSpread({ media, favorites }: { media: Stage[]; favo
     <section className={styles.spread} aria-labelledby="stage-spread-title" id="stage-spread">
       <header className={styles.header}>
         <div>
-          <p className={styles.kicker}>한 곡, 두 시선</p>
+          <p className={styles.kicker}>같은 곡, 다른 무대</p>
           <h2 id="stage-spread-title">{song}</h2>
         </div>
-        <Link className={styles.compare} href={`/?${compare}#today-pick`}>무대 비교하기 <Icon name="chevronRight" size={16} /></Link>
       </header>
       <div className={styles.pair}>
         {[first, second].map(item => {
@@ -85,6 +87,12 @@ export default function StageSpread({ media, favorites }: { media: Stage[]; favo
             </Link>
           );
         })}
+      </div>
+      <div className={styles.actions}>
+        <Link className="btn btn-primary" href={stageCompareHref(first.id, second.id, highlightStart(first.durationSec))}>
+          <Icon name="play" size={16} />두 무대 함께 보기
+        </Link>
+        <Link className={styles.compare} href={`/?${compare}#today-pick`}>장면 미리보기 <Icon name="chevronRight" size={16} /></Link>
       </div>
     </section>
   );

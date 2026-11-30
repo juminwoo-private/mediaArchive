@@ -24,6 +24,18 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
   const initialId = useRef<string | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
+  const comparing = pathname === "/compare";
+  const [wasComparing, setWasComparing] = useState(comparing);
+  // Clear on route entry, during the same render that removes the video. Keeping
+  // the old props would autoplay the mini player when leaving comparison.
+  if (wasComparing !== comparing) {
+    setWasComparing(comparing);
+    if (comparing) {
+      setProps(null);
+      setSlot(null);
+      setPlayback(null);
+    }
+  }
   const register = useCallback<Register>((next, nextSlot) => {
     if (initialId.current && (initialId.current !== next.mediaId || activeId.current !== next.mediaId)) {
       window.dispatchEvent(new Event("persistent-player-switch"));
@@ -80,8 +92,8 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
   }, []);
 
   return <PlayerContext.Provider value={register}>
-    <PlaybackContext.Provider value={props ? playback : null}>{children}</PlaybackContext.Provider>
-    {props && <div ref={host} className={`persistent-player${slot ? "" : " is-mini"}`}>
+    <PlaybackContext.Provider value={props && !comparing ? playback : null}>{children}</PlaybackContext.Provider>
+    {props && !comparing && <div ref={host} className={`persistent-player${slot ? "" : " is-mini"}`}>
       <VideoPlayer key={`${props.mediaId}:${generation}`} {...props} mini={!slot} pauseForShorts={pathname === "/shorts"} onPlaybackChange={updatePlayback} onCloseMini={() => setProps(null)} />
     </div>}
   </PlayerContext.Provider>;

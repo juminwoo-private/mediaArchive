@@ -14,11 +14,12 @@ interface PreviewVideoProps {
   scenePaused?: boolean;
   onSceneEnd?: () => void;
   onSceneError?: () => void;
+  onPlaybackBlocked?: (blocked: boolean) => void;
 }
 
 /** 카드·추천 배너 위에 겹치는 소리 없는 미리보기. 재생이 시작되면 서서히 나타나고, 파일이 없으면 아무것도 보이지 않는다.
  *  가벼운 720p 사본을 먼저 시도하고, 아직 없으면(404) 원본으로 */
-export default function PreviewVideo({ mediaId, durationSec, className = "", sceneStartSec, sceneLabel, scenePaused = false, onSceneEnd, onSceneError }: PreviewVideoProps) {
+export default function PreviewVideo({ mediaId, durationSec, className = "", sceneStartSec, sceneLabel, scenePaused = false, onSceneEnd, onSceneError, onPlaybackBlocked }: PreviewVideoProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const progressRef = useRef<HTMLProgressElement>(null);
   const playAttemptRef = useRef(0);
@@ -72,7 +73,7 @@ export default function PreviewVideo({ mediaId, durationSec, className = "", sce
       preload="auto"
       aria-hidden="true"
       tabIndex={-1}
-      onPlaying={() => { setPlaying(true); setWaiting(false); }}
+      onPlaying={() => { setPlaying(true); setWaiting(false); onPlaybackBlocked?.(false); }}
       onWaiting={() => { if (isScene) setWaiting(true); }}
       onError={() => {
         playAttemptRef.current += 1;
@@ -84,7 +85,15 @@ export default function PreviewVideo({ mediaId, durationSec, className = "", sce
         }
       }}
       onLoadedMetadata={event => {
-        if (!isScene) return;
+        if (!isScene) {
+          if (onPlaybackBlocked) {
+            const video = event.currentTarget;
+            void video.play().catch(error => {
+              if (videoRef.current === video && error.name === "NotAllowedError") onPlaybackBlocked(true);
+            });
+          }
+          return;
+        }
         event.currentTarget.currentTime = sceneStart;
         setReadySource(source);
       }}

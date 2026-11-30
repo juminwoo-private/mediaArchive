@@ -2,6 +2,7 @@ import type { ReactNode, SVGProps } from "react";
 
 // Lucide(ISC 라이선스) 형태의 24x24 라인 아이콘. 이모지 대신 사용해 OS·폰트와 무관하게 동일하게 보이도록 한다.
 const PATHS = {
+  disc: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="2" /><path d="M6 12a6 6 0 0 1 6-6m6 6a6 6 0 0 1-6 6" /></>,
   alertCircle: <><circle cx="12" cy="12" r="10" /><path d="M12 8v4" /><path d="M12 16h.01" /></>,
   alertTriangle: <><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></>,
   arrowLeft: <><path d="m12 19-7-7 7-7" /><path d="M19 12H5" /></>,

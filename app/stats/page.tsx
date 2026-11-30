@@ -7,6 +7,9 @@ import { visibleMediaWhere } from "@/lib/media-visibility";
 import { getThumbnailSrc } from "@/lib/media-url";
 import Icon from "@/components/Icon";
 import LoginRequired from "@/components/LoginRequired";
+import WatchHeatmap from "@/components/WatchHeatmap";
+import StatsRecapExporter from "@/components/StatsRecapExporter";
+import { aggregateRecap } from "@/lib/stats-recap";
 import { ensureActivitySchema, getShortsWeek, getVisitStreak } from "@/lib/user-activity";
 
 export const metadata: Metadata = { title: "나의 리포트" };
@@ -47,6 +50,7 @@ export default async function StatsPage() {
   const week = progress.filter(p => p.updatedAt >= weekAgo);
   const weekMinutes = Math.round(week.reduce((sum, p) => sum + (p.completed ? p.duration : p.position), 0) / 60);
   const completedCount = progress.filter(p => p.completed).length;
+  const recap = aggregateRecap(progress, now, streak);
 
   // 이번 달 가장 많이 본 인물 (최근 본 순으로 돌기 때문에 표지는 가장 최근 본 영상)
   const ranks = new Map<string, PersonRank>();
@@ -98,6 +102,9 @@ export default async function StatsPage() {
         </div>
       </div>
 
+      <StatsRecapExporter data={{ ...recap, username: user.username, streak, topPersons: topPersons.map(({ name, count }) => ({ name, count })) }} />
+      <WatchHeatmap dailyCounts={recap.dailyCounts} />
+
       <section className="card stats-top" aria-labelledby="stats-top-title">
         <h2 className="section-title" id="stats-top-title">
           <Icon name="sparkles" size={18} />
@@ -123,7 +130,7 @@ export default async function StatsPage() {
         )}
       </section>
 
-      <p className="stats-note">시청 시간은 마지막 재생 위치를 기준으로 어림한 값입니다. 연속 방문과 쇼츠 기록은 이 계정으로 접속한 모든 기기를 합친 값입니다.</p>
+      <p className="stats-note">시청 편수와 잔디는 영상별 마지막 재생 기록을 서버 날짜 기준으로 집계하며, 같은 영상을 다시 보면 마지막 시청 날짜로 이동합니다. 시간대는 이번 달 마지막 재생 시각을 6시간씩 나눠 집계합니다(새벽 0–6시, 오전 6–12시, 오후 12–18시, 심야 18–24시). 시청 시간은 마지막 재생 위치를 기준으로 어림한 값입니다. 연속 방문과 쇼츠 기록은 이 계정으로 접속한 모든 기기를 합친 값입니다.</p>
     </div>
   );
 }

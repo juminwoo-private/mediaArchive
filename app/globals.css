@@ -3881,6 +3881,13 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
   opacity: 1;
 }
 
+@media (hover: none), (max-width: 768px) {
+  .home-hero-img, .preview-video {
+    object-fit: contain;
+    background: var(--media-bg);
+  }
+}
+
 .scene-preview-indicator {
   position: absolute;
   z-index: 3;
@@ -4080,7 +4087,7 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
   margin: 0 auto -3rem;
   overflow-y: auto;
   border-radius: var(--radius-xl);
-  background: #000;
+  background: #090a0d;
   scroll-snap-type: y mandatory;
   overscroll-behavior: contain;
   scrollbar-width: none;
@@ -4094,6 +4101,7 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
   position: relative;
   height: 100%;
   overflow: hidden;
+  background: #090a0d;
   scroll-snap-align: start;
   scroll-snap-stop: always;
 }
@@ -4105,7 +4113,43 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
   width: 100%;
   height: 100%;
   object-fit: contain;
-  background: #000;
+  background: #090a0d;
+}
+
+video.short-media {
+  touch-action: pan-y;
+}
+
+.short-speed {
+  position: absolute;
+  z-index: 4;
+  inset: 1rem auto auto 50%;
+  transform: translateX(-50%);
+  padding: .25rem .65rem;
+  border-radius: var(--radius-pill);
+  background: rgb(0 0 0 / 85%);
+  color: white;
+  pointer-events: none;
+}
+
+.short-heart {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  color: #ff648e;
+  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 60%));
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .short-heart { animation: short-heart-pop .56s var(--ease-out) both; }
+  @keyframes short-heart-pop {
+    0% { opacity: 0; transform: translate(-50%, -45%) scale(.45); }
+    28% { opacity: 1; transform: translate(-50%, -50%) scale(1.18); }
+    75% { opacity: 1; }
+    100% { opacity: 0; transform: translate(-50%, -78%) scale(.92); }
+  }
 }
 
 /* 글자가 잘 보이도록 아래쪽을 어둡게 */
@@ -4115,8 +4159,8 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
   right: 0;
   bottom: 0;
   left: 0;
-  height: 40%;
-  background: linear-gradient(0deg, rgba(0, 0, 0, 0.75), transparent);
+  height: 54%;
+  background: linear-gradient(0deg, rgb(9 10 13 / 96%), rgb(9 10 13 / 59%) 37%, transparent);
   pointer-events: none;
 }
 
@@ -4166,7 +4210,7 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
   width: 3rem;
   height: 3rem;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgb(16 17 22 / 77%);
   color: #fff;
   opacity: 1;
   transform: none;
@@ -4175,7 +4219,23 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
 
 .short-action:hover,
 .short-actions .media-card-fav:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: #36323f;
+}
+
+.short-action[aria-pressed="true"], .short-actions .media-card-fav[aria-pressed="true"] {
+  outline: 1px solid #ffc4d5;
+  color: #ffc4d5;
+}
+.short-zoom { font-weight: 750; font-variant-numeric: tabular-nums; }
+.short-info button.short-marker { pointer-events: auto; min-height: 44px; cursor: pointer; }
+.short-info button.short-marker:hover { background-color: #2c2531; color: white; }
+@media (max-height: 600px) {
+  .short-actions { gap: .3rem; }
+  .short-action, .short-actions .media-card-fav { width: 44px; height: 44px; }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .short-actions { display: grid; grid-template-columns: repeat(2, 44px); bottom: .75rem; }
+  .short-info { right: 8rem; }
 }
 
 .short-actions .media-card-fav svg {
@@ -4201,6 +4261,23 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
   background: var(--brand-gradient);
   transition: width 0.25s linear;
 }
+
+.short-unavailable {
+  position: absolute;
+  z-index: 4;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+  width: max-content;
+  max-width: calc(100% - 2rem);
+  padding: 1rem;
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  color: var(--foreground);
+  text-align: center;
+}
+
+.short-unavailable p { margin: 0 0 0.6rem; }
+.short-unavailable .btn { min-height: 44px; }
 
 .short-play {
   position: absolute;
@@ -6716,7 +6793,7 @@ body.pip-doc { margin: 0; overflow: hidden; background: #000; }
   width: fit-content;
   padding: 0.15rem 0.55rem;
   border-radius: var(--radius-pill);
-  background: var(--brand-gradient);
+  background: var(--primary-strong);
   color: var(--primary-ink);
   font-size: 0.75rem;
   font-weight: 700;
@@ -7142,6 +7219,27 @@ a.play-person:hover {
 
 .media-grid.is-large {
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+}
+
+/* 세로 영상(DB 원본 크기 기준, MediaCard data-vertical)은 격자에서 두 줄 높이로 크게. 썸네일은 남는 높이를 채우고 잘라 맞춘다.
+   유튜브 세로 영상 썸네일은 16:9 그림 가운데에 세로 화면이 있어 가운데를 잘라 보여 주면 맞다. 한 줄 1칸 화면(380px 이하)과 목록 보기는 그대로 */
+@media (min-width: 381px) {
+  .media-grid:not(.is-list) > .media-card[data-vertical] {
+    grid-row: span 2;
+  }
+
+  .media-grid:not(.is-list) > .media-card[data-vertical] .media-card-thumb {
+    flex: 1;
+    aspect-ratio: 3 / 4;
+  }
+
+  .media-grid:not(.is-list) > .media-card[data-vertical] .media-card-img {
+    object-fit: cover;
+  }
+
+  .media-grid:not(.is-list) > .media-card[data-vertical] .media-card-img-backdrop {
+    display: none;
+  }
 }
 
 /* 목록 보기: 같은 카드를 가로로 (썸네일 왼쪽, 정보 오른쪽) */
@@ -7714,3 +7812,57 @@ a.play-person:hover {
     scroll-behavior: auto !important;
   }
 }
+.artist-album-directory {
+  margin-block: .5rem;
+  padding-inline: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+}
+.artist-album-directory summary, .hero-artist-albums {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+.hero-artist-albums { width: fit-content; }
+.artist-album-directory summary { list-style: none; font-weight: 650; }
+.artist-album-directory summary::-webkit-details-marker { display: none; }
+.artist-album-directory summary svg:last-child { margin-left: auto; }
+.artist-album-directory[open] summary svg:last-child { transform: rotate(180deg); }
+.artist-album-directory nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  max-height: 18rem;
+  overflow: auto;
+  padding: .5rem .25rem .75rem;
+}
+.artist-album-directory nav a { min-height: 44px; }
+.scene-share-button, .play-stage-compare .btn { min-height: 44px; }
+.scene-share-url {
+  display: grid;
+  flex: 1 1 100%;
+  min-width: 0;
+  gap: .5rem;
+  padding: .75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+}
+.scene-share-url textarea { width: 100%; min-height: 3.5rem; field-sizing: content; overflow-wrap: anywhere; resize: vertical; }
+.scene-share-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.scene-share-actions .btn { min-height: 44px; }
+.play-stage-compare { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; }
+.play-stage-compare p { color: var(--text-secondary); margin: .25rem 0 0; overflow-wrap: anywhere; }
+.artist-follow-button { min-height: 44px; }
+.followed-stages { display: grid; gap: .75rem; }
+.followed-stages .section-title, .followed-stages p, .followed-stages h3 { margin: 0; }
+.followed-stages p { color: var(--text-secondary); }
+.followed-stages-group h3 a { display: inline-flex; gap: .4rem; align-items: center; min-height: 44px; color: var(--primary-text); }
+.followed-stages-group ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: .55rem; padding: 0; list-style: none; margin: 0; }
+.followed-stages-group li a { display: flex; gap: .65rem; align-items: center; padding: .4rem; min-height: 44px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+.followed-stages-group li a:hover { background: var(--surface-2); }
+.followed-stage-image { position: relative; flex: 0 0 5rem; aspect-ratio: 16 / 9; display: grid; place-items: center; overflow: hidden; border-radius: var(--radius-sm); background: var(--surface-2); }
+.followed-stage-image img { object-fit: cover; }

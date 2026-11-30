@@ -1,0 +1,26 @@
+.compare { margin-top: 1.5rem; }
+.header { margin-bottom: 1.5rem; }
+.header h1 { margin: .3rem 0 .7rem; font-size: clamp(1.8rem, 4vw, 3rem); letter-spacing: -.05em; }
+.header p { margin: .25rem 0; color: var(--text-secondary); line-height: 1.6; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(.5rem, 2vw, 1.5rem); }
+.stage { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-1); }
+.stage video { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: contain; background: #090a0d; }
+.caption { display: grid; gap: .5rem; padding: clamp(.65rem, 2vw, 1.25rem); overflow-wrap: anywhere; }
+.caption span { color: var(--text-secondary); font-size: .75rem; font-weight: 700; }
+.caption a { display: block; font-weight: 650; line-height: 1.5; }
+.caption a:hover { text-decoration: underline; }
+.controls { margin-top: 1rem; padding: clamp(1rem, 2vw, 1.5rem); border: 1px solid var(--border); border-radius: 14px; background: var(--surface-1); }
+.buttons { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.buttons button { min-height: 44px; padding: .65rem 1rem; border: 1px solid var(--border-strong); border-radius: 10px; color: var(--foreground); background: var(--surface-2); cursor: pointer; font: inherit; font-weight: 650; }
+.buttons button:disabled { opacity: .55; cursor: default; }
+.buttons button:hover:enabled { border-color: var(--primary-text); }
+.time { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.seek { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 1rem; margin-top: .75rem; font-size: .85rem; }
+.seek input { width: 100%; min-width: 0; min-height: 44px; accent-color: var(--primary-text); }
+.note { margin: .4rem 0 0; font-size: .8rem; color: var(--text-secondary); line-height: 1.6; }
+@media (max-width: 640px) {
+  .time { width: 100%; margin-left: 0; }
+  .caption a { font-size: .85rem; }
+  .stage video { aspect-ratio: 16 / 9; }
+  .pair[data-portrait] .stage video { aspect-ratio: 3 / 4; }
+}

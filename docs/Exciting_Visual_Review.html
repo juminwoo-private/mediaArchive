@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>익사이팅 UI 전후 비교</title>
+<style>
+  :root {
+    --bg: #f7f3ec; --paper: #fffdf9; --ink: #24212a; --sub: #57515e; --line: #e6dfd4;
+    --cherry: #e03a62; --cherry-rgb: 224, 58, 98; --cherry-soft: #fde2e8; --cherry-text: #9d1c3e;
+    --card-edge: #e8e0d3; --card-shadow: 0 1px 2px rgba(36,33,42,.06), 0 6px 16px rgba(36,33,42,.07);
+    --card-shadow-hover: 0 4px 10px rgba(36,33,42,.08), 0 14px 30px rgba(36,33,42,.12);
+    --font: "Pretendard", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.6; word-break: keep-all; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 36px 16px 80px; }
+  h1 { font-size: 26px; letter-spacing: -0.02em; }
+  h2 { font-size: 19px; margin: 44px 0 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  p.lead, .desc, .note { color: var(--sub); }
+  .desc { margin-bottom: 14px; }
+  .note { font-size: 13px; margin-top: 8px; }
+  code { background: #efe9df; padding: 1px 5px; border-radius: 4px; font-size: 0.88em; }
+  .tag { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 99px; background: #eee6da; color: var(--sub); }
+  .tag.rec { background: var(--cherry-soft); color: var(--cherry-text); }
+  .box { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+  ul.facts { padding-left: 18px; } ul.facts li { margin: 4px 0; }
+  .toolbar { position: sticky; top: 0; z-index: 20; margin: 18px -16px 0; padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); display: flex; gap: 16px; flex-wrap: wrap; align-items: center; font-size: 14px; }
+  .toolbar label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .side { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 14px; min-width: 0; }
+  .side > .label { font-size: 13px; font-weight: 800; color: var(--sub); margin-bottom: 10px; display: block; }
+  .side.after > .label { color: var(--cherry-text); }
+  @media (max-width: 760px) { .compare { grid-template-columns: 1fr; } }
+
+  table { width: 100%; border-collapse: collapse; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #f1ebe2; } tr:last-child td { border-bottom: 0; }
+  .table-wrap { overflow-x: auto; }
+
+  /* ---------- 포토카드 (지금 앱의 .media-card 흉내) ---------- */
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .card { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; padding: 6px; border: 1px solid var(--card-edge); border-radius: 16px; background: #fff; box-shadow: var(--card-shadow); transition: transform .2s cubic-bezier(.16,1,.3,1), box-shadow .2s; cursor: pointer; }
+  .card:hover { transform: translateY(-3px); box-shadow: var(--card-shadow-hover); }
+  /* 지금 있는 빛 한 번 지나가기 */
+  .card::after { content: ""; position: absolute; inset: 0; z-index: 4; pointer-events: none; background: linear-gradient(115deg, transparent 35%, rgba(255,255,255,.55) 46%, rgba(190,215,255,.28) 52%, transparent 63%); background-size: 260% 100%; background-position: 130% 0; }
+  .card:hover::after { background-position: -30% 0; transition: background-position .9s ease; }
+  .thumb { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; }
+  .thumb.t1 { background: radial-gradient(ellipse at 30% 35%, #f3a3b8, transparent 60%), radial-gradient(ellipse at 75% 45%, #8fb3ea, transparent 55%), #4b3a52; }
+  .thumb.t2 { background: radial-gradient(ellipse at 60% 30%, #ffd28a, transparent 55%), radial-gradient(ellipse at 20% 70%, #e86a8a, transparent 55%), #3c3346; }
+  .thumb.t3 { background: radial-gradient(ellipse at 40% 40%, #9be3d0, transparent 55%), radial-gradient(ellipse at 80% 70%, #7b8cff, transparent 55%), #2f3548; }
+  .thumb.t4 { background: radial-gradient(ellipse at 50% 30%, #c9a7ff, transparent 55%), radial-gradient(ellipse at 30% 80%, #ff9fb6, transparent 50%), #3a3048; }
+  .thumb::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 55%, rgba(0,0,0,.5)); }
+  .dur { position: absolute; right: 6px; bottom: 6px; z-index: 2; padding: 0 5px; border-radius: 4px; background: rgba(0,0,0,.7); color: #fff; font-size: 11px; font-weight: 700; }
+  .orient { position: absolute; left: 6px; bottom: 6px; z-index: 2; padding: 0 5px; border-radius: 4px; background: rgba(0,0,0,.7); color: #fff; font-size: 11px; font-weight: 700; }
+  .fav { position: absolute; right: 6px; top: 6px; z-index: 5; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: rgba(255,255,255,.92); color: var(--cherry); font-size: 14px; }
+  .body { padding: 8px 4px 4px; display: grid; gap: 6px; }
+  .title { font-size: 13.5px; font-weight: 700; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .stickers { display: flex; gap: 4px; flex-wrap: wrap; }
+  .sticker { font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 5px; }
+  .s1 { background: #fde2e8; color: #9d1c3e; } .s2 { background: #e2ecff; color: #1f4aa8; } .s3 { background: #def5ea; color: #136a44; }
+  .stamp { position: absolute; right: 10px; bottom: 34px; z-index: 3; padding: 0 6px; border: 1.5px solid rgba(var(--cherry-rgb), .55); border-radius: 4px; color: rgba(var(--cherry-rgb), .8); font-size: 10.5px; font-weight: 800; transform: rotate(-6deg); background: rgba(255,255,255,.7); }
+
+  /* ---------- A. 즐겨찾기 홀로그램 (바꾼 뒤) ---------- */
+  /* 즐겨찾기 카드에만, 마우스 위치를 따라 무지개 빛. color-dodge 대신 투명도만 바꿔 가볍게 */
+  .holo .card[data-favorite]::after {
+    background:
+      radial-gradient(circle at var(--mx, 50%) var(--my, 50%), rgba(255,255,255,.55) 0%, transparent 42%),
+      linear-gradient(125deg, rgba(255,110,150,.22) 0%, rgba(255,214,120,.2) 22%, rgba(120,230,255,.24) 44%, rgba(190,150,255,.22) 66%, rgba(255,110,150,.22) 88%);
+    background-size: 100% 100%, 220% 220%;
+    background-position: 0 0, var(--mx, 50%) var(--my, 50%);
+    opacity: .18;
+    transition: opacity .25s ease;
+  }
+  .holo .card[data-favorite]:hover::after { opacity: .75; }
+
+  /* ---------- B. 테두리 빛 (바꾼 뒤) ---------- */
+  .glow .card::before {
+    content: ""; position: absolute; inset: 0; z-index: 6; padding: 1.5px; border-radius: inherit; pointer-events: none;
+    background: radial-gradient(180px circle at var(--mx, 50%) var(--my, 50%), rgba(var(--cherry-rgb), .9), transparent 65%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    opacity: 0; transition: opacity .2s ease;
+  }
+  .glow .card:hover::before { opacity: 1; }
+
+  /* ---------- C. 세로 영상 두 칸 ---------- */
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .grid3 .card { padding: 5px; }
+  .grid3 .title { font-size: 12.5px; }
+  .thumb.portrait-contain { background: #2d2735; }
+  .thumb.portrait-contain .inner { position: absolute; top: 0; bottom: 0; left: 50%; aspect-ratio: 9 / 16; transform: translateX(-50%); background: radial-gradient(ellipse at 50% 30%, #ffb3c6, transparent 60%), radial-gradient(ellipse at 50% 80%, #8fb3ea, transparent 55%), #4b3a52; }
+  .tall { grid-row: span 2; }
+  .tall .thumb { aspect-ratio: auto; flex: 1; min-height: 0; background: radial-gradient(ellipse at 50% 30%, #ffb3c6, transparent 60%), radial-gradient(ellipse at 50% 80%, #8fb3ea, transparent 55%), #4b3a52; }
+  @media (max-width: 520px) { .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+  /* ---------- D. 흐르는 글자 띠 ---------- */
+  .hero { display: grid; grid-template-columns: 1fr 160px; gap: 14px; align-items: center; padding: 14px; border-radius: 14px; background: #fbf7f0; border: 1px solid var(--line); overflow: hidden; }
+  .hero h3 { font-size: 18px; line-height: 1.3; }
+  .hero .kicker { font-size: 12px; font-weight: 800; color: var(--cherry-text); }
+  .hero .meta { font-size: 12.5px; color: var(--sub); }
+  .hero-card { padding: 7px 7px 0; border: 1px solid var(--card-edge); border-radius: 12px; background: #fff; box-shadow: 0 12px 26px rgba(36,33,42,.15); transform: rotate(2.5deg); }
+  .hero-card .thumb { border-radius: 7px; }
+  .hero-card .cap { font-size: 11.5px; font-weight: 800; color: var(--cherry-text); padding: 5px 2px 7px; }
+  .ticker { grid-column: 1 / -1; margin: 2px -14px -14px; padding: 7px 0; border-top: 1px dashed rgba(var(--cherry-rgb), .35); background: #fff; overflow: hidden; }
+  .ticker-track { display: flex; width: max-content; animation: ticker 28s linear infinite; }
+  .ticker:hover .ticker-track { animation-play-state: paused; }
+  .ticker span { flex-shrink: 0; padding: 0 14px; font-size: 13px; font-weight: 700; color: var(--sub); white-space: nowrap; }
+  .ticker span b { color: var(--cherry-text); }
+  .ticker span::after { content: "✦"; margin-left: 28px; color: rgba(var(--cherry-rgb), .5); }
+  @keyframes ticker { from { transform: translate3d(0,0,0); } to { transform: translate3d(-50%,0,0); } }
+  @media (max-width: 520px) { .hero { grid-template-columns: 1fr; } .hero-card { width: 70%; justify-self: center; } }
+
+  /* ---------- E. 멤버 카드 회전 ---------- */
+  .stories { display: flex; gap: 12px; overflow-x: auto; padding: 10px 4px 12px; scroll-snap-type: x proximity; scrollbar-width: thin; }
+  .story { flex-shrink: 0; width: 104px; padding: 5px 5px 8px; border: 1px solid var(--card-edge); border-radius: 12px; background: #fff; box-shadow: var(--card-shadow); scroll-snap-align: center; text-align: center; }
+  .story .photo { aspect-ratio: 3 / 4; border-radius: 8px; margin-bottom: 5px; display: grid; place-items: center; font-size: 22px; font-weight: 800; color: #fff; }
+  .story .name { font-size: 12.5px; font-weight: 700; }
+  .story .count { font-size: 11px; color: var(--sub); }
+  .p1 { background: linear-gradient(160deg, #f6a5b9, #b4688a); } .p2 { background: linear-gradient(160deg, #9ec5ff, #5b72c9); } .p3 { background: linear-gradient(160deg, #a8e8cf, #4c9d86); }
+  .p4 { background: linear-gradient(160deg, #ffd08f, #d88a4f); } .p5 { background: linear-gradient(160deg, #d4b6ff, #8a68c9); } .p6 { background: linear-gradient(160deg, #ffb3a8, #c96a6a); }
+  .coverflow { perspective: 700px; }
+  @supports (animation-timeline: view(inline)) {
+    .coverflow .story { animation: flow linear both; animation-timeline: view(inline); }
+  }
+  @keyframes flow {
+    0% { transform: scale(.88) rotateY(16deg); opacity: .75; }
+    50% { transform: scale(1.06) rotateY(0); opacity: 1; }
+    100% { transform: scale(.88) rotateY(-16deg); opacity: .75; }
+  }
+
+  /* 움직임 줄이기 흉내 (OS 설정을 켠 것과 같게) */
+  .reduce .ticker-track, .reduce .coverflow .story { animation: none !important; }
+  .reduce .card, .reduce .card::after, .reduce .card::before { transition: none !important; }
+  .reduce .card:hover { transform: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .ticker-track, .coverflow .story { animation: none !important; }
+    .card:hover { transform: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>익사이팅 UI 전후 비교</h1>
+  <p class="lead">2026-11-27 · 다른 AI 개선안(<code>exciting_visual_deep_dive.md</code>) 중 포토카드 바인더 디자인과 어울리는 5가지만 골라 지금 모양과 나란히 놓았습니다. 밝은 크림 바탕은 그대로 두고, <code>backdrop-filter</code>와 <code>mix-blend-mode</code>는 쓰지 않습니다. 카드에 마우스를 올려 보세요.</p>
+
+  <div class="toolbar">
+    <label><input type="checkbox" id="reduce"> 움직임 줄이기 켠 상태로 보기</label>
+    <span class="note" style="margin:0">흐르는 띠·회전·떠오르기가 멈춥니다(OS 설정을 켠 사람에게 보이는 모습).</span>
+  </div>
+
+  <!-- A -->
+  <h2>A. 즐겨찾기 카드 홀로그램 <span class="tag rec">권장</span> <span class="tag">V3</span></h2>
+  <p class="desc">즐겨찾기(♥) 카드에만 마우스 위치를 따라 무지개 빛이 비칩니다. 평소에는 아주 옅게, 마우스를 올리면 진해집니다. 즐겨찾기가 아닌 카드는 지금처럼 빛이 한 번 지나갑니다.</p>
+  <div class="compare">
+    <div class="side"><span class="label">지금</span>
+      <div class="cards">
+        <article class="card" data-favorite><div class="thumb t1"><span class="fav">♥</span><span class="dur">3:30</span></div><span class="stamp">26.11.18</span><div class="body"><p class="title">연말 무대 직캠 풀버전</p><div class="stickers"><span class="sticker s1">무대</span><span class="sticker s2">직캠</span></div></div></article>
+        <article class="card"><div class="thumb t2"><span class="dur">4:12</span></div><span class="stamp">26.10.02</span><div class="body"><p class="title">음악방송 컴백 무대</p><div class="stickers"><span class="sticker s3">방송</span></div></div></article>
+      </div>
+    </div>
+    <div class="side after holo track"><span class="label">바꾼 뒤</span>
+      <div class="cards">
+        <article class="card" data-favorite><div class="thumb t1"><span class="fav">♥</span><span class="dur">3:30</span></div><span class="stamp">26.11.18</span><div class="body"><p class="title">연말 무대 직캠 풀버전</p><div class="stickers"><span class="sticker s1">무대</span><span class="sticker s2">직캠</span></div></div></article>
+        <article class="card"><div class="thumb t2"><span class="dur">4:12</span></div><span class="stamp">26.10.02</span><div class="body"><p class="title">음악방송 컴백 무대</p><div class="stickers"><span class="sticker s3">방송</span></div></div></article>
+      </div>
+    </div>
+  </div>
+  <p class="note">터치 기기에는 마우스 위치가 없으므로, 즐겨찾기 카드는 옅은 무지개만 보입니다. 원안의 <code>color-dodge</code>는 GPU가 카드마다 따로 합성해서 뺐습니다.</p>
+
+  <!-- B -->
+  <h2>B. 마우스를 올린 카드 테두리 빛 <span class="tag rec">권장</span> <span class="tag">V5</span></h2>
+  <p class="desc">마우스를 올린 카드 하나만, 커서 가까운 테두리가 체리색으로 빛납니다. 카드 <code>::before</code>에 넣어 지금의 빛 지나가기(<code>::after</code>)와 겹치지 않습니다.</p>
+  <div class="compare">
+    <div class="side"><span class="label">지금</span>
+      <div class="cards">
+        <article class="card"><div class="thumb t3"><span class="dur">2:58</span></div><span class="stamp">26.09.14</span><div class="body"><p class="title">팬미팅 엔딩 멘트</p><div class="stickers"><span class="sticker s2">팬미팅</span></div></div></article>
+        <article class="card"><div class="thumb t4"><span class="dur">5:40</span></div><span class="stamp">26.08.30</span><div class="body"><p class="title">페스티벌 앵콜 무대</p><div class="stickers"><span class="sticker s1">무대</span></div></div></article>
+      </div>
+    </div>
+    <div class="side after glow track"><span class="label">바꾼 뒤</span>
+      <div class="cards">
+        <article class="card"><div class="thumb t3"><span class="dur">2:58</span></div><span class="stamp">26.09.14</span><div class="body"><p class="title">팬미팅 엔딩 멘트</p><div class="stickers"><span class="sticker s2">팬미팅</span></div></div></article>
+        <article class="card"><div class="thumb t4"><span class="dur">5:40</span></div><span class="stamp">26.08.30</span><div class="body"><p class="title">페스티벌 앵콜 무대</p><div class="stickers"><span class="sticker s1">무대</span></div></div></article>
+      </div>
+    </div>
+  </div>
+  <p class="note">A와 B를 같이 넣으면 즐겨찾기 카드는 무지개 + 테두리 빛, 나머지는 테두리 빛만 받습니다. 원안의 "터치하면 테두리 한 번 깜빡"은 휴대폰에서 누를 때마다 깜빡여 산만해서 넣지 않았습니다.</p>
+
+  <!-- C -->
+  <h2>C. 세로 영상은 두 칸 높이 <span class="tag rec">권장</span> <span class="tag">V5 일부</span></h2>
+  <p class="desc">지금은 세로 영상도 16:9 틀 안에 작게 들어가고 양옆이 비어 있습니다. 바꾼 뒤에는 세로 영상 카드가 두 줄 높이를 차지해 그림을 크게 보여 줍니다. 원안의 <code>grid-auto-flow: dense</code>(빈칸 채우기 재배치)는 보이는 순서와 Tab 키 순서가 어긋나서 쓰지 않습니다. 그래서 세로 카드 옆에 빈칸이 생길 수 있습니다.</p>
+  <div class="compare">
+    <div class="side"><span class="label">지금</span>
+      <div class="grid3">
+        <article class="card"><div class="thumb portrait-contain"><div class="inner"></div><span class="orient">세로</span><span class="dur">0:58</span></div><div class="body"><p class="title">세로 직캠 엔딩 요정</p></div></article>
+        <article class="card"><div class="thumb t2"><span class="dur">4:12</span></div><div class="body"><p class="title">컴백 무대</p></div></article>
+        <article class="card"><div class="thumb t3"><span class="dur">2:58</span></div><div class="body"><p class="title">팬미팅 엔딩</p></div></article>
+        <article class="card"><div class="thumb t4"><span class="dur">5:40</span></div><div class="body"><p class="title">앵콜 무대</p></div></article>
+        <article class="card"><div class="thumb t1"><span class="dur">3:30</span></div><div class="body"><p class="title">연말 무대</p></div></article>
+      </div>
+    </div>
+    <div class="side after"><span class="label">바꾼 뒤</span>
+      <div class="grid3">
+        <article class="card tall"><div class="thumb"><span class="orient">세로</span><span class="dur">0:58</span></div><div class="body"><p class="title">세로 직캠 엔딩 요정</p></div></article>
+        <article class="card"><div class="thumb t2"><span class="dur">4:12</span></div><div class="body"><p class="title">컴백 무대</p></div></article>
+        <article class="card"><div class="thumb t3"><span class="dur">2:58</span></div><div class="body"><p class="title">팬미팅 엔딩</p></div></article>
+        <article class="card"><div class="thumb t4"><span class="dur">5:40</span></div><div class="body"><p class="title">앵콜 무대</p></div></article>
+        <article class="card"><div class="thumb t1"><span class="dur">3:30</span></div><div class="body"><p class="title">연말 무대</p></div></article>
+      </div>
+    </div>
+  </div>
+  <p class="note">휴대폰 한 줄 2칸 화면에서도 같게 적용됩니다. 원안의 "첫 영상 2×2 크게"는 홈 배너 "오늘의 한 장"과 역할이 겹쳐 뺐습니다.</p>
+
+  <!-- D -->
+  <h2>D. 홈 배너 아래 흐르는 글자 띠 <span class="tag">선택</span> <span class="tag">V2 일부</span></h2>
+  <p class="desc">"오늘의 한 장" 아래에 최근 무대·멤버 이름이 천천히 흐르는 띠를 둡니다(28초에 한 바퀴). 마우스를 올리면 멈추고, 움직임 줄이기를 켜면 처음부터 멈춰 있습니다. 원안의 속이 빈 외곽선 글자는 한글이 잘 안 읽혀 쓰지 않습니다.</p>
+  <div class="compare">
+    <div class="side"><span class="label">지금</span>
+      <div class="hero">
+        <div><p class="kicker">오늘의 한 장</p><h3>연말 무대 직캠 풀버전</h3><p class="meta">2026.11.18 · 3:30</p></div>
+        <div class="hero-card"><div class="thumb t1"></div><p class="cap">연말 무대</p></div>
+      </div>
+    </div>
+    <div class="side after"><span class="label">바꾼 뒤</span>
+      <div class="hero">
+        <div><p class="kicker">오늘의 한 장</p><h3>연말 무대 직캠 풀버전</h3><p class="meta">2026.11.18 · 3:30</p></div>
+        <div class="hero-card"><div class="thumb t1"></div><p class="cap">연말 무대</p></div>
+        <div class="ticker" aria-hidden="true"><div class="ticker-track">
+          <span><b>새 영상 3</b> 연말 무대</span><span>컴백 무대</span><span><b>멤버</b> 하나 · 두나 · 세나</span><span>팬미팅 엔딩</span><span>페스티벌 앵콜</span>
+          <span><b>새 영상 3</b> 연말 무대</span><span>컴백 무대</span><span><b>멤버</b> 하나 · 두나 · 세나</span><span>팬미팅 엔딩</span><span>페스티벌 앵콜</span>
+        </div></div>
+      </div>
+    </div>
+  </div>
+  <p class="note">띠는 꾸밈이라 화면 낭독기에는 숨깁니다(같은 내용은 아래 목록에 있음). 화면에서 계속 움직이는 곳이 하나 늘어나는 셈이라 "선택"으로 두었습니다.</p>
+
+  <!-- E -->
+  <h2>E. 멤버 카드 줄 돌아가기 <span class="tag">선택</span> <span class="tag">V6 일부</span></h2>
+  <p class="desc">멤버 카드 줄을 옆으로 넘기면, 가운데 카드는 크고 똑바로, 양 끝 카드는 작고 비스듬히 보입니다. 스크롤 위치에 따라 CSS만으로 움직여 자바스크립트 부담이 없습니다. 아래 줄을 옆으로 넘겨 보세요.</p>
+  <div class="compare">
+    <div class="side"><span class="label">지금</span>
+      <div class="stories">
+        <div class="story"><div class="photo p1">하</div><p class="name">하나</p><p class="count">128개</p></div>
+        <div class="story"><div class="photo p2">두</div><p class="name">두나</p><p class="count">96개</p></div>
+        <div class="story"><div class="photo p3">세</div><p class="name">세나</p><p class="count">74개</p></div>
+        <div class="story"><div class="photo p4">네</div><p class="name">네나</p><p class="count">61개</p></div>
+        <div class="story"><div class="photo p5">다</div><p class="name">다나</p><p class="count">55개</p></div>
+        <div class="story"><div class="photo p6">여</div><p class="name">여나</p><p class="count">40개</p></div>
+      </div>
+    </div>
+    <div class="side after"><span class="label">바꾼 뒤</span>
+      <div class="stories coverflow">
+        <div class="story"><div class="photo p1">하</div><p class="name">하나</p><p class="count">128개</p></div>
+        <div class="story"><div class="photo p2">두</div><p class="name">두나</p><p class="count">96개</p></div>
+        <div class="story"><div class="photo p3">세</div><p class="name">세나</p><p class="count">74개</p></div>
+        <div class="story"><div class="photo p4">네</div><p class="name">네나</p><p class="count">61개</p></div>
+        <div class="story"><div class="photo p5">다</div><p class="name">다나</p><p class="count">55개</p></div>
+        <div class="story"><div class="photo p6">여</div><p class="name">여나</p><p class="count">40개</p></div>
+      </div>
+    </div>
+  </div>
+  <p class="note">크롬·엣지에서만 움직입니다. 파이어폭스·사파리에서는 지금처럼 평평하게 보입니다(<code>animation-timeline: view(inline)</code> 미지원). 선택된 멤버 카드의 체리 테두리는 그대로입니다.</p>
+
+  <h2>정리</h2>
+  <div class="table-wrap">
+  <table>
+    <tr><th>안</th><th>바뀌는 파일</th><th>저사양 부담</th><th>작업량</th></tr>
+    <tr><td>A. 즐겨찾기 홀로그램</td><td><code>MediaCard.tsx</code>(<code>data-favorite</code>, 마우스 위치), <code>photocard-motion.css</code></td><td>낮음 (즐겨찾기 카드만, 투명도만 바뀜)</td><td>작음</td></tr>
+    <tr><td>B. 테두리 빛</td><td>A와 같은 파일 (마우스 위치 계산 공유)</td><td>낮음 (마우스를 올린 카드 하나)</td><td>작음</td></tr>
+    <tr><td>C. 세로 영상 두 칸</td><td><code>MediaCard.tsx</code>, <code>globals.css</code> <code>.media-grid</code></td><td>없음</td><td>작음~중간 (목록 보기 모드별 확인)</td></tr>
+    <tr><td>D. 흐르는 글자 띠</td><td><code>HomeHero.tsx</code>, <code>photocard-motion.css</code></td><td>낮음 (transform 하나)</td><td>작음</td></tr>
+    <tr><td>E. 멤버 카드 돌아가기</td><td><code>photocard-motion.css</code></td><td>낮음 (CSS 스크롤 연동)</td><td>작음</td></tr>
+  </table>
+  </div>
+
+  <h2>넣지 않기로 한 안</h2>
+  <div class="box">
+    <ul class="facts">
+      <li><b>V1 어두운 오로라 바탕 + 필름 그레인</b>: 칙칙·어두운 느낌을 피하는 기준과 반대이고, 화면 전체 섞기 층이 스크롤마다 다시 그려집니다.</li>
+      <li><b>V4 음악 박자에 맞춰 빛나기(Web Audio)</b>: 소리 경로를 바꿔 화면 속 화면 창·미니 플레이어·이어 틀기와 얽히고, 잘못되면 소리가 꺼집니다.</li>
+      <li><b>유리 느낌 메뉴·하단 떠 있는 탭</b>: <code>backdrop-filter</code>라 저사양 PC 기준에 맞지 않습니다.</li>
+      <li><b>V7 시네마 네온을 기본으로</b>: 미커밋 작업에 이미 고를 수 있는 테마로 들어와 있어 기본은 크림으로 둡니다.</li>
+      <li><b>View Transitions(카드가 플레이어로 커지기)</b>: 보기엔 좋지만 영상이 페이지를 옮겨 다니며 계속 재생되는 구조와 얽혀 나중으로 미룹니다.</li>
+    </ul>
+  </div>
+
+  <h2>적용 현황 (2026-11-27)</h2>
+  <div class="box">
+    <ul class="facts">
+      <li><b>A·B·C 적용.</b> D(흐르는 글자 띠)·E(멤버 카드 돌아가기)는 넣지 않았습니다.</li>
+      <li>A: 즐겨찾기 여부는 카드 안 하트 버튼의 <code>aria-pressed</code>로 판단해, 하트를 누르면 새로고침 없이 바로 켜지고 꺼집니다(<code>app/photocard-motion.css</code>).</li>
+      <li>B: 마우스가 있는 PC에서만 켜집니다. 마우스 위치는 <code>components/MediaCard.tsx</code>의 <code>trackLight</code>가 한 프레임에 한 번만 계산해 <code>--mx/--my</code>로 넘깁니다.</li>
+      <li>C: 보관함 격자(작게·보통·크게)에서만 두 줄 높이입니다. 목록 보기와 한 줄 1칸 화면(380px 이하)은 그대로입니다(<code>app/globals.css</code>).</li>
+    </ul>
+  </div>
+</div>
+<script>
+  // 카드 안 마우스 위치를 --mx/--my로 (A·B 공용, 한 프레임에 한 번만)
+  document.querySelectorAll(".track .card").forEach(card => {
+    let frame = 0, x = 0, y = 0;
+    card.addEventListener("pointermove", event => {
+      if (event.pointerType !== "mouse") return;
+      const rect = card.getBoundingClientRect();
+      x = ((event.clientX - rect.left) / rect.width) * 100;
+      y = ((event.clientY - rect.top) / rect.height) * 100;
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        card.style.setProperty("--mx", x + "%");
+        card.style.setProperty("--my", y + "%");
+      });
+    });
+  });
+  document.getElementById("reduce").addEventListener("change", event => {
+    document.body.classList.toggle("reduce", event.target.checked);
+  });
+</script>
+</body>
+</html>

@@ -1,12 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Icon from "@/components/Icon";
 
 export default function Login() {
-  const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -19,8 +17,6 @@ export default function Login() {
     setError("");
 
     try {
-      console.log("Starting login for:", username);
-
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "ngrok-skip-browser-warning": "true" },
@@ -28,15 +24,16 @@ export default function Login() {
       });
 
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error || "아이디 또는 비밀번호가 올바르지 않습니다.");
+        if (res.status === 401) setError("아이디 또는 비밀번호가 올바르지 않습니다.");
+        else if (res.status === 429) setError("로그인 시도가 많습니다. 잠시 뒤 다시 시도해 주세요.");
+        else if (res.status === 400) setError("아이디와 비밀번호를 확인해 주세요.");
+        else setError("로그인 요청을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
       } else {
-        console.log("Login successful, redirecting...");
-        window.location.href = "/";
+        const requested = new URLSearchParams(window.location.search).get("artist");
+        window.location.href = requested && /^\/persons\/[^/\\?#]+(?:[?#].*)?$/.test(requested) ? requested : "/";
       }
-    } catch (err: unknown) {
-      console.error("Caught error during login:", err);
-      setError((err as Error).message || String(err));
+    } catch {
+      setError("서버에 연결할 수 없습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.");
     } finally {
       setLoading(false);
     }

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { cache } from "react";
+import { cache, Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
@@ -13,11 +13,14 @@ import MediaCard from "@/components/MediaCard";
 import PersonAvatar from "@/components/PersonAvatar";
 import PersonPhotoEditor from "@/components/PersonPhotoEditor";
 import PersonProfile from "@/components/PersonProfile";
+import ArtistAlbums from "@/components/ArtistAlbums";
 import { getPersonProfile } from "@/lib/person-profile";
+import { isFollowingArtist } from "@/lib/artist-follow";
+import ArtistFollowButton from "@/components/ArtistFollowButton";
 
 export const dynamic = "force-dynamic";
 
-type PageProps = { params: Promise<{ id: string }> };
+type PageProps = { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
 
 const getPerson = cache((id: string) => prisma.person.findUnique({ where: { id } }).catch(() => null));
 
@@ -27,13 +30,13 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 }
 
 /** 인물 페이지: 프로필 사진·영상 수·조회수와 그 인물의 영상 전체 (최근 추가순) */
-export default async function PersonPage({ params }: PageProps) {
+export default async function PersonPage({ params, searchParams }: PageProps) {
   const { id } = await params;
   const person = await getPerson(id);
   if (!person) notFound();
 
   const user = await getSessionUser();
-  const [media, userState, profile] = await Promise.all([
+  const [media, userState, profile, following] = await Promise.all([
     prisma.media.findMany({
       where: { personId: id, AND: visibleMediaWhere(user) },
       orderBy: { createdAt: "desc" },
@@ -41,6 +44,7 @@ export default async function PersonPage({ params }: PageProps) {
     }),
     getUserMediaState(user?.id ?? null),
     getPersonProfile(id),
+    user ? isFollowingArtist(user.id, id) : Promise.resolve(null),
   ]);
   const items = media.map(m => ({
     ...m,
@@ -56,6 +60,7 @@ export default async function PersonPage({ params }: PageProps) {
   const latest = items[0];
   const cover = items.find(m => m.thumbnailPath);
   const videoCount = items.filter(m => m.type === "VIDEO").length;
+  const query = await searchParams;
 
   return (
     <div className="person-page">
@@ -74,6 +79,7 @@ export default async function PersonPage({ params }: PageProps) {
             {latest && <span>최근 추가 {new Date(latest.createdAt).toLocaleDateString("ko-KR")}</span>}
           </p>
           <div className="person-actions">
+            {query.albums !== "1" && <ArtistFollowButton personId={id} following={following} returnTo={`/persons/${encodeURIComponent(id)}`} />}
             {latest && (
               <Link href={`/play/${latest.id}${listQuery}`} className="btn btn-primary btn-sm">
                 <Icon name="play" size={15} />
@@ -94,6 +100,11 @@ export default async function PersonPage({ params }: PageProps) {
           {isAdmin(user) && <PersonPhotoEditor personId={person.id} hasPhoto={Boolean(person.profileImage)} />}
         </div>
       </header>
+
+      <Suspense key={JSON.stringify([query.albums, query.q, query.artist, query.album, query.albumPage])}
+        fallback={<section id="artist-albums" className="card card-body" role="status">앨범 정보를 불러오는 중…</section>}>
+        <ArtistAlbums person={person} query={query} media={items} listQuery={listQuery} following={following} />
+      </Suspense>
 
       <PersonProfile
         personId={person.id}

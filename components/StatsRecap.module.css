@@ -1,0 +1,29 @@
+.recap, .heatmap { padding: 26px; margin: 24px 0; min-width: 0; }
+.heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.heading h2 { margin: 0; }
+.eyebrow { color: var(--text-secondary); font-size: 12px; font-weight: 700; letter-spacing: .12em; }
+.description { margin: 10px 0 22px; color: var(--text-secondary); font-size: 14px; }
+.summary { display: flex; flex-wrap: wrap; gap: 16px 32px; margin: 24px 0; }
+.metric { display: grid; gap: 5px; }
+.metric span { color: var(--text-secondary); font-size: 13px; }
+.metric strong { font-size: 26px; color: var(--foreground); }
+.badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+.badge { padding: 8px 12px; border-radius: 999px; background: rgba(var(--primary-rgb), .1); color: var(--primary-text); font-size: 13px; font-weight: 700; }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.actions button { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.status { min-height: 22px; margin: 12px 0 0; color: var(--text-secondary); font-size: 13px; }
+.cells { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.cell { min-height: 44px; border: 1px solid var(--card-edge); border-radius: 9px; cursor: pointer; position: relative; padding: 4px; background: var(--surface-2); color: var(--foreground); }
+.cell span { display: inline-block; background: var(--surface-1); color: var(--foreground); border-radius: 4px; padding: 1px 5px; font-size: 12px; }
+.cell[data-level="0"], .legend i[data-level="0"] { background: rgba(var(--primary-rgb), .06); }
+.cell[data-level="1"], .legend i[data-level="1"] { background: rgba(var(--primary-rgb), .24); }
+.cell[data-level="2"], .legend i[data-level="2"] { background: rgba(var(--primary-rgb), .5); }
+.cell[data-level="3"], .legend i[data-level="3"] { background: rgba(var(--primary-rgb), .85); }
+.cell:focus-visible, .actions button:focus-visible { outline: 3px solid var(--primary-text); outline-offset: 3px; }
+.cell[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--primary-text); }
+.heatmapFooter { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 16px 0 0; color: var(--text-secondary); font-size: 12px; }
+.legend, .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend { gap: 10px; }
+.legend i { width: 12px; height: 12px; border: 1px solid var(--card-edge); border-radius: 3px; }
+.tooltip { min-height: 22px; font-size: 13px; color: var(--text-secondary); margin-bottom: 0; }
+@media (max-width: 480px) { .recap, .heatmap { padding: 18px; } .cells { gap: 5px; } .actions { flex-direction: column; } }

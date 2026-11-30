@@ -10,6 +10,7 @@ import { useToast } from "@/components/Toast";
 import { onDownloadDone, useDownloads } from "@/lib/use-downloads";
 import { startVisit } from "@/lib/use-new-since";
 import SecretModeToggle from "@/components/SecretModeToggle";
+import CommandPalette from "@/components/CommandPalette";
 
 interface NavLink {
   href: string;
@@ -25,7 +26,8 @@ const LINKS: NavLink[] = [
   { href: "/", label: "홈", icon: "home" },
   { href: "/library", label: "보관함", icon: "photoCards" },
   { href: "/shorts", label: "쇼츠", icon: "verticalVideo" },
-  { href: "/discover", label: "영상 탐색", icon: "search", access: "user" },
+  { href: "/discover", label: "영상 탐색", icon: "search" },
+  { href: "/lookbook", label: "무대 룩북", icon: "image", inUserMenu: true },
   { href: "/playlists", label: "재생목록", icon: "listVideo", access: "user" },
   { href: "/stats", label: "나의 리포트", icon: "barChart", access: "user", inUserMenu: true },
   { href: "/downloads", label: "다운로드", icon: "download", access: "user", inUserMenu: true },
@@ -54,7 +56,7 @@ export default function Nav() {
   const links = LINKS.filter(link =>
     !link.access || (link.access === "user" ? Boolean(session) : session?.role === "ADMIN")
   );
-  const headerLinks = session ? links.filter(link => !link.inUserMenu) : links;
+  const headerLinks = LINKS.filter(link => TAB_HREFS.has(link.href) || link.href === "/discover");
   const userMenuLinks = links.filter(link => link.inUserMenu);
   // 모바일 하단 탭은 탐색·시청 중심으로 두고, 추가·관리는 메뉴에서 연다.
   const tabLinks = links.filter(link => TAB_HREFS.has(link.href));
@@ -104,6 +106,19 @@ export default function Nav() {
         setOpen(false);
         toggleRef.current?.focus();
       }
+      if (e.key === "Tab") {
+        const controls = drawerRef.current?.querySelectorAll<HTMLElement>("a[href], button:not(:disabled)");
+        if (!controls?.length) return;
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     document.addEventListener("keydown", onKeyDown);
     document.body.style.overflow = "hidden";
@@ -135,18 +150,20 @@ export default function Nav() {
     <>
       {/* Desktop nav */}
       <nav className="nav-desktop" aria-label="주요 메뉴">
-        {headerLinks.map(link => (
-          <Link
-            key={link.href}
-            href={link.href}
-            className="nav-link-btn"
-            aria-current={isActive(link.href) ? "page" : undefined}
-          >
-            <Icon name={link.icon} size={17} />
-            {link.label}
-            {badge(link.href)}
-          </Link>
-        ))}
+        <div className="nav-pill">
+          {headerLinks.map(link => (
+            <Link
+              key={link.href}
+              href={link.href}
+              className="nav-link-btn"
+              aria-current={isActive(link.href) ? "page" : undefined}
+            >
+              <Icon name={link.icon} size={17} />
+              {link.label}
+              {badge(link.href)}
+            </Link>
+          ))}
+        </div>
         <span className="nav-divider" aria-hidden="true" />
         <SecretModeToggle />
         {session === undefined ? (
@@ -214,6 +231,7 @@ export default function Nav() {
           </Link>
         )}
       </nav>
+      <CommandPalette loggedIn={Boolean(session)} />
 
       {/* 모바일: 시크릿 상태는 헤더에, 메뉴는 하단 탭 바의 "메뉴" 탭에서 연다 */}
       {session?.secretMode && <span className="nav-secret-status"><Icon name="lock" size={14} />시크릿 켜짐</span>}

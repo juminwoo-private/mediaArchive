@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useSession } from "@/app/providers";
@@ -91,6 +91,24 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
     setPreviewing(false);
   };
 
+  // 마우스 위치를 --mx/--my로 넘겨 테두리 빛·즐겨찾기 홀로그램이 커서를 따라가게 한다 (한 프레임에 한 번만 계산)
+  const lightFrame = useRef(0);
+  const lightPoint = useRef({ x: 0, y: 0 });
+  useEffect(() => () => cancelAnimationFrame(lightFrame.current), []);
+  const trackLight = (event: React.PointerEvent<HTMLElement>) => {
+    if (event.pointerType !== "mouse") return;
+    lightPoint.current = { x: event.clientX, y: event.clientY };
+    if (lightFrame.current) return;
+    const card = event.currentTarget;
+    lightFrame.current = requestAnimationFrame(() => {
+      lightFrame.current = 0;
+      const rect = card.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      card.style.setProperty("--mx", `${((lightPoint.current.x - rect.left) / rect.width) * 100}%`);
+      card.style.setProperty("--my", `${((lightPoint.current.y - rect.top) / rect.height) * 100}%`);
+    });
+  };
+
   const playHref = `/play/${media.id}${listQuery}`;
   const thumb = getThumbnailSrc(media.id, media.thumbnailPath);
   const tagNames = (media.tags ?? []).map(({ tag }) => tag.name);
@@ -137,8 +155,10 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
     <article
       className={`media-card${inFeed ? ` ${styles.feed}` : ""}${selectMode ? " is-selectable" : ""}${selected ? " is-selected" : ""}`}
       data-album-edge={albumEdge}
+      data-vertical={vertical ? "" : undefined}
       onMouseEnter={startPreview}
       onMouseLeave={stopPreview}
+      onPointerMove={trackLight}
     >
       {/* 썸네일 링크는 제목 링크와 목적지가 같으므로 탭 순서에서 제외 */}
       <Link href={playHref} className={`media-card-thumb${portrait ? " is-portrait" : ""}`} tabIndex={-1} aria-hidden="true" onClick={handleSelectClick}>

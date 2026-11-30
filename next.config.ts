@@ -2,6 +2,16 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  devIndicators: false,
+  images: {
+    remotePatterns: [1, 2, 3, 4, 5].map(server => ({
+      protocol: "https" as const,
+      hostname: `is${server}-ssl.mzstatic.com`,
+      port: "",
+      pathname: "/image/thumb/**",
+      search: "",
+    })),
+  },
   // Runtime filesystem scans must not bundle the separate voice project.
   outputFileTracingExcludes: {
     "*": ["./local-voice-studio/**/*", "./dist/**/*"],

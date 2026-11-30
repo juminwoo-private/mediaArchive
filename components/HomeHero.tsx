@@ -12,7 +12,7 @@ import { getThumbnailSrc } from "@/lib/media-url";
 import { formatMediaDate, formatDuration } from "@/lib/format-media";
 import { featuredCaption, featuredMusic, featuredTitleParts } from "@/lib/featured-caption";
 import { frameHue } from "@/lib/frame-hue";
-import { HOVER_PREVIEW_OK, useMediaQuery } from "@/lib/use-media-query";
+import { HOVER_PREVIEW_OK, MOTION_OK, useMediaQuery } from "@/lib/use-media-query";
 import { matchesSceneLabel, parseSceneTime, scenePreviewPoints } from "@/lib/highlight";
 import type { StageOption } from "@/lib/stage-preview";
 
@@ -31,7 +31,7 @@ interface HomeHeroProps {
     markers?: { label: string; startSec: number }[];
     viewCount: number;
     isFavorite?: boolean;
-    person?: { name: string } | null;
+    person?: { id?: string; name: string } | null;
     tags?: { tagId: string; tag: { name: string } }[];
   };
 }
@@ -69,11 +69,14 @@ function SceneLinkCopy({ href, label = "장면 링크 복사" }: { href: string;
 
 /** 홈 맨 위 "오늘의 한 장" — 살짝 기운 큰 포토카드 위로 소리 없는 미리보기가 흐른다 */
 export default function HomeHero({ media: original, reason, stages = [], initiallyOpen = false, initialComparison }: HomeHeroProps) {
+  const toast = useToast();
   const [stageIndex, setStageIndex] = useState(() => stages.findIndex(option => option.media.id === initialComparison?.stageId) + 1);
   const [stageChanged, setStageChanged] = useState(false);
   const stage = stages[stageIndex - 1];
   const media = stage?.media ?? original;
   const canPreview = useMediaQuery(HOVER_PREVIEW_OK);
+  const autoplayPreview = useMediaQuery(MOTION_OK);
+  const [previewBlocked, setPreviewBlocked] = useState(false);
   const [scenePickerOpen, setScenePickerOpen] = useState(initiallyOpen || initialComparison?.start !== undefined);
   const [sceneStart, setSceneStart] = useState<number | null>(null);
   const [sceneToken, setSceneToken] = useState(0);
@@ -91,9 +94,8 @@ export default function HomeHero({ media: original, reason, stages = [], initial
   const scenePoints = allScenesOpen ? allPoints.filter(point => searchTime === null
     ? matchesSceneLabel(point.label, needle)
     : Math.floor(stage?.scenes[point.start]?.start ?? point.start) === searchTime) : compactPoints;
-  const savedMatches = allScenesOpen ? scenePoints.filter(point => point.saved) : [];
-  const savedSceneCount = allPoints.filter(point => point.saved).length;
-  const hasMoreScenes = allPoints.length !== compactPoints.length || allPoints.some((point, i) => point.label !== compactPoints[i]?.label);
+  const savedMatches = (allScenesOpen ? scenePoints : allPoints).filter(point => point.saved);
+  const transportPoints = savedMatches.length ? savedMatches : scenePoints;
   const [lastScene, setLastScene] = useState<number | null>(initialComparison?.start ?? null);
   const selectedSavedIndex = savedMatches.findIndex(point => point.start === lastScene);
   const mapped = sceneStart === null ? undefined : stage?.scenes[sceneStart];
@@ -139,12 +141,15 @@ export default function HomeHero({ media: original, reason, stages = [], initial
     }
   }, [scenePickerOpen]);
   useEffect(() => {
-    if (!allScenesOpen || lastScene === null) return;
+    if (lastScene === null) return;
     const list = sceneList.current;
     const selected = list?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
     if (!list || !selected) return;
     const viewport = list.getBoundingClientRect();
     const choice = selected.getBoundingClientRect();
+    if (choice.left < viewport.left || choice.right > viewport.right) {
+      list.scrollLeft += (choice.left + choice.right - viewport.left - viewport.right) / 2;
+    }
     if (choice.top < viewport.top || choice.bottom > viewport.bottom) {
       list.scrollTop += (choice.top + choice.bottom - viewport.top - viewport.bottom) / 2;
     }
@@ -160,7 +165,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
     setSceneToken(token => token + 1);
   }
   function startSceneSequence(index: number) {
-    const starts = savedMatches.map(point => point.start);
+    const starts = transportPoints.map(point => point.start);
     playScene(starts[index], { starts, index, paused: false });
   }
   function stopSceneSequence() {
@@ -301,7 +306,12 @@ export default function HomeHero({ media: original, reason, stages = [], initial
           <span className="home-hero-rule" aria-hidden="true" />
           오늘의 한 장
         </span>
-        {media.person && <span className="home-hero-person">{media.person.name}</span>}
+        {media.person && (media.person.id
+          ? <Link className="home-hero-person hero-artist-albums" prefetch={false}
+              href={`/persons/${encodeURIComponent(media.person.id)}?albums=1#artist-albums`}>
+              <Icon name="disc" size={16} />{media.person.name} 앨범 보기
+            </Link>
+          : <span className="home-hero-person">{media.person.name}</span>)}
         <div className="home-hero-heading">
           <h2 className="home-hero-title" id="home-hero-title" title={media.title} data-short={Array.from(titleParts.title).length <= 18 || undefined}>
             {titleParts.title}
@@ -315,6 +325,12 @@ export default function HomeHero({ media: original, reason, stages = [], initial
             지금 보기
           </Link>
           <FavoriteButton key={media.id} mediaId={media.id} initialFavorite={Boolean(media.isFavorite)} />
+          {previewBlocked && autoplayPreview && !scenePickerOpen && (
+            <button type="button" className="btn btn-secondary btn-lg" onClick={() => {
+              const video = sleeveRef.current?.querySelector("video");
+              if (video) void video.play().catch(() => toast("미리보기를 시작할 수 없습니다. ‘지금 보기’에서 재생해 주세요.", "error"));
+            }}>미리보기 재생</button>
+          )}
           {compactPoints.length > 0 && (
             <button
               type="button"
@@ -339,159 +355,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
           </div>
         )}
         {reason && !stage && <p className="home-hero-reason">{reason}</p>}
-        {scenePickerOpen && compactPoints.length > 0 && (
-          <div className="home-hero-scene-picker" id="home-hero-scene-picker" aria-label="미리 볼 시점">
-            <div className="home-hero-scene-heading">
-              <span className="home-hero-scene-title"><Icon name="film" size={16} /> 5초 미리보기</span>
-              {canPreview && !sequencePlaying && scenePoints.length > 1 && (
-                <span className="home-hero-scene-label">사진 위에서 마우스를 좌우로 움직여 보세요</span>
-              )}
-              {swipeEnabled && !canPreview && (
-                <span className="home-hero-scene-label scene-touch-hint">사진을 좌우로 밀어 장면을 바꿔 보세요</span>
-              )}
-            </div>
-            {stages.length > 0 && (
-              <div className="home-hero-stage-row">
-                <span className="home-hero-scene-title" id="home-hero-stage-label">비교할 무대</span>
-                <div className="home-hero-stage-options" role="group" aria-labelledby="home-hero-stage-label">
-                  {stageChoices.map((choice, index) => (
-                    <button key={choice.id} type="button" className="home-hero-stage-option"
-                      title={choice.title} aria-pressed={index === stageIndex} onClick={() => switchStage(index)}>
-                      <span className="home-hero-stage-cover">
-                        {choice.thumb
-                          ? <Image src={choice.thumb} alt="" fill unoptimized sizes="220px" />
-                          : <Icon name="film" size={23} />}
-                        {index === stageIndex && <span className="home-hero-stage-check"><Icon name="check" size={15} /></span>}
-                        {choice.start !== null && <span className="home-hero-stage-time">{formatDuration(choice.start)}</span>}
-                      </span>
-                      <span className="home-hero-stage-caption">
-                        {choice.artist && <span className="home-hero-stage-artist">{choice.artist}</span>}
-                        <span className="home-hero-stage-name">{choice.label}</span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-                <span role="status" className={selectedStageScene ? "home-hero-scene-label" : "sr-only"}>
-                  <span className="sr-only">선택한 무대 {music.stage || media.title}</span>
-                  {selectedStageScene && ({
-                    lyrics: "가사 기준",
-                    marker: "구간 표시 기준",
-                    anchors: "앞뒤 가사·구간 기준 추정",
-                    relative: "영상 길이 기준 추정",
-                  }[selectedStageScene.basis])}
-                </span>
-              </div>
-            )}
-            {hasMoreScenes && (
-              <button
-                type="button"
-                className="btn home-hero-scene-disclosure"
-                aria-expanded={allScenesOpen}
-                aria-controls="home-scene-options"
-                onClick={() => {
-                  updateSceneQuery("");
-                  setAllScenesOpen(open => !open);
-                }}
-              >
-                <Icon name="listVideo" size={18} />
-                <span className="home-hero-scene-disclosure-label">{allScenesOpen ? "전체 구간 접기" : "전체 구간 보기"}</span>
-                <span className="home-hero-scene-count">{savedSceneCount}개</span>
-                <Icon name={allScenesOpen ? "chevronUp" : "chevronDown"} size={16} />
-              </button>
-            )}
-            {allScenesOpen && <input type="search" className="input-field" aria-label="곡명, 구간 이름 또는 시작 시각 검색"
-              placeholder="곡명·초성·시각 검색 (예: 6:18)" value={sceneQuery} aria-controls="home-scene-options"
-              onChange={event => updateSceneQuery(event.target.value)}
-              onKeyDown={event => {
-                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-                if (event.key === "Enter" && scenePoints.length) {
-                  event.preventDefault();
-                  sceneButtons.current[0]?.focus();
-                  playScene(scenePoints[0].start);
-                } else if (event.key === "Escape") {
-                  event.preventDefault();
-                  if (sceneQuery) updateSceneQuery("");
-                  else closeScenePicker();
-                }
-              }} />}
-            {allScenesOpen && needle && <span role="status" className="home-hero-scene-label">
-              {scenePoints.length ? `검색된 구간 ${scenePoints.length}개` : "일치하는 구간이 없습니다."}
-            </span>}
-            <div className="home-hero-scene-options" id="home-scene-options">
-              {savedMatches.length > 0 && <div className="home-hero-scene-chips home-hero-scene-transport">
-                {savedMatches.length > 1 && <button ref={sequenceToggle} type="button" className="btn btn-secondary btn-sm" onClick={() => {
-                  if (sequencePlaying) {
-                    stopSceneSequence();
-                  } else {
-                    startSceneSequence(0);
-                  }
-                }}>{sequencePlaying ? "연속 미리보기 중지" : "연속 미리보기"}</button>}
-                {sceneSequence && !sceneError && (
-                  <button ref={pauseSequenceButton} type="button" className="btn btn-secondary btn-sm" onClick={() => {
-                    setSceneSequence(current => current && { ...current, paused: !current.paused });
-                  }}>{sceneSequence.paused ? "계속 보기" : "일시 정지"}</button>
-                )}
-                {!sequencePlaying && selectedSavedIndex > 0 && selectedSavedIndex < savedMatches.length - 1 && (
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
-                    sequenceToggle.current?.focus({ preventScroll: true });
-                    startSceneSequence(selectedSavedIndex);
-                  }}>선택 구간부터 연속 미리보기</button>
-                )}
-                {sceneSequence && sceneSequence.index > 0 && <button ref={previousSceneButton} type="button" className="btn btn-secondary btn-sm" onClick={() => moveSequence(-1)}>
-                  이전 구간
-                </button>}
-                {sceneSequence && sceneSequence.index < sceneSequence.starts.length - 1 && <button ref={nextSceneButton} type="button" className="btn btn-secondary btn-sm" onClick={() => moveSequence(1)}>
-                  다음 구간
-                </button>}
-                {allScenesOpen && <span role="status" className={sequencePlaying ? "home-hero-scene-label" : "sr-only"}>
-                  {sceneSequence && `${sceneSequence.index + 1} / ${sceneSequence.starts.length} 구간`}
-                </span>}
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
-                  const pool = savedMatches.length > 1 ? savedMatches.filter(point => point.start !== lastScene) : savedMatches;
-                  const choice = pool[Math.floor(Math.random() * pool.length)];
-                  playScene(choice.start);
-                }}>랜덤 구간</button>
-              </div>}
-              <div className="home-hero-scene-list" data-expanded={allScenesOpen || undefined} ref={sceneList}>
-                {scenePoints.map((point, index) => (
-                  <button
-                    key={`${point.label}-${point.start}`}
-                    ref={button => { sceneButtons.current[index] = button; }}
-                    type="button"
-                    className="btn home-hero-scene-choice"
-                    aria-pressed={lastScene === point.start}
-                    aria-keyshortcuts="ArrowLeft ArrowRight Home End Escape"
-                    onClick={() => playScene(point.start)}
-                  >
-                    <span className="home-hero-scene-choice-label">
-                      <Icon name={lastScene === point.start ? "check" : "play"} size={13} />
-                      <span>{point.label}</span>
-                    </span>{" "}
-                    <span className="home-hero-scene-time">{formatDuration(stage?.scenes[point.start]?.start ?? point.start)}</span>
-                  </button>
-                ))}
-              </div>
-              {sceneHref && <div className="home-hero-scene-chips home-hero-scene-footer">
-                <Link href={sceneHref} prefetch={false} className="btn btn-primary btn-sm">
-                  <Icon name="play" size={14} /> {formatDuration(selectedTime)}부터 보기
-                </Link>
-                <SceneLinkCopy key={sceneHref} href={sceneHref} />
-                {comparisonHref && <SceneLinkCopy key={comparisonHref} href={comparisonHref} label="무대 비교 링크 복사" />}
-              </div>}
-            </div>
-            <span className="home-hero-scene-label scene-key-hint">{scenePoints.length > 1 && "← → 장면 이동 · Home 처음 · End 마지막 · "}Esc 닫기</span>
-            {sceneError && lastScene !== null && (
-              <div className="home-hero-scene-chips">
-                <span className="home-hero-scene-error" role="status">장면을 불러오지 못했어요.</span>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
-                  const index = scenePoints.findIndex(point => point.start === lastScene);
-                  (sceneButtons.current[index] ?? sceneToggle.current)?.focus({ preventScroll: true });
-                  playScene(lastScene, sceneSequence && { ...sceneSequence, paused: false });
-                }}>같은 장면 다시 시도</button>
-              </div>
-            )}
-          </div>
-        )}
+
       </div>
       <Link ref={sleeveRef} href={sceneHref ?? `/play/${media.id}`} prefetch={false} className="home-hero-sleeve" tabIndex={-1} aria-hidden="true"
         data-swipe={swipeEnabled || undefined}
@@ -524,7 +388,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
         <span className="home-hero-card">
           <span className="home-hero-favorite-stamp" aria-hidden="true"><Icon name="heart" size={17} fill="currentColor" /></span>
           <span className="home-hero-media">
-            {thumb && <Image key={media.id} src={thumb} alt="" fill unoptimized priority className="home-hero-img"
+            {thumb && <Image key={`photo-${media.id}`} src={thumb} alt="" fill unoptimized priority className="home-hero-img"
               onLoad={event => {
                 if (stageChanged) event.currentTarget.dataset.stageTransition = "true";
                 const hue = frameHue(event.currentTarget);
@@ -534,7 +398,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
               }} />}
             {sceneStart !== null ? (
               <PreviewVideo
-                key={`${media.id}-${sceneStart}-${sceneToken}`}
+                key={`scene-${media.id}-${sceneStart}-${sceneToken}`}
                 mediaId={media.id}
                 durationSec={media.durationSec}
                 sceneStartSec={mapped?.start ?? sceneStart}
@@ -543,7 +407,11 @@ export default function HomeHero({ media: original, reason, stages = [], initial
                 onSceneEnd={finishScene}
                 onSceneError={handleSceneError}
               />
-            ) : canPreview && !scenePickerOpen ? <PreviewVideo mediaId={media.id} durationSec={media.durationSec} /> : null}
+            ) : autoplayPreview && !scenePickerOpen ? <PreviewVideo key={`preview-${media.id}`} mediaId={media.id} durationSec={media.durationSec} onPlaybackBlocked={setPreviewBlocked} /> : null}
+            {sceneStart !== null && <span className="home-hero-preview-badge">
+              <span>{formatDuration(mapped?.start ?? sceneStart)}</span>
+              <span>{allPoints.find(point => point.start === sceneStart)?.label ?? "장면 미리보기"}</span>
+            </span>}
           </span>
           {photoCaption && (
             <span className="home-hero-card-caption">
@@ -553,6 +421,133 @@ export default function HomeHero({ media: original, reason, stages = [], initial
           )}
         </span>
       </Link>
+        {scenePickerOpen && compactPoints.length > 0 && (
+          <div className="home-hero-scene-picker" id="home-hero-scene-picker" aria-label="미리 볼 시점" aria-describedby="home-hero-scene-help">
+            <span className="sr-only" id="home-hero-scene-help">5초 미리보기. 사진을 좌우로 밀거나 방향키로 장면을 바꿀 수 있습니다.</span>
+            {stages.length > 0 && (
+              <div className="home-hero-stage-row">
+                <span className="sr-only" id="home-hero-stage-label">비교할 무대</span>
+                <div className="home-hero-stage-options" role="group" aria-labelledby="home-hero-stage-label">
+                  {stageChoices.map((choice, index) => (
+                    <button key={choice.id} type="button" className="home-hero-stage-option"
+                      title={choice.title} aria-pressed={index === stageIndex} onClick={() => switchStage(index)}>
+                      <span className="home-hero-stage-cover">
+                        {choice.thumb
+                          ? <Image src={choice.thumb} alt="" fill unoptimized sizes="48px" />
+                          : <Icon name="film" size={23} />}
+                        {index === stageIndex && <span className="home-hero-stage-check"><Icon name="check" size={15} /></span>}
+                        {choice.start !== null && <span className="home-hero-stage-time">{formatDuration(choice.start)}</span>}
+                      </span>
+                      <span className="home-hero-stage-caption">
+                        {choice.artist && <span className="home-hero-stage-artist">{choice.artist}</span>}
+                        <span className="home-hero-stage-name">{choice.label}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <span role="status" className="sr-only">
+                  <span className="sr-only">선택한 무대 {music.stage || media.title}</span>
+                  {selectedStageScene && ({
+                    lyrics: "가사 기준",
+                    marker: "구간 표시 기준",
+                    anchors: "앞뒤 가사·구간 기준 추정",
+                    relative: "영상 길이 기준 추정",
+                  }[selectedStageScene.basis])}
+                </span>
+              </div>
+            )}
+            <button type="button" className="btn btn-secondary home-hero-search-toggle"
+              aria-label={allScenesOpen ? "전체 구간 검색 닫기" : "전체 구간 검색"}
+              title="전체 구간 검색" aria-expanded={allScenesOpen} aria-controls="home-hero-scene-search"
+              onClick={() => { stopSceneSequence(); setAllScenesOpen(open => !open); setSceneQuery(""); }}>
+              <Icon name={allScenesOpen ? "x" : "search"} size={18} />
+            </button>
+            {allScenesOpen && <input id="home-hero-scene-search" type="search" autoFocus className="input-field home-hero-scene-search" aria-label="곡명, 구간 이름 또는 시작 시각 검색"
+              placeholder="곡명·초성·시각 검색 (예: 6:18)" value={sceneQuery} aria-controls="home-scene-options"
+              onChange={event => updateSceneQuery(event.target.value)}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                if (event.key === "Enter" && scenePoints.length) {
+                  event.preventDefault();
+                  sceneButtons.current[0]?.focus();
+                  playScene(scenePoints[0].start);
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  if (sceneQuery) updateSceneQuery("");
+                  else closeScenePicker();
+                }
+              }} />}
+            {allScenesOpen && needle && <span role="status" className="home-hero-scene-label">
+              {scenePoints.length ? `검색된 구간 ${scenePoints.length}개` : "일치하는 구간이 없습니다."}
+            </span>}
+            <div className="home-hero-scene-options" id="home-scene-options">
+              <div className="home-hero-scene-transport" role="group" aria-label="미리보기 재생 제어">
+                <button ref={sequenceToggle} type="button" className="btn btn-secondary home-hero-icon-control"
+                  disabled={transportPoints.length < 2} aria-pressed={sequencePlaying}
+                  aria-label={sequencePlaying ? "연속 미리보기 중지" : "연속 미리보기"}
+                  title={sequencePlaying ? "연속 미리보기 중지" : "연속 미리보기"}
+                  onClick={() => sequencePlaying ? stopSceneSequence() : startSceneSequence(0)}>
+                  <Icon name={sequencePlaying ? "square" : "listVideo"} size={17} />
+                </button>
+                <button ref={pauseSequenceButton} type="button" className="btn btn-secondary home-hero-icon-control"
+                  disabled={!sceneSequence || sceneError} aria-pressed={sceneSequence?.paused ?? false}
+                  aria-label={sceneSequence?.paused ? "계속 보기" : "일시 정지"}
+                  title={sceneSequence?.paused ? "계속 보기" : "일시 정지"}
+                  onClick={() => setSceneSequence(current => current && { ...current, paused: !current.paused })}>
+                  <Icon name={sceneSequence?.paused ? "play" : "pause"} size={17} />
+                </button>
+                <button type="button" className="btn btn-secondary home-hero-icon-control"
+                  aria-label="랜덤 구간" title="랜덤 구간" disabled={!transportPoints.length} onClick={() => {
+                    const pool = transportPoints.length > 1 ? transportPoints.filter(point => point.start !== lastScene) : transportPoints;
+                    const choice = pool[Math.floor(Math.random() * pool.length)];
+                    if (choice) playScene(choice.start);
+                  }}><Icon name="refresh" size={17} /></button>
+                <span role="status" className="sr-only">{sceneSequence && `${sceneSequence.index + 1} / ${sceneSequence.starts.length} 구간`}</span>
+              </div>
+              <div className="home-hero-scene-list" data-expanded={allScenesOpen || undefined} ref={sceneList}>
+                {scenePoints.map((point, index) => (
+                  <button
+                    key={`${point.label}-${point.start}`}
+                    ref={button => { sceneButtons.current[index] = button; }}
+                    type="button"
+                    className="btn home-hero-scene-choice"
+                    aria-pressed={lastScene === point.start}
+                    aria-keyshortcuts="ArrowLeft ArrowRight Home End Escape"
+                    onClick={() => playScene(point.start)}
+                  >
+                    <span className="home-hero-scene-choice-label">
+                      <Icon name={lastScene === point.start ? "check" : "play"} size={13} />
+                      <span>{point.label}</span>
+                    </span>{" "}
+                    <span className="home-hero-scene-time">{formatDuration(stage?.scenes[point.start]?.start ?? point.start)}</span>
+                  </button>
+                ))}
+              </div>
+              {sceneHref && <details className="home-hero-scene-more"><summary>장면 더 보기</summary><div className="home-hero-scene-chips home-hero-scene-footer">
+                <Link href={sceneHref} prefetch={false} className="btn btn-primary btn-sm">
+                  <Icon name="play" size={14} /> {formatDuration(selectedTime)}부터 보기
+                </Link>
+                <SceneLinkCopy key={sceneHref} href={sceneHref} />
+                {comparisonHref && <SceneLinkCopy key={comparisonHref} href={comparisonHref} label="무대 비교 링크 복사" />}
+                {!sequencePlaying && selectedSavedIndex > 0 && selectedSavedIndex < savedMatches.length - 1 &&
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => startSceneSequence(selectedSavedIndex)}>선택 구간부터 연속 미리보기</button>}
+                {sceneSequence && sceneSequence.index > 0 && <button ref={previousSceneButton} type="button" className="btn btn-secondary btn-sm" onClick={() => moveSequence(-1)}>이전 구간</button>}
+                {sceneSequence && sceneSequence.index < sceneSequence.starts.length - 1 && <button ref={nextSceneButton} type="button" className="btn btn-secondary btn-sm" onClick={() => moveSequence(1)}>다음 구간</button>}
+              </div></details>}
+            </div>
+            <span className="sr-only">{scenePoints.length > 1 && "← → 장면 이동 · Home 처음 · End 마지막 · "}Esc 닫기</span>
+            {sceneError && lastScene !== null && (
+              <div className="home-hero-scene-chips">
+                <span className="home-hero-scene-error" role="status">장면을 불러오지 못했어요.</span>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+                  const index = scenePoints.findIndex(point => point.start === lastScene);
+                  (sceneButtons.current[index] ?? sceneToggle.current)?.focus({ preventScroll: true });
+                  playScene(lastScene, sceneSequence && { ...sceneSequence, paused: false });
+                }}>같은 장면 다시 시도</button>
+              </div>
+            )}
+          </div>
+        )}
     </section>
   );
 }

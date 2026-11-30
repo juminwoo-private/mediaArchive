@@ -22,6 +22,7 @@ model User {
   visitDays     VisitDay[]
   shortsWatches ShortsWatch[]
   savedViews    SavedLibraryView[]
+  followedArtists ArtistFollow[]
 }
 
 model Person {
@@ -30,6 +31,16 @@ model Person {
   profileImage String?
   medias       Media[]
   profile      PersonProfile?
+  followers    ArtistFollow[]
+}
+
+model ArtistFollow {
+  userId   String
+  personId String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  person   Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@id([userId, personId])
 }
 
 // 인물 페이지 소개·프로필 표 (나무위키에서 가져온 뒤 관리자가 고칠 수 있음).

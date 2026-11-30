@@ -9,6 +9,7 @@ export const VIEW_MODES = [
   { value: "grid", label: "격자", icon: "layoutGrid" },
   { value: "list", label: "목록", icon: "layoutList" },
   { value: "table", label: "표", icon: "table" },
+  { value: "binder", label: "바인더", icon: "photoCards" },
 ] as const;
 
 export const GRID_SIZES = [

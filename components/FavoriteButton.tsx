@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/app/providers";
 import { useToast } from "@/components/Toast";
@@ -11,15 +11,17 @@ interface FavoriteButtonProps {
   initialFavorite: boolean;
   /** card: 썸네일 위 원형 버튼 / button: 재생 화면의 일반 버튼 */
   variant?: "card" | "button";
+  addRef?: Ref<{ add: () => boolean }>;
 }
 
 /** 즐겨찾기 켜기/끄기 — 누르면 바로 바뀌고, 저장에 실패하면 되돌린다. 로그인 사용자에게만 보인다 */
-export default function FavoriteButton({ mediaId, initialFavorite, variant = "button" }: FavoriteButtonProps) {
+export default function FavoriteButton({ mediaId, initialFavorite, variant = "button", addRef }: FavoriteButtonProps) {
   const session = useSession();
   const router = useRouter();
   const toast = useToast();
   const [favorite, setFavorite] = useState(initialFavorite);
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
   // 즐겨찾기로 바꾼 순간에만 하트가 튀는 효과
   const [pop, setPop] = useState(false);
   // 같은 영상 버튼이 한 화면에 여럿(추천 배너·가로 줄·목록)일 수 있어, 새로고침된 서버 값으로 맞춘다
@@ -29,15 +31,14 @@ export default function FavoriteButton({ mediaId, initialFavorite, variant = "bu
     setFavorite(initialFavorite);
   }
 
-  if (!session) return null;
-
-  const toggle = async () => {
-    const next = !favorite;
+  const save = async (next: boolean, addOnly = false) => {
+    if (!session || inFlight.current) return;
+    inFlight.current = true;
     setFavorite(next);
     setPop(next);
     setPending(true);
     try {
-      const res = await fetch(`/api/favorites/${mediaId}`, { method: "POST" });
+      const res = await fetch(`/api/favorites/${mediaId}`, { method: addOnly ? "PUT" : "POST" });
       if (!res.ok) throw new Error();
       const data = await res.json();
       setFavorite(data.favorite);
@@ -48,9 +49,19 @@ export default function FavoriteButton({ mediaId, initialFavorite, variant = "bu
       setFavorite(!next);
       toast("즐겨찾기를 변경하지 못했습니다.", "error");
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   };
+  useImperativeHandle(addRef, () => ({
+    add: () => {
+      if (!session) return false;
+      if (!favorite) void save(true, true);
+      return true;
+    },
+  }));
+  if (!session) return null;
+  const toggle = () => void save(!favorite);
 
   const label = favorite ? "즐겨찾기 해제" : "즐겨찾기";
   const icon = <Icon name="heart" size={15} fill={favorite ? "currentColor" : "none"} />;

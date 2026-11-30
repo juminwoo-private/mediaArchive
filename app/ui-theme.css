@@ -1,0 +1,74 @@
+:root[data-theme] {
+  --brand-gradient: linear-gradient(145deg, color-mix(in srgb, rgb(var(--primary-rgb)) 75%, white), rgb(var(--primary-rgb)));
+}
+
+:root[data-theme="cinema"] {
+  color-scheme: dark;
+  --background: #0d0e12;
+  --bg-rgb: 13, 14, 18;
+  --surface-1: #161820;
+  --surface-rgb: 22, 24, 32;
+  --surface-2: #1e212c;
+  --surface-3: #282c3a;
+  --ink-rgb: 245, 246, 250;
+  --foreground: #f4f5f8;
+  --text-secondary: #c2c6d4;
+  --muted: #a4a9bd;
+  --placeholder: #a4a9bd;
+  --media-bg: #232633;
+  --card-paper: #161820;
+  --card-edge: #414558;
+  --success-text: #83dfb3;
+  --warning-text: #ffd480;
+  --danger-text: #ff9ca6;
+}
+
+:root[data-theme="y2k"] {
+  --background: #eceff4;
+  --bg-rgb: 236, 239, 244;
+  --surface-1: #fafbff;
+  --surface-rgb: 250, 251, 255;
+  --surface-2: #e8edf6;
+  --surface-3: #dce3ef;
+  --card-edge: #bac5d9;
+  --border: rgb(113 132 166 / 27%);
+  --border-strong: rgb(103 124 159 / 42%);
+}
+
+[data-theme="y2k"] :is(.header, .media-card, .card) {
+  background-image: linear-gradient(135deg, rgb(255 255 255 / 54%), rgb(211 224 249 / 22%));
+}
+
+[data-theme="cinema"] .persistent-player:not(.is-mini) .video-frame {
+  box-shadow: 0 0 4rem color-mix(in srgb, var(--mini-player-accent, var(--primary)) 30%, transparent);
+}
+
+.brand-name-custom {
+  display: block;
+  min-width: 0;
+  max-width: min(14rem, 42vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theme-studio .card-body { display: grid; gap: 1.15rem; }
+.theme-studio .card-body > button { justify-self: start; }
+.theme-options { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; border: 0; padding: 0; margin: 0; }
+.theme-options legend { margin-bottom: .4rem; }
+.theme-option, .theme-custom-color {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 44px;
+  padding-inline: .65rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.theme-option:has(input:checked) { border-color: var(--primary-text); }
+.theme-option input { accent-color: var(--primary); }
+.theme-sample { width: 1.2rem; height: 1.2rem; border-radius: 50%; border: 1px solid var(--border-strong); }
+.theme-swatch { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 50%; cursor: pointer; }
+.theme-swatch[aria-pressed="true"] { border: 2px solid var(--foreground); }
+.theme-swatch span { width: 29px; height: 29px; border-radius: 50%; }
+.theme-custom-color input { width: 2rem; height: 2rem; cursor: pointer; }

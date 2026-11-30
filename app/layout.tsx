@@ -2,9 +2,13 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import "./photocard-motion.css";
+import "./ui-theme.css";
+import "./command-palette.css";
 import Link from "next/link";
 import Providers from "./providers";
 import Nav from "@/components/Nav";
+import { BrandTitle } from "@/components/ThemeStudio";
+import { themeBootScript } from "@/lib/ui-theme";
 
 // Pretendard(OFL-1.1) 가변 폰트를 빌드에 포함 — 오프라인·포터블 환경에서도 동일한 서체로 보인다.
 const pretendard = localFont({
@@ -34,7 +38,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="ko" className={pretendard.variable}>
+    <html lang="ko" className={pretendard.variable} suppressHydrationWarning>
+      <head><script dangerouslySetInnerHTML={{ __html: themeBootScript() }} /></head>
       <body>
         <Providers>
           <a href="#main" className="skip-link">본문으로 건너뛰기</a>
@@ -51,9 +56,7 @@ export default function RootLayout({
                     <circle cx="6.5" cy="16" r="2.2" stroke="currentColor" strokeWidth="1.6" />
                   </svg>
                 </span>
-                <span className="brand-name">
-                  미디어<span className="brand-accent">아카이브</span>
-                </span>
+                <BrandTitle />
               </Link>
               <Nav />
             </header>

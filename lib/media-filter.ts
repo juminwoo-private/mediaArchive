@@ -18,6 +18,7 @@ export const SORT_OPTIONS = [
 
 export type SortValue = (typeof SORT_OPTIONS)[number]["value"];
 export const DEFAULT_SORT: SortValue = "createdAt_desc";
+export const BINDER_PAGE_SIZE = 9;
 
 // 로그인 사용자의 시청 상태 (기록 없음·잠깐 열어 봄 = 안 본, 이어볼 위치 있음 = 보는 중, 끝까지 봄 = 다 본)
 export const WATCH_STATES = [

@@ -64,6 +64,6 @@ const subscribe = (listener: () => void) => {
 };
 
 /** 이 시각(ms)보다 늦게 추가된 영상이 NEW. 첫 방문이거나 아직 모르면 null(NEW 표시 없음) */
-export function useNewSince(): number | null {
-  return useSyncExternalStore(subscribe, () => current?.since ?? null, () => null);
+export function useNewSince(owner?: string): number | null {
+  return useSyncExternalStore(subscribe, () => !owner || current?.owner === owner ? current?.since ?? null : null, () => null);
 }

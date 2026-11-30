@@ -8,6 +8,7 @@ import { formatDuration } from "@/lib/format-media";
 import LyricsPanel from "@/components/LyricsPanel";
 import MiniPlayerLyrics from "@/components/MiniPlayerLyrics";
 import { useMiniPlayerAccent } from "@/components/useMiniPlayerAccent";
+import { useUiTheme } from "@/lib/use-ui-theme";
 import SegmentMarkers, { type Marker } from "@/components/SegmentMarkers";
 import SceneBar from "@/components/SceneBar";
 import ChapterList from "@/components/ChapterList";
@@ -17,6 +18,7 @@ import { activeLyricIndex, lyricsToVtt, parseLyrics } from "@/lib/lyrics";
 import { countView } from "@/lib/count-view";
 import { AUTO_TRACK_LABEL, AUTO_TRACK_LANG, useAutoSubtitles, type AutoSubtitleStatus } from "@/components/useAutoSubtitles";
 import TranscriptPanel from "@/components/TranscriptPanel";
+import ShareSceneButton from "@/components/ShareSceneButton";
 import type { PreviewInfo } from "@/lib/media-preview";
 import { playVideo } from "@/lib/player-audio";
 import type { SubtitleSourceLanguage } from "@/lib/subtitle-languages";
@@ -55,6 +57,7 @@ export interface VideoPlayerProps {
   preview?: PreviewInfo | null;
   /** 이 시각(초)부터 재생 (검색 결과의 장면 링크 ?t=). 있으면 이어보기 위치보다 먼저 */
   startAt?: number;
+  shareScene?: { title: string; origin?: string };
   /** 720p 사본이 이미 있는지. 없으면 처음 재생할 때 서버에 만들어 달라고 한다 (lib/media-transcode.ts) */
   lowQualityReady?: boolean;
   /** 원본 화질 표시 ("4K", "1080p"). 화질 선택 목록에 쓴다 */
@@ -214,7 +217,7 @@ const SHORTCUTS: [string, string][] = [
 // TypeScript 기본 타입에 아직 없는 Media Session 동작 (크롬 계열 자동 화면 속 화면)
 const ENTER_PIP_ACTION = "enterpictureinpicture" as string as MediaSessionAction;
 
-export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], preview = null, startAt, lowQualityReady = false, originalQuality = "", outfits = [], outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, pauseForShorts = false, onPlaybackChange }: VideoPlayerProps) {
+export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], preview = null, startAt, shareScene, lowQualityReady = false, originalQuality = "", outfits = [], outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, pauseForShorts = false, onPlaybackChange }: VideoPlayerProps) {
   const router = useRouter();
   const frameRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<HTMLDivElement>(null);
@@ -299,7 +302,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const videoSrc = inPlace ? `/api/stream?id=${encodeURIComponent(inPlace.id)}&type=video${inPlace.low ? "&q=720" : ""}`
     : quality === null ? undefined : useLow ? `${src}&q=720` : src;
   const currentPoster = inPlace ? queue?.items.find(item => item.id === currentId)?.poster : poster;
-  useMiniPlayerAccent(playerRef, videoRef, mini, currentId, videoSrc, currentPoster);
+  const { theme } = useUiTheme();
+  useMiniPlayerAccent(playerRef, videoRef, mini || theme.themeMode === "cinema", currentId, videoSrc, currentPoster);
   // 화질을 바꿔 다시 불러올 때 보던 위치·재생 상태를 이어 가기 위해 기억한다
   const positionRef = useRef({ time: 0, playing: false, loaded: false });
   const stallsRef = useRef<number[]>([]);
@@ -1239,6 +1243,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
               title="다음 영상 (Shift+N)">
               <Icon name="skipForward" size={15} />{playMode === "shuffle" ? "랜덤" : "다음"}
             </button>
+            {shareScene && !inPlace && <ShareSceneButton mediaId={mediaId} {...shareScene} getTime={() => videoRef.current?.currentTime ?? 0} />}
             <label className="player-control">
               <span className="sr-only">재생 속도</span>
               <select className="input-field player-select" value={speed} onChange={e => changeSpeed(Number(e.target.value))} title="재생 속도 (< / >)">

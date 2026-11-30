@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { cache } from "react";
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
@@ -32,6 +33,10 @@ import PersonAvatar from "@/components/PersonAvatar";
 import MediaRow from "@/components/MediaRow";
 import PlaylistPanel from "@/components/PlaylistPanel";
 import CollapsibleText from "@/components/CollapsibleText";
+import { featuredMusic } from "@/lib/featured-caption";
+import { highlightStart } from "@/lib/highlight";
+import { relatedStages } from "@/lib/stage-preview";
+import { publicShareOrigin, stageCompareHref } from "@/lib/share-url";
 
 type PageProps = { params: Promise<{ id: string }>; searchParams: Promise<SearchParamsRecord> };
 type NeighborMedia = { id: string; title: string; thumbnailPath: string | null };
@@ -60,10 +65,32 @@ const getMedia = cache(async (id: string) => {
   }).catch(() => null);
 });
 
-export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+function sceneTitle(media: NonNullable<Awaited<ReturnType<typeof getMedia>>>) {
+  const song = featuredMusic(media.title, media.memo).song;
+  return song ? [media.person?.name, song].filter(Boolean).join(" · ") : media.title;
+}
+
+export async function generateMetadata({ params, searchParams }: PageProps): Promise<Metadata> {
   const { id } = await params;
   const media = await getMedia(id);
-  return { title: media?.title ?? "영상을 찾을 수 없음" };
+  if (!media) return { title: "영상을 찾을 수 없음", robots: { index: false } };
+  if (media.isHidden) return { title: media.title, robots: { index: false, follow: false } };
+  const requestHeaders = await headers();
+  const host = (requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host"))?.split(",")[0].trim();
+  const protocol = requestHeaders.get("x-forwarded-proto")?.split(",")[0].trim() === "https" ? "https" : "http";
+  const origin = publicShareOrigin() ?? (host && /^[a-z0-9.:[\]-]+$/i.test(host) ? `${protocol}://${host}` : undefined);
+  let metadataBase: URL | undefined;
+  try { if (origin) metadataBase = new URL(origin); } catch {}
+  const title = sceneTitle(media);
+  const t = (await searchParams).t;
+  const time = typeof t === "string" && /^\d+$/.test(t) ? formatDuration(Number(t)) : "";
+  const description = time ? `${time}부터 이 장면을 감상하세요.` : "미디어 아카이브에서 이 영상을 감상하세요.";
+  const thumb = getThumbnailSrc(id, media.thumbnailPath);
+  return {
+    title: media.title,
+    metadataBase,
+    openGraph: { title, description, images: thumb && (metadataBase || /^https?:\/\//i.test(thumb)) ? [thumb] : undefined },
+  };
 }
 
 const pick = (m?: NeighborMedia): NeighborMedia | null =>
@@ -96,7 +123,7 @@ async function getLibraryMedia(userState: UserMediaState, user: SessionUser | nu
     where: visibleMediaWhere(user),
     select: {
       id: true, title: true, thumbnailPath: true, memo: true, createdAt: true, recordedAt: true, viewCount: true,
-      durationSec: true, fileSize: true, height: true, userId: true, isHidden: true,
+      durationSec: true, fileSize: true, height: true, userId: true, isHidden: true, sourceUrl: true, type: true,
       person: { select: { id: true, name: true, profileImage: true } },
       tags: { select: { tagId: true, tag: { select: { name: true } } } },
       markers: { select: { label: true, startSec: true }, orderBy: { startSec: "asc" } },
@@ -180,6 +207,10 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
   // 검색 결과의 장면 링크(?t=초)로 들어오면 그 시각부터 재생
   const requestedTime = typeof query.t === "string" && query.t.trim() ? Number(query.t) : NaN;
   const startAt = Number.isFinite(requestedTime) && requestedTime >= 0 ? requestedTime : undefined;
+  const otherStage = media.type === "VIDEO"
+    ? relatedStages(media, libraryMedia.filter(item => item.type === "VIDEO"))[0]
+    : undefined;
+  const otherStageLabel = otherStage && (featuredMusic(otherStage.title, otherStage.memo).stage || otherStage.title);
 
   const canEdit = canEditMedia(user, media);
   const fileExists = Boolean(media.filePath) && fs.existsSync(resolveMediaPath(media.filePath));
@@ -287,6 +318,7 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
           lowQualityReady={hasLowQuality(media.filePath)}
           originalQuality={resolution}
           startAt={startAt}
+          shareScene={media.isHidden ? undefined : { title: sceneTitle(media), origin: publicShareOrigin() }}
           outfits={outfits}
           outfitArtist={media.person?.name ?? ""}
           outfitAiConfigured={outfitStatus.aiConfigured}
@@ -349,6 +381,13 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
           )}
         </div>
       </div>
+
+      {otherStage && <section className="play-stage-compare card card-body" aria-label="같은 곡의 다른 무대">
+        <div><strong>같은 곡, 다른 무대</strong><p>{otherStageLabel}</p></div>
+        <Link className="btn btn-secondary" href={stageCompareHref(media.id, otherStage.id, startAt ?? highlightStart(media.durationSec))}>
+          <Icon name="play" size={16} />두 무대 함께 보기
+        </Link>
+      </section>}
 
       {context.playlist && (
         <PlaylistPanel id={context.playlist.id} name={context.playlist.name} currentId={media.id} items={context.playlist.items} />

@@ -172,7 +172,7 @@ export default function PlaylistLibrary({ playlists, smartPlaylists }: { playlis
             const key = `${p.kind}:${p.id}`;
             const href = smart ? `/library${p.query}` : `/playlists/${p.id}`;
             return <li key={key} className={`playlist-card${smart ? " is-smart" : ""}${createdKey === key ? " is-created" : ""}`}>
-              <PlaylistAlbumCover href={href} name={p.name} smart={smart} covers={p.covers} count={p.count} />
+              <PlaylistAlbumCover playlistId={p.id} href={href} name={p.name} smart={smart} covers={p.covers} count={p.count} />
 
               <div className="playlist-card-body">
                 {!smart && editingId === p.id ? (

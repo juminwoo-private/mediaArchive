@@ -8,11 +8,13 @@ import SystemStatus from "@/components/SystemStatus";
 import { useSession } from "@/app/providers";
 import RecoveryTools from "@/components/RecoveryTools";
 import LocalImportTools from "@/components/LocalImportTools";
+import ThemeStudio from "@/components/ThemeStudio";
 
 type SaveMessage = { type: "success" | "error"; text: string };
 
 export default function SettingsPage() {
   const session = useSession();
+  const isAdmin = session?.role === "ADMIN";
   const [registrationOpen, setRegistrationOpen] = useState(false);
   const [downloadPath, setDownloadPath] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -20,6 +22,7 @@ export default function SettingsPage() {
   const [message, setMessage] = useState<SaveMessage | null>(null);
 
   useEffect(() => {
+    if (!isAdmin) return;
     fetch("/api/settings")
       .then(res => res.json())
       .then(data => {
@@ -28,7 +31,7 @@ export default function SettingsPage() {
       })
       .catch(console.error)
       .finally(() => setLoaded(true));
-  }, []);
+  }, [isAdmin]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -61,7 +64,8 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {session?.role === "ADMIN" && <form className="card" onSubmit={e => { e.preventDefault(); handleSave(); }}>
+      <ThemeStudio />
+      {isAdmin && <form className="card" onSubmit={e => { e.preventDefault(); handleSave(); }}>
         <div className="card-header">
           <div>
             <h2 className="card-title">
