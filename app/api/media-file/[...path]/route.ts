@@ -11,24 +11,39 @@ export async function GET(req: Request, { params }: { params: Promise<{ path: st
   const missing = () => new NextResponse("Not found", { status: 404, headers: { "Cache-Control": "private, no-store" } });
   if (parts.some(part => !part || part === "." || part === ".." || /[\\/\0]/.test(part))) return missing();
   const user = await getSessionUser();
-  const fullPath = path.resolve(PUBLIC_MEDIA_DIR, ...parts);
-  if (!fullPath.startsWith(PUBLIC_MEDIA_DIR + path.sep)) return missing();
+  const resolvedBase = path.resolve(PUBLIC_MEDIA_DIR);
+  const fullPath = path.resolve(resolvedBase, ...parts);
+  const rel = path.relative(resolvedBase, fullPath);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return missing();
   const canonical = (value: string) => path.resolve(resolveMediaPath(value)).toLowerCase();
+  const requestedLower = fullPath.toLowerCase();
+  const fileName = parts.at(-1) ?? "";
+  const stemName = fileName.replace(SUBTITLE_FILE, "");
   // 공개 폴더의 등록된 영상·썸네일·자막만 제공한다. 중복 경로 중 하나라도 숨겼으면 보호한다.
-  const medias = await prisma.media.findMany({ select: { id: true, filePath: true, thumbnailPath: true, userId: true, isHidden: true, deletedAt: true } });
+  const medias = await prisma.media.findMany({
+    where: {
+      OR: [
+        { filePath: { endsWith: fileName } },
+        { thumbnailPath: { endsWith: fileName } },
+        ...(stemName !== fileName ? [{ filePath: { contains: stemName } }] : []),
+      ],
+    },
+    select: { id: true, filePath: true, thumbnailPath: true, userId: true, isHidden: true, deletedAt: true },
+  });
   const matches = medias.flatMap(media => {
-    if (canonical(media.filePath) === fullPath.toLowerCase()) return [{ media, type: "video", lang: "" }];
-    if (media.thumbnailPath && !media.thumbnailPath.startsWith("http") && canonical(media.thumbnailPath) === fullPath.toLowerCase()) return [{ media, type: "thumb", lang: "" }];
+    if (canonical(media.filePath) === requestedLower) return [{ media, type: "video", lang: "" }];
+    if (media.thumbnailPath && !media.thumbnailPath.startsWith("http") && canonical(media.thumbnailPath) === requestedLower) return [{ media, type: "thumb", lang: "" }];
     const video = canonical(media.filePath);
     const stem = video.slice(0, -path.extname(video).length);
-    const subtitle = fullPath.toLowerCase().match(SUBTITLE_FILE);
-    if (subtitle && path.dirname(fullPath).toLowerCase() === path.dirname(video) && fullPath.toLowerCase() === `${stem}.${subtitle[1]}.vtt`) return [{ media, type: "sub", lang: subtitle[1] }];
+    const subtitle = requestedLower.match(SUBTITLE_FILE);
+    if (subtitle && path.dirname(requestedLower) === path.dirname(video) && requestedLower === `${stem}.${subtitle[1]}.vtt`) return [{ media, type: "sub", lang: subtitle[1] }];
     return [];
   });
   if (!matches.length || matches.some(match => !canViewMedia(user, match.media))) return missing();
   const match = matches[0];
   const url = new URL(req.url);
   url.pathname = "/api/stream";
+  url.search = "";
   url.searchParams.set("id", match.media.id);
   url.searchParams.set("type", match.type);
   if (match.lang) url.searchParams.set("lang", match.lang);

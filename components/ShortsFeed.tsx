@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import Icon from "@/components/Icon";
 import FavoriteButton from "@/components/FavoriteButton";
 import { getThumbnailSrc } from "@/lib/media-url";
-import { displayTitle } from "@/lib/format-media";
+import { displayTitle, formatStampDate } from "@/lib/format-media";
 import { highlightRange } from "@/lib/highlight";
 import { countView } from "@/lib/count-view";
 import { useShortGestures } from "./useShortGestures";
@@ -16,6 +16,8 @@ export interface ShortItem {
   title: string;
   thumbnailPath: string | null;
   durationSec: number | null;
+  recordedAt?: string | null;
+  outfitCount?: number;
   person: { name: string } | null;
   isFavorite: boolean;
   /** 720p 사본이 있으면 그것으로 튼다 (휴대폰·바깥 회선에서 가볍게) */
@@ -23,6 +25,23 @@ export interface ShortItem {
   /** 첫 구간 마커. 있으면 그 구간을 하이라이트로 튼다 */
   marker: { label: string; startSec: number; endSec: number } | null;
 }
+
+const DIGICAM_STORAGE_KEY = "media-shorts-digicam";
+const DIGICAM_EVENT = "media-shorts-digicam-change";
+const subscribeDigicam = (listener: () => void) => {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === DIGICAM_STORAGE_KEY) listener();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(DIGICAM_EVENT, listener);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(DIGICAM_EVENT, listener);
+  };
+};
+const readDigicam = () => {
+  try { return localStorage.getItem(DIGICAM_STORAGE_KEY) === "1"; } catch { return false; }
+};
 
 // 현재 영상 앞뒤로 이만큼만 영상을 불러 둔다 (나머지는 썸네일만)
 const PRELOAD_RANGE = 1;
@@ -35,12 +54,23 @@ const MAX_TICK_SEC = 1.5;
 export default function ShortsFeed({ items, trackWatch }: { items: ShortItem[]; trackWatch: boolean }) {
   const [active, setActive] = useState(0);
   const [muted, setMuted] = useState(true);
+  const digicam = useSyncExternalStore(subscribeDigicam, readDigicam, () => false);
   const listRef = useRef<HTMLDivElement>(null);
+
+  const toggleDigicam = () => {
+    const next = !readDigicam();
+    try {
+      localStorage.setItem(DIGICAM_STORAGE_KEY, next ? "1" : "0");
+      window.dispatchEvent(new Event(DIGICAM_EVENT));
+    } catch {}
+  };
 
   // 영상 한 개가 목록 높이를 꽉 채우므로, 스크롤 위치로 지금 보이는 영상을 정한다
   const handleScroll = () => {
     const list = listRef.current;
-    if (list) setActive(Math.round(list.scrollTop / list.clientHeight));
+    if (!list || list.clientHeight <= 0 || items.length === 0) return;
+    const next = Math.max(0, Math.min(items.length - 1, Math.round(list.scrollTop / list.clientHeight)));
+    setActive(next);
   };
 
   const goTo = useCallback((index: number) => {
@@ -51,13 +81,14 @@ export default function ShortsFeed({ items, trackWatch }: { items: ShortItem[]; 
   // ↑↓·J/K로 넘기기, M으로 소리 켜고 끄기
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || target.isContentEditable || target.closest("dialog") || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
-      const step = e.key === "ArrowDown" || e.key === "j" ? 1 : e.key === "ArrowUp" || e.key === "k" ? -1 : 0;
+      const target = e.target as HTMLElement | null;
+      if (!target || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || target.isContentEditable || target.closest("dialog") || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      const step = key === "ArrowDown" || key === "j" ? 1 : key === "ArrowUp" || key === "k" ? -1 : 0;
       if (step) {
         e.preventDefault();
         goTo(active + step);
-      } else if (e.key === "m") {
+      } else if (key === "m") {
         setMuted(m => !m);
       }
     };
@@ -85,6 +116,8 @@ export default function ShortsFeed({ items, trackWatch }: { items: ShortItem[]; 
               item={item}
               active={index === active}
               muted={muted}
+              digicam={digicam}
+              toggleDigicam={toggleDigicam}
               toggleMuted={() => setMuted(m => !m)}
               trackWatch={trackWatch}
               onFinish={index < items.length - 1 ? () => goTo(index + 1) : undefined}
@@ -100,13 +133,15 @@ export default function ShortsFeed({ items, trackWatch }: { items: ShortItem[]; 
 
 function ShortPoster({ item }: { item: ShortItem }) {
   const thumb = getThumbnailSrc(item.id, item.thumbnailPath);
-  return thumb ? <Image className="short-media" src={thumb} alt="" fill unoptimized /> : <span className="short-media" />;
+  return thumb ? <Image className="short-media" src={thumb} alt="" fill unoptimized sizes="100vw" decoding="async" /> : <span className="short-media" />;
 }
 
 interface ShortVideoProps {
   item: ShortItem;
   active: boolean;
   muted: boolean;
+  digicam: boolean;
+  toggleDigicam: () => void;
   toggleMuted: () => void;
   /** 로그인 사용자면 본 시간을 서버에 기록 (나의 리포트) */
   trackWatch: boolean;
@@ -119,12 +154,12 @@ function saveShortsWatch(mediaId: string, sec: number) {
   fetch(`/api/shorts-watch/${mediaId}`, { method: "POST", body: JSON.stringify({ sec: Math.round(sec) }), keepalive: true }).catch(() => {});
 }
 
-function ShortVideo({ item, active, muted, toggleMuted, trackWatch, onFinish }: ShortVideoProps) {
+function ShortVideo({ item, active, muted, digicam, toggleDigicam, toggleMuted, trackWatch, onFinish }: ShortVideoProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const progressBarRef = useRef<HTMLSpanElement>(null);
   const favoriteRef = useRef<{ add: () => boolean }>(null);
   const [paused, setPaused] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [progress, setProgress] = useState(0);
   const [loop, setLoop] = useState(false);
   const { start, length } = highlightRange(item.durationSec, item.marker);
   // 실제로 재생된 시간(초). 이 영상에서 벗어날 때 쇼츠 기록에 더한다
@@ -169,7 +204,8 @@ function ShortVideo({ item, active, muted, toggleMuted, trackWatch, onFinish }: 
       if (before < VIEW_AFTER_SEC && w.sec >= VIEW_AFTER_SEC) countView(item.id);
     }
     w.lastTime = video.currentTime;
-    setProgress(Math.min(1, Math.max(0, (video.currentTime - start) / length)));
+    const ratio = Math.min(1, Math.max(0, (video.currentTime - start) / length));
+    if (progressBarRef.current) progressBarRef.current.style.transform = `scaleX(${ratio})`;
     if (video.currentTime >= start + length) finish();
   };
 
@@ -215,6 +251,22 @@ function ShortVideo({ item, active, muted, toggleMuted, trackWatch, onFinish }: 
         onEnded={finish}
       />
       {active && <>
+        {digicam && (
+          <div className="short-digicam-hud" aria-hidden="true">
+            <div className="short-digicam-row">
+              <span className="short-digicam-pill">
+                <span className="short-digicam-rec" />
+                <span>REC</span>
+                <span>60P</span>
+              </span>
+              <span className="short-digicam-pill">BAT 94%</span>
+            </div>
+            <div className="short-digicam-row">
+              <span>F2.8 · ISO 400</span>
+              <span className="short-digicam-date">{formatStampDate(item.recordedAt) || "CAM · 01"}</span>
+            </div>
+          </div>
+        )}
         {speedUp && <span className="short-speed" role="status">2.0×</span>}
         {heart && <span key={heart.stamp} className="short-heart" aria-hidden="true" style={{ left: heart.x, top: heart.y }}>
           <Icon name="heart" size={68} fill="currentColor" />
@@ -226,12 +278,21 @@ function ShortVideo({ item, active, muted, toggleMuted, trackWatch, onFinish }: 
           </button>}
           {item.person && <span className="short-person">{item.person.name}</span>}
           <p className="short-title" title={item.title}>{displayTitle(item.title)}</p>
+          {Boolean(item.outfitCount && item.outfitCount > 0) && (
+            <Link href={`/play/${item.id}#outfit-panel`} className="short-outfit-pill">
+              <Icon name="sparkles" size={13} />
+              이 영상 착장 {item.outfitCount}개 보기
+            </Link>
+          )}
         </div>
         <div className="short-actions">
           <button type="button" className="short-action" onClick={toggleMuted} aria-pressed={!muted} aria-label={muted ? "소리 켜기" : "소리 끄기"} title="소리 (M)">
             <Icon name={muted ? "volumeX" : "volume2"} size={22} />
           </button>
           <FavoriteButton mediaId={item.id} initialFavorite={item.isFavorite} variant="card" addRef={favoriteRef} />
+          <button type="button" className="short-action" onClick={toggleDigicam} aria-pressed={digicam} aria-label="디지캠 화면 전환" title="디지캠 REC 오버레이">
+            <Icon name="camera" size={20} />
+          </button>
           <button type="button" className="short-action" onClick={() => setLoop(value => !value)} aria-pressed={loop} aria-label="하이라이트 반복" title="하이라이트 반복">
             <Icon name="refresh" size={20} />
           </button>
@@ -245,7 +306,7 @@ function ShortVideo({ item, active, muted, toggleMuted, trackWatch, onFinish }: 
       </>}
       {active && (
         <span className="short-progress" aria-hidden="true">
-          <span style={{ width: `${progress * 100}%` }} />
+          <span ref={progressBarRef} />
         </span>
       )}
       {active && failed && (

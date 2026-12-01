@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useSession } from "@/app/providers";
@@ -11,7 +11,7 @@ import PreviewVideo from "@/components/PreviewVideo";
 import { getThumbnailSrc } from "@/lib/media-url";
 import { displayTitle, formatDuration, formatMediaDate, formatStampDate } from "@/lib/format-media";
 import type { SceneMarker, WatchState } from "@/lib/media-filter";
-import { HOVER_PREVIEW_OK, useMediaQuery } from "@/lib/use-media-query";
+import { HOVER_PREVIEW_OK, MOTION_OK, useMediaQuery } from "@/lib/use-media-query";
 import MediaVisibilityButton from "@/components/MediaVisibilityButton";
 import PersonAvatar from "@/components/PersonAvatar";
 import SceneMatchLink from "@/components/SceneMatchLink";
@@ -33,6 +33,7 @@ interface MediaCardProps {
     title: string;
     userId?: string | null;
     isHidden?: boolean;
+    isExternal?: boolean;
     thumbnailPath?: string | null;
     sourceUrl?: string | null;
     createdAt: string | Date;
@@ -69,7 +70,7 @@ interface MediaCardProps {
   onCoverLoad?: (src: string, image: HTMLImageElement) => void;
 }
 
-export default function MediaCard({ media, eager = false, isNew = false, variant = "library", listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker, albumEdge, onCoverLoad }: MediaCardProps) {
+function MediaCard({ media, eager = false, isNew = false, variant = "library", listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker, albumEdge, onCoverLoad }: MediaCardProps) {
   const session = useSession();
   const canEdit = session?.role === "ADMIN" || (!!media.userId && media.userId === session?.id);
   const inFeed = variant === "feed";
@@ -79,24 +80,33 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
   // 영상이 세로인지는 DB의 원본 크기로 판단 (유튜브 썸네일은 세로 영상도 16:9 그림이라 그림 크기로는 알 수 없음)
   const vertical = !!media.width && !!media.height && media.height > media.width;
   const canPreview = useMediaQuery(HOVER_PREVIEW_OK);
+  const motionOk = useMediaQuery(MOTION_OK);
   const [previewing, setPreviewing] = useState(false);
   const previewTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
+  const isExternal = Boolean(media.isExternal);
   const startPreview = () => {
-    if (!canPreview || selectMode) return;
+    if (!canPreview || selectMode || isExternal) return;
+    if (previewTimer.current) clearTimeout(previewTimer.current);
     previewTimer.current = setTimeout(() => setPreviewing(true), PREVIEW_DELAY_MS);
   };
   const stopPreview = () => {
-    clearTimeout(previewTimer.current);
+    if (previewTimer.current) {
+      clearTimeout(previewTimer.current);
+      previewTimer.current = undefined;
+    }
     setPreviewing(false);
   };
 
   // 마우스 위치를 --mx/--my로 넘겨 테두리 빛·즐겨찾기 홀로그램이 커서를 따라가게 한다 (한 프레임에 한 번만 계산)
   const lightFrame = useRef(0);
   const lightPoint = useRef({ x: 0, y: 0 });
-  useEffect(() => () => cancelAnimationFrame(lightFrame.current), []);
+  useEffect(() => () => {
+    if (previewTimer.current) clearTimeout(previewTimer.current);
+    cancelAnimationFrame(lightFrame.current);
+  }, []);
   const trackLight = (event: React.PointerEvent<HTMLElement>) => {
-    if (event.pointerType !== "mouse") return;
+    if (!motionOk || event.pointerType !== "mouse") return;
     lightPoint.current = { x: event.clientX, y: event.clientY };
     if (lightFrame.current) return;
     const card = event.currentTarget;
@@ -121,11 +131,21 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
   const personName = media.person?.name ?? "인물 미상";
   const duration = formatDuration(media.durationSec);
 
-  // 선택 모드에서는 카드의 링크 이동을 막고 선택만 바꾼다
+  // 선택 모드에서는 카드의 링크 이동을 막고 선택만 바꾼다. 일반 이동 시에는 View Transitions 모핑 이름을 지정한다.
   const handleSelectClick = (e: React.MouseEvent) => {
     if (!selectMode) return;
     e.preventDefault();
     onToggleSelect?.(media.id);
+  };
+
+  const handleThumbClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (selectMode) {
+      handleSelectClick(e);
+      return;
+    }
+    try {
+      e.currentTarget.style.viewTransitionName = "active-media-stage";
+    } catch {}
   };
 
   const viewCount = (
@@ -161,14 +181,16 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
       onPointerMove={trackLight}
     >
       {/* 썸네일 링크는 제목 링크와 목적지가 같으므로 탭 순서에서 제외 */}
-      <Link href={playHref} className={`media-card-thumb${portrait ? " is-portrait" : ""}`} tabIndex={-1} aria-hidden="true" onClick={handleSelectClick}>
+      <Link href={playHref} className={`media-card-thumb${portrait ? " is-portrait" : ""}`} tabIndex={-1} aria-hidden="true" onClick={handleThumbClick}>
         {thumb && !thumbFailed ? (
           <>
-            {portrait && <Image src={thumb} alt="" fill unoptimized className="media-card-img-backdrop" />}
+            {portrait && <Image src={thumb} alt="" fill unoptimized sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw" decoding="async" className="media-card-img-backdrop" />}
             <Image
               src={thumb}
               alt=""
               fill
+              sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+              decoding="async"
               className="media-card-img"
               unoptimized
               loading={eager ? "eager" : "lazy"}
@@ -186,7 +208,7 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
           </span>
         )}
         {vertical && <span className="media-card-orient">세로</span>}
-        {previewing && <PreviewVideo mediaId={media.id} durationSec={media.durationSec} />}
+        {previewing && !isExternal && <PreviewVideo mediaId={media.id} durationSec={media.durationSec} />}
         <span className="media-card-play-overlay">
           <span className="media-card-play-btn">
             <Icon name="play" size={18} />
@@ -250,6 +272,7 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
             {WATCH_LABELS[media.watchState]}
           </span>}
           {media.isHidden && <span className="badge secret-media-badge"><Icon name="lock" size={12} />시크릿 영상</span>}
+          {isExternal && <span className="badge external-link-badge"><Icon name="link" size={11} />링크</span>}
           <span className={`meta-item ${styles.views}`}>{viewCount}</span>
           {comments > 0 && (
             <span className="meta-item">
@@ -276,3 +299,5 @@ export default function MediaCard({ media, eager = false, isNew = false, variant
     </article>
   );
 }
+
+export default memo(MediaCard);

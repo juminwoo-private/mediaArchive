@@ -6,7 +6,8 @@ const path = require("node:path");
 const { EventEmitter } = require("node:events");
 const { modules } = require("./helpers.cjs");
 
-const savedEnv = Object.fromEntries(["WHISPER_DIR", "AUTO_SUBTITLE_TRANSLATOR"].map(key => [key, process.env[key]]));
+const savedEnv = Object.fromEntries(["WHISPER_DIR", "GEMINI_API_KEY", "GEMINI_SUMMARY_MODEL"].map(key => [key, process.env[key]]));
+const originalFetch = global.fetch;
 const defer = () => { let release; const promise = new Promise(resolve => { release = resolve; }); return { promise, release }; };
 const legacyQueue = defer();
 global.__autoSubtitles = { jobs: new Map(), chain: legacyQueue.promise };
@@ -58,24 +59,28 @@ test.before(() => {
   fs.mkdirSync(path.join(whisper, "models"), { recursive: true });
   fs.writeFileSync(path.join(whisper, "bin", "Release", "whisper-cli.exe"), "");
   fs.writeFileSync(path.join(whisper, "models", "ggml-large-v3-turbo-q8_0.bin"), "");
-  Object.assign(process.env, { WHISPER_DIR: whisper, AUTO_SUBTITLE_TRANSLATOR: "antigravity-cli" });
+  Object.assign(process.env, { WHISPER_DIR: whisper, GEMINI_API_KEY: "test", GEMINI_SUMMARY_MODEL: "gemini-3.5-flash-lite" });
+  global.fetch = async (_url, init) => {
+    const payload = JSON.parse(init.body);
+    const lines = JSON.parse(payload.contents[0].parts[0].text).lines;
+    const id = lines[0];
+    events.push(`translate:${id}`);
+    activeTranslations++; maxTranslations = Math.max(maxTranslations, activeTranslations);
+    try {
+      if (translationGate?.id === id) await translationGate.promise;
+      if (failTranslation === id) throw new Error("fixture failure");
+      return Response.json({
+        candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(lines.map(line => `번역:${line}`)) }] } }],
+      });
+    } finally { activeTranslations--; }
+  };
   auto = modules({
     child_process: { spawn: spawnFake },
     "@/lib/downloader": { findFfmpeg: () => "C:/fake/ffmpeg.exe" },
-    "@/lib/subtitle-cli": {
-      subtitleCliPath: () => "installed",
-      SubtitleCliQuotaError: class extends Error {}, SubtitleCliInputTooLongError: class extends Error {},
-      translateWithSubtitleCli: async (_instruction, input) => {
-        const lines = JSON.parse(input).lines;
-        const id = lines[0];
-        events.push(`translate:${id}`);
-        activeTranslations++; maxTranslations = Math.max(maxTranslations, activeTranslations);
-        try {
-          if (translationGate?.id === id) await translationGate.promise;
-          if (failTranslation === id) throw new Error("fixture failure");
-          return JSON.stringify(lines.map(line => `번역:${line}`));
-        } finally { activeTranslations--; }
-      },
+    "@/lib/discovery-quota": {
+      DiscoveryQuotaError: class extends Error {},
+      reserveDiscoveryQuota: async () => {},
+      blockDiscoveryQuota: async () => {},
     },
   })("lib/auto-subtitles.ts");
 });
@@ -85,6 +90,7 @@ test.beforeEach(() => {
   activeTranscriptions = 0; maxTranscriptions = 0; activeTranslations = 0; maxTranslations = 0;
 });
 test.after(() => {
+  global.fetch = originalFetch;
   for (const [key, value] of Object.entries(savedEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   fs.rmSync(folder, { recursive: true, force: true });
 });

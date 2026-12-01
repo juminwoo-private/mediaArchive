@@ -12,11 +12,21 @@ export interface ProgressInfo {
   updatedAt: Date;
 }
 
-export async function getUserMediaState(userId: string | null) {
+export async function getUserMediaState(
+  userId: string | null,
+  options?: { mediaIds?: string[]; skipProgress?: boolean },
+) {
   if (!userId) return { favorites: new Set<string>(), progress: new Map<string, ProgressInfo>() };
+  const mediaIds = options?.mediaIds;
+  if (mediaIds && mediaIds.length === 0) {
+    return { favorites: new Set<string>(), progress: new Map<string, ProgressInfo>() };
+  }
+  const mediaScope = mediaIds ? { mediaId: { in: mediaIds } } : {};
   const [favorites, progress] = await Promise.all([
-    prisma.favorite.findMany({ where: { userId }, select: { mediaId: true } }),
-    prisma.watchProgress.findMany({ where: { userId } }),
+    prisma.favorite.findMany({ where: { userId, ...mediaScope }, select: { mediaId: true } }),
+    options?.skipProgress
+      ? Promise.resolve([])
+      : prisma.watchProgress.findMany({ where: { userId, ...mediaScope } }),
   ]);
   return {
     favorites: new Set(favorites.map(f => f.mediaId)),

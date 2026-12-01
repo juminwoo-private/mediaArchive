@@ -16,11 +16,12 @@ const PAGES: Command[] = [
   { label: "보관함", href: "/library", icon: "photoCards" },
   { label: "쇼츠", href: "/shorts", icon: "verticalVideo" },
   { label: "무대 룩북", href: "/lookbook", icon: "image" },
+  { label: "15초 무대 VS", href: "/versus", icon: "zap" },
   { label: "재생목록", href: "/playlists", icon: "listVideo", account: true },
-  { label: "영상 탐색", href: "/discover", icon: "search", account: true },
+  { label: "영상 탐색", href: "/discover", icon: "search" },
   { label: "나의 리포트", href: "/stats", icon: "barChart", account: true },
   { label: "영상 추가", href: "/add", icon: "plus", account: true },
-  { label: "설정", href: "/settings", icon: "settings", account: true },
+  { label: "설정", href: "/settings", icon: "settings" },
 ];
 const OPEN_MODAL = 'dialog[open], [role="dialog"][aria-modal="true"]';
 
@@ -34,7 +35,8 @@ export default function CommandPalette({ loggedIn }: { loggedIn: boolean }) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const text = query.trim();
-  const matchedPages = PAGES.filter(page => (!page.account || loggedIn) && page.label.includes(text));
+  const lowerText = text.toLowerCase();
+  const matchedPages = PAGES.filter(page => (!page.account || loggedIn) && page.label.toLowerCase().includes(lowerText));
   const results: Command[] = text ? [
     ...matchedPages,
     { label: `“${text}” 전체에서 검색`, href: `/?${new URLSearchParams({ q: text })}`, icon: "search" },
@@ -58,7 +60,7 @@ export default function CommandPalette({ loggedIn }: { loggedIn: boolean }) {
       const target = event.target;
       const typing = target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select"));
       const commandKey = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
-      if (target instanceof HTMLInputElement && target.closest(".library-search")) return;
+      if (!commandKey && target instanceof HTMLInputElement && target.closest(".library-search")) return;
       if (!commandKey && (event.key !== "/" || event.ctrlKey || event.metaKey || typing)) return;
       if (document.querySelector(OPEN_MODAL)) return;
       event.preventDefault();
@@ -99,6 +101,7 @@ export default function CommandPalette({ loggedIn }: { loggedIn: boolean }) {
             const direction = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
             if (direction) {
               event.preventDefault();
+              if (!results.length) return;
               const next = (selected + direction + results.length) % results.length;
               setSelected(next);
               document.getElementById(`command-result-${next}`)?.scrollIntoView({ block: "nearest" });

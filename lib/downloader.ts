@@ -5,9 +5,11 @@ import path from "path";
 import { prisma } from "@/lib/prisma";
 import ffmpegStatic from "ffmpeg-static";
 import { PUBLIC_MEDIA_DIR } from "@/lib/media-files";
+import { isMissavUrl, validateExternalMediaUrl } from "@/lib/url-safety";
 import { resolveMissavUrl } from "./missav-resolver";
 import { toLocalDateString } from "./local-date";
 import { parseChapters, type ChapterInput } from "./media-markers";
+import { parseChapterLines } from "./chapter-parse";
 
 const execFileAsync = promisify(execFile);
 // --dump-json 결과는 수 MB가 될 수 있어 기본 버퍼(1MB)보다 넉넉하게 잡는다
@@ -52,8 +54,8 @@ export class DownloadCanceledError extends Error {
 
 function findYtDlp(): string {
   // Prefer bundled yt-dlp.exe next to server.js (standalone package)
-  const bundled = path.join(process.cwd(), "yt-dlp.exe");
-  if (fs.existsSync(bundled)) {
+  const bundled = path.join(/* turbopackIgnore: true */ process.cwd(), "yt-dlp.exe");
+  if (fs.existsSync(/* turbopackIgnore: true */ bundled)) {
     console.log("[downloader] yt-dlp bundled:", bundled);
     return bundled;
   }
@@ -69,7 +71,7 @@ function findYtDlp(): string {
 async function dumpJson(ytDlp: string, url: string, extraArgs: string[] = [], signal?: AbortSignal) {
   const { stdout } = await execFileAsync(
     ytDlp,
-    [...extraArgs, "--dump-json", "--no-playlist", "--flat-playlist", "-I", "1:2", url],
+    [...extraArgs, "--dump-json", "--no-playlist", "--flat-playlist", "-I", "1:2", "--", url],
     { maxBuffer: DUMP_JSON_MAX_BUFFER, windowsHide: true, signal },
   );
   const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
@@ -81,30 +83,17 @@ async function dumpJson(ytDlp: string, url: string, extraArgs: string[] = [], si
 
 // ── ffmpeg helpers ────────────────────────────────────────────────────────────
 
-function spawnAsync(bin: string, args: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(bin, args, { windowsHide: true });
-    let stderr = "";
-    proc.stderr?.on("data", (d: Buffer) => { stderr += d.toString(); });
-    proc.on("error", reject);
-    proc.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`exit ${code}: ${stderr.slice(-200)}`));
-    });
-  });
-}
-
 export function findFfmpeg(): string | null {
   // Try ffmpeg-static package import first
-  if (ffmpegStatic && fs.existsSync(ffmpegStatic)) {
+  if (ffmpegStatic && fs.existsSync(/* turbopackIgnore: true */ ffmpegStatic)) {
     const bin = (ffmpegStatic as string).replace(/\//g, "\\");
     console.log("[downloader] ffmpeg via import:", bin);
     return bin;
   }
 
   // Next.js bundler sometimes nullifies the import — resolve path directly
-  const direct = path.join(process.cwd(), "node_modules", "ffmpeg-static", "ffmpeg.exe");
-  if (fs.existsSync(direct)) {
+  const direct = path.join(/* turbopackIgnore: true */ process.cwd(), "node_modules", "ffmpeg-static", "ffmpeg.exe");
+  if (fs.existsSync(/* turbopackIgnore: true */ direct)) {
     console.log("[downloader] ffmpeg via direct path:", direct);
     return direct;
   }
@@ -149,7 +138,7 @@ async function mergeStreams(
 
 export async function getMetadata(url: string): Promise<MediaMetadata> {
   try {
-    if (url.includes("missav")) {
+    if (isMissavUrl(url)) {
       const data = await resolveMissavUrl(url);
       return {
         title: data.title,
@@ -188,10 +177,10 @@ export async function downloadMedia(
   } catch (err) {
     console.error("Error reading settings:", err);
   }
-  if (!fs.existsSync(mediaDir)) fs.mkdirSync(mediaDir, { recursive: true });
+  if (!fs.existsSync(/* turbopackIgnore: true */ mediaDir)) fs.mkdirSync(/* turbopackIgnore: true */ mediaDir, { recursive: true });
 
   // ── 2. Fetch metadata ──────────────────────────────────────────────────────
-  if (url.includes("missav")) {
+  if (isMissavUrl(url)) {
     const missavData = await resolveMissavUrl(url);
     const ffmpegBin = findFfmpeg();
     if (!ffmpegBin) throw new Error("ffmpeg is required for MissAV downloads");
@@ -246,11 +235,14 @@ export async function downloadMedia(
       });
     });
 
-    const thumbTemplate = path.join(mediaDir, `${baseNameTemplate}.jpg`);
+    const thumbTemplate = path.join(/* turbopackIgnore: true */ mediaDir, `${baseNameTemplate}.jpg`);
     try {
-      const res = await fetch(missavData.thumbnail);
-      const buffer = await res.arrayBuffer();
-      fs.writeFileSync(thumbTemplate, Buffer.from(buffer));
+      const thumbCheck = validateExternalMediaUrl(missavData.thumbnail);
+      if (thumbCheck.ok) {
+        const res = await fetch(thumbCheck.url);
+        const buffer = await res.arrayBuffer();
+        fs.writeFileSync(/* turbopackIgnore: true */ thumbTemplate, Buffer.from(buffer));
+      }
     } catch (e) {
       console.error("Failed to download MissAV thumbnail", e);
     }
@@ -356,6 +348,7 @@ export async function downloadMedia(
     ] : []),
     "--write-thumbnail",
     "-o", outputTemplate,
+    "--",
     url,
   ];
 
@@ -402,7 +395,7 @@ export async function downloadMedia(
   });
 
   // ── 7. Find output files ──────────────────────────────────────────────────
-  const files = fs.readdirSync(mediaDir);
+  const files = fs.readdirSync(/* turbopackIgnore: true */ mediaDir);
   let allRelated = files.filter(f => f.includes(meta.id) && f.includes(dateStr));
   if (allRelated.length === 0) {
     console.warn("[downloader] primary scan (id+date) found nothing — widening to id-only");
@@ -510,15 +503,15 @@ export async function downloadMedia(
     // yt-dlp wrote no thumbnail file — retry with --skip-download --write-thumbnail
     console.warn("[downloader] yt-dlp wrote no thumbnail; attempting explicit thumb download");
     const thumbDir = isDefault ? publicMediaDir : mediaDir;
-    if (!fs.existsSync(thumbDir)) fs.mkdirSync(thumbDir, { recursive: true });
-    const thumbTemplate = path.join(thumbDir, `${dateStr}_${safeTitle}_${meta.id}.%(ext)s`);
+    if (!fs.existsSync(/* turbopackIgnore: true */ thumbDir)) fs.mkdirSync(/* turbopackIgnore: true */ thumbDir, { recursive: true });
+    const thumbTemplate = path.join(/* turbopackIgnore: true */ thumbDir, `${dateStr}_${safeTitle}_${meta.id}.%(ext)s`);
     await new Promise<void>((res) => {
-      const child = spawn(ytDlp, ["--skip-download", "--write-thumbnail", "--no-playlist", "-o", thumbTemplate, url]);
+      const child = spawn(ytDlp, ["--skip-download", "--write-thumbnail", "--no-playlist", "-o", thumbTemplate, "--", url]);
       child.stderr?.on("data", (d: Buffer) => console.log("[yt-dlp thumb]", d.toString().trimEnd()));
       child.on("close", () => res());
       child.on("error", () => res());
     });
-    const fallbackThumb = fs.readdirSync(thumbDir).find(
+    const fallbackThumb = fs.readdirSync(/* turbopackIgnore: true */ thumbDir).find(
       f => f.includes(meta.id) && /\.(jpg|jpeg|webp|png)$/i.test(f)
     );
     if (fallbackThumb) {
@@ -544,7 +537,14 @@ export async function downloadMedia(
 
 /** 이미 받은 영상의 챕터만 원본 주소에서 다시 읽는다 (영상은 받지 않음) */
 export async function fetchChapters(url: string): Promise<ChapterInput[]> {
-  if (url.includes("missav")) return [];
+  if (isMissavUrl(url)) return [];
   const data = await dumpJson(findYtDlp(), url);
-  return parseChapters(data.chapters);
+  const parsed = parseChapters(data.chapters);
+  if (parsed.length > 0) return parsed;
+  if (typeof data.description === "string" && data.description.trim()) {
+    const durationSec = typeof data.duration === "number" && Number.isFinite(data.duration) ? data.duration : null;
+    const fromDescription = parseChapterLines(data.description, durationSec);
+    if (fromDescription.length >= 2) return fromDescription;
+  }
+  return [];
 }

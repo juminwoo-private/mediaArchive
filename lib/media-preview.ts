@@ -48,9 +48,15 @@ export function getPreviewInfo(media: PreviewMedia): PreviewInfo | null {
   };
 }
 
-// 만드는 중이거나 실패한 영상 (실패는 이번 서버 실행 동안 다시 시도하지 않음). CPU를 덜 쓰도록 한 번에 하나씩 만든다
-const globalPreview = globalThis as unknown as { __mediaPreview?: { pending: Set<string>; failed: Set<string>; chain: Promise<void> } };
-const state = globalPreview.__mediaPreview ??= { pending: new Set(), failed: new Set(), chain: Promise.resolve() };
+// 만드는 중이거나 실패한 영상 (실패는 일정 시간 동안만 재시도 생략). CPU를 덜 쓰도록 한 번에 하나씩 만든다
+const FAILED_TTL_MS = 30 * 60_000;
+const MAX_PENDING_PREVIEWS = 20;
+const MAX_FAILED_ENTRIES = 500;
+const globalPreview = globalThis as unknown as {
+  __mediaPreview?: { pending: Set<string>; failed: Map<string, number> | Set<string>; chain: Promise<void> };
+};
+const state = globalPreview.__mediaPreview ??= { pending: new Set(), failed: new Map<string, number>(), chain: Promise.resolve() };
+if (!(state.failed instanceof Map)) state.failed = new Map<string, number>();
 
 export type PreviewStatus = "ready" | "pending" | "unavailable";
 
@@ -62,15 +68,27 @@ export function requestPreview(media: PreviewMedia): PreviewStatus {
   if (!media.durationSec || !videoPath || AUDIO_EXTENSIONS.has(path.extname(videoPath).toLowerCase()) || !fs.existsSync(videoPath) || !ffmpeg) {
     return "unavailable";
   }
-  if (state.failed.has(media.id)) return "unavailable";
+  const failedMap = state.failed as Map<string, number>;
+  const failedAt = failedMap.get(media.id);
+  if (failedAt !== undefined) {
+    if (Date.now() - failedAt < FAILED_TTL_MS) return "unavailable";
+    failedMap.delete(media.id);
+  }
   if (state.pending.has(media.id)) return "pending";
+  if (state.pending.size >= MAX_PENDING_PREVIEWS) return "unavailable";
 
   state.pending.add(media.id);
   const durationSec = media.durationSec;
   state.chain = state.chain
     .then(() => scheduleWork(`preview:${media.id}`, "장면 미리보기", () => buildPreview(ffmpeg, videoPath, previewImagePath(media.filePath), previewInterval(durationSec))))
     .catch(error => {
-      state.failed.add(media.id);
+      failedMap.delete(media.id);
+      failedMap.set(media.id, Date.now());
+      while (failedMap.size > MAX_FAILED_ENTRIES) {
+        const oldest = failedMap.keys().next().value;
+        if (oldest === undefined) break;
+        failedMap.delete(oldest);
+      }
       console.error("[preview] failed:", media.id, error instanceof Error ? error.message : error);
     })
     .finally(() => { state.pending.delete(media.id); });

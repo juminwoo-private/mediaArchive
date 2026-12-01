@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import MediaGrid from "@/components/MediaGrid";
 import EncoreTicket from "@/components/EncoreTicket";
 import StageSpread from "@/components/StageSpread";
+import { ensureOutfitSchema } from "@/lib/media-outfits";
 import { BINDER_PAGE_SIZE, parseLibraryFilter, toLibraryQuery, type SearchParamsRecord } from "@/lib/media-filter";
 import { getSessionUser } from "@/lib/api-auth";
 import { getUserMediaState, progressRatio, watchState } from "@/lib/library-data";
@@ -10,8 +11,8 @@ import { buildHomeFeed } from "@/lib/home-feed";
 import { featuredMusic } from "@/lib/featured-caption";
 import { correspondingStageScene, prepareStageTiming, relatedStages } from "@/lib/stage-preview";
 import { scenePreviewPoints } from "@/lib/highlight";
-import { getMarkerLabels } from "@/lib/media-markers";
-import { libraryItemSelect, queryLibrary } from "@/lib/library-query";
+import { ensureMarkerSchema } from "@/lib/media-markers";
+import { libraryItemDbSelect, queryLibrary, toLibraryItem } from "@/lib/library-query";
 
 export const dynamic = "force-dynamic";
 
@@ -19,23 +20,25 @@ export const dynamic = "force-dynamic";
 const CONTINUE_WATCHING_LIMIT = 8;
 
 export default async function LibraryPage({ searchParams, mode = "discover" }: { searchParams: Promise<SearchParamsRecord>; mode?: "discover" | "library" }) {
-  const params = await searchParams;
-  const user = await getSessionUser();
-  await getMarkerLabels(); // 기존 DB의 구간 표를 비파괴적으로 준비한다.
+  const [params, user] = await Promise.all([searchParams, getSessionUser(), ensureMarkerSchema()]);
   const filter = parseLibraryFilter(params);
   const requestedPage = Number.parseInt(String(params.page ?? "1"), 10) || 1;
   const requestedSize = Number(params.size);
   const binderSize = mode === "library" && requestedSize === BINDER_PAGE_SIZE;
   const pageSize = binderSize || [24, 48, 96].includes(requestedSize) ? requestedSize : 24;
-  const [pageResult, userState, media, libraryTotal, persons, tags, resume] = await Promise.all([
+  const hasFilter = Boolean(toLibraryQuery(filter));
+  const [pageResult, userState, media, filteredLibraryTotal, persons, tags, resume] = await Promise.all([
     queryLibrary(filter, user, requestedPage, pageSize),
     getUserMediaState(user?.id ?? null),
-    mode === "discover" ? prisma.media.findMany({ where: visibleMediaWhere(user), orderBy: { createdAt: "desc" }, select: libraryItemSelect, take: 120 }) : Promise.resolve([]),
-    prisma.media.count({ where: visibleMediaWhere(user) }),
+    mode === "discover"
+      ? prisma.media.findMany({ where: visibleMediaWhere(user), orderBy: { createdAt: "desc" }, select: libraryItemDbSelect, take: 120 }).then(rows => rows.map(toLibraryItem))
+      : Promise.resolve([]),
+    hasFilter ? prisma.media.count({ where: visibleMediaWhere(user) }) : Promise.resolve(null),
     prisma.person.findMany({ where: { medias: { some: visibleMediaWhere(user) } }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
     prisma.tag.findMany({ where: { medias: { some: { media: visibleMediaWhere(user) } } }, select: { name: true }, orderBy: { name: "asc" } }),
-    user ? prisma.watchProgress.findMany({ where: { userId: user.id, completed: false, position: { gte: 15 }, duration: { gt: 0 }, media: visibleMediaWhere(user) }, orderBy: { updatedAt: "desc" }, take: CONTINUE_WATCHING_LIMIT, include: { media: { select: libraryItemSelect } } }) : Promise.resolve([]),
+    user ? prisma.watchProgress.findMany({ where: { userId: user.id, completed: false, position: { gte: 15 }, duration: { gt: 0 }, media: visibleMediaWhere(user) }, orderBy: { updatedAt: "desc" }, take: CONTINUE_WATCHING_LIMIT, include: { media: { select: libraryItemDbSelect } } }) : Promise.resolve([]),
   ]);
+  const libraryTotal = filteredLibraryTotal ?? pageResult.total;
 
   const enrich = (m: (typeof pageResult.items)[number]) => ({
     ...m,
@@ -47,8 +50,8 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
   const feed = buildHomeFeed(media, userState.favorites, userState.progress, Boolean(user));
   const requestedStage = mode === "discover" && typeof params.stage === "string" ? params.stage : null;
   const stage = requestedStage ? media.find(item => item.id === requestedStage) ?? await prisma.media.findFirst({
-    where: { AND: [visibleMediaWhere(user), { id: requestedStage }] }, select: libraryItemSelect,
-  }) : null;
+    where: { AND: [visibleMediaWhere(user), { id: requestedStage }] }, select: libraryItemDbSelect,
+  }).then(row => (row ? toLibraryItem(row) : null)) : null;
   const selected = stage ?? media.find(item => item.id === feed.featuredId);
   const seeds = [...(filter.q ? items : []), ...(selected ? [selected] : [])];
   const terms = new Set<string>();
@@ -57,12 +60,13 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
     const term = song?.match(/[\p{L}\p{N}]+/gu)?.sort((a, b) => b.length - a.length)[0];
     if (term) terms.add(term);
   }
-  const candidates = terms.size ? await prisma.media.findMany({
-    where: { AND: [visibleMediaWhere(user), { OR: [...terms].flatMap(term => [
+  const termList = [...terms].slice(0, 12);
+  const candidates = termList.length ? await prisma.media.findMany({
+    where: { AND: [visibleMediaWhere(user), { OR: termList.flatMap(term => [
       { title: { contains: term } }, { memo: { contains: term } },
     ]) }] },
-    select: libraryItemSelect, orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-  }) : [];
+    select: libraryItemDbSelect, orderBy: [{ createdAt: "desc" }, { id: "asc" }], take: 80,
+  }).then(rows => rows.map(toLibraryItem)) : [];
   const comparisons: { id: string; label: string }[] = [];
   const grouped = new Set<string>();
   for (const item of filter.q ? items : []) {
@@ -78,7 +82,7 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
     feed.featuredReason = null;
     feed.rows = feed.rows.map(row => ({ ...row, ids: row.ids.filter(id => id !== stage.id) }));
   }
-  const continueWatching = resume.map(p => ({ ...enrich(p.media), position: p.position }));
+  const continueWatching = resume.map(p => ({ ...enrich(toLibraryItem(p.media)), position: p.position }));
   const comparisonPool = [...new Map((stage ? [...candidates, ...media] : [...media, ...candidates]).map(item => [item.id, item])).values()];
   const alternatives = selected ? relatedStages(selected, comparisonPool) : [];
   const feedItems = [...new Map([...media, ...(stage ? [stage] : []), ...alternatives].map(item => [item.id, item])).values()];
@@ -103,11 +107,50 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
     ...(previewStart !== undefined && { start: previewStart }),
   } : undefined;
   const homePage = mode === "discover" && pageResult.page === 1 && media.length > 0 && !toLibraryQuery(filter);
+  let lookbookTeaser: { id: string; mediaId: string; title: string; personName: string | null; outfitCount: number } | null = null;
+  if (homePage) {
+    await ensureOutfitSchema();
+    const [latestOutfit, outfitCount] = await Promise.all([
+      prisma.mediaOutfit.findFirst({
+        where: { media: { AND: [visibleMediaWhere(user), { type: "VIDEO" }] } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { id: true, mediaId: true, media: { select: { title: true, person: { select: { name: true } } } } },
+      }),
+      prisma.mediaOutfit.count({ where: { media: { AND: [visibleMediaWhere(user), { type: "VIDEO" }] } } }),
+    ]);
+    if (latestOutfit) {
+      lookbookTeaser = {
+        id: latestOutfit.id,
+        mediaId: latestOutfit.mediaId,
+        title: latestOutfit.media.title,
+        personName: latestOutfit.media.person?.name ?? null,
+        outfitCount,
+      };
+    }
+  }
+  const gachaPool = homePage
+    ? media
+      .filter(item => item.type === "VIDEO" && Boolean(item.thumbnailPath))
+      .slice(0, 24)
+      .map(item => ({
+        id: item.id,
+        title: item.title,
+        memo: item.memo,
+        thumbnailPath: item.thumbnailPath,
+        durationSec: item.durationSec,
+        recordedAt: item.recordedAt,
+        viewCount: item.viewCount,
+        person: item.person ? { id: item.person.id, name: item.person.name } : null,
+        markers: item.markers,
+      }))
+    : [];
   return (
     <MediaGrid
-      stageSpread={homePage && !stage ? <StageSpread media={media} favorites={userState.favorites} /> : null}
+      stageSpread={homePage && !stage ? <StageSpread media={media.filter(item => !item.isExternal)} favorites={userState.favorites} /> : null}
       encoreTicket={homePage
         ? <EncoreTicket user={user} featuredId={selected?.id ?? null} /> : null}
+      gachaPool={gachaPool}
+      lookbookTeaser={lookbookTeaser}
       mode={mode}
       initialMedia={items}
       feedMedia={feedItems.map(enrich)}

@@ -1,9 +1,12 @@
 "use client";
 
-import { useState, useMemo, useEffect, useRef, useTransition } from "react";
+import { useCallback, useState, useMemo, useEffect, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 import MediaCard from "@/components/MediaCard";
+import BlindPackGacha, { type GachaItem } from "@/components/BlindPackGacha";
+import ColorMoodExplorer from "@/components/ColorMoodExplorer";
 import BinderView from "@/components/BinderView";
 import ContinueWatching, { type ContinueItem } from "@/components/ContinueWatching";
 import PersonStories, { type PersonStory } from "@/components/PersonStories";
@@ -63,6 +66,8 @@ interface MediaItem {
   progress?: number;
   watchState?: WatchState;
   userId?: string | null;
+  isHidden?: boolean;
+  isExternal?: boolean;
   _count?: { comments: number };
   markers?: SceneMarker[];
 }
@@ -113,6 +118,8 @@ function FilterRow({ label, icon, items, selected, onSelect, expanded = false, o
 interface MediaGridProps {
   encoreTicket?: React.ReactNode;
   stageSpread?: React.ReactNode;
+  gachaPool?: GachaItem[];
+  lookbookTeaser?: { id: string; mediaId: string; title: string; personName: string | null; outfitCount: number } | null;
   initialComparison?: { stageId?: string; start?: number };
   comparisons?: { id: string; label: string }[];
   openComparison?: boolean;
@@ -131,7 +138,7 @@ interface MediaGridProps {
   initialPage: number;
 }
 
-export default function MediaGrid({ initialMedia, continueWatching, feed, initialFilter, initialPage, mode = "discover", serverPaging, facets, feedMedia, stageOptions = [], comparisons = [], openComparison = false, initialComparison, encoreTicket, stageSpread }: MediaGridProps) {
+export default function MediaGrid({ initialMedia, continueWatching, feed, initialFilter, initialPage, mode = "discover", serverPaging, facets, feedMedia, stageOptions = [], comparisons = [], openComparison = false, initialComparison, encoreTicket, stageSpread, gachaPool = [], lookbookTeaser = null }: MediaGridProps) {
   const router = useRouter();
   const [navigating, startTransition] = useTransition();
   const feedSource = feedMedia ?? initialMedia;
@@ -252,6 +259,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
   // 재생 화면으로 넘기는 목록 조건 (이전/다음 영상, "목록으로" 복귀에 사용)
   const listQuery = toLibraryQuery(filter, mode === "library" ? { from: "library" } : {});
 
+  const isServerPaged = Boolean(serverPaging);
   // 현재 조건을 주소에 반영해 뒤로 가기·새로고침 시에도 유지 (히스토리는 쌓지 않음)
   useEffect(() => {
     const query = toLibraryQuery(filter, { ...(currentPage > 1 ? { page: String(currentPage) } : {}), ...(pageSize !== 24 ? { size: String(pageSize) } : {}) });
@@ -259,34 +267,62 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
     if (mode === "discover" && stage && stage === feed.featuredId && !query) return;
     const url = window.location.pathname + query;
     if (url !== `${window.location.pathname}${window.location.search}`) {
-      if (serverPaging) { const timer = setTimeout(() => { setRequestedQueries(previous => [...previous.filter(value => value !== query), query]); startTransition(() => router.replace(url, { scroll: false })); }, 250); return () => clearTimeout(timer); }
+      if (isServerPaged) { const timer = setTimeout(() => { setRequestedQueries(previous => [...previous.filter(value => value !== query), query]); startTransition(() => router.replace(url, { scroll: false })); }, 250); return () => clearTimeout(timer); }
       window.history.replaceState(null, "", url);
     }
-  }, [filter, currentPage, pageSize, serverPaging, router, mode, feed.featuredId]);
+  }, [filter, currentPage, pageSize, isServerPaged, router, mode, feed.featuredId]);
   const paged = serverPaging
     ? (binder ? sortedMedia.slice(0, BINDER_PAGE_SIZE) : sortedMedia)
     : sortedMedia.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const [coverSamples, setCoverSamples] = useState(() => new Map<string, Uint8ClampedArray | null>());
-  const recordCover = (src: string, image: HTMLImageElement) => {
-    if (!src.startsWith("/api/stream?") || coverSamples.has(src)) return;
+  const coverSamplesRef = useRef(new Map<string, Uint8ClampedArray | null>());
+  const coverPendingRef = useRef(new Map<string, Uint8ClampedArray | null>());
+  const coverCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const coverFlushRafRef = useRef(0);
+  useEffect(() => () => {
+    if (coverFlushRafRef.current) cancelAnimationFrame(coverFlushRafRef.current);
+  }, []);
+  const recordCover = useCallback((src: string, image: HTMLImageElement) => {
+    if (!src.startsWith("/api/stream?") || coverSamplesRef.current.has(src) || coverPendingRef.current.has(src)) return;
     let pixels: Uint8ClampedArray | null = null;
     try {
-      const thumbnail = document.createElement("canvas");
-      thumbnail.width = thumbnail.height = 8;
-      const context = thumbnail.getContext("2d");
+      let canvas = coverCanvasRef.current;
+      if (!canvas) {
+        canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 8;
+        coverCanvasRef.current = canvas;
+      }
+      const context = canvas.getContext("2d", { willReadFrequently: true });
       if (context) {
+        context.clearRect(0, 0, 8, 8);
         context.drawImage(image, 0, 0, 8, 8);
-        pixels = context.getImageData(0, 0, 8, 8).data;
+        pixels = new Uint8ClampedArray(context.getImageData(0, 0, 8, 8).data);
       }
     } catch { /* 외부 이미지의 픽셀에 접근할 수 없는 경우 저장된 주소만 비교한다. */ }
-    setCoverSamples(previous => {
-      if (previous.has(src)) return previous;
-      const next = new Map(previous);
-      next.set(src, pixels);
-      if (next.size > 240) next.delete(next.keys().next().value!);
-      return next;
-    });
-  };
+    coverPendingRef.current.set(src, pixels);
+    if (!coverFlushRafRef.current) {
+      coverFlushRafRef.current = requestAnimationFrame(() => {
+        coverFlushRafRef.current = 0;
+        const batch = coverPendingRef.current;
+        if (!batch.size) return;
+        coverPendingRef.current = new Map();
+        setCoverSamples(previous => {
+          const next = new Map(previous);
+          for (const [k, v] of batch) {
+            if (!next.has(k)) next.set(k, v);
+            if (!coverSamplesRef.current.has(k)) coverSamplesRef.current.set(k, v);
+          }
+          while (next.size > 240) {
+            const oldest = next.keys().next().value;
+            if (oldest === undefined) break;
+            next.delete(oldest);
+            coverSamplesRef.current.delete(oldest);
+          }
+          return next;
+        });
+      });
+    }
+  }, []);
   const sharesArtist = (left?: MediaItem, right?: MediaItem) => Boolean(
     left?.person?.id && left.person.id === right?.person?.id && left.thumbnailPath && right.thumbnailPath,
   );
@@ -339,11 +375,11 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
 
   // 여러 개 선택: 삭제 등으로 목록에서 사라진 영상은 선택에서도 뺀다
   const visibleSelectedIds = [...selectedIds].filter(id => initialMedia.some(m => m.id === id));
-  const toggleSelect = (id: string) => setSelectedIds(prev => {
+  const toggleSelect = useCallback((id: string) => setSelectedIds(prev => {
     const next = new Set(prev);
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
-  });
+  }), []);
   const exitSelectMode = () => { setSelectMode(false); setSelectedIds(new Set()); };
 
   // 2번: 페이지 이동 시 목록 상단으로 스크롤
@@ -441,7 +477,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
       </div>}
 
       {/* 검색 + 정렬 — 홈 맨 위에 두고, 검색·필터·정렬을 바꾸면 아래 피드 대신 결과 목록이 바로 올라온다 */}
-      <div className="library-toolbar" role="search">
+      <div className={`library-toolbar${showFeed ? " is-home-compact" : ""}`} role="search">
         <div className="input-group has-action library-search">
           <Icon name="search" size={18} className="input-icon" />
           <input
@@ -660,16 +696,65 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
       {/* 추천·보다 만 영상·가로 줄 — 조건 없이 첫 페이지를 볼 때만 */}
       {showFeed && (
         <>
-          {featured && <div id="today-pick"><HomeHero
-            key={`${featured.id}:${openComparison}:${initialComparison?.stageId ?? ""}:${initialComparison?.start ?? ""}`}
-            initialComparison={initialComparison}
-            initiallyOpen={openComparison} media={featured} reason={feed.featuredReason} stages={stageOptions.flatMap(option => {
-            const media = feedSource.find(item => item.id === option.id);
-            return media ? [{ media, scenes: option.scenes }] : [];
-          })} /></div>}
+          <div className="mz-bento">
+            {(featured || gachaPool.length > 0 || encoreTicket) && (
+              <div className="mz-bento-top">
+                {featured && (
+                  <div className="mz-bento-hero" id="today-pick">
+                    <HomeHero
+                      key={`${featured.id}:${openComparison}:${initialComparison?.stageId ?? ""}:${initialComparison?.start ?? ""}`}
+                      initialComparison={initialComparison}
+                      initiallyOpen={openComparison}
+                      media={featured}
+                      reason={feed.featuredReason}
+                      stages={stageOptions.flatMap(option => {
+                        const media = feedSource.find(item => item.id === option.id);
+                        return media ? [{ media, scenes: option.scenes }] : [];
+                      })}
+                    />
+                  </div>
+                )}
+                {(gachaPool.length > 0 || encoreTicket) && (
+                  <div className="mz-bento-side">
+                    {gachaPool.length > 0 && <BlindPackGacha items={gachaPool} />}
+                    {encoreTicket}
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="mz-bento-strip">
+              <Link href="/lookbook" className="mz-feature-tile">
+                <span className="mz-feature-thumb" aria-hidden="true">
+                  {lookbookTeaser ? (
+                    <Image src={`/api/media/${lookbookTeaser.mediaId}/outfits/${lookbookTeaser.id}`} alt="" fill unoptimized sizes="72px" />
+                  ) : (
+                    <Icon name="image" size={24} />
+                  )}
+                  <span className="mz-feature-dot">1</span>
+                </span>
+                <span className="mz-feature-body">
+                  <span className="mz-kicker">STAGE LOOKBOOK</span>
+                  <strong>{lookbookTeaser ? `${lookbookTeaser.personName ? `${lookbookTeaser.personName} · ` : ""}무대 착장 ${lookbookTeaser.outfitCount}컷` : "무대 착장 룩북 둘러보기"}</strong>
+                  <p>영상 속 의상·브랜드·장면 포인트를 한 번에 확인</p>
+                </span>
+                <Icon name="chevronRight" size={18} className="mz-feature-arrow" />
+              </Link>
+              <Link href="/versus" className="mz-feature-tile">
+                <span className="mz-feature-thumb" aria-hidden="true">
+                  <Icon name="zap" size={24} />
+                </span>
+                <span className="mz-feature-body">
+                  <span className="mz-kicker">15s STAGE VERSUS</span>
+                  <strong>15초 무대 밸런스 게임</strong>
+                  <p>같은 곡·레전드 직캠 4강/8강으로 오늘의 원픽 뽑기</p>
+                </span>
+                <Icon name="chevronRight" size={18} className="mz-feature-arrow" />
+              </Link>
+            </div>
+          </div>
           {stageSpread}
+          <ColorMoodExplorer items={feedSource} />
           {session && !openComparison && <FollowedStages key={session.id} userId={session.id} />}
-          {encoreTicket}
           <ContinueWatching items={continueWatching} />
           <nav className="discovery-jump-links" aria-label="영상 둘러보기">
             {latestRow && <a href="#new-videos">새 영상</a>}
@@ -697,7 +782,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
             <MediaRow key={row.kind} kind={row.kind} title={row.title} items={row.items} isNew={m => isAddedSince(m, newSince)} />
           ))}
           <div className="discovery-library-link">
-            <div><h2>마음에 드는 영상을 더 찾아보세요.</h2><p>{initialMedia.length.toLocaleString()}개의 영상을 인물과 태그로 둘러볼 수 있어요.</p></div>
+            <div><h2>마음에 드는 영상을 더 찾아보세요.</h2><p>{libraryTotal.toLocaleString()}개의 영상을 인물과 태그로 둘러볼 수 있어요.</p></div>
             <Link href="/library" className="btn btn-secondary">전체 영상 보기 <Icon name="chevronRight" size={16} /></Link>
           </div>
           {session === null && (

@@ -27,6 +27,16 @@ const state = globalTranscode.__mediaTranscode ??= { pending: new Set(), skipped
 
 export const hasLowQuality = (filePath: string | null | undefined) => Boolean(filePath) && fs.existsSync(lowQualityPath(filePath!));
 
+export async function hasLowQualityAsync(filePath: string | null | undefined): Promise<boolean> {
+  if (!filePath) return false;
+  try {
+    await fs.promises.access(lowQualityPath(filePath));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** 720p 사본이 없으면 만들기를 대기열에 넣는다 */
 export function requestLowQuality(media: TranscodeMedia): LowQualityStatus {
   if (hasLowQuality(media.filePath)) return "ready";

@@ -1,0 +1,347 @@
+/* 비모달 플로팅 창: 뒤 영상 플레이어를 자유롭게 조작할 수 있고 × 버튼으로만 닫힘 */
+.dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  margin: auto;
+  padding: 0;
+  width: min(56rem, 94vw);
+  height: fit-content;
+  max-height: 90dvh;
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  background: var(--surface-1);
+  color: var(--foreground);
+  box-shadow: var(--shadow-lg);
+}
+
+.panel {
+  display: grid;
+  gap: 1rem;
+  padding: 1.15rem 1.25rem;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+  /* 끌어서 창을 옮기는 손잡이 */
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+
+.header button {
+  cursor: pointer;
+}
+
+.kicker {
+  display: block;
+  font-family: var(--font-lcd, ui-monospace, Consolas, monospace);
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--primary-text);
+  letter-spacing: 0.06em;
+}
+
+.header h2 {
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.85fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.controls {
+  display: grid;
+  gap: 1rem;
+}
+
+.captureBox,
+.section {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.captureBox {
+  padding: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.captureTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.captureActions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.transport {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.timeReadout {
+  padding: 0.2rem 0.55rem;
+  border-radius: var(--radius-xs);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  font-family: var(--font-lcd, ui-monospace, Consolas, monospace);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--primary-text);
+}
+
+.hint {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.shotList {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.shotThumb {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: #000;
+}
+
+.shotThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.shotThumb span {
+  position: absolute;
+  left: 0.25rem;
+  bottom: 0.2rem;
+  padding: 0.05rem 0.25rem;
+  border-radius: 3px;
+  background: rgb(0 0 0 / 72%);
+  color: #fff;
+  font-family: var(--font-lcd, ui-monospace, Consolas, monospace);
+  font-size: 0.65rem;
+}
+
+.shotThumb button {
+  position: absolute;
+  top: 0.2rem;
+  right: 0.2rem;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 72%);
+  color: #fff;
+  cursor: pointer;
+}
+
+.frameGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.frameBtn {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+}
+
+.frameBtn strong {
+  font-size: 0.85rem;
+}
+
+.frameBtn span {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.frameBtn[aria-pressed="true"] {
+  border-color: var(--primary-text);
+  background: var(--primary-soft);
+}
+
+.field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  font-size: 0.82rem;
+}
+
+.toggles label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 0.35rem;
+}
+
+.previewWrap {
+  display: grid;
+  justify-items: center;
+  gap: 0.45rem;
+  padding: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.previewLabel {
+  font-family: var(--font-lcd, ui-monospace, Consolas, monospace);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.canvas {
+  max-width: 100%;
+  max-height: 58dvh;
+  width: auto;
+  height: auto;
+  display: block;
+  border-radius: var(--radius-xs);
+  box-shadow: var(--shadow);
+}
+
+.previewStage {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  user-select: none;
+  touch-action: none;
+}
+
+.stickerLayer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+}
+
+.decoSticker {
+  position: absolute;
+  cursor: grab;
+  line-height: 1;
+  color: var(--primary-text);
+  touch-action: none;
+}
+
+.decoSticker:active {
+  cursor: grabbing;
+}
+
+.decoBadge {
+  padding: 0.22rem 0.5rem;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--primary-text);
+  background: #fff;
+  color: #181a24;
+  font-family: var(--font-lcd, ui-monospace, Consolas, monospace);
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 24%);
+}
+
+.decoSticker.isSelected {
+  outline: 2px dashed var(--primary-strong);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
+.palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.paletteChip {
+  min-height: 30px;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--foreground);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.paletteChip:hover {
+  border-color: var(--primary-text);
+  background: var(--primary-soft);
+}
+
+.inspector {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 0.76rem;
+}
+
+.inspector label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1 1 8rem;
+}
+
+.inspector input {
+  width: 100%;
+  accent-color: var(--primary);
+}
+
+@media (max-width: 760px) {
+  .body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

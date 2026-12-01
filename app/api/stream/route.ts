@@ -24,7 +24,57 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 // 썸네일 주소에는 경로 해시(v=)가 붙어 파일이 바뀌면 주소도 바뀌므로 오래 캐시해도 안전하다 (lib/media-url.ts)
-const THUMB_CACHE_CONTROL = "private, no-store";
+const PRIVATE_NO_STORE = "private, no-store";
+
+function isSafeExternalRedirect(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return false;
+    if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0$)/.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)) return false;
+    if (host === "::1" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildAssetCacheHeaders(isHidden: boolean, kind: "thumb" | "preview" | "media", versioned: boolean, etag: string): Record<string, string> {
+  if (isHidden) {
+    return { "Cache-Control": PRIVATE_NO_STORE, Vary: "Cookie", "X-Content-Type-Options": "nosniff" };
+  }
+  const cacheControl = kind === "media"
+    ? "private, max-age=300"
+    : versioned
+      ? "public, max-age=604800, immutable"
+      : "public, max-age=3600";
+  return { "Cache-Control": cacheControl, ETag: etag, Vary: "Cookie", "X-Content-Type-Options": "nosniff" };
+}
+
+function parseByteRange(range: string, fileSize: number): { start: number; end: number } | null {
+  const match = range.trim().match(/^bytes=(\d*)-(\d*)$/);
+  if (!match || fileSize <= 0) return null;
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) return null;
+
+  let start: number;
+  let end: number;
+  if (!rawStart) {
+    const suffix = Number(rawEnd);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return null;
+    start = Math.max(0, fileSize - suffix);
+    end = fileSize - 1;
+  } else {
+    start = Number(rawStart);
+    end = rawEnd ? Math.min(Number(rawEnd), fileSize - 1) : fileSize - 1;
+  }
+
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= fileSize || end < start) {
+    return null;
+  }
+  return { start, end };
+}
 
 function getDownloadFilename(requestedName: string | null, title: string, extension: string): string {
   const name = (requestedName || title)
@@ -53,14 +103,22 @@ export async function GET(req: Request) {
     const user = await getSessionUser();
     const media = await prisma.media.findFirst({ where: { id, AND: visibleMediaWhere(user) } });
     if (!media) return new NextResponse("Not found", { status: 404 });
+    const isHidden = Boolean(media.isHidden);
+    const hasVersion = searchParams.has("v");
+    const ifNoneMatch = req.headers.get("if-none-match");
 
     // 자막: 영상과 같은 이름으로 저장된 .vtt (lib/media-files.ts)
     if (type === "sub") {
       const lang = searchParams.get("lang");
       const subtitle = findSubtitleFiles(media.filePath).find(s => s.lang === lang);
       if (!subtitle) return new NextResponse("Subtitle not found", { status: 404 });
-      return new NextResponse(fs.readFileSync(subtitle.fullPath), {
-        headers: { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "private, no-store" },
+      const data = await fs.promises.readFile(subtitle.fullPath);
+      return new NextResponse(data, {
+        headers: {
+          "Content-Type": "text/vtt; charset=utf-8",
+          "Cache-Control": isHidden ? PRIVATE_NO_STORE : "private, max-age=300",
+          "X-Content-Type-Options": "nosniff",
+        },
       });
     }
 
@@ -68,8 +126,15 @@ export async function GET(req: Request) {
     if (type === "preview") {
       const previewPath = previewImagePath(media.filePath);
       if (!fs.existsSync(previewPath)) return new NextResponse("Preview not found", { status: 404 });
-      return new NextResponse(fs.readFileSync(previewPath), {
-        headers: { "Content-Type": "image/jpeg", "Cache-Control": THUMB_CACHE_CONTROL, Vary: "Cookie" },
+      const stat = await fs.promises.stat(previewPath);
+      const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;
+      const headers = buildAssetCacheHeaders(isHidden, "preview", hasVersion, etag);
+      if (!isHidden && ifNoneMatch === etag) {
+        return new NextResponse(null, { status: 304, headers });
+      }
+      const data = await fs.promises.readFile(previewPath);
+      return new NextResponse(data, {
+        headers: { "Content-Type": "image/jpeg", ...headers },
       });
     }
 
@@ -81,13 +146,18 @@ export async function GET(req: Request) {
     if (type === "video" && searchParams.get("q") === "720" && !download) {
       const lowPath = lowQualityPath(targetPath);
       if (!fs.existsSync(lowPath)) return new NextResponse("Low quality copy not ready", { status: 404 });
-      return streamFile(req, lowPath, "inline", { "Cache-Control": THUMB_CACHE_CONTROL, Vary: "Cookie" });
+      const stat = await fs.promises.stat(lowPath);
+      const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;
+      return streamFile(req, lowPath, "inline", buildAssetCacheHeaders(isHidden, "media", false, etag), stat.size);
     }
 
     // If it's an HTTP URL (like youtube thumb), redirect
     if (targetPath.startsWith("http://") || targetPath.startsWith("https://")) {
+      if (!isSafeExternalRedirect(targetPath)) {
+        return new NextResponse("Invalid redirect target", { status: 400 });
+      }
       const response = NextResponse.redirect(targetPath);
-      response.headers.set("Cache-Control", "private, no-store");
+      response.headers.set("Cache-Control", isHidden ? PRIVATE_NO_STORE : "public, max-age=3600");
       return response;
     }
 
@@ -98,11 +168,19 @@ export async function GET(req: Request) {
       return new NextResponse("File not found on disk", { status: 404 });
     }
 
-    const stat = fs.statSync(fullPath);
+    const stat = await fs.promises.stat(fullPath);
     const fileSize = stat.size;
+    const etag = `W/"${fileSize}-${Math.round(stat.mtimeMs)}"`;
 
     const ext = path.extname(fullPath).toLowerCase();
-    const cacheHeaders: Record<string, string> = { "Cache-Control": THUMB_CACHE_CONTROL, Vary: "Cookie" };
+    const kind = type === "thumb" ? "thumb" : "media";
+    const cacheHeaders = download
+      ? { "Cache-Control": PRIVATE_NO_STORE, Vary: "Cookie", "X-Content-Type-Options": "nosniff" }
+      : buildAssetCacheHeaders(isHidden, kind, hasVersion, etag);
+
+    if (!download && !isHidden && !req.headers.get("range") && ifNoneMatch === etag) {
+      return new NextResponse(null, { status: 304, headers: cacheHeaders });
+    }
 
     // Sanitize title for use as filename
     const filename = getDownloadFilename(searchParams.get("filename"), media.title || "video", ext);
@@ -113,7 +191,8 @@ export async function GET(req: Request) {
     // 내려받기는 Range를 무시하고 파일 전체를 보낸다
     return streamFile(download ? null : req, fullPath, disposition, cacheHeaders, fileSize);
   } catch (err: unknown) {
-    return new NextResponse((err as Error).message, { status: 500 });
+    console.error("[api/stream GET]", err);
+    return new NextResponse("Internal server error", { status: 500 });
   }
 }
 
@@ -123,9 +202,18 @@ function streamFile(req: Request | null, fullPath: string, disposition: string, 
   const range = req?.headers.get("range");
 
   if (range) {
-    const parts = range.replace(/bytes=/, "").split("-");
-    const start = parseInt(parts[0], 10);
-    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+    const parsed = parseByteRange(range, fileSize);
+    if (!parsed) {
+      return new NextResponse(null, {
+        status: 416,
+        headers: {
+          "Content-Range": `bytes */${fileSize}`,
+          "Accept-Ranges": "bytes",
+          ...cacheHeaders,
+        },
+      });
+    }
+    const { start, end } = parsed;
     const chunksize = (end - start) + 1;
     return new NextResponse(fileResponseStream(fullPath, start, end), {
       status: 206,
@@ -142,6 +230,7 @@ function streamFile(req: Request | null, fullPath: string, disposition: string, 
   return new NextResponse(fileResponseStream(fullPath), {
     status: 200,
     headers: {
+      "Accept-Ranges": "bytes",
       "Content-Length": fileSize.toString(),
       "Content-Type": contentType,
       "Content-Disposition": disposition,

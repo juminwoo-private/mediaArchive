@@ -9,6 +9,7 @@ import Icon from "@/components/Icon";
 import LoginRequired from "@/components/LoginRequired";
 import WatchHeatmap from "@/components/WatchHeatmap";
 import StatsRecapExporter from "@/components/StatsRecapExporter";
+import FavoriteFourCard from "@/components/FavoriteFourCard";
 import { aggregateRecap } from "@/lib/stats-recap";
 import { ensureActivitySchema, getShortsWeek, getVisitStreak } from "@/lib/user-activity";
 
@@ -34,7 +35,7 @@ export default async function StatsPage() {
   const visible = visibleMediaWhere(user);
   await ensureActivitySchema();
 
-  const [progress, favoriteCount, playlistCount, streak, shorts] = await Promise.all([
+  const [progress, favoriteCount, playlistCount, streak, shorts, favRows, fallbackMedia] = await Promise.all([
     prisma.watchProgress.findMany({
       where: { userId: user.id, media: visible },
       orderBy: { updatedAt: "desc" },
@@ -44,7 +45,25 @@ export default async function StatsPage() {
     prisma.playlist.count({ where: { userId: user.id } }),
     getVisitStreak(user.id),
     getShortsWeek(user.id, visible),
+    prisma.favorite.findMany({
+      where: { userId: user.id, media: visible },
+      orderBy: { createdAt: "desc" },
+      take: 24,
+      select: { media: { select: { id: true, title: true, thumbnailPath: true, person: { select: { name: true } } } } },
+    }),
+    prisma.media.findMany({
+      where: { AND: [visible, { type: "VIDEO" }] },
+      orderBy: { viewCount: "desc" },
+      take: 24,
+      select: { id: true, title: true, thumbnailPath: true, person: { select: { name: true } } },
+    }),
   ]);
+  const fav4Candidates = [...new Map(
+    [...favRows.map(f => f.media), ...fallbackMedia].map(m => [
+      m.id,
+      { id: m.id, title: m.title, thumbnailPath: m.thumbnailPath, personName: m.person?.name ?? null },
+    ]),
+  ).values()].slice(0, 36);
 
   // 시청 시간은 따로 기록하지 않으므로 "마지막 재생 위치(다 봤으면 길이)"로 어림한다
   const week = progress.filter(p => p.updatedAt >= weekAgo);
@@ -103,6 +122,7 @@ export default async function StatsPage() {
       </div>
 
       <StatsRecapExporter data={{ ...recap, username: user.username, streak, topPersons: topPersons.map(({ name, count }) => ({ name, count })) }} />
+      <FavoriteFourCard userId={user.id} username={user.username} candidates={fav4Candidates} />
       <WatchHeatmap dailyCounts={recap.dailyCounts} />
 
       <section className="card stats-top" aria-labelledby="stats-top-title">

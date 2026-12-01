@@ -1,23 +1,66 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser, unauthorized } from "@/lib/api-auth";
-import { findDuplicateMedia } from "@/lib/media-db";
+import { createMediaWithRelations, findDuplicateMedia } from "@/lib/media-db";
 import { kickQueue, type JobOptions } from "@/lib/download-queue";
 import { canViewMedia, visibleMediaWhere } from "@/lib/media-visibility";
+import { ALLOWED_MEDIA_QUALITIES, validateExternalMediaUrl } from "@/lib/url-safety";
+import { fallbackTitleFromUrl, isExternalLinkPath } from "@/lib/external-media";
+import { fetchQuickLinkMetadata, fetchYouTubeChaptersFast, youtubeFallbackThumbnail } from "@/lib/external-metadata";
+import { getYouTubeVideoId } from "@/lib/media-url";
+import { saveChaptersIfUntouched } from "@/lib/media-markers";
 
 export const dynamic = "force-dynamic";
 
-/** 다운로드를 대기열에 추가한다. 실제 다운로드는 서버에서 백그라운드로 진행된다 (lib/download-queue.ts) */
+const cleanOptionalText = (value: unknown, maxLen: number): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, maxLen) : undefined;
+};
+
+/**
+ * 영상을 등록한다.
+ * - saveMode === "link": 파일 다운로드 없이 링크 메타데이터만 즉시 Media로 저장한다 (filePath: "").
+ * - 기본("download"): 서버 백그라운드 다운로드 대기열에 추가한다 (lib/download-queue.ts).
+ */
 export async function POST(req: Request) {
   try {
     const user = await getSessionUser();
     if (!user) return unauthorized();
-    const { url, memo, tagsString, personName, quality, recordedAt, subtitles, title, thumbnailUrl } = await req.json();
-    if (!url) {
-      return NextResponse.json({ error: "URL is required" }, { status: 400 });
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    }
+    const {
+      url: rawUrl,
+      memo,
+      tagsString,
+      personName,
+      quality,
+      recordedAt,
+      subtitles,
+      title,
+      thumbnailUrl,
+      saveMode,
+      durationSec,
+    } = body as Record<string, unknown>;
+    const urlCheck = validateExternalMediaUrl(rawUrl);
+    if (!urlCheck.ok) {
+      return NextResponse.json({ error: urlCheck.error }, { status: 400 });
+    }
+    const url = urlCheck.url;
+
+    const safeQuality = typeof quality === "string" && ALLOWED_MEDIA_QUALITIES.has(quality) ? quality : "best";
+    let safeThumbnailUrl: string | null = null;
+    if (typeof thumbnailUrl === "string" && thumbnailUrl.trim()) {
+      const thumbCheck = validateExternalMediaUrl(thumbnailUrl, { httpsOnly: true });
+      if (!thumbCheck.ok) {
+        return NextResponse.json({ error: thumbCheck.error }, { status: 400 });
+      }
+      safeThumbnailUrl = thumbCheck.url;
     }
 
-    // Duplicate check before queueing (YouTube는 주소 형식이 달라도 영상 ID로 비교)
+    // Duplicate check before queueing/creating (YouTube는 주소 형식이 달라도 영상 ID로 비교)
     const existing = await findDuplicateMedia(url);
     if (existing) {
       return NextResponse.json(
@@ -30,15 +73,81 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "이미 대기열에 있는 링크입니다." }, { status: 409 });
     }
 
-    const options: JobOptions = { personName, tagsString, memo, recordedAt: recordedAt || null, subtitles: Boolean(subtitles) };
+    const safePersonName = cleanOptionalText(personName, 120);
+    const safeTagsString = cleanOptionalText(tagsString, 500);
+    const safeMemo = cleanOptionalText(memo, 4000);
+    const safeRecordedAt = cleanOptionalText(recordedAt, 64);
+    const safeTitle = cleanOptionalText(title, 300);
+
+    if (saveMode === "link") {
+      const videoId = getYouTubeVideoId(url);
+      const parsedDuration =
+        typeof durationSec === "number" && Number.isFinite(durationSec) && durationSec > 0
+          ? Math.round(durationSec)
+          : null;
+
+      let quickMeta: Awaited<ReturnType<typeof fetchQuickLinkMetadata>> | null = null;
+      if (!safeTitle || (!safeThumbnailUrl && videoId) || (!parsedDuration && videoId && process.env.YOUTUBE_API_KEY?.trim())) {
+        quickMeta = await fetchQuickLinkMetadata(url);
+      }
+
+      const finalTitle = safeTitle || quickMeta?.title || fallbackTitleFromUrl(url);
+      const rawThumb =
+        safeThumbnailUrl ??
+        quickMeta?.thumbnailUrl ??
+        (videoId ? youtubeFallbackThumbnail(videoId) : null);
+      let finalThumbnail: string | null = null;
+      if (rawThumb) {
+        const check = validateExternalMediaUrl(rawThumb, { httpsOnly: true });
+        if (check.ok) finalThumbnail = check.url;
+      }
+
+      const rawRecorded = safeRecordedAt ?? quickMeta?.publishedDate ?? null;
+      const validRecordedAt = rawRecorded && !Number.isNaN(Date.parse(rawRecorded)) ? rawRecorded : null;
+
+      const finalDuration = parsedDuration ?? quickMeta?.durationSec ?? null;
+      const media = await createMediaWithRelations({
+        title: finalTitle,
+        filePath: "",
+        thumbnailPath: finalThumbnail,
+        sourceUrl: url,
+        memo: safeMemo ?? null,
+        recordedAt: validRecordedAt,
+        personName: safePersonName,
+        tagsString: safeTagsString,
+        userId: user.id,
+        durationSec: finalDuration,
+        width: null,
+        height: null,
+        fileSize: null,
+      });
+
+      if (quickMeta?.chapters && quickMeta.chapters.length > 0) {
+        await saveChaptersIfUntouched(media.id, quickMeta.chapters).catch(() => {});
+      } else if (videoId) {
+        void fetchYouTubeChaptersFast(url, finalDuration)
+          .then(chapters => (chapters.length > 0 ? saveChaptersIfUntouched(media.id, chapters) : undefined))
+          .catch(() => {});
+      }
+
+      return NextResponse.json({ media }, { status: 201 });
+    }
+
+    const options: JobOptions = {
+      personName: safePersonName,
+      tagsString: safeTagsString,
+      memo: safeMemo,
+      recordedAt: safeRecordedAt ?? null,
+      subtitles: Boolean(subtitles),
+    };
     const job = await prisma.downloadJob.create({
       data: {
         url,
-        quality: quality || "best",
+        quality: safeQuality,
         options: JSON.stringify(options),
         // 미리보기에서 받은 제목·썸네일로 대기열 목록을 바로 알아볼 수 있게 한다
-        title: typeof title === "string" ? title : null,
-        thumbnailUrl: typeof thumbnailUrl === "string" ? thumbnailUrl : null,
+        title: safeTitle ?? null,
+        thumbnailUrl: safeThumbnailUrl,
         userId: user?.id ?? null,
       },
     });
@@ -46,23 +155,50 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ job }, { status: 202 });
   } catch (error: unknown) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+    console.error("[api/media POST]", error);
+    return NextResponse.json({ error: "요청을 처리하지 못했습니다." }, { status: 500 });
   }
 }
 
-export async function GET() {
+export async function GET(req?: Request) {
   try {
     const user = await getSessionUser();
-    const media = await prisma.media.findMany({
+    const requestedLimit = req?.url ? Number(new URL(req.url).searchParams.get("limit")) : NaN;
+    const take = Number.isFinite(requestedLimit) && requestedLimit > 0
+      ? Math.min(500, Math.floor(requestedLimit))
+      : 200;
+    const rows = await prisma.media.findMany({
       where: visibleMediaWhere(user),
       orderBy: { createdAt: "desc" },
-      include: {
-        person: true,
-        tags: { include: { tag: true } }
-      }
+      take,
+      select: {
+        id: true,
+        title: true,
+        type: true,
+        filePath: true,
+        thumbnailPath: true,
+        sourceUrl: true,
+        memo: true,
+        recordedAt: true,
+        createdAt: true,
+        viewCount: true,
+        isHidden: true,
+        userId: true,
+        durationSec: true,
+        width: true,
+        height: true,
+        fileSize: true,
+        person: { select: { id: true, name: true, profileImage: true } },
+        tags: { select: { tagId: true, tag: { select: { id: true, name: true } } } },
+      },
     });
-    return NextResponse.json(media);
+    const media = rows.map(({ filePath, ...rest }) => ({
+      ...rest,
+      isExternal: isExternalLinkPath(filePath),
+    }));
+    return NextResponse.json(media, { headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } });
   } catch (error: unknown) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+    console.error("[api/media GET]", error);
+    return NextResponse.json({ error: "목록을 불러오지 못했습니다." }, { status: 500 });
   }
 }

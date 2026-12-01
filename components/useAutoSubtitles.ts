@@ -12,7 +12,6 @@ const POLL_MS = 4_000;
 interface AutoSubtitleInfo {
   status: AutoSubtitleStatus;
   cancelling?: boolean;
-  translator?: "api" | "antigravity-cli";
   progress: number;
   stage?: string;
   transcribedSeconds?: number;
@@ -58,7 +57,7 @@ export function useAutoSubtitles(videoRef: RefObject<HTMLVideoElement | null>, m
     setNotice(info.notice);
     setUntranslated(info.untranslated);
     setStage(info.stage || info.status);
-    setSummary(`받아쓰기 ${Math.floor((info.transcribedSeconds || 0) / 60)}분 · 번역 ${info.translatedCues || 0}/${info.totalCues || 0}줄${info.translator === "antigravity-cli" ? " · Antigravity" : ""}`);
+    setSummary(`받아쓰기 ${Math.floor((info.transcribedSeconds || 0) / 60)}분 · 번역 ${info.translatedCues || 0}/${info.totalCues || 0}줄`);
     const windows = [...(info.completedWindows || [])].sort((a, b) => a - b);
     const groups: { start: number; end: number }[] = [];
     for (const window of windows) {

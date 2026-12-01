@@ -17,6 +17,13 @@ function player(status, language, cueCount = 0, canEdit = true) {
     "@/components/ChapterList": { __esModule: true, default: Empty },
     "@/components/OutfitPanel": { __esModule: true, default: Empty },
     "@/components/TranscriptPanel": { __esModule: true, default: Empty },
+    "@/components/FourCutExporter": { __esModule: true, default: Empty },
+    "@/components/ReactionBar": {
+      __esModule: true,
+      ReactionBar: Empty,
+      ReactionOverlay: Empty,
+      useMediaReactions: () => ({ buckets: [], total: 0, showOverlay: true, setShowOverlay() {}, floating: [], stamp: async () => {}, sending: false }),
+    },
     "@/components/useAutoSubtitles": { AUTO_TRACK_LANG: "ko-auto", AUTO_TRACK_LABEL: "한국어 (자동 번역)", useAutoSubtitles: () => auto },
   });
   const VideoPlayer = load("components/VideoPlayer.tsx").default;

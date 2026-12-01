@@ -39,7 +39,9 @@ export default function CommentSection({ mediaId }: { mediaId: string }) {
   const toast = useToast();
   const [comments, setComments] = useState<Comment[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
+  const [pageState, setPageState] = useState<{ mediaId: string; page: number }>({ mediaId, page: 1 });
+  const page = pageState.mediaId === mediaId ? pageState.page : 1;
+  const [reloadToken, setReloadToken] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [newContent, setNewContent] = useState("");
@@ -50,24 +52,37 @@ export default function CommentSection({ mediaId }: { mediaId: string }) {
   const [editError, setEditError] = useState("");
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchComments(page);
-  }, [mediaId, page]);
+  const setPage = (next: number | ((current: number) => number)) => {
+    setPageState(prev => {
+      const base = prev.mediaId === mediaId ? prev.page : 1;
+      const value = typeof next === "function" ? next(base) : next;
+      return { mediaId, page: Math.max(1, value) };
+    });
+  };
 
-  async function fetchComments(targetPage: number) {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/comments/${mediaId}?page=${targetPage}`);
-      const data = await res.json();
-      setComments(Array.isArray(data.comments) ? data.comments : []);
-      setTotal(data.total ?? 0);
-      setTotalPages(data.totalPages ?? 1);
-    } catch {
-      setComments([]);
-    } finally {
-      setLoading(false);
-    }
-  }
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    fetch(`/api/comments/${mediaId}?page=${page}`, { signal: controller.signal })
+      .then(res => res.json())
+      .then(data => {
+        if (!active) return;
+        setComments(Array.isArray(data.comments) ? data.comments : []);
+        setTotal(data.total ?? 0);
+        setTotalPages(data.totalPages ?? 1);
+      })
+      .catch(() => {
+        if (!active || controller.signal.aborted) return;
+        setComments([]);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [mediaId, page, reloadToken]);
 
   async function handleSubmit(e?: React.FormEvent) {
     e?.preventDefault();
@@ -86,9 +101,10 @@ export default function CommentSection({ mediaId }: { mediaId: string }) {
         return;
       }
       setNewContent("");
+      setLoading(true);
       // 새 댓글은 최신순이므로 1페이지로 이동
-      setPage(1);
-      await fetchComments(1);
+      if (page !== 1) setPage(1);
+      else setReloadToken(n => n + 1);
     } catch {
       setSubmitError("댓글 작성에 실패했습니다");
     } finally {
@@ -124,7 +140,8 @@ export default function CommentSection({ mediaId }: { mediaId: string }) {
         return;
       }
       setEditingId(null);
-      await fetchComments(page);
+      setLoading(true);
+      setReloadToken(n => n + 1);
     } catch {
       setEditError("수정에 실패했습니다");
     }
@@ -141,10 +158,11 @@ export default function CommentSection({ mediaId }: { mediaId: string }) {
         return;
       }
       toast("댓글을 삭제했습니다", "success");
+      setLoading(true);
       // 현재 페이지에 댓글이 1개뿐이었고 1페이지가 아니면 이전 페이지로
       const newPage = comments.length === 1 && page > 1 ? page - 1 : page;
-      setPage(newPage);
-      await fetchComments(newPage);
+      if (newPage !== page) setPage(newPage);
+      else setReloadToken(n => n + 1);
     } catch {
       toast("댓글 삭제에 실패했습니다", "error");
     }
@@ -311,7 +329,7 @@ export default function CommentSection({ mediaId }: { mediaId: string }) {
           <button
             type="button"
             className="page-btn"
-            onClick={() => setPage((p) => p - 1)}
+            onClick={() => { setLoading(true); setPage(p => p - 1); }}
             disabled={page <= 1}
             aria-label="이전 댓글 페이지"
           >
@@ -324,7 +342,7 @@ export default function CommentSection({ mediaId }: { mediaId: string }) {
           <button
             type="button"
             className="page-btn"
-            onClick={() => setPage((p) => p + 1)}
+            onClick={() => { setLoading(true); setPage(p => p + 1); }}
             disabled={page >= totalPages}
             aria-label="다음 댓글 페이지"
           >

@@ -4,6 +4,7 @@ import { parseSearchQuery, RESOLUTION_FILTERS, type LibraryFilter } from "@/lib/
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import type { SessionUser } from "@/lib/api-auth";
 import { refreshLibrarySearch } from "@/lib/library-search";
+import { isExternalLinkPath } from "@/lib/external-media";
 
 export function libraryWhere(filter: LibraryFilter, user: SessionUser | null): Prisma.MediaWhereInput {
   const conditions: Prisma.MediaWhereInput[] = [visibleMediaWhere(user)];
@@ -27,23 +28,38 @@ export function libraryWhere(filter: LibraryFilter, user: SessionUser | null): P
 
 export const libraryItemSelect = {
   id: true, title: true, type: true, thumbnailPath: true, sourceUrl: true, createdAt: true, recordedAt: true,
-  viewCount: true, durationSec: true, fileSize: true, width: true, height: true, userId: true, memo: true,
+  viewCount: true, durationSec: true, fileSize: true, width: true, height: true, userId: true, isHidden: true, memo: true,
   person: { select: { id: true, name: true, profileImage: true } },
   tags: { select: { tagId: true, tag: { select: { name: true } } } },
   markers: { select: { label: true, startSec: true }, orderBy: { startSec: "asc" as const } },
   _count: { select: { comments: true } },
 } satisfies Prisma.MediaSelect;
 
+export const libraryItemDbSelect = {
+  ...libraryItemSelect,
+  filePath: true,
+} satisfies Prisma.MediaSelect;
+
+/** 서버 전용 filePath를 클라이언트로 넘기지 않고 외부 링크 여부(isExternal)만 노출한다. */
+export function toLibraryItem<T extends { filePath: string }>(row: T): Omit<T, "filePath"> & { isExternal: boolean } {
+  const { filePath, ...rest } = row;
+  return { ...rest, isExternal: isExternalLinkPath(filePath) };
+}
+
+export function libraryOrderBy(sort: string): Prisma.MediaOrderByWithRelationInput[] {
+  const [field, order] = sort.split("_");
+  const direction = order === "asc" ? "asc" : "desc";
+  const sortable = ["createdAt", "recordedAt", "viewCount", "durationSec", "fileSize", "height"];
+  return [{ [sortable.includes(field) ? field : "createdAt"]: direction }, { createdAt: "desc" }, { id: "asc" }];
+}
+
 export async function queryLibrary(filter: LibraryFilter, user: SessionUser | null, page = 1, pageSize = 24) {
   if (parseSearchQuery(filter.q).length) await refreshLibrarySearch();
   const where = libraryWhere(filter, user);
-  const [field, order] = filter.sort.split("_");
-  const direction = order === "asc" ? "asc" : "desc";
-  const sortable = ["createdAt", "recordedAt", "viewCount", "durationSec", "fileSize", "height"];
-  const orderBy: Prisma.MediaOrderByWithRelationInput[] = [{ [sortable.includes(field) ? field : "createdAt"]: direction }, { createdAt: "desc" }, { id: "asc" }];
+  const orderBy = libraryOrderBy(filter.sort);
   const size = Math.min(120, Math.max(1, Math.floor(pageSize)));
   const total = await prisma.media.count({ where });
   const currentPage = Math.min(Math.max(1, Math.floor(page)), Math.max(1, Math.ceil(total / size)));
-  const items = await prisma.media.findMany({ where, orderBy, select: libraryItemSelect, skip: (currentPage - 1) * size, take: size });
-  return { items, total, page: currentPage, pageSize: size };
+  const rows = await prisma.media.findMany({ where, orderBy, select: libraryItemDbSelect, skip: (currentPage - 1) * size, take: size });
+  return { items: rows.map(toLibraryItem), total, page: currentPage, pageSize: size };
 }

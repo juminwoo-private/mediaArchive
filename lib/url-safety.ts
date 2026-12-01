@@ -1,0 +1,76 @@
+export const ALLOWED_MEDIA_QUALITIES = new Set(["best", "1080p", "720p", "480p", "audio"]);
+
+function isPrivateOrLocalHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!host) return true;
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+
+  // IPv6 loopback / unique local / link-local
+  if (host.includes(":")) {
+    if (host === "::" || host === "::1" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+      return true;
+    }
+    if (host.startsWith("::ffff:")) {
+      return isPrivateOrLocalHost(host.slice("::ffff:".length));
+    }
+    return false;
+  }
+
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!ipv4) return false;
+  const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / Tailscale
+  return false;
+}
+
+export function validateExternalMediaUrl(
+  raw: unknown,
+  options?: { httpsOnly?: boolean },
+): { ok: true; url: string } | { ok: false; error: string } {
+  if (typeof raw !== "string") {
+    return { ok: false, error: "유효한 URL 문자열을 입력해 주세요." };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || trimmed.startsWith("-")) {
+    return { ok: false, error: "올바르지 않은 URL 형식입니다." };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "올바르지 않은 URL 형식입니다." };
+  }
+
+  const allowedProtocols = options?.httpsOnly ? ["https:"] : ["http:", "https:"];
+  if (!allowedProtocols.includes(parsed.protocol)) {
+    return { ok: false, error: options?.httpsOnly ? "https:// 주소만 허용됩니다." : "http:// 또는 https:// 주소만 허용됩니다." };
+  }
+
+  if (parsed.username || parsed.password || isPrivateOrLocalHost(parsed.hostname)) {
+    return { ok: false, error: "내부 네트워크나 허용되지 않은 호스트 주소는 사용할 수 없습니다." };
+  }
+
+  return { ok: true, url: parsed.toString() };
+}
+
+export function isMissavUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      /(^|\.)missav\d*\.(com|ws|ai|live)$/i.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}

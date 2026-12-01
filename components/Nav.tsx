@@ -11,6 +11,7 @@ import { onDownloadDone, useDownloads } from "@/lib/use-downloads";
 import { startVisit } from "@/lib/use-new-since";
 import SecretModeToggle from "@/components/SecretModeToggle";
 import CommandPalette from "@/components/CommandPalette";
+import ThemeQuickSwitch from "@/components/ThemeQuickSwitch";
 
 interface NavLink {
   href: string;
@@ -26,8 +27,9 @@ const LINKS: NavLink[] = [
   { href: "/", label: "홈", icon: "home" },
   { href: "/library", label: "보관함", icon: "photoCards" },
   { href: "/shorts", label: "쇼츠", icon: "verticalVideo" },
+  { href: "/lookbook", label: "무대 룩북", icon: "image" },
+  { href: "/versus", label: "무대 VS", icon: "zap", inUserMenu: true },
   { href: "/discover", label: "영상 탐색", icon: "search" },
-  { href: "/lookbook", label: "무대 룩북", icon: "image", inUserMenu: true },
   { href: "/playlists", label: "재생목록", icon: "listVideo", access: "user" },
   { href: "/stats", label: "나의 리포트", icon: "barChart", access: "user", inUserMenu: true },
   { href: "/downloads", label: "다운로드", icon: "download", access: "user", inUserMenu: true },
@@ -49,6 +51,7 @@ export default function Nav() {
   const { active: activeDownloads } = useDownloads(Boolean(session));
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const drawerRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -56,7 +59,7 @@ export default function Nav() {
   const links = LINKS.filter(link =>
     !link.access || (link.access === "user" ? Boolean(session) : session?.role === "ADMIN")
   );
-  const headerLinks = LINKS.filter(link => TAB_HREFS.has(link.href) || link.href === "/discover");
+  const headerLinks = links.filter(link => TAB_HREFS.has(link.href) || link.href === "/discover" || link.href === "/lookbook");
   const userMenuLinks = links.filter(link => link.inUserMenu);
   // 모바일 하단 탭은 탐색·시청 중심으로 두고, 추가·관리는 메뉴에서 연다.
   const tabLinks = links.filter(link => TAB_HREFS.has(link.href));
@@ -120,26 +123,33 @@ export default function Nav() {
         }
       }
     };
+    const prevOverflow = document.body.style.overflow;
     document.addEventListener("keydown", onKeyDown);
     document.body.style.overflow = "hidden";
     drawerRef.current?.querySelector<HTMLElement>("a, button")?.focus();
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = "";
+      document.body.style.overflow = prevOverflow;
     };
   }, [open]);
 
   const close = () => setOpen(false);
 
   const handleLogout = () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
     fetch("/api/auth/logout", { method: "POST", headers: { "ngrok-skip-browser-warning": "true" } })
       .then(() => {
         try { localStorage.setItem("media-privacy-change", String(Date.now())); } catch {}
         close(); window.location.reload();
+      })
+      .catch(() => {
+        setLoggingOut(false);
+        toast("로그아웃에 실패했습니다. 다시 시도해 주세요.", "error");
       });
   };
 
-  const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+  const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`));
 
   const badge = (href: string) =>
     href === "/downloads" && activeDownloads > 0 ? (
@@ -231,7 +241,10 @@ export default function Nav() {
           </Link>
         )}
       </nav>
-      <CommandPalette loggedIn={Boolean(session)} />
+      <div className="nav-quick-tools">
+        <ThemeQuickSwitch />
+        <CommandPalette loggedIn={Boolean(session)} />
+      </div>
 
       {/* 모바일: 시크릿 상태는 헤더에, 메뉴는 하단 탭 바의 "메뉴" 탭에서 연다 */}
       {session?.secretMode && <span className="nav-secret-status"><Icon name="lock" size={14} />시크릿 켜짐</span>}

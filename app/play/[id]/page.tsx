@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { cache } from "react";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import fs from "fs";
@@ -10,9 +10,11 @@ import { getOutfits } from "@/lib/media-outfits";
 import { outfitAnalysisStatus } from "@/lib/outfit-analysis";
 import { getSessionUser, canEditMedia, type SessionUser } from "@/lib/api-auth";
 import { getThumbnailSrc } from "@/lib/media-url";
-import { EMPTY_FILTER, filterAndSortMedia, parseLibraryFilter, toLibraryQuery, type SearchParamsRecord } from "@/lib/media-filter";
+import { getExternalPlaybackInfo, isExternalLinkPath } from "@/lib/external-media";
+import { type SearchParamsRecord } from "@/lib/media-filter";
 import { findSubtitleFiles, resolveMediaPath } from "@/lib/media-files";
 import { getUserMediaState, resumePosition, watchState, type UserMediaState } from "@/lib/library-data";
+import { loadPlayQueueWindow, type QueueNeighbor } from "@/lib/play-queue";
 import { formatDuration, formatResolution, formatMediaDate } from "@/lib/format-media";
 import { formatFileSize } from "@/lib/format-file-size";
 import Icon from "@/components/Icon";
@@ -20,14 +22,17 @@ import CommentSection from "@/components/CommentSection";
 import ViewCounter from "@/components/ViewCounter";
 import SaveMediaAs from "@/components/SaveMediaAs";
 import { PersistentPlayerSlot } from "@/components/PersistentPlayer";
+import ExternalMediaPlayer from "@/components/ExternalMediaPlayer";
+import UpgradeToLocalButton from "@/components/UpgradeToLocalButton";
 import FavoriteButton from "@/components/FavoriteButton";
 import AddToPlaylist from "@/components/AddToPlaylist";
 import MediaVisibilityButton from "@/components/MediaVisibilityButton";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { getMarkers } from "@/lib/media-markers";
 import { getPreviewInfo } from "@/lib/media-preview";
-import { hasLowQuality } from "@/lib/media-transcode";
+import { hasLowQualityAsync } from "@/lib/media-transcode";
 import { autoSubtitleInfo, autoSubtitlesAvailable } from "@/lib/auto-subtitles";
+import { libraryItemSelect } from "@/lib/library-query";
 import { pickSimilarMedia } from "@/lib/similar-media";
 import PersonAvatar from "@/components/PersonAvatar";
 import MediaRow from "@/components/MediaRow";
@@ -39,19 +44,7 @@ import { relatedStages } from "@/lib/stage-preview";
 import { publicShareOrigin, stageCompareHref } from "@/lib/share-url";
 
 type PageProps = { params: Promise<{ id: string }>; searchParams: Promise<SearchParamsRecord> };
-type NeighborMedia = { id: string; title: string; thumbnailPath: string | null };
-
-interface PlayContext {
-  prevMedia: NeighborMedia | null;
-  nextMedia: NeighborMedia | null;
-  /** 이전/다음 영상 링크에 붙여 같은 목록 순서를 이어가게 하는 쿼리스트링 */
-  listQuery: string;
-  /** 지금 보는 목록 전체 (랜덤 재생이 여기서 고른다) */
-  queue: NeighborMedia[];
-  back: { href: string; label: string };
-  /** 재생목록에서 재생 중이면 이름·순서와 목록 전체 (재생목록 패널) */
-  playlist?: { id: string; name: string; position: number; total: number; items: NeighborMedia[] };
-}
+type NeighborMedia = QueueNeighbor;
 
 // generateMetadata와 페이지가 같은 요청에서 조회 결과를 공유하도록 캐시
 const getMedia = cache(async (id: string) => {
@@ -83,82 +76,49 @@ export async function generateMetadata({ params, searchParams }: PageProps): Pro
   try { if (origin) metadataBase = new URL(origin); } catch {}
   const title = sceneTitle(media);
   const t = (await searchParams).t;
-  const time = typeof t === "string" && /^\d+$/.test(t) ? formatDuration(Number(t)) : "";
+  const parsedTime = typeof t === "string" && /^\d+(?:\.\d+)?$/.test(t) ? Number(t) : NaN;
+  const time = Number.isFinite(parsedTime) ? formatDuration(parsedTime) : "";
   const description = time ? `${time}부터 이 장면을 감상하세요.` : "미디어 아카이브에서 이 영상을 감상하세요.";
-  const thumb = getThumbnailSrc(id, media.thumbnailPath);
+  const ogTicketUrl = `/api/media/${encodeURIComponent(id)}/og-ticket${time ? `?t=${Math.floor(parsedTime)}` : ""}`;
   return {
     title: media.title,
     metadataBase,
-    openGraph: { title, description, images: thumb && (metadataBase || /^https?:\/\//i.test(thumb)) ? [thumb] : undefined },
-  };
-}
-
-const pick = (m?: NeighborMedia): NeighborMedia | null =>
-  m ? { id: m.id, title: m.title, thumbnailPath: m.thumbnailPath } : null;
-
-// ?list=재생목록 id 로 들어오면 재생목록 순서로 앞뒤 영상을 찾는다 (본인 재생목록만)
-async function getPlaylistContext(id: string, playlistId: string, user: SessionUser | null): Promise<PlayContext | null> {
-  if (!user) return null;
-  const playlist = await prisma.playlist.findUnique({
-    where: { id: playlistId },
-    include: { items: { where: { media: visibleMediaWhere(user) }, orderBy: { position: "asc" }, include: { media: { select: { id: true, title: true, thumbnailPath: true } } } } },
-  });
-  if (!playlist || playlist.userId !== user.id) return null;
-  const list = playlist.items.map(i => i.media);
-  const index = list.findIndex(m => m.id === id);
-  if (index < 0) return null;
-  return {
-    prevMedia: pick(list[index - 1]),
-    nextMedia: pick(list[index + 1]),
-    listQuery: `?list=${playlist.id}`,
-    queue: list,
-    back: { href: `/playlists/${playlist.id}`, label: "재생목록으로" },
-    playlist: { id: playlist.id, name: playlist.name, position: index + 1, total: list.length, items: list },
-  };
-}
-
-// 라이브러리 전체 (보이는 영상만). 이전/다음 영상 순서와 "비슷한 영상"에 함께 쓴다
-async function getLibraryMedia(userState: UserMediaState, user: SessionUser | null) {
-  const all = await prisma.media.findMany({
-    where: visibleMediaWhere(user),
-    select: {
-      id: true, title: true, thumbnailPath: true, memo: true, createdAt: true, recordedAt: true, viewCount: true,
-      durationSec: true, fileSize: true, height: true, userId: true, isHidden: true, sourceUrl: true, type: true,
-      person: { select: { id: true, name: true, profileImage: true } },
-      tags: { select: { tagId: true, tag: { select: { name: true } } } },
-      markers: { select: { label: true, startSec: true }, orderBy: { startSec: "asc" } },
+    openGraph: {
+      title,
+      description,
+      images: [{ url: ogTicketUrl, width: 1200, height: 630, alt: title }],
     },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [ogTicketUrl],
+    },
+  };
+}
+
+async function getTargetedCandidates(media: NonNullable<Awaited<ReturnType<typeof getMedia>>>, userState: UserMediaState, user: SessionUser | null) {
+  const tagIds = media.tags.map(t => t.tagId);
+  const song = featuredMusic(media.title, media.memo).song;
+  const songTerm = song?.match(/[\p{L}\p{N}]+/gu)?.sort((a, b) => b.length - a.length)[0];
+  const orConditions = [
+    ...(media.personId ? [{ personId: media.personId }] : []),
+    ...(tagIds.length ? [{ tags: { some: { tagId: { in: tagIds } } } }] : []),
+    ...(songTerm ? [{ title: { contains: songTerm } }, { memo: { contains: songTerm } }] : []),
+  ];
+  if (!orConditions.length) return [];
+  const rows = await prisma.media.findMany({
+    where: { AND: [visibleMediaWhere(user), { id: { not: media.id } }, { OR: orConditions }] },
+    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+    take: 48,
+    select: { ...libraryItemSelect, filePath: true },
   });
-  return all.map(m => ({
+  return rows.map(({ filePath, ...m }) => ({
     ...m,
+    isExternal: isExternalLinkPath(filePath),
     isFavorite: userState.favorites.has(m.id),
     ...(user && { watchState: watchState(userState.progress.get(m.id)) }),
   }));
-}
-
-type LibraryMedia = Awaited<ReturnType<typeof getLibraryMedia>>[number];
-
-// 라이브러리에서 보던 검색·필터·정렬 순서 기준으로 앞뒤 영상을 찾는다.
-// 현재 영상이 그 목록에 없으면(주소를 직접 연 경우 등) 전체 목록 기본 순서로 찾는다.
-function getLibraryContext(id: string, searchParams: SearchParamsRecord, all: LibraryMedia[]): PlayContext {
-  let filter = parseLibraryFilter(searchParams);
-  let list = filterAndSortMedia(all, filter);
-  let index = list.findIndex(m => m.id === id);
-  if (index < 0) {
-    filter = EMPTY_FILTER;
-    list = filterAndSortMedia(all, filter);
-    index = list.findIndex(m => m.id === id);
-  }
-
-  const fromLibrary = searchParams.from === "library";
-  const listQuery = toLibraryQuery(filter, fromLibrary ? { from: "library" } : {});
-  return {
-    prevMedia: index > 0 ? pick(list[index - 1]) : null,
-    nextMedia: index >= 0 ? pick(list[index + 1]) : null,
-    listQuery,
-    queue: list.map(m => pick(m)!),
-    back: { href: `${fromLibrary ? "/library" : "/"}${toLibraryQuery(filter)}`, label: fromLibrary ? "보관함으로" : "둘러보기로" },
-  };
 }
 
 // 하단 "이어서 보기" 카드 (이전/다음 공용)
@@ -187,36 +147,25 @@ function UpNextCard({ media, direction, listQuery }: { media: NeighborMedia; dir
 }
 
 export default async function PlayMedia({ params, searchParams }: PageProps) {
-  const { id } = await params;
+  const [{ id }, query, user] = await Promise.all([params, searchParams, getSessionUser()]);
 
   const media = await getMedia(id);
   if (!media) notFound();
 
-  const [query, user] = await Promise.all([searchParams, getSessionUser()]);
-  const userState = await getUserMediaState(user?.id ?? null);
-  const libraryMedia = await getLibraryMedia(userState, user);
-  const playlistId = typeof query.list === "string" ? query.list : "";
-  const context =
-    (playlistId && await getPlaylistContext(id, playlistId, user)) ||
-    getLibraryContext(id, query, libraryMedia);
-  const { prevMedia, nextMedia, listQuery } = context;
-  const similarMedia = pickSimilarMedia(media, libraryMedia);
-  const markers = await getMarkers(media.id);
-  const outfits = await getOutfits(media.id);
-  const outfitStatus = outfitAnalysisStatus();
-  // 검색 결과의 장면 링크(?t=초)로 들어오면 그 시각부터 재생
-  const requestedTime = typeof query.t === "string" && query.t.trim() ? Number(query.t) : NaN;
-  const startAt = Number.isFinite(requestedTime) && requestedTime >= 0 ? requestedTime : undefined;
-  const otherStage = media.type === "VIDEO"
-    ? relatedStages(media, libraryMedia.filter(item => item.type === "VIDEO"))[0]
-    : undefined;
-  const otherStageLabel = otherStage && (featuredMusic(otherStage.title, otherStage.memo).stage || otherStage.title);
-
   const canEdit = canEditMedia(user, media);
-  const fileExists = Boolean(media.filePath) && fs.existsSync(resolveMediaPath(media.filePath));
+  let fileExists = false;
+  if (media.filePath) {
+    try {
+      await fs.promises.access(resolveMediaPath(media.filePath));
+      fileExists = true;
+    } catch {
+      fileExists = false;
+    }
+  }
 
-  if (!fileExists) {
-    if (media.sourceUrl) redirect(media.sourceUrl);
+  const externalInfo = !fileExists ? getExternalPlaybackInfo(media.sourceUrl) : null;
+
+  if (!fileExists && !externalInfo) {
     return (
       <div className="empty-state">
         <div className="empty-state-icon is-danger">
@@ -237,13 +186,34 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
     );
   }
 
+  const [userState, context, markers, outfits, lowQualityReady] = await Promise.all([
+    getUserMediaState(user?.id ?? null),
+    loadPlayQueueWindow({ currentId: id, query, user }),
+    getMarkers(media.id),
+    getOutfits(media.id),
+    fileExists ? hasLowQualityAsync(media.filePath) : Promise.resolve(false),
+  ]);
+  const resolvedCandidates = await getTargetedCandidates(media, userState, user);
+  const { prevMedia, nextMedia, listQuery } = context;
+  const similarMedia = pickSimilarMedia(media, resolvedCandidates);
+  const outfitStatus = outfitAnalysisStatus();
+  // 검색 결과의 장면 링크(?t=초)로 들어오면 그 시각부터 재생
+  const requestedTime = typeof query.t === "string" && query.t.trim() ? Number(query.t) : NaN;
+  const startAt = Number.isFinite(requestedTime) && requestedTime >= 0 ? requestedTime : undefined;
+  const otherStage = fileExists && media.type === "VIDEO"
+    ? relatedStages(media, resolvedCandidates.filter(item => item.type === "VIDEO" && !item.isExternal))[0]
+    : undefined;
+  const otherStageLabel = otherStage && (featuredMusic(otherStage.title, otherStage.memo).stage || otherStage.title);
+
   const thumb = getThumbnailSrc(media.id, media.thumbnailPath);
   // 자동 번역 자막(-auto)은 플레이어가 만들어지는 대로 따로 받아 넣으므로 파일 트랙에서는 뺀다 (components/useAutoSubtitles.ts)
-  const subtitles = findSubtitleFiles(media.filePath).filter(s => !s.lang.toLowerCase().endsWith("-auto")).map(s => ({
-    lang: s.lang,
-    label: s.label,
-    src: `/api/stream?id=${media.id}&type=sub&lang=${encodeURIComponent(s.lang)}`,
-  }));
+  const subtitles = fileExists
+    ? findSubtitleFiles(media.filePath).filter(s => !s.lang.toLowerCase().endsWith("-auto")).map(s => ({
+        lang: s.lang,
+        label: s.label,
+        src: `/api/stream?id=${media.id}&type=sub&lang=${encodeURIComponent(s.lang)}`,
+      }))
+    : [];
   const duration = formatDuration(media.durationSec);
   const resolution = formatResolution(media.height);
   const recordedDate = formatMediaDate(media.recordedAt);
@@ -291,40 +261,64 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
         </nav>
       </div>
 
-      {/* 비디오 플레이어 (썸네일 기반 은은한 배경광 + 음소거 해제 버튼) */}
+      {/* 비디오 플레이어 (로컬 파일 / 직링크 <video> / YouTube·외부 링크) */}
       <div className="play-stage">
         {thumb && (
           <div className="play-stage-glow" style={{ backgroundImage: `url(${JSON.stringify(thumb)})` }} aria-hidden="true" />
         )}
-        <PersistentPlayerSlot
-          key={media.id}
-          mediaId={media.id}
-          title={media.title}
-          src={`/api/stream?id=${media.id}&type=video`}
-          poster={thumb ?? undefined}
-          subtitles={subtitles}
-          lyrics={media.lyrics}
-          lyricsOffsetMs={media.lyricsOffsetMs}
-          canEditLyrics={Boolean(canEdit)}
-          resumeFrom={resumePosition(userState.progress.get(media.id))}
-          trackProgress={Boolean(user)}
-          next={nextMedia ? { href: `/play/${nextMedia.id}${listQuery}`, title: nextMedia.title } : null}
-          queue={{ items: context.queue.map(({ id, title, thumbnailPath }) => ({ id, title, poster: getThumbnailSrc(id, thumbnailPath) ?? undefined })), listQuery }}
-          autoSubtitles={{ available: autoSubtitlesAvailable(), canStart: Boolean(canEdit), status: autoSubtitleInfo(media, Infinity).status }}
-          markers={markers.segments}
-          chapters={markers.chapters}
-          canEditMarkers={Boolean(canEdit)}
-          preview={getPreviewInfo(media)}
-          lowQualityReady={hasLowQuality(media.filePath)}
-          originalQuality={resolution}
-          startAt={startAt}
-          shareScene={media.isHidden ? undefined : { title: sceneTitle(media), origin: publicShareOrigin() }}
-          outfits={outfits}
-          outfitArtist={media.person?.name ?? ""}
-          outfitAiConfigured={outfitStatus.aiConfigured}
-          outfitWebConfigured={outfitStatus.webConfigured}
-          outfitSourceConfigured={outfitStatus.sourceConfigured}
-        />
+        {fileExists || externalInfo?.kind === "direct-video" ? (
+          <PersistentPlayerSlot
+            key={`${media.id}:${fileExists ? "local" : "direct"}`}
+            mediaId={media.id}
+            title={media.title}
+            src={fileExists ? `/api/stream?id=${media.id}&type=video` : externalInfo!.sourceUrl}
+            poster={thumb ?? undefined}
+            subtitles={subtitles}
+            lyrics={media.lyrics}
+            lyricsOffsetMs={media.lyricsOffsetMs}
+            canEditLyrics={Boolean(canEdit)}
+            resumeFrom={resumePosition(userState.progress.get(media.id))}
+            trackProgress={Boolean(user)}
+            next={nextMedia ? { href: `/play/${nextMedia.id}${listQuery}`, title: nextMedia.title } : null}
+            queue={context.queue}
+            autoSubtitles={fileExists ? { available: autoSubtitlesAvailable(), canStart: Boolean(canEdit), status: autoSubtitleInfo(media, Infinity).status } : undefined}
+            markers={markers.segments}
+            chapters={markers.chapters}
+            hasSourceUrl={Boolean(media.sourceUrl)}
+            canEditMarkers={Boolean(canEdit)}
+            preview={fileExists ? getPreviewInfo(media) : null}
+            lowQualityReady={lowQualityReady}
+            originalQuality={resolution}
+            startAt={startAt}
+            shareScene={media.isHidden ? undefined : { title: sceneTitle(media), origin: publicShareOrigin() }}
+            outfits={fileExists ? outfits : []}
+            outfitArtist={media.person?.name ?? ""}
+            outfitAiConfigured={fileExists && outfitStatus.aiConfigured}
+            outfitWebConfigured={fileExists && outfitStatus.webConfigured}
+            outfitSourceConfigured={fileExists && outfitStatus.sourceConfigured}
+          />
+        ) : (
+          <ExternalMediaPlayer
+            key={`${media.id}:external`}
+            mediaId={media.id}
+            title={media.title}
+            playback={externalInfo!}
+            poster={thumb ?? undefined}
+            durationSec={media.durationSec}
+            lyrics={media.lyrics}
+            lyricsOffsetMs={media.lyricsOffsetMs}
+            canEditLyrics={Boolean(canEdit)}
+            resumeFrom={resumePosition(userState.progress.get(media.id))}
+            trackProgress={Boolean(user)}
+            next={nextMedia ? { href: `/play/${nextMedia.id}${listQuery}`, title: nextMedia.title } : null}
+            markers={markers.segments}
+            chapters={markers.chapters}
+            canEditMarkers={Boolean(canEdit)}
+            canUpgrade={Boolean(canEdit && media.sourceUrl)}
+            startAt={startAt}
+            shareScene={media.isHidden ? undefined : { title: sceneTitle(media), origin: publicShareOrigin() }}
+          />
+        )}
       </div>
 
       <h1 className="play-title">{media.title}</h1>
@@ -361,8 +355,15 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
               {[resolution, media.fileSize ? formatFileSize(media.fileSize) : ""].filter(Boolean).join(" · ")}
             </span>
           )}
+          {!fileExists && (
+            <span className="meta-item">
+              <Icon name="link" size={15} />
+              링크 스트리밍
+            </span>
+          )}
         </div>
         <div className="play-actions">
+          {!fileExists && canEdit && media.sourceUrl && <UpgradeToLocalButton mediaId={media.id} compact />}
           {canEdit && !media.lyrics && <Link href={`/edit/${media.id}#edit-lyrics-title`} className="btn btn-secondary btn-sm"><Icon name="captions" size={15} />가사 등록</Link>}
           {canEdit && <MediaVisibilityButton mediaId={media.id} isHidden={media.isHidden} leavePage />}
           <FavoriteButton mediaId={media.id} initialFavorite={userState.favorites.has(media.id)} />
@@ -404,9 +405,11 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
           </div>
         )}
         {media.memo && <CollapsibleText text={media.memo} className="play-memo" />}
-        <div className="play-save">
-          <SaveMediaAs mediaId={media.id} title={media.title} filePath={media.filePath} />
-        </div>
+        {fileExists && (
+          <div className="play-save">
+            <SaveMediaAs mediaId={media.id} title={media.title} filePath={media.filePath} />
+          </div>
+        )}
       </section>
 
       {/* 하단 네비게이션: 다음/이전 영상 이동 */}

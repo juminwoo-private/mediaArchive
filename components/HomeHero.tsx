@@ -31,6 +31,7 @@ interface HomeHeroProps {
     markers?: { label: string; startSec: number }[];
     viewCount: number;
     isFavorite?: boolean;
+    isExternal?: boolean;
     person?: { id?: string; name: string } | null;
     tags?: { tagId: string; tag: { name: string } }[];
   };
@@ -213,7 +214,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
       const fraction = (value: number) => Math.max(0, Math.min(1, value));
       const across = fraction((x - bounds.left) / bounds.width);
       const down = fraction((y - bounds.top) / bounds.height);
-      if (scenePickerOpen && hoverPoints.length && !sequencePlaying) {
+      if (!media.isExternal && scenePickerOpen && hoverPoints.length && !sequencePlaying) {
         const nextZone = Math.min(hoverPoints.length - 1, Math.floor(across * hoverPoints.length));
         if (nextZone !== zone) {
           zone = nextZone;
@@ -248,7 +249,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
       sleeve.removeEventListener("pointerleave", reset);
       sleeve.removeEventListener("pointercancel", reset);
     };
-  }, [canPreview, scenePickerOpen, hoverPoints, media.id, sequencePlaying]);
+  }, [canPreview, scenePickerOpen, hoverPoints, media.id, media.isExternal, sequencePlaying]);
   const thumb = getThumbnailSrc(media.id, media.thumbnailPath);
   const duration = formatDuration(media.durationSec);
   const tags = (media.tags ?? []).map(mt => mt.tag.name);
@@ -303,7 +304,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
     }}>
       <div className="home-hero-body">
         <span className="home-hero-eyebrow">
-          <span className="home-hero-rule" aria-hidden="true" />
+          <span className="home-hero-stamp-star" aria-hidden="true">✦</span>
           오늘의 한 장
         </span>
         {media.person && (media.person.id
@@ -314,7 +315,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
           : <span className="home-hero-person">{media.person.name}</span>)}
         <div className="home-hero-heading">
           <h2 className="home-hero-title" id="home-hero-title" title={media.title} data-short={Array.from(titleParts.title).length <= 18 || undefined}>
-            {titleParts.title}
+            <span className="home-hero-title-mark">{titleParts.title}</span>
           </h2>
           {titleParts.credit && <p className="home-hero-credit">{titleParts.credit}</p>}
         </div>
@@ -331,7 +332,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
               if (video) void video.play().catch(() => toast("미리보기를 시작할 수 없습니다. ‘지금 보기’에서 재생해 주세요.", "error"));
             }}>미리보기 재생</button>
           )}
-          {compactPoints.length > 0 && (
+          {!media.isExternal && compactPoints.length > 0 && (
             <button
               type="button"
               className="btn btn-secondary btn-lg home-hero-scene-toggle"
@@ -396,7 +397,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
                 if (hue !== null) hero?.style.setProperty("--sleeve-color", `hsl(${hue} 64% 60%)`);
                 else hero?.style.removeProperty("--sleeve-color");
               }} />}
-            {sceneStart !== null ? (
+            {!media.isExternal && (sceneStart !== null ? (
               <PreviewVideo
                 key={`scene-${media.id}-${sceneStart}-${sceneToken}`}
                 mediaId={media.id}
@@ -407,7 +408,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
                 onSceneEnd={finishScene}
                 onSceneError={handleSceneError}
               />
-            ) : autoplayPreview && !scenePickerOpen ? <PreviewVideo key={`preview-${media.id}`} mediaId={media.id} durationSec={media.durationSec} onPlaybackBlocked={setPreviewBlocked} /> : null}
+            ) : autoplayPreview && !scenePickerOpen ? <PreviewVideo key={`preview-${media.id}`} mediaId={media.id} durationSec={media.durationSec} onPlaybackBlocked={setPreviewBlocked} /> : null)}
             {sceneStart !== null && <span className="home-hero-preview-badge">
               <span>{formatDuration(mapped?.start ?? sceneStart)}</span>
               <span>{allPoints.find(point => point.start === sceneStart)?.label ?? "장면 미리보기"}</span>

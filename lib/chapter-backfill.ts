@@ -2,7 +2,7 @@
 // 영상마다 yt-dlp로 정보만 읽어 몇 초씩 걸리므로, 서버 안에서 한 번에 하나씩 처리하고 화면은 진행 상황을 주기적으로 확인한다.
 import { prisma } from "@/lib/prisma";
 import { fetchChapters } from "@/lib/downloader";
-import { ensureMarkerSchema, saveChapters } from "@/lib/media-markers";
+import { ensureMarkerSchema, saveChaptersIfUntouched } from "@/lib/media-markers";
 
 export interface ChapterBackfillStatus {
   running: boolean;
@@ -45,8 +45,7 @@ export async function startChapterBackfill(): Promise<boolean> {
         for (const media of targets) {
           try {
             const chapters = await fetchChapters(media.sourceUrl!);
-            if (chapters.length > 0) {
-              await saveChapters(media.id, chapters);
+            if (chapters.length > 0 && await saveChaptersIfUntouched(media.id, chapters)) {
               state.found++;
             }
           } catch {

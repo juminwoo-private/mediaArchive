@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { formatDuration } from "@/lib/format-media";
 import type { PreviewInfo } from "@/lib/media-preview";
 import type { Marker } from "@/components/SegmentMarkers";
@@ -12,17 +12,19 @@ interface SceneBarProps {
   segments: Marker[];
   /** 탐색 미리보기 이미지 (없으면 시각·챕터 이름만) */
   preview: PreviewInfo | null;
+  reactions?: { timeSec: number; count: number; emoji?: string }[];
+  outfits?: { id: string; timeSec: number; description: string; brand?: string; product?: string }[];
   onSeek: (seconds: number) => void;
 }
 
 const percent = (sec: number, duration: number) => `${Math.min(100, Math.max(0, (sec / duration) * 100))}%`;
 
 /**
- * 플레이어 아래 장면 막대: 챕터 칸, 구간 강조, 지금 위치.
- * 마우스를 올리면 그 시각의 장면 이미지·시각·챕터 이름을 보여 주고, 누르면 그 시각으로 옮긴다.
- * (키보드는 플레이어 단축키와 아래 챕터·구간 버튼으로 같은 일을 할 수 있어 막대 자체는 화면 읽기에서 뺀다)
+ * 플레이어 아래 장면 막대: 챕터 칸, 구간 강조, 반응 봉우리/핀, 지금 위치.
+ * 마우스를 올리면 그 시각의 장면 이미지·시각·챕터/반응 정보를 보여 주고,
+ * 막대나 반응 핀을 누르면 정확히 그 시각으로 옮긴다.
  */
-export default function SceneBar({ duration, currentTime, chapters, segments, preview, onSeek }: SceneBarProps) {
+export default function SceneBar({ duration, currentTime, chapters, segments, preview, reactions = [], outfits = [], onSeek }: SceneBarProps) {
   const barRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<{ x: number; width: number; time: number } | null>(null);
 
@@ -32,11 +34,69 @@ export default function SceneBar({ duration, currentTime, chapters, segments, pr
     return { x, width: rect.width, time: (x / rect.width) * duration };
   };
 
+  // 같은 초의 반응을 모아 정확한 초 위치의 핀 목록과 부드러운 곡선 중심점으로 만든다
+  const reactionPins = useMemo(() => {
+    if (!reactions.length || duration <= 0) return [];
+    const bySec = new Map<number, { timeSec: number; count: number; topEmoji: string; topCount: number }>();
+    for (const r of reactions) {
+      if (!Number.isFinite(r.timeSec) || r.timeSec < 0 || r.count <= 0) continue;
+      const clampedSec = Math.min(duration, Math.max(0, r.timeSec));
+      const key = Math.floor(clampedSec);
+      const existing = bySec.get(key);
+      if (!existing) {
+        bySec.set(key, {
+          timeSec: key,
+          count: r.count,
+          topEmoji: r.emoji ?? "🔥",
+          topCount: r.count,
+        });
+      } else {
+        existing.count += r.count;
+        if (r.count > existing.topCount && r.emoji) {
+          existing.topEmoji = r.emoji;
+          existing.topCount = r.count;
+        }
+      }
+    }
+    return [...bySec.values()].sort((a, b) => a.timeSec - b.timeSec);
+  }, [reactions, duration]);
+
   const hoverChapter = hover && chapters.find(c => hover.time >= c.startSec && hover.time < c.endSec);
+  const hoverReaction = hover && duration > 0
+    ? reactionPins.find(p => Math.abs(p.timeSec - hover.time) <= Math.max(1.5, duration * 0.015))
+    : undefined;
   const tileIndex = hover && preview ? Math.min(Math.floor(hover.time / preview.interval), preview.columns * preview.rows - 1) : 0;
   const tooltipWidth = preview?.tileWidth ?? 120;
   // 말풍선이 막대 양 끝에서 잘리지 않도록 가운데 위치를 안쪽으로 당긴다
   const tooltipLeft = hover ? Math.min(Math.max(hover.x, tooltipWidth / 2), hover.width - tooltipWidth / 2) : 0;
+
+  // 반응이 찍힌 정확한 백분율 좌표(centerX)를 중심으로 고해상도 봉우리를 그려 재생 헤드와 어긋나지 않게 한다
+  const curvePath = useMemo(() => {
+    if (!reactionPins.length || duration <= 0) return null;
+    const samples = 120;
+    const sigma = 1.25;
+    const values = new Array<number>(samples + 1).fill(0);
+    for (const pin of reactionPins) {
+      const centerPct = (pin.timeSec / duration) * 100;
+      for (let i = 0; i <= samples; i++) {
+        const xPct = (i / samples) * 100;
+        const dist = xPct - centerPct;
+        if (Math.abs(dist) > sigma * 3.5) continue;
+        values[i] += pin.count * Math.exp(-(dist * dist) / (2 * sigma * sigma));
+      }
+    }
+    const max = Math.max(...values);
+    if (max <= 0) return null;
+    const coords = values.map((v, i) => {
+      const x = Number(((i / samples) * 100).toFixed(2));
+      const y = Number((22 - (v / max) * 18).toFixed(2));
+      return `${x},${y}`;
+    });
+    return {
+      line: `M${coords.join(" L")}`,
+      fill: `M0,24 L${coords.join(" L")} L100,24 Z`,
+    };
+  }, [reactionPins, duration]);
 
   return (
     <div
@@ -47,6 +107,12 @@ export default function SceneBar({ duration, currentTime, chapters, segments, pr
       onPointerLeave={() => setHover(null)}
       onClick={e => onSeek(timeAt(e.clientX).time)}
     >
+      {curvePath && (
+        <svg className="scene-reaction-curve" viewBox="0 0 100 24" preserveAspectRatio="none">
+          <path d={curvePath.fill} className="scene-reaction-fill" />
+          <path d={curvePath.line} className="scene-reaction-line" />
+        </svg>
+      )}
       <div className="scene-track">
         <span className="scene-played" style={{ width: percent(currentTime, duration) }} />
         {chapters.map(c => (
@@ -57,6 +123,28 @@ export default function SceneBar({ duration, currentTime, chapters, segments, pr
             key={s.id}
             className="scene-segment"
             style={{ left: percent(s.startSec, duration), width: `max(4px, ${percent(s.endSec - s.startSec, duration)})` }}
+          />
+        ))}
+        {outfits.map(o => (
+          <span
+            key={o.id}
+            className="scene-outfit-pin"
+            style={{ left: percent(o.timeSec, duration) }}
+            title={`${formatDuration(o.timeSec)} 착장`}
+          />
+        ))}
+        {reactionPins.map(pin => (
+          <button
+            key={pin.timeSec}
+            type="button"
+            tabIndex={-1}
+            className="scene-reaction-pin"
+            style={{ left: percent(pin.timeSec, duration) }}
+            title={`${formatDuration(pin.timeSec)} ${pin.topEmoji} 반응 (${pin.count}개 · 클릭하면 이동)`}
+            onClick={e => {
+              e.stopPropagation();
+              onSeek(pin.timeSec);
+            }}
           />
         ))}
         <span className="scene-head" style={{ left: percent(currentTime, duration) }} />
@@ -76,7 +164,8 @@ export default function SceneBar({ duration, currentTime, chapters, segments, pr
             />
           )}
           <span className="scene-tooltip-text">
-            <strong>{formatDuration(hover.time)}</strong>
+            <strong>{formatDuration(hoverReaction ? hoverReaction.timeSec : hover.time)}</strong>
+            {hoverReaction && <span>{hoverReaction.topEmoji} 반응 {hoverReaction.count}개</span>}
             {hoverChapter && <span>{hoverChapter.label}</span>}
           </span>
         </div>

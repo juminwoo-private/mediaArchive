@@ -1,0 +1,222 @@
+import { prisma } from "@/lib/prisma";
+import type { SessionUser } from "@/lib/api-auth";
+import { getExternalPlaybackInfo, isExternalLinkPath } from "@/lib/external-media";
+import { getThumbnailSrc } from "@/lib/media-url";
+import { visibleMediaWhere } from "@/lib/media-visibility";
+import { libraryOrderBy, libraryWhere } from "@/lib/library-query";
+import { refreshLibrarySearch } from "@/lib/library-search";
+import { EMPTY_FILTER, parseLibraryFilter, parseSearchQuery, toLibraryQuery, type SearchParamsRecord } from "@/lib/media-filter";
+
+export const QUEUE_WINDOW_RADIUS = 40;
+
+export interface QueueWindowItem {
+  id: string;
+  title: string;
+  poster?: string;
+  externalKind?: "youtube" | "direct-video" | "external-page";
+  directUrl?: string;
+}
+
+export interface QueueWindow {
+  items: QueueWindowItem[];
+  listQuery: string;
+  hasPrevBeyond: boolean;
+  hasNextBeyond: boolean;
+  total: number;
+}
+
+export interface QueueNeighbor {
+  id: string;
+  title: string;
+  thumbnailPath: string | null;
+}
+
+interface QueueRow {
+  id: string;
+  title: string;
+  thumbnailPath: string | null;
+  filePath: string;
+  sourceUrl: string | null;
+}
+
+const QUEUE_ROW_SELECT = {
+  id: true,
+  title: true,
+  thumbnailPath: true,
+  filePath: true,
+  sourceUrl: true,
+} as const;
+
+export function sliceQueueWindow<T>(list: readonly T[], centerIndex: number, radius = QUEUE_WINDOW_RADIUS) {
+  const maxItems = radius * 2 + 1;
+  if (list.length <= maxItems) {
+    return {
+      items: [...list],
+      start: 0,
+      end: list.length,
+      hasPrevBeyond: false,
+      hasNextBeyond: false,
+      total: list.length,
+    };
+  }
+  const clampedCenter = Math.max(0, Math.min(list.length - 1, centerIndex));
+  const start = Math.max(0, Math.min(list.length - maxItems, clampedCenter - radius));
+  const end = Math.min(list.length, start + maxItems);
+  return {
+    items: list.slice(start, end),
+    start,
+    end,
+    hasPrevBeyond: start > 0,
+    hasNextBeyond: end < list.length,
+    total: list.length,
+  };
+}
+
+/** DB 행에서 서버 경로(`filePath`)는 숨기고 재생 방식(`externalKind`, `directUrl`)만 남긴다. */
+export function toQueueWindowItem(item: {
+  id: string;
+  title: string;
+  thumbnailPath: string | null;
+  filePath?: string | null;
+  isExternal?: boolean;
+  sourceUrl?: string | null;
+}): QueueWindowItem {
+  const external = item.isExternal ?? isExternalLinkPath(item.filePath);
+  const info = external ? getExternalPlaybackInfo(item.sourceUrl) : null;
+  return {
+    id: item.id,
+    title: item.title,
+    poster: getThumbnailSrc(item.id, item.thumbnailPath) ?? undefined,
+    ...(info ? { externalKind: info.kind } : {}),
+    ...(info?.kind === "direct-video" ? { directUrl: info.url } : {}),
+  };
+}
+
+export function searchParamsFromQueryString(queryString: string): SearchParamsRecord {
+  const clean = queryString.startsWith("?") ? queryString.slice(1) : queryString;
+  const params = new URLSearchParams(clean);
+  const record: SearchParamsRecord = {};
+  for (const [key, value] of params.entries()) {
+    record[key] = value;
+  }
+  return record;
+}
+
+const pickNeighbor = (row?: QueueRow): QueueNeighbor | null =>
+  row ? { id: row.id, title: row.title, thumbnailPath: row.thumbnailPath } : null;
+
+export interface LoadedPlayQueue {
+  prevMedia: QueueNeighbor | null;
+  nextMedia: QueueNeighbor | null;
+  listQuery: string;
+  queue: QueueWindow;
+  back: { href: string; label: string };
+  playlist?: {
+    id: string;
+    name: string;
+    position: number;
+    total: number;
+    items: QueueNeighbor[];
+  };
+}
+
+/**
+ * 재생 화면 및 미니 플레이어 대기열 구간을 조회한다.
+ * 전체 목록이 81개를 넘더라도 현재 위치 기준 앞뒤 구간과 경계 정보(`hasPrevBeyond`, `hasNextBeyond`)를 반환하며,
+ * `edge: "start" | "end"` 요청 시 전체 목록의 처음/끝 구간으로 이어진다.
+ */
+export async function loadPlayQueueWindow(options: {
+  currentId?: string;
+  edge?: "start" | "end";
+  query: SearchParamsRecord;
+  user: SessionUser | null;
+}): Promise<LoadedPlayQueue> {
+  const { currentId, edge, query, user } = options;
+  const playlistId = typeof query.list === "string" ? query.list : "";
+
+  if (playlistId && user) {
+    const playlist = await prisma.playlist.findUnique({
+      where: { id: playlistId },
+      include: {
+        items: {
+          where: { media: visibleMediaWhere(user) },
+          orderBy: { position: "asc" },
+          include: { media: { select: QUEUE_ROW_SELECT } },
+        },
+      },
+    });
+    if (playlist && playlist.userId === user.id) {
+      const rows = playlist.items.map(i => i.media);
+      const foundIndex = currentId ? rows.findIndex(r => r.id === currentId) : -1;
+      if (edge || foundIndex >= 0 || !currentId) {
+        const center = edge === "end" ? Math.max(0, rows.length - 1) : edge === "start" ? 0 : Math.max(0, foundIndex);
+        const sliced = sliceQueueWindow(rows, center);
+        const listQuery = `?list=${playlist.id}`;
+        return {
+          prevMedia: foundIndex > 0 ? pickNeighbor(rows[foundIndex - 1]) : null,
+          nextMedia: foundIndex >= 0 ? pickNeighbor(rows[foundIndex + 1]) : null,
+          listQuery,
+          queue: {
+            items: sliced.items.map(r => toQueueWindowItem(r)),
+            listQuery,
+            hasPrevBeyond: sliced.hasPrevBeyond,
+            hasNextBeyond: sliced.hasNextBeyond,
+            total: sliced.total,
+          },
+          back: { href: `/playlists/${playlist.id}`, label: "재생목록으로" },
+          playlist: {
+            id: playlist.id,
+            name: playlist.name,
+            position: foundIndex >= 0 ? foundIndex + 1 : 1,
+            total: rows.length,
+            items: rows.map(r => ({ id: r.id, title: r.title, thumbnailPath: r.thumbnailPath })),
+          },
+        };
+      }
+    }
+  }
+
+  let filter = parseLibraryFilter(query);
+  const queryRows = async (f: typeof filter) => {
+    if (parseSearchQuery(f.q).length) await refreshLibrarySearch();
+    return prisma.media.findMany({
+      where: libraryWhere(f, user),
+      orderBy: libraryOrderBy(f.sort),
+      select: QUEUE_ROW_SELECT,
+    });
+  };
+
+  let rows = await queryRows(filter);
+  let index = currentId ? rows.findIndex(r => r.id === currentId) : -1;
+  if (!edge && currentId && index < 0 && toLibraryQuery(filter)) {
+    filter = EMPTY_FILTER;
+    rows = await queryRows(filter);
+    index = rows.findIndex(r => r.id === currentId);
+  }
+
+  const fromLibrary = query.from === "library";
+  const listQuery = toLibraryQuery(filter, fromLibrary ? { from: "library" } : {});
+  const center = edge === "end"
+    ? Math.max(0, rows.length - 1)
+    : edge === "start"
+      ? 0
+      : Math.max(0, index);
+  const sliced = sliceQueueWindow(rows, center);
+
+  return {
+    prevMedia: index > 0 ? pickNeighbor(rows[index - 1]) : null,
+    nextMedia: index >= 0 ? pickNeighbor(rows[index + 1]) : null,
+    listQuery,
+    queue: {
+      items: sliced.items.map(r => toQueueWindowItem(r)),
+      listQuery,
+      hasPrevBeyond: sliced.hasPrevBeyond,
+      hasNextBeyond: sliced.hasNextBeyond,
+      total: sliced.total,
+    },
+    back: {
+      href: `${fromLibrary ? "/library" : "/"}${toLibraryQuery(filter)}`,
+      label: fromLibrary ? "보관함으로" : "둘러보기로",
+    },
+  };
+}

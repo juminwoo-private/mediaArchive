@@ -18,7 +18,7 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
   if (!leftId || !rightId || leftId === rightId) notFound();
   const user = await getSessionUser();
   const rows = await prisma.media.findMany({
-    where: { id: { in: [leftId, rightId] }, type: "VIDEO", AND: visibleMediaWhere(user) },
+    where: { id: { in: [leftId, rightId] }, type: "VIDEO", NOT: { filePath: "" }, AND: visibleMediaWhere(user) },
     select: { id: true, title: true, lyrics: true, lyricsOffsetMs: true, thumbnailPath: true, filePath: true, width: true, height: true },
   });
   const left = rows.find(item => item.id === leftId);

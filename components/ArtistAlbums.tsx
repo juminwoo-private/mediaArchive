@@ -5,17 +5,28 @@ import AlbumArtwork from "./AlbumArtwork";
 import AlbumPanelPosition from "./AlbumPanelPosition";
 import ArtistFollowButton from "./ArtistFollowButton";
 import Icon from "./Icon";
-import { albumTracks, loadDiscography, trackMatches, videoSongKeys } from "@/lib/artist-discography";
+import { albumTracks, chapterSongKeys, loadDiscography, trackMatches, videoSongKeys } from "@/lib/artist-discography";
+import { formatDuration } from "@/lib/format-media";
 import styles from "./ArtistAlbums.module.css";
 
 type Search = Record<string, string | string[] | undefined>;
+type ChapterRef = { id: string; label: string; startSec: number };
 type Props = {
   person: { id: string; name: string };
   query: Search;
-  media: { id: string; type: string; title: string; memo: string | null }[];
+  media: { id: string; type: string; title: string; memo: string | null; chapters?: ChapterRef[] }[];
   listQuery: string;
   following: boolean | null;
 };
+
+function playHrefWithTime(mediaId: string, listQuery: string, startSec?: number | null): string {
+  const params = new URLSearchParams(listQuery.startsWith("?") ? listQuery.slice(1) : listQuery);
+  if (typeof startSec === "number" && Number.isFinite(startSec) && startSec >= 0) {
+    params.set("t", String(Math.floor(startSec)));
+  }
+  const qs = params.toString();
+  return `/play/${mediaId}${qs ? `?${qs}` : ""}`;
+}
 
 const ALBUMS_PER_PAGE = 16;
 
@@ -79,7 +90,12 @@ export default async function ArtistAlbums({ person, query, media, listQuery, fo
     const pageCount = Math.max(1, Math.ceil(releases.length / ALBUMS_PER_PAGE));
     const page = Number.isInteger(requestedPage) ? Math.max(1, Math.min(requestedPage, pageCount)) : 1;
     const pageReleases = releases.slice((page - 1) * ALBUMS_PER_PAGE, page * ALBUMS_PER_PAGE);
-    const localKeys = media.filter(m => m.type === "VIDEO").map(m => videoSongKeys(m.title, m.memo));
+    const localKeys = media
+      .filter(m => m.type === "VIDEO")
+      .flatMap(m => [
+        videoSongKeys(m.title, m.memo, [person.name, artist.name]),
+        ...(m.chapters ?? []).map(ch => chapterSongKeys(ch.label, [person.name, artist.name])),
+      ]);
     const counts: ReturnType<typeof playableTrackCount>[] = [];
     // Display covers immediately and cap concurrent catalogue calls.
     for (let offset = 0; offset < pageReleases.length; offset += 4) {
@@ -108,9 +124,43 @@ export default async function ArtistAlbums({ person, query, media, listQuery, fo
     </>;
   } else {
     const { artist, album, tracks } = data;
-    const local = media.filter(m => m.type === "VIDEO").map(m => ({ ...m, keys: videoSongKeys(m.title, m.memo) }));
-    const matchedTracks = tracks.map(track => ({ ...track, videos: local.filter(m => trackMatches(track.name, m.keys)) }));
-    const playableCount = matchedTracks.filter(track => track.videos.length).length;
+    const local = media
+      .filter(m => m.type === "VIDEO")
+      .map(m => ({
+        ...m,
+        keys: videoSongKeys(m.title, m.memo, [person.name, artist.name]),
+        chapterEntries: (m.chapters ?? []).map(ch => ({
+          ...ch,
+          keys: chapterSongKeys(ch.label, [person.name, artist.name]),
+        })),
+      }));
+    const matchedTracks = tracks.map(track => {
+      const entries: { key: string; mediaId: string; title: string; chapterLabel: string | null; startSec: number | null }[] = [];
+      for (const m of local) {
+        const matchedChapters = m.chapterEntries.filter(ch => trackMatches(track.name, ch.keys));
+        if (matchedChapters.length > 0) {
+          for (const ch of matchedChapters) {
+            entries.push({
+              key: `${m.id}:${ch.id}`,
+              mediaId: m.id,
+              title: m.title,
+              chapterLabel: ch.label,
+              startSec: Math.floor(ch.startSec),
+            });
+          }
+        } else if (trackMatches(track.name, m.keys)) {
+          entries.push({
+            key: m.id,
+            mediaId: m.id,
+            title: m.title,
+            chapterLabel: null,
+            startSec: null,
+          });
+        }
+      }
+      return { ...track, entries };
+    });
+    const playableCount = matchedTracks.filter(track => track.entries.length).length;
     content = <>
       <Link className={styles.back} prefetch={false} href={href(artist.id, undefined, Number.isSafeInteger(requestedPage) ? requestedPage : 1)}><Icon name="arrowLeft" size={16} /> {artist.name} 앨범 목록</Link>
       <div className={styles.record}><AlbumArtwork key={album.id} src={album.cover} detail eager />
@@ -123,9 +173,19 @@ export default async function ArtistAlbums({ person, query, media, listQuery, fo
         {local.length > 3 && <Link className={styles.back} href={`/library${listQuery}`}>{person.name} 영상 모두 보기 <Icon name="chevronRight" size={15} /></Link>}
       </div>}
       <ol className={styles.tracks}>{matchedTracks.map(t =>
-        <li key={t.id} data-playable={t.videos.length > 0}><span className={styles.number}>{t.disc > 1 ? `${t.disc}–` : ""}{String(t.number).padStart(2, "0")}</span>
-          <div><strong>{t.name}</strong>{t.videos.map(m => <Link key={m.id} href={`/play/${m.id}${listQuery}`}><Icon name="play" size={12} /> {m.title}</Link>)}</div>
-          <small>{t.videos.length ? `보관함 ${t.videos.length}개` : "연결 영상 없음"}</small></li>
+        <li key={t.id} data-playable={t.entries.length > 0}><span className={styles.number}>{t.disc > 1 ? `${t.disc}–` : ""}{String(t.number).padStart(2, "0")}</span>
+          <div><strong>{t.name}</strong>{t.entries.map(entry => (
+            <Link key={entry.key} href={playHrefWithTime(entry.mediaId, listQuery, entry.startSec)}>
+              <Icon name="play" size={12} />
+              <span>{entry.title}</span>
+              {entry.chapterLabel && (
+                <span className={styles.chapterTag}>
+                  {formatDuration(entry.startSec ?? 0)} · {entry.chapterLabel}
+                </span>
+              )}
+            </Link>
+          ))}</div>
+          <small>{t.entries.length ? `보관함 ${t.entries.length}개` : "연결 영상 없음"}</small></li>
       )}</ol>
       {tracks.length < album.count && <p>카탈로그에서 수록곡 {album.count}곡 중 {tracks.length}곡의 정보를 제공하고 있습니다.</p>}
     </>;

@@ -8,7 +8,7 @@ export const PUBLIC_MEDIA_DIR = mediaDirectory();
 /** DB에 저장된 경로("/media/파일" 또는 절대 경로)를 실제 파일 경로로 바꾼다 */
 export function resolveMediaPath(storedPath: string): string {
   return storedPath.startsWith("/media/")
-    ? path.join(PUBLIC_MEDIA_DIR, storedPath.slice("/media/".length))
+    ? path.join(/* turbopackIgnore: true */ PUBLIC_MEDIA_DIR, storedPath.slice("/media/".length))
     : storedPath;
 }
 
@@ -27,8 +27,8 @@ export function findSubtitleFiles(videoPath: string): SubtitleFile[] {
   const fullPath = resolveMediaPath(videoPath);
   const dir = path.dirname(fullPath);
   const base = path.basename(fullPath, path.extname(fullPath));
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir)
+  if (!fs.existsSync(/* turbopackIgnore: true */ dir)) return [];
+  return fs.readdirSync(/* turbopackIgnore: true */ dir)
     .filter(name => name.startsWith(`${base}.`) && SUBTITLE_FILE.test(name))
     .map(name => {
       const lang = name.slice(base.length + 1, -".vtt".length);
@@ -36,38 +36,38 @@ export function findSubtitleFiles(videoPath: string): SubtitleFile[] {
       // 자동 번역 자막(ko-auto)·받아쓰기 원문(ja-auto 등)은 lib/auto-subtitles.ts가 만든다
       const auto = lang.toLowerCase().endsWith("-auto") ? (baseLang === "ko" ? " (자동 번역)" : " (자동 받아쓰기)") : "";
       const imported = lang.match(/^und-import(\d+)$/i);
-      return { lang, label: imported ? `불러온 자막 ${imported[1]}` : (LANGUAGE_LABELS[baseLang] ?? lang) + auto, fullPath: path.join(dir, name) };
+      return { lang, label: imported ? `불러온 자막 ${imported[1]}` : (LANGUAGE_LABELS[baseLang] ?? lang) + auto, fullPath: path.join(/* turbopackIgnore: true */ dir, name) };
     });
 }
 
 function removeFile(fullPath: string) {
-  if (fs.existsSync(fullPath)) {
-    try { fs.unlinkSync(fullPath); } catch {}
+  if (fs.existsSync(/* turbopackIgnore: true */ fullPath)) {
+    try { fs.unlinkSync(/* turbopackIgnore: true */ fullPath); } catch {}
   }
 }
 
 /** 탐색 막대 썸네일 미리보기 이미지 (영상과 같은 폴더에 `영상이름.preview.jpg`) */
 export function previewImagePath(videoPath: string): string {
   const fullPath = resolveMediaPath(videoPath);
-  return path.join(path.dirname(fullPath), `${path.basename(fullPath, path.extname(fullPath))}.preview.jpg`);
+  return path.join(/* turbopackIgnore: true */ path.dirname(fullPath), `${path.basename(fullPath, path.extname(fullPath))}.preview.jpg`);
 }
 
 /** 밖에서 볼 때 쓰는 720p H.264 사본 (영상과 같은 폴더에 `영상이름.720p.mp4`, lib/media-transcode.ts) */
 export function lowQualityPath(videoPath: string): string {
   const fullPath = resolveMediaPath(videoPath);
-  return path.join(path.dirname(fullPath), `${path.basename(fullPath, path.extname(fullPath))}.720p.mp4`);
+  return path.join(/* turbopackIgnore: true */ path.dirname(fullPath), `${path.basename(fullPath, path.extname(fullPath))}.720p.mp4`);
 }
 
 /** 자동 번역 자막의 진행 상태 (영상과 같은 폴더에 `영상이름.auto-subtitles.json`, lib/auto-subtitles.ts) */
 export function autoSubtitleStatePath(videoPath: string): string {
   const fullPath = resolveMediaPath(videoPath);
-  return path.join(path.dirname(fullPath), `${path.basename(fullPath, path.extname(fullPath))}.auto-subtitles.json`);
+  return path.join(/* turbopackIgnore: true */ path.dirname(fullPath), `${path.basename(fullPath, path.extname(fullPath))}.auto-subtitles.json`);
 }
 
 /** 자동 번역 자막을 쓸 경로 (`영상이름.{lang}-auto.vtt`) */
 export function autoSubtitlePath(videoPath: string, lang: string): string {
   const fullPath = resolveMediaPath(videoPath);
-  return path.join(path.dirname(fullPath), `${path.basename(fullPath, path.extname(fullPath))}.${lang}-auto.vtt`);
+  return path.join(/* turbopackIgnore: true */ path.dirname(fullPath), `${path.basename(fullPath, path.extname(fullPath))}.${lang}-auto.vtt`);
 }
 
 export const AUDIO_EXTENSIONS = new Set([".mp3", ".m4a", ".opus", ".ogg"]);
@@ -118,8 +118,8 @@ export function writePersonImage(personId: string, bytes: Buffer): string | null
   if (!format) return null;
   // 바꿀 때마다 파일 이름이 달라 옛 사진이 캐시에 남지 않는다
   const fileName = `${personId}-${Date.now()}${format.ext}`;
-  fs.mkdirSync(PERSON_IMAGE_DIR, { recursive: true });
-  fs.writeFileSync(path.join(PERSON_IMAGE_DIR, fileName), bytes);
+  fs.mkdirSync(/* turbopackIgnore: true */ PERSON_IMAGE_DIR, { recursive: true });
+  fs.writeFileSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ PERSON_IMAGE_DIR, fileName), bytes);
   return personImageStoredPath(fileName);
 }
 

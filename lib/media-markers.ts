@@ -27,6 +27,7 @@ const CREATE_TABLE = [
     CONSTRAINT "MediaMarker_mediaId_fkey" FOREIGN KEY ("mediaId") REFERENCES "Media" ("id") ON DELETE CASCADE ON UPDATE CASCADE
   )`,
   `CREATE INDEX IF NOT EXISTS "MediaMarker_mediaId_idx" ON "MediaMarker"("mediaId")`,
+  `CREATE INDEX IF NOT EXISTS "MediaMarker_mediaId_startSec_idx" ON "MediaMarker"("mediaId", "startSec")`,
 ];
 
 export function ensureMarkerSchema(): Promise<void> {
@@ -52,9 +53,14 @@ export async function getMarkers(mediaId: string) {
 }
 
 /** 영상별 첫 구간 (쇼츠 하이라이트용, 챕터는 쓰지 않음) */
-export async function getFirstMarkers(): Promise<Map<string, { label: string; startSec: number; endSec: number }>> {
+export async function getFirstMarkers(mediaIds?: string[]): Promise<Map<string, { label: string; startSec: number; endSec: number }>> {
+  if (mediaIds && mediaIds.length === 0) return new Map();
   await ensureMarkerSchema();
-  const rows = await prisma.mediaMarker.findMany({ where: { kind: "segment" }, orderBy: { startSec: "asc" }, select: { mediaId: true, ...MARKER_SELECT } });
+  const rows = await prisma.mediaMarker.findMany({
+    where: { kind: "segment", ...(mediaIds ? { mediaId: { in: mediaIds } } : {}) },
+    orderBy: { startSec: "asc" },
+    select: { mediaId: true, ...MARKER_SELECT },
+  });
   const first = new Map<string, { label: string; startSec: number; endSec: number }>();
   for (const { mediaId, label, startSec, endSec } of rows) if (!first.has(mediaId)) first.set(mediaId, { label, startSec, endSec });
   return first;
@@ -96,6 +102,20 @@ export function parseChapters(raw: unknown): ChapterInput[] {
   return chapters.sort((a, b) => a.startSec - b.startSec).slice(0, MAX_CHAPTERS_PER_MEDIA);
 }
 
+// 개발 서버 핫 리로드에도 수동 편집 기록이 유지되도록 globalThis에 보관한다.
+const globalMarkers = globalThis as unknown as { __manuallyEditedChapterMediaIds?: Set<string> };
+const manuallyEditedChapters: Set<string> = globalMarkers.__manuallyEditedChapterMediaIds ??= new Set<string>();
+
+/** 사용자가 챕터를 직접 수정·전체 삭제·개별 삭제했을 때 표시해 진행 중인 자동 챕터 수집이 덮어쓰지 못하게 한다. */
+export function markChaptersManuallyEdited(mediaId: string): void {
+  manuallyEditedChapters.add(mediaId);
+}
+
+export function clearChapterManualEditMarkForTest(mediaId?: string): void {
+  if (mediaId) manuallyEditedChapters.delete(mediaId);
+  else manuallyEditedChapters.clear();
+}
+
 /** 영상의 챕터를 통째로 바꾼다 (구간은 그대로) */
 export async function saveChapters(mediaId: string, chapters: ChapterInput[]): Promise<void> {
   await ensureMarkerSchema();
@@ -103,4 +123,22 @@ export async function saveChapters(mediaId: string, chapters: ChapterInput[]): P
     prisma.mediaMarker.deleteMany({ where: { mediaId, kind: "chapter" } }),
     prisma.mediaMarker.createMany({ data: chapters.map(c => ({ mediaId, kind: "chapter", ...c })) }),
   ]);
+}
+
+/**
+ * 백그라운드 자동 챕터 수집용 안전 저장.
+ * 수동 편집·삭제 이력이 있거나, 이미 챕터가 존재하거나, 영상이 삭제되었으면 덮어쓰지 않고 false를 반환한다.
+ */
+export async function saveChaptersIfUntouched(mediaId: string, chapters: ChapterInput[]): Promise<boolean> {
+  if (chapters.length === 0 || manuallyEditedChapters.has(mediaId)) return false;
+  await ensureMarkerSchema();
+  return prisma.$transaction(async tx => {
+    if (manuallyEditedChapters.has(mediaId)) return false;
+    const media = await tx.media.findUnique({ where: { id: mediaId }, select: { id: true } });
+    if (!media) return false;
+    const existingCount = await tx.mediaMarker.count({ where: { mediaId, kind: "chapter" } });
+    if (existingCount > 0) return false;
+    await tx.mediaMarker.createMany({ data: chapters.map(c => ({ mediaId, kind: "chapter", ...c })) });
+    return true;
+  });
 }

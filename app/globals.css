@@ -123,7 +123,6 @@ body {
   min-height: 100dvh;
   background-color: var(--background);
   background-image: radial-gradient(ellipse 75% 35% at 75% 0%, rgba(var(--primary-rgb), 0.045), transparent 80%);
-  background-attachment: fixed;
   color: var(--foreground);
   font-family: var(--font-sans);
   font-size: 0.9375rem;
@@ -183,7 +182,12 @@ svg {
   outline-offset: 2px;
 }
 
-* {
+html,
+body,
+.nav-pill,
+.command-dialog,
+.lyrics-body,
+.transcript-list {
   scrollbar-width: thin;
   scrollbar-color: rgba(var(--ink-rgb), 0.14) transparent;
 }
@@ -3723,18 +3727,30 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
   white-space: nowrap;
 }
 
+/* "오늘의 한 장": 살짝 기운 도장 라벨 (포토카드 날짜 도장과 같은 손작업 느낌) */
 .home-hero-eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.4rem;
   margin-bottom: 0.6rem;
+  padding: 0.2rem 0.65rem 0.2rem 0.5rem;
+  border: 1.5px solid var(--primary);
+  border-radius: 6px;
+  background: var(--surface-1);
   color: var(--primary-text);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-size: 0.78rem;
+  font-weight: 800;
+  box-shadow: 2px 2px 0 rgba(var(--primary-rgb), 0.25);
+  transform: rotate(-2deg);
 }
 
-.home-hero-rule { width: 1.75rem; height: 2px; border-radius: 1px; background: currentColor; }
+/* 다른 화면의 고정폭 글꼴(mz-experience.css)보다 우선: 도장 글자는 본문 글꼴로 넓게 */
+.home-hero .home-hero-eyebrow {
+  font-family: var(--font-sans);
+  letter-spacing: 0.12em;
+}
+
+.home-hero-stamp-star { font-size: 0.7rem; letter-spacing: 0; }
 
 .home-hero-person {
   color: var(--primary-text);
@@ -3747,17 +3763,24 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
   overflow: hidden;
   color: var(--foreground);
   font-size: clamp(1.5rem, 2.4vw, 2.15rem);
-  font-weight: 750;
+  font-weight: 800;
   line-height: 1.35;
   letter-spacing: -0.045em;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+/* 제목 아래쪽에 강조색 형광펜 (두 줄이면 줄마다 따로 칠한다) */
+.home-hero-title-mark {
+  padding: 0 0.06em;
+  background: linear-gradient(transparent 58%, rgba(var(--primary-rgb), 0.26) 58% 92%, transparent 92%);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
 .home-hero-heading { max-width: 100%; }
 .home-hero-title[data-short] { font-size: clamp(2rem, 3.3vw, 3.15rem); line-height: 1.15; }
 .home-hero[data-record] .home-hero-title[data-short] {
   font-size: clamp(2.4rem, 4.6vw, 4.75rem);
-  font-weight: 850;
+  font-weight: 900;
   letter-spacing: -.055em;
   line-height: 1.1;
   overflow-wrap: anywhere;
@@ -4257,9 +4280,12 @@ video.short-media {
 
 .short-progress > span {
   display: block;
+  width: 100%;
   height: 100%;
   background: var(--brand-gradient);
-  transition: width 0.25s linear;
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 0.2s linear;
 }
 
 .short-unavailable {

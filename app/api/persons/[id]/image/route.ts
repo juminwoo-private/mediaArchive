@@ -3,21 +3,53 @@ import path from "path";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { forbidden, getSessionUser, isAdmin, notFound } from "@/lib/api-auth";
-import { MAX_PERSON_IMAGE_BYTES, PERSON_IMAGE_FORMATS, deletePersonImage, resolveMediaPath, writePersonImage } from "@/lib/media-files";
+import { visibleMediaWhere } from "@/lib/media-visibility";
+import { MAX_PERSON_IMAGE_BYTES, PERSON_IMAGE_FORMATS, PUBLIC_MEDIA_DIR, deletePersonImage, resolveMediaPath, writePersonImage } from "@/lib/media-files";
 
 export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ id: string }> };
 
+function isWithinDir(filePath: string, baseDir: string): boolean {
+  const rel = path.relative(path.resolve(baseDir), path.resolve(filePath));
+  return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
 /** 프로필 사진. 주소에 경로 해시(v=)가 붙어 사진을 바꾸면 주소도 바뀌므로 오래 캐시한다 */
-export async function GET(_req: Request, { params }: Params) {
+export async function GET(req: Request, { params }: Params) {
   const { id } = await params;
-  const person = await prisma.person.findUnique({ where: { id }, select: { profileImage: true } });
+  const [user, person] = await Promise.all([
+    getSessionUser(),
+    prisma.person.findUnique({ where: { id }, select: { profileImage: true } }),
+  ]);
   const fullPath = person?.profileImage ? resolveMediaPath(person.profileImage) : "";
-  if (!fullPath || !fs.existsSync(fullPath)) return new NextResponse("Not found", { status: 404 });
+  const personImageDir = path.join(PUBLIC_MEDIA_DIR, "persons");
+  if (!fullPath || !isWithinDir(fullPath, personImageDir) || !fs.existsSync(fullPath)) {
+    return new NextResponse("Not found", { status: 404 });
+  }
+  if (!isAdmin(user)) {
+    const visibleCount = await prisma.media.count({ where: { personId: id, AND: visibleMediaWhere(user) } });
+    if (visibleCount === 0) {
+      const totalCount = await prisma.media.count({ where: { personId: id } });
+      if (totalCount > 0) return new NextResponse("Not found", { status: 404 });
+    }
+  }
+  const stat = await fs.promises.stat(fullPath);
+  const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;
+  const hasVersion = new URL(req.url).searchParams.has("v");
+  const cacheHeaders: Record<string, string> = {
+    "Cache-Control": hasVersion ? "private, max-age=604800, immutable" : "private, max-age=3600",
+    ETag: etag,
+    Vary: "Cookie",
+    "X-Content-Type-Options": "nosniff",
+  };
+  if (req.headers.get("if-none-match") === etag) {
+    return new NextResponse(null, { status: 304, headers: cacheHeaders });
+  }
   const format = PERSON_IMAGE_FORMATS.find(f => f.ext === path.extname(fullPath).toLowerCase());
-  return new NextResponse(fs.readFileSync(fullPath), {
-    headers: { "Content-Type": format?.type ?? "application/octet-stream", "Cache-Control": "private, max-age=604800" },
+  const data = await fs.promises.readFile(fullPath);
+  return new NextResponse(data, {
+    headers: { "Content-Type": format?.type ?? "application/octet-stream", ...cacheHeaders },
   });
 }
 

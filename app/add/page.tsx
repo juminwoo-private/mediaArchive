@@ -33,6 +33,7 @@ interface Preview {
 }
 
 type AddMode = "single" | "multi";
+type SaveMode = "link" | "download";
 
 interface BatchResult {
   added: number;
@@ -47,6 +48,8 @@ export default function AddMedia() {
   const { personNames, tagNames } = useTaxonomy();
   const { jobs } = useDownloads(Boolean(session));
   const [mode, setMode] = useState<AddMode>("single");
+  const [saveMode, setSaveMode] = useState<SaveMode>("link");
+  const [lastSavedLink, setLastSavedLink] = useState<{ id: string; title: string } | null>(null);
   const [url, setUrl] = useState("");
   const [urlsText, setUrlsText] = useState("");
   const [batchResult, setBatchResult] = useState<BatchResult | null>(null);
@@ -74,15 +77,17 @@ export default function AddMedia() {
   const handlePreview = async () => {
     if (!url) return;
     setLoadingPreview(true);
-    setPreviewStatus("영상 정보 요청 중...");
+    setPreviewStatus(saveMode === "link" ? "링크 메타데이터 불러오는 중..." : "영상 정보 요청 중...");
     setError("");
 
     const isMissav = url.includes("missav");
     const timer1 = setTimeout(() => {
       setPreviewStatus(
-        isMissav
-          ? "영상 분석 및 보안 확인 중 (약 10~15초 소요)..."
-          : "영상 메타데이터 분석 중..."
+        saveMode === "link"
+          ? "페이지 제목·썸네일 확인 중..."
+          : isMissav
+            ? "영상 분석 및 보안 확인 중 (약 10~15초 소요)..."
+            : "영상 메타데이터 분석 중..."
       );
     }, 2000);
 
@@ -97,7 +102,7 @@ export default function AddMedia() {
           "Content-Type": "application/json",
           "ngrok-skip-browser-warning": "true"
         },
-        body: JSON.stringify({ url })
+        body: JSON.stringify({ url, saveMode })
       });
       const data = await res.json();
       if (res.ok) {
@@ -115,8 +120,11 @@ export default function AddMedia() {
     }
   };
 
-  // 대기열 추가 요청 (한 개·여러 개 공용). 저장 옵션은 모든 링크에 같이 적용된다
-  const queueRequest = (link: string, extra: { title?: string; thumbnailUrl?: string } = {}) =>
+  // 등록·대기열 추가 요청 (한 개·여러 개 공용). 저장 옵션은 모든 링크에 같이 적용된다
+  const queueRequest = (
+    link: string,
+    extra: { title?: string; thumbnailUrl?: string; durationSec?: number | null } = {},
+  ) =>
     fetch("/api/media", {
       method: "POST",
       headers: {
@@ -124,20 +132,42 @@ export default function AddMedia() {
         "ngrok-skip-browser-warning": "true"
       },
       body: JSON.stringify({
-        url: link, personName, tagsString: tags, memo, quality, subtitles, recordedAt: recordedAt || null, ...extra,
+        url: link,
+        saveMode,
+        personName,
+        tagsString: tags,
+        memo,
+        quality,
+        subtitles: saveMode === "download" ? subtitles : false,
+        recordedAt: recordedAt || null,
+        ...extra,
       })
     });
 
-  // 대기열에 넣고 바로 다음 링크를 입력할 수 있게 한다 (인물·태그·화질은 연달아 추가하기 편하도록 유지)
+  // 저장 후 바로 다음 링크를 입력할 수 있게 한다 (인물·태그·저장 방식은 연달아 추가하기 편하도록 유지)
   const handleDownload = async () => {
     if (!url) return;
     setSubmitting(true);
     setError("");
+    setLastSavedLink(null);
     try {
-      const res = await queueRequest(url, { title: preview?.title, thumbnailUrl: preview?.thumbnailUrl });
+      const res = await queueRequest(url, {
+        title: preview?.title,
+        thumbnailUrl: preview?.thumbnailUrl,
+        durationSec: saveMode === "link" ? (preview?.durationSec ?? undefined) : undefined,
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(getFriendlyErrorMessage(data.error || `오류가 발생했습니다. (${res.status})`));
+        return;
+      }
+      if (saveMode === "link" && data.media?.id) {
+        toast("링크를 보관함에 바로 등록했습니다.", "success");
+        setLastSavedLink({ id: data.media.id, title: data.media.title || "등록된 영상" });
+        setUrl("");
+        setPreview(null);
+        setMemo("");
+        setRecordedAt(toLocalDateString());
         return;
       }
       toast("다운로드 대기열에 추가했습니다. 창을 닫아도 계속 받습니다.", "success");
@@ -153,12 +183,13 @@ export default function AddMedia() {
     }
   };
 
-  // 여러 개 모드: 입력 순서대로 하나씩 대기열에 넣는다 (중복 검사는 한 개 추가와 같은 API)
+  // 여러 개 모드: 입력 순서대로 하나씩 등록/대기열에 넣는다 (중복 검사는 한 개 추가와 같은 API)
   const handleBatch = async (urls: string[]) => {
     if (urls.length === 0) return;
     setSubmitting(true);
     setError("");
     setBatchResult(null);
+    setLastSavedLink(null);
     const result: BatchResult = { added: 0, skipped: [], failed: [] };
     for (const link of urls) {
       try {
@@ -178,9 +209,13 @@ export default function AddMedia() {
     // 실패한 링크만 입력칸에 남겨 바로 다시 시도할 수 있게 한다
     setUrlsText(result.failed.map(f => f.url).join("\n"));
     if (result.added > 0) {
-      toast(`${result.added}개를 다운로드 대기열에 추가했습니다.`, "success");
+      if (saveMode === "link") {
+        toast(`${result.added}개 링크를 보관함에 바로 저장했습니다.`, "success");
+      } else {
+        toast(`${result.added}개를 다운로드 대기열에 추가했습니다.`, "success");
+        await refreshDownloads();
+      }
       setMemo("");
-      await refreshDownloads();
     }
     setSubmitting(false);
   };
@@ -243,6 +278,19 @@ export default function AddMedia() {
           <div className="alert alert-error" role="alert">
             <Icon name="alertCircle" size={18} />
             <div className="alert-body">{error}</div>
+          </div>
+        )}
+
+        {lastSavedLink && (
+          <div className="alert alert-success add-saved-banner" role="status">
+            <Icon name="checkCircle" size={18} />
+            <div className="alert-body">
+              <strong>{lastSavedLink.title}</strong> 링크를 보관함에 등록했습니다.
+            </div>
+            <Link href={`/play/${lastSavedLink.id}`} className="btn btn-primary btn-sm">
+              <Icon name="play" size={14} />
+              바로 재생하기
+            </Link>
           </div>
         )}
 
@@ -421,28 +469,64 @@ export default function AddMedia() {
           </div>
           <fieldset className="card-body" disabled={submitting}>
             <div className="field">
-              <span className="field-label" id="add-quality-label">화질</span>
-              <div className="quality-options" role="radiogroup" aria-labelledby="add-quality-label">
-                {QUALITY_OPTIONS.map(option => (
-                  <div key={option.value} className="quality-option">
-                    <input
-                      type="radio"
-                      id={`add-quality-${option.value}`}
-                      name="quality"
-                      value={option.value}
-                      checked={quality === option.value}
-                      onChange={() => setQuality(option.value)}
-                    />
-                    <label htmlFor={`add-quality-${option.value}`}>
-                      <strong>{option.label}</strong>
-                      <span>{option.description}</span>
-                    </label>
-                  </div>
-                ))}
+              <span className="field-label" id="add-savemode-label">저장 방식</span>
+              <div className="quality-options save-mode-options" role="radiogroup" aria-labelledby="add-savemode-label">
+                <div className="quality-option">
+                  <input
+                    type="radio"
+                    id="add-savemode-link"
+                    name="saveMode"
+                    value="link"
+                    checked={saveMode === "link"}
+                    onChange={() => { setSaveMode("link"); setLastSavedLink(null); }}
+                  />
+                  <label htmlFor="add-savemode-link">
+                    <strong><Icon name="link" size={15} /> 링크만 등록 (빠름 · 용량 0)</strong>
+                    <span>YouTube·링크로 바로 재생 · 나중에 소장 다운로드 가능</span>
+                  </label>
+                </div>
+                <div className="quality-option">
+                  <input
+                    type="radio"
+                    id="add-savemode-download"
+                    name="saveMode"
+                    value="download"
+                    checked={saveMode === "download"}
+                    onChange={() => { setSaveMode("download"); setLastSavedLink(null); }}
+                  />
+                  <label htmlFor="add-savemode-download">
+                    <strong><Icon name="download" size={15} /> 파일 다운로드 (소장용)</strong>
+                    <span>로컬 PC에 보관 · 4컷·착장·자동자막·오프라인 지원</span>
+                  </label>
+                </div>
               </div>
             </div>
 
-            {quality !== "audio" && (
+            {saveMode === "download" && (
+              <div className="field">
+                <span className="field-label" id="add-quality-label">화질</span>
+                <div className="quality-options" role="radiogroup" aria-labelledby="add-quality-label">
+                  {QUALITY_OPTIONS.map(option => (
+                    <div key={option.value} className="quality-option">
+                      <input
+                        type="radio"
+                        id={`add-quality-${option.value}`}
+                        name="quality"
+                        value={option.value}
+                        checked={quality === option.value}
+                        onChange={() => setQuality(option.value)}
+                      />
+                      <label htmlFor={`add-quality-${option.value}`}>
+                        <strong>{option.label}</strong>
+                        <span>{option.description}</span>
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {saveMode === "download" && quality !== "audio" && (
               <label className="check-field">
                 <input type="checkbox" checked={subtitles} onChange={e => setSubtitles(e.target.checked)} />
                 <span>
@@ -536,12 +620,14 @@ export default function AddMedia() {
               {submitting ? (
                 <>
                   <span className="spinner" />
-                  대기열에 추가하는 중...
+                  {saveMode === "link" ? "링크를 등록하는 중..." : "대기열에 추가하는 중..."}
                 </>
               ) : (
                 <>
-                  <Icon name="download" size={19} />
-                  {batch.urls.length > 0 ? `${batch.urls.length}개 다운로드 & 저장` : "다운로드 & 저장"}
+                  <Icon name={saveMode === "link" ? "link" : "download"} size={19} />
+                  {saveMode === "link"
+                    ? (batch.urls.length > 0 ? `${batch.urls.length}개 링크 등록` : "링크 등록")
+                    : (batch.urls.length > 0 ? `${batch.urls.length}개 모두 다운로드` : "다운로드 & 저장")}
                 </>
               )}
             </button>
@@ -555,12 +641,12 @@ export default function AddMedia() {
             {submitting ? (
               <>
                 <span className="spinner" />
-                대기열에 추가하는 중...
+                {saveMode === "link" ? "링크를 등록하는 중..." : "대기열에 추가하는 중..."}
               </>
             ) : (
               <>
-                <Icon name="download" size={19} />
-                다운로드 & 저장
+                <Icon name={saveMode === "link" ? "link" : "download"} size={19} />
+                {saveMode === "link" ? "링크 바로 등록" : "다운로드 시작"}
               </>
             )}
           </button>

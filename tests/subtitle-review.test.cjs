@@ -9,9 +9,8 @@ const { modules, root } = require("./helpers.cjs");
 let folder, db, load;
 const owner = { id: "owner", role: "USER", username: "owner" };
 const originalFetch = global.fetch;
-const savedEnv = Object.fromEntries(["WHISPER_DIR", "GEMINI_API_KEY", "AUTO_SUBTITLE_TRANSLATOR"].map(key => [key, process.env[key]]));
+const savedEnv = Object.fromEntries(["WHISPER_DIR", "GEMINI_API_KEY"].map(key => [key, process.env[key]]));
 test.before(async () => {
-  process.env.AUTO_SUBTITLE_TRANSLATOR = "api";
   folder = fs.mkdtempSync(path.join(os.tmpdir(), "archive-transcript-"));
   db = new PrismaClient({ datasources: { db: { url: "file:" + path.join(folder, "test.db").replaceAll("\\", "/") } } });
   const sql = execFileSync(process.execPath, [path.join(root, "node_modules/prisma/build/index.js"), "migrate", "diff", "--from-empty", "--to-schema-datamodel", path.join(root, "prisma/schema.prisma"), "--script"], { encoding: "utf8" });

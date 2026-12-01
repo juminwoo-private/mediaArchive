@@ -4,6 +4,7 @@ import "./globals.css";
 import "./photocard-motion.css";
 import "./ui-theme.css";
 import "./command-palette.css";
+import "./mz-experience.css";
 import Link from "next/link";
 import Providers from "./providers";
 import Nav from "@/components/Nav";

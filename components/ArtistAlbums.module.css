@@ -41,8 +41,18 @@
 }
 .number { font-variant-numeric: tabular-nums; }
 .tracks li > div { display: grid; overflow-wrap: anywhere; }
-.tracks a { gap: 6px; justify-self: start; }
+.tracks a { gap: 6px; justify-self: start; flex-wrap: wrap; }
 .tracks svg { flex-shrink: 0; }
+.chapterTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
 .jacket .availability { min-height: 1.35em; }
 .jacket .availability[data-playable="true"], .tracks li[data-playable="true"] small { color: var(--primary-text); font-weight: 700; }
 .albumFallback { display: grid; gap: .35rem; padding: .85rem 1rem; border-radius: var(--radius-sm); background: var(--surface-2); }

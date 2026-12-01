@@ -1,12 +1,11 @@
 .nav-pill {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: .12rem;
   padding: .19rem;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
-  background: rgba(var(--surface-rgb), .72);
-  backdrop-filter: blur(12px);
+  background: rgba(var(--surface-rgb), .94);
 }
 .nav-pill .nav-link-btn { border-radius: var(--radius-pill); }
 .nav-desktop { margin-inline-start: auto; }

@@ -243,7 +243,7 @@ export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, 
   const query = draft?.searchQuery || selected?.searchQuery || [artist, draft?.brand || selected?.brand, draft?.product || selected?.product, "무대 의상"].filter(Boolean).join(" ");
 
   return (
-    <details className="outfit-panel" open={initialOutfits.length > 0 || undefined}>
+    <details id="outfit-panel" className="outfit-panel" open={initialOutfits.length > 0 || undefined}>
       <summary className="outfit-heading">
         <span><Icon name="image" size={19} /><strong>무대 착장</strong><span className="outfit-count">{outfits.length}장</span></span>
         <Icon name="chevronDown" size={17} />
