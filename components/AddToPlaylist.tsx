@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import Icon from "@/components/Icon";
 import { useSession } from "@/app/providers";
 import { useToast } from "@/components/Toast";
@@ -23,18 +24,23 @@ export default function AddToPlaylist({ mediaId }: { mediaId: string }) {
 
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     fetch(`/api/playlists?mediaId=${encodeURIComponent(mediaId)}`)
       .then(res => (res.ok ? res.json() : { playlists: [] }))
       .then(data => setPlaylists(data.playlists))
       .catch(() => setPlaylists([]));
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
   }, [open, mediaId]);
 
   if (!session) return null;
 
-  const toggle = async (playlist: PlaylistOption) => {
+  const toggle = async (playlist: PlaylistOption): Promise<boolean> => {
     setBusyId(playlist.id);
     const res = await fetch(
       playlist.contains
@@ -47,12 +53,13 @@ export default function AddToPlaylist({ mediaId }: { mediaId: string }) {
     setBusyId(null);
     if (!res?.ok) {
       toast("재생목록을 변경하지 못했습니다.", "error");
-      return;
+      return false;
     }
     setPlaylists(list => list?.map(p => p.id === playlist.id
       ? { ...p, contains: !p.contains, count: p.count + (p.contains ? -1 : 1) }
       : p) ?? null);
     toast(playlist.contains ? `"${playlist.name}"에서 뺐습니다.` : `"${playlist.name}"에 저장했습니다.`, "success");
+    return true;
   };
 
   const create = async (e: React.FormEvent) => {
@@ -73,8 +80,11 @@ export default function AddToPlaylist({ mediaId }: { mediaId: string }) {
     const { playlist } = await res.json();
     setNewName("");
     setBusyId(null);
-    await toggle({ ...playlist, contains: false });
-    setPlaylists(list => [{ ...playlist, count: 1, contains: true }, ...(list ?? []).filter(p => p.id !== playlist.id)]);
+    const added = await toggle({ ...playlist, contains: false });
+    setPlaylists(list => [
+      { ...playlist, count: added ? 1 : 0, contains: added },
+      ...(list ?? []).filter(p => p.id !== playlist.id),
+    ]);
   };
 
   return (
@@ -84,7 +94,7 @@ export default function AddToPlaylist({ mediaId }: { mediaId: string }) {
         재생목록에 저장
       </button>
 
-      {open && (
+      {open && typeof document !== "undefined" && createPortal(
         <div className="modal-backdrop" onClick={() => setOpen(false)}>
           <div className="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="playlist-modal-title" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
@@ -127,7 +137,8 @@ export default function AddToPlaylist({ mediaId }: { mediaId: string }) {
               </button>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

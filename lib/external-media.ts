@@ -1,4 +1,5 @@
 import { getYouTubeVideoId } from "@/lib/media-url";
+import { validateExternalMediaUrl } from "@/lib/url-safety";
 
 const DIRECT_VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|ogg|ogv)$/i;
 
@@ -62,6 +63,13 @@ export function getExternalPlaybackInfo(sourceUrl?: string | null): ExternalPlay
   };
 }
 
+/** 파일 삭제를 동반한 전환은 앱에서 재생 가능 여부를 확인할 수 있는 주소만 지원한다. */
+export function getLinkConversionPlayback(sourceUrl?: string | null) {
+  const checked = validateExternalMediaUrl(sourceUrl);
+  const playback = checked.ok ? getExternalPlaybackInfo(checked.url) : null;
+  return playback?.kind === "youtube" || playback?.kind === "direct-video" ? playback : null;
+}
+
 /** 메타데이터를 가져오지 못했을 때 URL에서 사람이 읽기 좋은 기본 제목을 만든다. */
 export function fallbackTitleFromUrl(url: string): string {
   try {
@@ -81,4 +89,11 @@ export function fallbackTitleFromUrl(url: string): string {
     // ignore malformed URL
   }
   return "외부 링크 영상";
+}
+
+/** 재생목록·시작 시각을 유지하면서 다음 재생 페이지에 연속 재생 의도를 전달한다. */
+export function continuationHref(href: string): string {
+  const url = new URL(href, "http://localhost");
+  url.searchParams.set("autoplay", "1");
+  return url.pathname + url.search + url.hash;
 }

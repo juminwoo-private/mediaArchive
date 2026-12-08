@@ -289,7 +289,7 @@ function ShortVideo({ item, active, muted, digicam, toggleDigicam, toggleMuted, 
           <button type="button" className="short-action" onClick={toggleMuted} aria-pressed={!muted} aria-label={muted ? "소리 켜기" : "소리 끄기"} title="소리 (M)">
             <Icon name={muted ? "volumeX" : "volume2"} size={22} />
           </button>
-          <FavoriteButton mediaId={item.id} initialFavorite={item.isFavorite} variant="card" addRef={favoriteRef} />
+          <FavoriteButton mediaId={item.id} initialFavorite={item.isFavorite} variant="card" refreshOnSuccess={false} addRef={favoriteRef} />
           <button type="button" className="short-action" onClick={toggleDigicam} aria-pressed={digicam} aria-label="디지캠 화면 전환" title="디지캠 REC 오버레이">
             <Icon name="camera" size={20} />
           </button>

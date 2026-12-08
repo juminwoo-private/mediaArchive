@@ -54,12 +54,15 @@
   color: #fff;
   background: rgb(16 13 21 / 94%);
 }
-.popover div { display: grid; min-width: 0; gap: .1rem; overflow-wrap: anywhere; }
+.popover > div:first-child { display: grid; min-width: 0; gap: .1rem; overflow-wrap: anywhere; }
 .popover[data-top] { inset: .5rem .5rem auto; }
-.popover div span { font-size: .72rem; color: #e1dce5; }
-.popover div strong { font-size: .91rem; }
+.popover > div:first-child span { font-size: .72rem; color: #e1dce5; }
+.popover > div:first-child strong { font-size: .91rem; }
 .popover a, .playLink { display: inline-flex; gap: .32rem; align-items: center; min-height: 44px; width: fit-content; font-size: .83rem; font-weight: 700; }
 .popover a { flex: none; color: white; }
+.popoverActions { display: inline-flex; align-items: center; gap: .25rem; flex: none; }
+.closeBtn { display: inline-grid; place-items: center; min-width: 36px; min-height: 36px; border-radius: var(--radius-sm); color: #e1dce5; cursor: pointer; }
+.closeBtn:hover { background: rgb(255 255 255 / 14%); color: #fff; }
 .caption { display: grid; gap: .35rem; padding: .9rem 1rem .55rem; }
 .caption h2 { font-size: 1rem; line-height: 1.35; overflow-wrap: anywhere; }
 .caption p { color: var(--text-secondary); font-size: .82rem; overflow-wrap: anywhere; }

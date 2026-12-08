@@ -6,10 +6,12 @@ import { appendToPlaylist, findOwnPlaylist } from "@/lib/playlists";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { QUALITY_OPTIONS } from "@/lib/media-form";
 import { kickQueue, type JobOptions } from "@/lib/download-queue";
+import { convertMediaToLinks } from "@/lib/convert-to-link";
+import { isExternalLinkPath } from "@/lib/external-media";
 
 export const dynamic = "force-dynamic";
 
-type BulkAction = "addTags" | "setPerson" | "addToPlaylist" | "delete" | "redownload" | "hide" | "unhide";
+type BulkAction = "addTags" | "setPerson" | "addToPlaylist" | "delete" | "redownload" | "convertToLink" | "hide" | "unhide";
 
 /**
  * 여러 영상 한 번에 편집 { ids, action, value }
@@ -63,20 +65,42 @@ export async function POST(req: Request) {
     case "redownload": {
       // 원본 주소가 있고 아직 대기열에 없는 영상만 "다시 받기" 작업으로 넣는다
       const quality = QUALITY_OPTIONS.some(o => o.value === text) ? text : "best";
-      const pending = await prisma.downloadJob.findMany({ where: { status: { in: ["QUEUED", "RUNNING"] } }, select: { url: true } });
-      const pendingUrls = new Set(pending.map(j => j.url));
-      const targets = editable.filter(m => m.sourceUrl && !pendingUrls.has(m.sourceUrl));
-      await prisma.downloadJob.createMany({
-        data: targets.map(m => ({
-          url: m.sourceUrl!,
-          quality,
-          options: JSON.stringify({ replaceMediaId: m.id } satisfies JobOptions),
-          title: m.title,
-          userId: user.id,
-        })),
+      const applied = await prisma.$transaction(async tx => {
+        const pending = await tx.downloadJob.findMany({ where: { status: { in: ["QUEUED", "RUNNING"] } }, select: { url: true, mediaId: true } });
+        const pendingUrls = new Set(pending.map(j => j.url));
+        const pendingIds = new Set(pending.map(j => j.mediaId));
+        const targets = editable.filter(m => m.sourceUrl && !pendingUrls.has(m.sourceUrl) && !pendingIds.has(m.id));
+        await tx.downloadJob.createMany({
+          data: targets.map(m => ({
+            url: m.sourceUrl!,
+            quality,
+            options: JSON.stringify({ replaceMediaId: m.id } satisfies JobOptions),
+            title: m.title,
+            mediaId: m.id,
+            userId: user.id,
+          })),
+        });
+        return targets.length;
       });
-      if (targets.length > 0) kickQueue();
-      return NextResponse.json({ applied: targets.length, skipped: ids.length - targets.length });
+      if (applied > 0) kickQueue();
+      return NextResponse.json({ applied, skipped: ids.length - applied });
+    }
+    case "convertToLink": {
+      const targets = editable.filter(m => !isExternalLinkPath(m.filePath) && Boolean(m.sourceUrl));
+      const convertedIds: string[] = [];
+      let freedBytes = 0;
+      let remainingFiles = 0;
+      let firstError = "";
+      for (const [index, res] of (await convertMediaToLinks(targets)).entries()) {
+        if (res.ok) {
+          convertedIds.push(targets[index].id);
+          freedBytes += res.freedBytes;
+          remainingFiles += res.remainingFiles;
+        } else if (!firstError) {
+          firstError = res.error;
+        }
+      }
+      return NextResponse.json({ applied: convertedIds.length, skipped: ids.length - convertedIds.length, convertedIds, freedBytes, remainingFiles, firstError });
     }
     default:
       return NextResponse.json({ error: "알 수 없는 작업입니다" }, { status: 400 });

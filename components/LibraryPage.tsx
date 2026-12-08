@@ -34,8 +34,23 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
       ? prisma.media.findMany({ where: visibleMediaWhere(user), orderBy: { createdAt: "desc" }, select: libraryItemDbSelect, take: 120 }).then(rows => rows.map(toLibraryItem))
       : Promise.resolve([]),
     hasFilter ? prisma.media.count({ where: visibleMediaWhere(user) }) : Promise.resolve(null),
-    prisma.person.findMany({ where: { medias: { some: visibleMediaWhere(user) } }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
-    prisma.tag.findMany({ where: { medias: { some: { media: visibleMediaWhere(user) } } }, select: { name: true }, orderBy: { name: "asc" } }),
+    prisma.person.findMany({
+      where: { medias: { some: visibleMediaWhere(user) } },
+      select: {
+        id: true,
+        name: true,
+        _count: { select: { medias: { where: visibleMediaWhere(user) } } },
+      },
+      orderBy: { name: "asc" },
+    }),
+    prisma.tag.findMany({
+      where: { medias: { some: { media: visibleMediaWhere(user) } } },
+      select: {
+        name: true,
+        _count: { select: { medias: { where: { media: visibleMediaWhere(user) } } } },
+      },
+      orderBy: { name: "asc" },
+    }),
     user ? prisma.watchProgress.findMany({ where: { userId: user.id, completed: false, position: { gte: 15 }, duration: { gt: 0 }, media: visibleMediaWhere(user) }, orderBy: { updatedAt: "desc" }, take: CONTINUE_WATCHING_LIMIT, include: { media: { select: libraryItemDbSelect } } }) : Promise.resolve([]),
   ]);
   const libraryTotal = filteredLibraryTotal ?? pageResult.total;
@@ -155,7 +170,10 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
       initialMedia={items}
       feedMedia={feedItems.map(enrich)}
       serverPaging={{ total: pageResult.total, libraryTotal, pageSize }}
-      facets={{ persons, tags: tags.map(t => t.name) }}
+      facets={{
+        persons: persons.map(p => ({ id: p.id, name: p.name, count: p._count.medias })),
+        tags: tags.map(t => ({ name: t.name, count: t._count.medias })),
+      }}
       continueWatching={continueWatching}
       feed={feed}
       stageOptions={stageOptions}

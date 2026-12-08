@@ -1,3 +1,4 @@
+import { archiveImportedSubtitles } from "@/lib/imported-subtitles";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/api-auth";
@@ -56,7 +57,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
     const { personName, tagsString, memo, recordedAt, title, sourceUrl, filePath, thumbnailPath, lyrics, lyricsOffsetMs } = await req.json();
     for (const [value, previous, thumbnail] of [[filePath, media.filePath, false], [thumbnailPath, media.thumbnailPath, true]] as const) {
-      if (value === undefined || value === previous) continue;
+      if (value === undefined || (value ?? "") === (previous ?? "")) continue;
       if (session.role !== "ADMIN") return NextResponse.json({ error: "관리자만 파일 경로를 바꿀 수 있습니다" }, { status: 403 });
       const pathError = await validateMediaFilePath(value, thumbnail);
       if (pathError) return NextResponse.json({ error: pathError }, { status: 400 });
@@ -72,14 +73,17 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       if (recordedAt !== undefined) updateData.recordedAt = recordedAt ? new Date(recordedAt) : null;
       if (personName !== undefined) updateData.personId = await resolvePersonId(tx, personName);
       if (sourceUrl !== undefined) updateData.sourceUrl = sourceUrl;
-      if (filePath !== undefined) updateData.filePath = filePath;
+      if (filePath !== undefined && filePath !== media.filePath) {
+        await archiveImportedSubtitles(media, tx);
+        updateData.filePath = filePath;
+      }
       if (thumbnailPath !== undefined) updateData.thumbnailPath = thumbnailPath;
       if (lyrics !== undefined) updateData.lyrics = lyrics?.trim() || null;
       if (lyricsOffsetMs !== undefined) updateData.lyricsOffsetMs = lyricsOffsetMs;
 
-      const media = await tx.media.update({ where: { id }, data: updateData });
+      const saved = await tx.media.update({ where: { id, filePath: media.filePath, deletedAt: null }, data: updateData });
       if (tagsString !== undefined) await replaceTags(tx, id, tagsString);
-      return media;
+      return saved;
     });
 
     return NextResponse.json(updatedMedia);

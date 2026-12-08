@@ -38,7 +38,6 @@ export default function VideoDiscovery({ connection }: { connection: DiscoveryCo
   const [error, setError] = useState("");
   const [summarizing, setSummarizing] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState<Set<string>>(new Set());
-  const [added, setAdded] = useState<Set<string>>(new Set());
   const controller = useRef<AbortController | null>(null);
   const generation = useRef(0);
 
@@ -97,7 +96,6 @@ export default function VideoDiscovery({ connection }: { connection: DiscoveryCo
     try {
       await post("/api/media", { url: video.url, personName: result?.query.person, quality, title: video.title,
         thumbnailUrl: video.thumbnailUrl, memo: `${video.summary.source === "ai-description" ? "설명 기반 요약" : "설명 원문 발췌"}: ${video.summary.text}` });
-      setAdded(prev => new Set(prev).add(video.id));
       toast("다운로드 대기열에 추가했습니다.", "success");
       await refreshDownloads();
     } catch (err) { toast(err instanceof Error ? err.message : "추가에 실패했습니다.", "error"); }
@@ -125,6 +123,11 @@ export default function VideoDiscovery({ connection }: { connection: DiscoveryCo
   };
 
   const activeIds = new Set(jobs.filter(job => job.status === "QUEUED" || job.status === "RUNNING").map(job => getYouTubeVideoId(job.url)));
+  const doneMediaByVideoId = new Map(
+    jobs
+      .filter((job): job is typeof job & { mediaId: string } => job.status === "DONE" && Boolean(job.mediaId))
+      .map(job => [getYouTubeVideoId(job.url), job.mediaId]),
+  );
   return (
     <div className="discovery-page">
       <div className="page-header"><div>
@@ -149,9 +152,24 @@ export default function VideoDiscovery({ connection }: { connection: DiscoveryCo
         </div>
         <div className="card-footer discovery-search-footer">
           <p className="field-hint">해당 기간에 업로드된 영상의 누적 조회수 순입니다. 기간 내 조회수 증가량을 뜻하지 않습니다.</p>
-          <button className="btn btn-primary" type="submit" disabled={searching || !person.trim() || !connection.youtubeConfigured}>
-            {searching ? <span className="spinner" /> : <Icon name="search" size={16} />}{searching ? "검색 중..." : "Top 10 찾기"}
-          </button>
+          <div className="btn-group">
+            {searching && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  generation.current++;
+                  controller.current?.abort();
+                  setSearching(false);
+                }}
+              >
+                검색 취소
+              </button>
+            )}
+            <button className="btn btn-primary" type="submit" disabled={searching || !person.trim() || !connection.youtubeConfigured}>
+              {searching ? <span className="spinner" /> : <Icon name="search" size={16} />}{searching ? "검색 중..." : "Top 10 찾기"}
+            </button>
+          </div>
         </div>
       </form>
       {!connection.youtubeConfigured && <div className="alert alert-warning"><Icon name="info" size={18} /><div className="alert-body">YouTube 검색 키 설정이 필요합니다. 아래 연결 안내 또는 <Link href="/settings">설정 화면</Link>을 확인하세요.</div></div>}
@@ -175,7 +193,8 @@ export default function VideoDiscovery({ connection }: { connection: DiscoveryCo
         </div>}
         <ol className="discovery-results">
           {result.items.map((video, index) => {
-            const queued = added.has(video.id) || activeIds.has(video.id);
+            const savedId = video.savedMediaId ?? doneMediaByVideoId.get(video.id) ?? null;
+            const queued = activeIds.has(video.id);
             const loadingSummary = summarizing.has(video.id);
             return <li key={video.id} className="discovery-video">
               <span className="discovery-rank" aria-label={`${index + 1}위`}>{String(index + 1).padStart(2, "0")}</span>
@@ -193,7 +212,7 @@ export default function VideoDiscovery({ connection }: { connection: DiscoveryCo
                 </div>
                 <div className="discovery-actions">
                   <a className="btn btn-ghost btn-sm" href={video.url} target="_blank" rel="noopener noreferrer"><Icon name="externalLink" size={15} />원본 영상</a>
-                  {video.savedMediaId ? <Link className="btn btn-secondary btn-sm" href={`/play/${video.savedMediaId}`}><Icon name="checkCircle" size={15} />보관 중 · 재생</Link> :
+                  {savedId ? <Link className="btn btn-secondary btn-sm" href={`/play/${savedId}`}><Icon name="checkCircle" size={15} />보관 중 · 재생</Link> :
                     <button type="button" className="btn btn-secondary btn-sm" disabled={queued || adding.has(video.id)} onClick={() => void addDownload(video)}>
                       <Icon name={queued ? "checkCircle" : "download"} size={15} />{queued ? "대기열에 추가됨" : adding.has(video.id) ? "추가 중..." : "보관함에 저장"}
                     </button>}

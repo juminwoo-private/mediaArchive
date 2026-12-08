@@ -307,6 +307,8 @@ export default function StageVersusGame({ decks }: { decks: VersusDeck[] }) {
             <span className={styles.vsBadge}>VS</span>
             <Link
               href={stageCompareHref(left.id, right.id, left.startSec)}
+              target="_blank"
+              rel="noopener noreferrer"
               className={styles.compareLink}
               title="두 무대를 나란히 놓고 동시에 비교하기"
             >

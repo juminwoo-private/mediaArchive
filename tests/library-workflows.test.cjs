@@ -289,3 +289,86 @@ test("착장 초안은 계정·영상·사진마다 구분해 복구하고 다�
   assert.deepEqual(drafts.readOutfitDrafts(store, "other", "media"), {});
   assert.deepEqual(drafts.readOutfitDrafts(store, "owner", "other-media"), {});
 });
+
+test("기존 자막은 링크 전환·다시 받기·화질 변경 뒤에도 같은 영상 ID와 번호로 재생된다", async () => {
+  const id = "subtitle-conversion";
+  const first = path.join(folder, "subtitle-720p.mp4");
+  const second = path.join(folder, "subtitle-1080p.mp4");
+  const third = path.join(folder, "subtitle-480p.mp4");
+  const legacy = path.join(folder, "subtitle-720p.und-import1.vtt");
+  const vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n기존 자막\n";
+  for (const file of [first, second, third]) fs.writeFileSync(file, "video");
+  fs.writeFileSync(legacy, vtt);
+  const media = await db.media.create({ data: { id, type: "VIDEO", title: "subtitle", filePath: first, sourceUrl: "https://example.com/source.mp4", userId: owner.id } });
+  try {
+    const integration = modules({
+      "@/lib/prisma": { prisma: db },
+      "@/lib/media-probe": { probeMediaInfo: async () => ({ fileSize: 5 }) },
+      "@/lib/api-auth": { getSessionUser: async () => owner },
+      "@/lib/source-availability": { checkSourceAvailable: async () => ({ ok: true }) },
+    });
+    const stored = integration("lib/imported-subtitles.ts");
+    const [linked] = await integration("lib/convert-to-link.ts").convertMediaToLinks([media]);
+    assert.equal(linked.ok, true);
+    assert.equal(fs.existsSync(first), false);
+    assert.equal(fs.readFileSync(legacy, "utf8"), vtt);
+    assert.equal(await stored.readImportedSubtitle(id, 1), vtt);
+    const replace = integration("lib/media-db.ts").replaceMediaFile;
+    const local = await replace(linked.media, { filePath: second, thumbnailPath: null, title: "subtitle" });
+    assert.equal(await stored.storeImportedSubtitle(local, vtt + "추가"), 2);
+    const secondLegacy = path.join(folder, "subtitle-1080p.und-import3.vtt");
+    fs.writeFileSync(secondLegacy, vtt + "세 번째");
+    await replace(local, { filePath: third, thumbnailPath: null, title: "subtitle" });
+    const stream = integration("app/api/stream/route.ts");
+    assert.deepEqual(await stored.listImportedSubtitleNumbers(id), [1, 2, 3]);
+    for (const [number, contents] of [[1, vtt], [2, vtt + "추가"], [3, vtt + "세 번째"]]) {
+      const response = await stream.GET(new Request(`http://local/api/stream?id=${id}&type=sub&lang=und-import${number}`));
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), contents);
+    }
+  } finally {
+    await db.media.delete({ where: { id } });
+  }
+});
+
+test("다시 받기는 최신 제목을 유지하고 휴지통 항목과 공유하는 파일을 보존한다", async () => {
+  const oldVideo = path.join(folder, "redownload-shared.mp4");
+  const oldSubtitle = path.join(folder, "redownload-shared.ko.vtt");
+  const oldThumbnail = path.join(folder, "redownload-shared.jpg");
+  const replacement = path.join(folder, "redownload-next.mp4");
+  for (const file of [oldVideo, oldSubtitle, oldThumbnail, replacement]) fs.writeFileSync(file, "content");
+  const id = "redownload-shared";
+  const otherId = "redownload-shared-trash";
+  const media = await db.media.create({ data: { id, type: "VIDEO", title: "기존 제목", filePath: oldVideo, thumbnailPath: oldThumbnail, sourceUrl: "https://example.com/video" } });
+  await db.media.create({ data: { id: otherId, type: "VIDEO", title: "휴지통", filePath: "/media/redownload-shared.mp4", thumbnailPath: "/media/redownload-shared.jpg", deletedAt: new Date() } });
+  try {
+    await db.media.update({ where: { id }, data: { title: "받는 도중 수정한 제목" } });
+    const updated = await load("lib/media-db.ts").replaceMediaFile(media, { filePath: replacement, thumbnailPath: null, title: "다운로드 제목" });
+    assert.equal(updated.filePath, replacement);
+    assert.equal(updated.title, "받는 도중 수정한 제목");
+    for (const file of [oldVideo, oldSubtitle, oldThumbnail]) assert.equal(fs.readFileSync(file, "utf8"), "content");
+  } finally {
+    await db.media.deleteMany({ where: { id: { in: [id, otherId] } } });
+  }
+});
+
+test("다운로드 중 원본 주소가 바뀌면 새 파일만 정리하고 현재 연결을 유지한다", async () => {
+  const id = "redownload-source-edit";
+  const original = path.join(folder, "redownload-original.mp4");
+  const result = path.join(folder, "redownload-stale.mp4");
+  fs.writeFileSync(original, "original");
+  fs.writeFileSync(result, "outdated");
+  const media = await db.media.create({ data: { id, title: "영상", type: "VIDEO", filePath: original, sourceUrl: "https://example.com/old" } });
+  try {
+    const sourceUrl = "https://example.com/new";
+    await db.media.update({ where: { id }, data: { sourceUrl } });
+    await assert.rejects(load("lib/media-db.ts").replaceMediaFile(media, { filePath: result, thumbnailPath: null }), /영상 정보가 변경/);
+    const current = await db.media.findUnique({ where: { id } });
+    assert.equal(current.sourceUrl, sourceUrl);
+    assert.equal(current.filePath, original);
+    assert.equal(fs.readFileSync(original, "utf8"), "original");
+    assert.equal(fs.existsSync(result), false);
+  } finally {
+    await db.media.delete({ where: { id } });
+  }
+});

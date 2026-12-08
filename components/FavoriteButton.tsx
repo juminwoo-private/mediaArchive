@@ -11,11 +11,12 @@ interface FavoriteButtonProps {
   initialFavorite: boolean;
   /** card: 썸네일 위 원형 버튼 / button: 재생 화면의 일반 버튼 */
   variant?: "card" | "button";
+  refreshOnSuccess?: boolean;
   addRef?: Ref<{ add: () => boolean }>;
 }
 
 /** 즐겨찾기 켜기/끄기 — 누르면 바로 바뀌고, 저장에 실패하면 되돌린다. 로그인 사용자에게만 보인다 */
-export default function FavoriteButton({ mediaId, initialFavorite, variant = "button", addRef }: FavoriteButtonProps) {
+export default function FavoriteButton({ mediaId, initialFavorite, variant = "button", refreshOnSuccess = true, addRef }: FavoriteButtonProps) {
   const session = useSession();
   const router = useRouter();
   const toast = useToast();
@@ -43,8 +44,8 @@ export default function FavoriteButton({ mediaId, initialFavorite, variant = "bu
       const data = await res.json();
       setFavorite(data.favorite);
       toast(data.favorite ? "즐겨찾기에 추가했습니다." : "즐겨찾기에서 뺐습니다.", "success");
-      // "즐겨찾기만 보기" 목록 등 서버에서 계산한 화면을 최신 상태로
-      router.refresh();
+      // "즐겨찾기만 보기" 목록 등 서버에서 계산한 화면을 최신 상태로 (쇼츠 피드처럼 재셔플되면 안 되는 화면은 생략)
+      if (refreshOnSuccess) router.refresh();
     } catch {
       setFavorite(!next);
       toast("즐겨찾기를 변경하지 못했습니다.", "error");

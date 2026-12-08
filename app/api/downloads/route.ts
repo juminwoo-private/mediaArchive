@@ -14,17 +14,19 @@ export async function GET() {
   const user = await getSessionUser();
   if (!user) return unauthorized();
   const excluded = await prisma.media.findMany({ where: { NOT: visibleMediaWhere(user) }, select: { id: true, sourceUrl: true } });
-  const jobs = await prisma.downloadJob.findMany({
-    where: {
+  const visible = {
       AND: [
         { OR: [{ mediaId: null }, { mediaId: { notIn: excluded.map(media => media.id) } }] },
         { url: { notIn: excluded.flatMap(media => media.sourceUrl ? [media.sourceUrl] : []) } }
       ]
-    },
-    orderBy: { createdAt: "desc" }, take: RECENT_JOB_LIMIT,
-  });
-  const active = jobs.filter(j => j.status === "QUEUED" || j.status === "RUNNING").length;
-  if (jobs.some(j => j.status === "QUEUED")) kickQueue();
+  };
+  const [ongoing, recent] = await prisma.$transaction([
+    prisma.downloadJob.findMany({ where: { ...visible, status: { in: ["QUEUED", "RUNNING"] } }, orderBy: { createdAt: "desc" } }),
+    prisma.downloadJob.findMany({ where: { ...visible, status: { in: FINISHED } }, orderBy: { createdAt: "desc" }, take: RECENT_JOB_LIMIT }),
+  ]);
+  const jobs = [...ongoing, ...recent];
+  const active = ongoing.length;
+  if (ongoing.some(j => j.status === "QUEUED")) kickQueue();
   return NextResponse.json({ jobs, active, paused: isQueuePaused() });
 }
 

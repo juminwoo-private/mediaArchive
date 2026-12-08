@@ -15,7 +15,7 @@ function load(relative) {
   return mod.exports;
 }
 const { buildHomeFeed } = load("lib/home-feed.ts");
-const { formatMediaDate, formatStampDate, displayTitle, stickerTone } = load("lib/format-media.ts");
+const { formatMediaDate, formatStampDate, formatAddedAgo, displayTitle, stickerTone } = load("lib/format-media.ts");
 const media = (id, name = "인물") => ({ id, person: { name }, thumbnailPath: `/media/${id}.webp`, viewCount: 3 });
 
 test("추천·신규·추가 탐색 구역은 같은 영상을 반복하지 않고 최근 순서를 유지한다", () => {
@@ -79,4 +79,18 @@ test("목록 제목은 끝의 해시태그만 정리하고 원문이나 제목 �
   assert.equal(displayTitle("의상 이슈 #채령 대응하는 무대"), "의상 이슈 #채령 대응하는 무대");
   assert.equal(displayTitle("#예지"), "#예지");
   assert.equal(displayTitle("【MV】 River"), "River");
+});
+
+test("추가 시각은 달력 날짜로 오늘·어제·N일 전·N주 전, 한 달이 넘으면 날짜로 쓴다", () => {
+  const now = new Date(2026, 11, 2, 9, 0);
+  assert.deepEqual(formatAddedAgo(new Date(2026, 11, 2, 0, 5), now), { text: "오늘 추가", fresh: true });
+  assert.deepEqual(formatAddedAgo(new Date(2026, 11, 1, 23, 50), now), { text: "어제 추가", fresh: true });
+  assert.deepEqual(formatAddedAgo(new Date(2026, 10, 26), now), { text: "6일 전 추가", fresh: true });
+  assert.deepEqual(formatAddedAgo(new Date(2026, 10, 25), now), { text: "1주 전 추가", fresh: false });
+  assert.deepEqual(formatAddedAgo(new Date(2026, 10, 3), now), { text: "4주 전 추가", fresh: false });
+  assert.deepEqual(formatAddedAgo(new Date(2026, 10, 2), now), { text: "11.02 추가", fresh: false });
+  assert.deepEqual(formatAddedAgo(new Date(2025, 9, 21), now), { text: "25.10.21 추가", fresh: false });
+  // 서버와 PC 시계가 조금 어긋나 미래 시각이 와도 "오늘"
+  assert.deepEqual(formatAddedAgo(new Date(2026, 11, 2, 9, 1), now), { text: "오늘 추가", fresh: true });
+  assert.equal(formatAddedAgo(null, now), null);
 });

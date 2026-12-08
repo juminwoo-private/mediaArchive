@@ -1,6 +1,8 @@
 .packCard {
   display: grid;
   gap: 0.75rem;
+  height: 100%;
+  align-content: space-between;
   padding: 1rem 1.1rem;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
@@ -61,12 +63,14 @@
   gap: 0.75rem;
   width: 100%;
   padding: 1rem 1.05rem;
-  border: 1px solid rgba(110, 128, 160, 0.42);
+  border: 1px solid var(--gacha-foil-border, rgba(196, 45, 82, 0.28));
   border-radius: var(--radius);
-  background:
-    repeating-linear-gradient(115deg, rgb(255 255 255 / 24%) 0 8px, transparent 8px 18px),
-    linear-gradient(135deg, #dce1ec 0%, #fafcff 34%, #c4cde0 56%, #f6e2f3 80%, #c1dfef 100%);
-  color: #1c202c;
+  background: var(
+    --gacha-foil-bg,
+    repeating-linear-gradient(115deg, rgb(255 255 255 / 26%) 0 8px, transparent 8px 18px),
+    linear-gradient(135deg, #f3e4d7 0%, #fffaf5 35%, #ebd5cf 62%, #f8e5ea 84%, #e5d8cf 100%)
+  );
+  color: var(--gacha-foil-ink, #2b2126);
   text-align: left;
   cursor: pointer;
   transition: transform 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out);
@@ -75,6 +79,10 @@
 .sealed:hover {
   transform: translateY(-2px);
   box-shadow: var(--shadow);
+}
+
+.sealed:active {
+  transform: scale(0.985);
 }
 
 .sealed::before {
@@ -100,7 +108,7 @@
   font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: #465066;
+  color: var(--gacha-foil-sub, #624d54);
 }
 
 .sealedCopy strong {
@@ -110,7 +118,7 @@
 
 .sealedCopy span:last-child {
   font-size: 0.76rem;
-  color: #40485c;
+  color: var(--gacha-foil-sub, #624d54);
 }
 
 .cta {

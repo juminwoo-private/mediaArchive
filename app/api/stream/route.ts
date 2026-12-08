@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import fs from "fs";
 import path from "path";
 import { fileResponseStream } from "@/lib/file-response-stream";
+import { readImportedSubtitle } from "@/lib/imported-subtitles";
 import { findSubtitleFiles, lowQualityPath, previewImagePath, resolveMediaPath } from "@/lib/media-files";
 import { getSessionUser } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
@@ -110,9 +111,11 @@ export async function GET(req: Request) {
     // 자막: 영상과 같은 이름으로 저장된 .vtt (lib/media-files.ts)
     if (type === "sub") {
       const lang = searchParams.get("lang");
-      const subtitle = findSubtitleFiles(media.filePath).find(s => s.lang === lang);
-      if (!subtitle) return new NextResponse("Subtitle not found", { status: 404 });
-      const data = await fs.promises.readFile(subtitle.fullPath);
+      const imported = /^und-import([1-9]\d*)$/.exec(lang ?? "");
+      const saved = imported && await readImportedSubtitle(media.id, Number(imported[1]));
+      const subtitle = saved ? null : findSubtitleFiles(media.filePath).find(s => s.lang === lang);
+      if (!saved && !subtitle) return new NextResponse("Subtitle not found", { status: 404 });
+      const data = saved || await fs.promises.readFile(subtitle!.fullPath);
       return new NextResponse(data, {
         headers: {
           "Content-Type": "text/vtt; charset=utf-8",

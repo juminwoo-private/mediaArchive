@@ -86,13 +86,13 @@ test('영상이나 기존 목록이 없어도 이름만 입력해 바로 추가�
   }
 });
 
-test('빈 일반 재생목록을 카드로 유지하고 보관함에서 영상을 담는 경로를 제공한다', () => {
+test('빈 일반 재생목록에서 해당 목록의 영상 담기로 이동한다', () => {
   const html = renderToStaticMarkup(React.createElement(Library, { playlists: [{ ...regular, count: 0, covers: [], firstMediaId: null }], smartPlaylists: [] }));
   assert.match(html, /무대 모음 일반 재생목록 열기/);
   assert.match(html, /0개/);
   assert.match(html, /아직 담은 영상이 없습니다/);
   assert.match(html, /class="album-placeholder"/);
-  assert.match(html, /href="\/library"[^>]*>보관함에서 영상 담기/);
+  assert.match(html, /href="\/playlists\/manual"[^>]*>영상 담기/);
   assert.doesNotMatch(html, /모두 재생/);
 });
 

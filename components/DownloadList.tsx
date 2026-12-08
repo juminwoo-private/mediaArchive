@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import Icon from "@/components/Icon";
@@ -28,6 +29,11 @@ interface DownloadListProps {
 /** 다운로드 대기열 목록 — 진행률, 대기 순서·맨 앞으로, 취소·다시 시도·삭제, 완료 시 바로 재생 */
 export default function DownloadList({ jobs, compact = false }: DownloadListProps) {
   const toast = useToast();
+  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+  const [confirmingCancelId, setConfirmingCancelId] = useState<string | null>(null);
+  if (confirmingCancelId && !jobs.some(j => j.id === confirmingCancelId && j.status === "RUNNING")) {
+    setConfirmingCancelId(null);
+  }
   // 대기열은 추가 시각이 이른 것부터 받으므로, 받는 중 → 대기(받을 순서대로) → 끝난 작업(최근 순)으로 보여 준다
   const queued = jobs.filter(j => j.status === "QUEUED").sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const queueOrder = new Map(queued.map((j, index) => [j.id, index + 1]));
@@ -38,14 +44,25 @@ export default function DownloadList({ jobs, compact = false }: DownloadListProp
   ];
 
   const act = async (job: DownloadJobView, method: "POST" | "PATCH" | "DELETE", message: string) => {
-    const res = await fetch(`/api/downloads/${job.id}`, { method }).catch(() => null);
-    if (!res?.ok) {
-      const data = await res?.json().catch(() => null);
-      toast(data?.error ?? "작업을 처리하지 못했습니다.", "error");
-      return;
+    if (pendingIds.has(job.id)) return;
+    setPendingIds(prev => new Set(prev).add(job.id));
+    try {
+      const res = await fetch(`/api/downloads/${job.id}`, { method }).catch(() => null);
+      if (!res?.ok) {
+        const data = await res?.json().catch(() => null);
+        toast(data?.error ?? "작업을 처리하지 못했습니다.", "error");
+        return;
+      }
+      toast(message, "success");
+      await refreshDownloads();
+    } finally {
+      setPendingIds(prev => {
+        const next = new Set(prev);
+        next.delete(job.id);
+        return next;
+      });
+      setConfirmingCancelId(current => (current === job.id ? null : current));
     }
-    toast(message, "success");
-    await refreshDownloads();
   };
 
   return (
@@ -54,6 +71,7 @@ export default function DownloadList({ jobs, compact = false }: DownloadListProp
         const active = job.status === "QUEUED" || job.status === "RUNNING";
         const name = job.title || job.url;
         const position = queueOrder.get(job.id);
+        const isPending = pendingIds.has(job.id);
         return (
           <li key={job.id} className={`download-item is-${job.status.toLowerCase()}`}>
             <span className="download-thumb">
@@ -92,7 +110,12 @@ export default function DownloadList({ jobs, compact = false }: DownloadListProp
                 </Link>
               )}
               {(job.status === "FAILED" || job.status === "CANCELED") && (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => act(job, "POST", "다시 대기열에 넣었습니다.")}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={isPending}
+                  onClick={() => act(job, "POST", "다시 대기열에 넣었습니다.")}
+                >
                   <Icon name="refresh" size={14} />
                   다시 시도
                 </button>
@@ -101,6 +124,7 @@ export default function DownloadList({ jobs, compact = false }: DownloadListProp
                 <button
                   type="button"
                   className="icon-btn icon-btn-sm"
+                  disabled={isPending}
                   onClick={() => act(job, "PATCH", "다음 차례로 올렸습니다.")}
                   aria-label={`${name} 맨 앞으로`}
                   title="맨 앞으로"
@@ -109,14 +133,53 @@ export default function DownloadList({ jobs, compact = false }: DownloadListProp
                 </button>
               )}
               {active ? (
-                <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => act(job, "DELETE", "다운로드를 취소했습니다.")}>
-                  <Icon name="x" size={14} />
-                  취소
-                </button>
+                job.status === "RUNNING" ? (
+                  confirmingCancelId === job.id ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        disabled={isPending}
+                        onClick={() => act(job, "DELETE", "다운로드를 취소했습니다.")}
+                      >
+                        취소 확인
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={isPending}
+                        onClick={() => setConfirmingCancelId(null)}
+                      >
+                        유지
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-danger-ghost btn-sm"
+                      disabled={isPending}
+                      onClick={() => setConfirmingCancelId(job.id)}
+                    >
+                      <Icon name="x" size={14} />
+                      취소
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-danger-ghost btn-sm"
+                    disabled={isPending}
+                    onClick={() => act(job, "DELETE", "다운로드를 취소했습니다.")}
+                  >
+                    <Icon name="x" size={14} />
+                    취소
+                  </button>
+                )
               ) : !compact && (
                 <button
                   type="button"
                   className="icon-btn icon-btn-sm"
+                  disabled={isPending}
                   onClick={() => act(job, "DELETE", "목록에서 지웠습니다.")}
                   aria-label={`${name} 목록에서 지우기`}
                   title="목록에서 지우기"

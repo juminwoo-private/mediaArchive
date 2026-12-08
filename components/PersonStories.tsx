@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Icon from "@/components/Icon";
 import { getThumbnailSrc } from "@/lib/media-url";
 import { useDragScroll } from "@/lib/use-drag-scroll";
@@ -29,6 +29,26 @@ interface PersonStoriesProps {
 export default function PersonStories({ stories, selected, onSelect }: PersonStoriesProps) {
   const { dragging, handlers } = useDragScroll();
   const railRef = useRef<HTMLUListElement>(null);
+  const [edges, setEdges] = useState({ previous: false, next: false });
+
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!rail) return;
+    const update = () => {
+      const previous = rail.scrollLeft > 2;
+      const next = rail.scrollLeft + rail.clientWidth < rail.scrollWidth - 2;
+      setEdges(current => current.previous === previous && current.next === next ? current : { previous, next });
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(rail);
+    rail.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => {
+      observer.disconnect();
+      rail.removeEventListener("scroll", update);
+    };
+  }, [stories]);
+
   useEffect(() => {
     const rail = railRef.current;
     const card = rail?.querySelector('[aria-pressed="true"]');
@@ -44,10 +64,19 @@ export default function PersonStories({ stories, selected, onSelect }: PersonSto
   return (
     <section className="story-section" aria-label="인물별 보기">
       <div className="collection-section-head">
-        <h2 className="section-title"><Icon name="user" size={18} />인물별 보기</h2>
+        <div className="section-head-stack">
+          <span className="section-kicker">ARTISTS</span>
+          <h2 className="section-title"><Icon name="user" size={18} />인물별 보기</h2>
+        </div>
         <span className="collection-section-note">{stories.length.toLocaleString()}명의 인물</span>
       </div>
-      <ul ref={railRef} className={`story-list${dragging ? " is-dragging" : ""}`} {...handlers}>
+      <ul
+        ref={railRef}
+        className={`story-list${dragging ? " is-dragging" : ""}`}
+        data-fade-left={edges.previous ? "true" : undefined}
+        data-fade-right={edges.next ? "true" : undefined}
+        {...handlers}
+      >
         {stories.map(story => {
           const thumb = story.photo ?? getThumbnailSrc(story.coverId, story.coverPath);
           return (
@@ -63,9 +92,11 @@ export default function PersonStories({ stories, selected, onSelect }: PersonSto
                   {thumb ? <Image src={thumb} alt="" fill unoptimized /> : <span className="story-initial">{story.name.charAt(0)}</span>}
                   {story.hasNew && <span className="story-new">NEW<span className="sr-only"> 새 영상 있음</span></span>}
                   {selected === story.name && <span className="story-selected"><Icon name="check" size={14} /></span>}
+                  <span className="story-overlay">
+                    <span className="story-name">{story.name}</span>
+                    <span className="story-count">영상 {story.count}개</span>
+                  </span>
                 </span>
-                <span className="story-name">{story.name}</span>
-                <span className="story-count">영상 {story.count}개</span>
               </button>
             </li>
           );

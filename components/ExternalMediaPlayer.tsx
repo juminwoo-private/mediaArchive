@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import SceneBar from "@/components/SceneBar";
@@ -9,11 +10,12 @@ import SegmentMarkers, { type Marker } from "@/components/SegmentMarkers";
 import LyricsPanel from "@/components/LyricsPanel";
 import ShareSceneButton from "@/components/ShareSceneButton";
 import UpgradeToLocalButton from "@/components/UpgradeToLocalButton";
-import { useClearPersistentPlayer } from "@/components/PersistentPlayer";
 import { ReactionBar, ReactionOverlay, useMediaReactions } from "@/components/ReactionBar";
 import { activeLyricIndex, parseLyrics } from "@/lib/lyrics";
-import type { ExternalPlaybackInfo } from "@/lib/external-media";
-import { clearYouTubeCaptions, loadYouTubeIframeApi, type YTPlayerInstance } from "@/lib/youtube-iframe-api";
+import { continuationHref, type ExternalPlaybackInfo } from "@/lib/external-media";
+import { PLAY_MODES, fetchPlayQueue, loadPlayMode, markPlayed, pickShuffleItem, savePlayMode, type PlayMode } from "@/lib/play-order";
+import { documentPip, openDocPipWindow } from "@/lib/doc-pip";
+import { clearYouTubeCaptions, loadYouTubeIframeApi, type YTNamespace, type YTPlayerInstance } from "@/lib/youtube-iframe-api";
 import styles from "./ExternalMediaPlayer.module.css";
 
 export interface ExternalMediaPlayerProps {
@@ -27,6 +29,8 @@ export interface ExternalMediaPlayerProps {
   canEditLyrics?: boolean;
   resumeFrom?: number;
   trackProgress?: boolean;
+  autoPlay?: boolean;
+  prev?: { href: string; title: string } | null;
   next?: { href: string; title: string } | null;
   markers?: Marker[];
   chapters?: Marker[];
@@ -34,9 +38,49 @@ export interface ExternalMediaPlayerProps {
   canUpgrade?: boolean;
   startAt?: number;
   shareScene?: { title: string; origin?: string };
+  /** 영상·장면 막대 바로 아래에 둘 제목·정보·버튼 묶음 (재생 페이지가 만들어 넘김, 작은 창에선 숨김) */
+  header?: ReactNode;
+  /** 재생 화면으로 돌아갈 때 붙일 목록 조건 (?list=… 등) */
+  listQuery?: string;
+  /** 아래부터는 공통 플레이어(PersistentPlayer)가 넘긴다: 다른 화면으로 가면 작은 창으로 이어 재생 */
+  mini?: boolean;
+  onCloseMini?: () => void;
+  pauseForShorts?: boolean;
+  onPlaybackChange?: (id: string, playing: boolean, listQuery?: string) => void;
+  /** 작은 창에서 다른 영상으로 (끝났을 때·이전/다음 버튼): 공통 플레이어가 그 영상을 작은 창에 올린다 */
+  onMiniStep?: (step: "next" | "prev" | "shuffle") => void;
+  /** 작은 창이 재생 목록 정보만으로 만든 플레이어 (가사·구간·챕터 없음). 재생 화면에 붙어 이 값이 빠지면 받은 값으로 맞춘다 */
+  queueOnly?: boolean;
 }
 
 const PROGRESS_SAVE_INTERVAL_MS = 10_000;
+const subscribeNothing = () => () => {};
+
+// ── 화면 속 화면 창 넘겨주기 ──────────────────────
+// 다음·이전 영상으로 바뀌면 이 플레이어는 사라지고 새 플레이어가 생긴다. 그 사이 창을 잠깐 맡겨 두고,
+// 새 유튜브 플레이어가 받아 가면 창 안에서 이어 튼다. 아무도 안 받으면(내 파일 영상·작은 창 닫기 등) 닫는다
+const PIP_HANDOFF_MS = 4000;
+let parkedPip: { win: Window; timer: number } | null = null;
+function parkPipWindow(win: Window) {
+  if (parkedPip) {
+    window.clearTimeout(parkedPip.timer);
+    if (parkedPip.win !== win) parkedPip.win.close();
+  }
+  win.document.body.replaceChildren();
+  const timer = window.setTimeout(() => {
+    if (parkedPip?.win === win) parkedPip = null;
+    win.close();
+  }, PIP_HANDOFF_MS);
+  parkedPip = { win, timer };
+}
+function takeParkedPipWindow(): Window | null {
+  const parked = parkedPip;
+  if (!parked) return null;
+  parkedPip = null;
+  window.clearTimeout(parked.timer);
+  return parked.win.closed ? null : parked.win;
+}
+
 
 export default function ExternalMediaPlayer({
   mediaId,
@@ -49,6 +93,8 @@ export default function ExternalMediaPlayer({
   canEditLyrics = false,
   resumeFrom = 0,
   trackProgress = false,
+  autoPlay = false,
+  prev = null,
   next = null,
   markers = [],
   chapters = [],
@@ -56,19 +102,53 @@ export default function ExternalMediaPlayer({
   canUpgrade = false,
   startAt,
   shareScene,
+  header,
+  listQuery,
+  mini = false,
+  onCloseMini,
+  pauseForShorts = false,
+  onPlaybackChange,
+  onMiniStep,
+  queueOnly = false,
 }: ExternalMediaPlayerProps) {
   const router = useRouter();
-  const clearPersistentPlayer = useClearPersistentPlayer();
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
+  // 화면 속 화면 창이 열려 있으면 그 창의 플레이어가 재생을 맡는다 (본 화면 플레이어는 멈춰 둠)
+  const pipPlayerRef = useRef<YTPlayerInstance | null>(null);
+  const activePlayer = () => pipPlayerRef.current ?? playerRef.current;
   const lastSavedAtRef = useRef(0);
   const latestProgressRef = useRef({ currentTime: startAt ?? resumeFrom ?? 0, duration: durationSec ?? 0 });
+  const nextRef = useRef(next);
+  useEffect(() => {
+    nextRef.current = next;
+  }, [next]);
 
   const [currentTime, setCurrentTime] = useState(startAt ?? resumeFrom ?? 0);
   const [duration, setDuration] = useState(durationSec ?? 0);
   const [playing, setPlaying] = useState(false);
+  // 재생 순서는 내 파일 플레이어와 같은 설정을 쓴다 (lib/play-order.ts)
+  const [playMode, setPlayMode] = useState<PlayMode>("sequential");
+  const playModeRef = useRef<PlayMode>("sequential");
+  useEffect(() => {
+    const saved = loadPlayMode();
+    if (saved === "sequential") return; // 처음 값과 같으면 바꿀 것 없음
+    playModeRef.current = saved;
+    const raf = window.requestAnimationFrame(() => setPlayMode(saved));
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
+  const changePlayMode = (mode: PlayMode) => {
+    setPlayMode(mode);
+    playModeRef.current = mode;
+    setCountdown(null);
+    setShuffleNext(null);
+    savePlayMode(mode);
+  };
   const [embedError, setEmbedError] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
+  /** 랜덤 재생으로 고른 다음 영상 (순차 재생이면 null이고 next를 씀) */
+  const [shuffleNext, setShuffleNext] = useState<{ href: string; title: string } | null>(null);
+  const upNext = shuffleNext ?? next;
   const [markersList, setMarkersList] = useState<Marker[]>(markers);
   const [chaptersList, setChaptersList] = useState<Marker[]>(chapters);
   const [activeSegment, setActiveSegment] = useState<Marker | null>(null);
@@ -77,6 +157,17 @@ export default function ExternalMediaPlayer({
   const [lyricsDraft, setLyricsDraft] = useState<string | null>(null);
   const [offsetMs, setOffsetMs] = useState(lyricsOffsetMs);
   const [savedOffsetMs, setSavedOffsetMs] = useState(lyricsOffsetMs);
+  // 작은 창에서 넘어간 영상의 재생 화면으로 돌아오면 끊기지 않게 같은 플레이어를 이어 쓰므로, 그때 받은 가사·구간·챕터로 한 번 맞춘다
+  const [waitingFullProps, setWaitingFullProps] = useState(queueOnly);
+  if (waitingFullProps && !queueOnly) {
+    setWaitingFullProps(false);
+    setMarkersList(markers);
+    setChaptersList(chapters);
+    setSavedLyrics(parseLyrics(lyrics ?? "").text);
+    setOffsetMs(lyricsOffsetMs);
+    setSavedOffsetMs(lyricsOffsetMs);
+    if (durationSec) setDuration(durationSec);
+  }
 
   const parsedLyrics = useMemo(() => {
     try {
@@ -86,21 +177,57 @@ export default function ExternalMediaPlayer({
     }
   }, [lyricsDraft, savedLyrics]);
 
-  const reactions = useMediaReactions(mediaId, true, currentTime, playing);
+  const reactions = useMediaReactions(mediaId, !mini, currentTime, playing);
 
   const activeCueIndex = useMemo(
     () => (parsedLyrics.cues.length > 0 ? activeLyricIndex(parsedLyrics.cues, currentTime, offsetMs) : -1),
     [parsedLyrics.cues, currentTime, offsetMs],
   );
+  /** 화면 속 화면 창 아래에 띄울 지금 가사 줄 */
+  const currentCue = activeCueIndex >= 0 && parsedLyrics.cues[activeCueIndex]?.text ? parsedLyrics.cues[activeCueIndex] : null;
 
-  // 로컬 미니플레이어가 떠 있다면 외부 링크 재생 시작 시 정리한다
+  // 작은 창에서는 다른 화면을 보는 중이므로 화면을 옮기지 않고 작은 창 안에서 다음 영상을 튼다 (재생 이벤트 안에서 읽음)
+  const miniRef = useRef(mini);
+  const onMiniStepRef = useRef(onMiniStep);
   useEffect(() => {
-    clearPersistentPlayer?.();
-  }, [clearPersistentPlayer, mediaId]);
+    miniRef.current = mini;
+    onMiniStepRef.current = onMiniStep;
+  }, [mini, onMiniStep]);
+
+  useEffect(() => {
+    onPlaybackChange?.(mediaId, playing, listQuery);
+  }, [onPlaybackChange, mediaId, playing, listQuery]);
+
+  // 랜덤 재생 기록: 이 목록에서 지금 영상을 본 것으로 남긴다 (내 파일 플레이어와 같은 기록)
+  useEffect(() => {
+    if (listQuery !== undefined) markPlayed(listQuery, mediaId);
+  }, [listQuery, mediaId]);
+
+  /** 재생 화면에서 랜덤 재생으로 끝났을 때: 목록에서 안 본 영상 하나를 골라 카운트다운 뒤 그 재생 화면으로 */
+  // (유튜브 재생 이벤트 안에서 부르므로 ref에 담아 둔다)
+  const queueShuffleNextRef = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => {
+    queueShuffleNextRef.current = async () => {
+      const queue = await fetchPlayQueue({ listQuery: listQuery ?? "", id: mediaId });
+      const item = queue && pickShuffleItem(queue.items, mediaId, queue.listQuery);
+      if (!item || playModeRef.current !== "shuffle") return;
+      // 고르는 사이 다른 화면으로 갔으면 작은 창에서 바로 넘어간다
+      if (miniRef.current) return onMiniStepRef.current?.("shuffle");
+      setShuffleNext({ href: `/play/${item.id}${queue.listQuery}`, title: item.title });
+      setCountdown(5);
+    };
+  }, [listQuery, mediaId]);
+
+  const pauseForShortsRef = useRef(pauseForShorts);
+  useLayoutEffect(() => {
+    pauseForShortsRef.current = pauseForShorts;
+    if (pauseForShorts) activePlayer()?.pauseVideo?.();
+  }, [pauseForShorts]);
 
   // 재생 페이지 진입 시 상단 플레이어 위치부터 보이도록 스크롤을 최상단으로 맞춘다
+  // (작은 창에서 다른 영상으로 바뀔 때는 보던 화면을 그대로 둔다)
   useLayoutEffect(() => {
-    if (typeof window === "undefined" || window.location.hash) return;
+    if (mini || typeof window === "undefined" || window.location.hash) return;
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     const raf = window.requestAnimationFrame(() => {
       if (!window.location.hash) {
@@ -108,7 +235,7 @@ export default function ExternalMediaPlayer({
       }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [mediaId]);
+  }, [mediaId, mini]);
 
   useEffect(() => {
     latestProgressRef.current = { currentTime, duration };
@@ -116,7 +243,7 @@ export default function ExternalMediaPlayer({
 
   const saveProgress = useCallback((useBeacon = false) => {
     if (!trackProgress || playback.kind !== "youtube") return;
-    const livePlayer = playerRef.current;
+    const livePlayer = pipPlayerRef.current ?? playerRef.current;
     const pos = livePlayer?.getCurrentTime?.() ?? latestProgressRef.current.currentTime;
     const dur = livePlayer?.getDuration?.() || latestProgressRef.current.duration;
     if (!dur || !Number.isFinite(dur) || dur <= 0) return;
@@ -130,96 +257,233 @@ export default function ExternalMediaPlayer({
     }
   }, [mediaId, playback.kind, trackProgress]);
 
-  useEffect(() => {
-    if (playback.kind !== "youtube") return;
-    let disposed = false;
-    let pollTimer: number | null = null;
+  const youtubeId = playback.kind === "youtube" ? playback.videoId : null;
+  // 시작 위치·자동 재생은 처음 만들 때 한 번만 쓴다. 작은 창에서 재생 화면으로 돌아오면 저장된 위치·주소가 바뀌어 넘어오는데,
+  // 그 값으로 플레이어를 다시 만들면 보던 곳에서 끊긴다. (startAt이 새로 오면 공통 플레이어가 key를 바꿔 새로 만든다)
+  const initialStartRef = useRef(Math.max(0, Math.floor(startAt ?? resumeFrom ?? 0)));
+  const initialAutoPlayRef = useRef(autoPlay);
 
+  /**
+   * host 안에 유튜브 플레이어를 만든다 (본 화면, 화면 속 화면 창 모두). isActive()가 false인 동안(창이 열려 멈춰 둔 본 화면 플레이어)은
+   * 재생 이벤트를 무시해 재생 상태·진행률·끝난 뒤 동작이 지금 재생 중인 플레이어만 따른다.
+   */
+  const createPlayer = useCallback((YT: YTNamespace, doc: Document, host: HTMLElement, startSeconds: number, autoPlayOnce: boolean, isActive: () => boolean, onEmbedError: () => void) => {
+    let stopped = false;
+    let pollTimer: number | null = null;
+    let clearedOnApiChange = false;
+    let clearedOnFirstPlay = false;
     const clearPoll = () => {
       if (pollTimer !== null) {
         window.clearInterval(pollTimer);
         pollTimer = null;
       }
     };
+    const live = () => !stopped && isActive();
 
-    const startSeconds = Math.max(0, Math.floor(startAt ?? resumeFrom ?? 0));
-    let clearedOnApiChange = false;
-    let clearedOnFirstPlay = false;
+    const mount = doc.createElement("div");
+    host.replaceChildren(mount);
+    const player = new YT.Player(mount, {
+      host: "https://www.youtube-nocookie.com",
+      videoId: youtubeId ?? "",
+      playerVars: {
+        autoplay: 0,
+        rel: 0,
+        modestbranding: 1,
+        playsinline: 1,
+        cc_load_policy: 0,
+        iv_load_policy: 3,
+        start: Math.max(0, Math.floor(startSeconds)),
+      },
+      events: {
+        onReady: event => {
+          if (stopped) return;
+          clearYouTubeCaptions(event.target);
+          const reportedDuration = event.target.getDuration?.();
+          if (Number.isFinite(reportedDuration) && reportedDuration > 0) {
+            setDuration(reportedDuration);
+          }
+          if (!isActive()) return;
+          if (pauseForShortsRef.current) event.target.pauseVideo();
+          else if (autoPlayOnce) event.target.playVideo();
+        },
+        onApiChange: event => {
+          if (stopped || clearedOnApiChange) return;
+          clearedOnApiChange = true;
+          clearYouTubeCaptions(event.target);
+        },
+        onStateChange: event => {
+          if (!live()) {
+            clearPoll();
+            return;
+          }
+          const state = event.data;
+          const isPlaying = state === (YT.PlayerState?.PLAYING ?? 1);
+          if (isPlaying && pauseForShortsRef.current) {
+            event.target.pauseVideo();
+            setPlaying(false);
+            return;
+          }
+          setPlaying(isPlaying);
+          if (isPlaying) {
+            if (!clearedOnFirstPlay) {
+              clearedOnFirstPlay = true;
+              clearYouTubeCaptions(event.target);
+            }
+            setCountdown(null);
+            setShuffleNext(null);
+            const reportedDuration = event.target.getDuration?.();
+            if (Number.isFinite(reportedDuration) && reportedDuration > 0) {
+              setDuration(reportedDuration);
+            }
+            clearPoll();
+            pollTimer = window.setInterval(() => {
+              const time = event.target.getCurrentTime?.() ?? 0;
+              setCurrentTime(time);
+              if (Date.now() - lastSavedAtRef.current > PROGRESS_SAVE_INTERVAL_MS) {
+                saveProgress();
+              }
+            }, 400);
+          } else {
+            clearPoll();
+            const time = event.target.getCurrentTime?.() ?? 0;
+            setCurrentTime(time);
+            if (state === (YT.PlayerState?.PAUSED ?? 2) || state === (YT.PlayerState?.ENDED ?? 0)) {
+              saveProgress(true);
+            }
+            if (state === (YT.PlayerState?.ENDED ?? 0)) {
+              const mode = playModeRef.current;
+              if (mode === "repeat" && !pauseForShortsRef.current) {
+                event.target.seekTo?.(0, true);
+                event.target.playVideo?.();
+              } else if ((mode === "sequential" || mode === "shuffle") && miniRef.current) {
+                onMiniStepRef.current?.(mode === "shuffle" ? "shuffle" : "next");
+              } else if (mode === "sequential" && nextRef.current) {
+                setCountdown(5);
+              } else if (mode === "shuffle") {
+                void queueShuffleNextRef.current();
+              }
+            }
+          }
+        },
+        onError: () => {
+          if (!live()) return;
+          setPlaying(false);
+          clearPoll();
+          onEmbedError();
+        },
+      },
+    });
+    return {
+      player,
+      stop: () => {
+        stopped = true;
+        clearPoll();
+        try {
+          player.destroy();
+        } catch {
+          // ignore YouTube iframe teardown errors
+        }
+      },
+    };
+  }, [youtubeId, saveProgress, setCountdown, setShuffleNext]);
+
+  // ── 화면 속 화면 (PC 크롬·엣지의 문서 화면 속 화면) ──────────────────────
+  // 유튜브 iframe은 다른 창으로 옮기면 처음부터 다시 불러와지므로, 창에 플레이어를 새로 띄워 보던 시간부터 잇고 본 화면 플레이어는 멈춘다.
+  // 창을 닫으면 본 화면이 창에서 본 시간부터 이어 튼다
+  const pipSupported = useSyncExternalStore(subscribeNothing, () => documentPip() !== undefined, () => false);
+  const [pip, setPip] = useState<{ win: Window; layer: HTMLDivElement } | null>(null);
+  const pipRef = useRef<{ win: Window; detach: () => void } | null>(null);
+  /** 창이 열려 있는 동안 true: 본 화면 플레이어는 이벤트를 무시하고 자동 재생도 하지 않는다 */
+  const pipOpenRef = useRef(false);
+  /** 작은 창의 닫기 버튼으로 끝낼 때는 창을 다음 플레이어에 넘기지 않고 바로 닫는다 */
+  const closingRef = useRef(false);
+  const playingRef = useRef(playing);
+  useEffect(() => {
+    playingRef.current = playing;
+  }, [playing]);
+
+  const attachPip = useCallback((win: Window, startSeconds: number, autoPlayOnce: boolean) => {
+    // 화면 속 화면 창은 주소가 about:blank라 그 안에서 바로 유튜브를 띄우면 출처 정보가 없어 오류 153이 난다.
+    // 이 사이트의 빈 페이지(public/yt-pip.html)를 틀로 넣고 그 안에 띄운다
+    const frame = win.document.createElement("iframe");
+    frame.className = "yt-pip-host";
+    frame.src = new URL("/yt-pip.html", window.location.href).href;
+    frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+    const layer = win.document.createElement("div");
+    layer.className = "pip-lyrics-layer";
+    win.document.body.replaceChildren(frame, layer);
+    pipOpenRef.current = true;
+    playerRef.current?.pauseVideo?.();
+
+    let detached = false;
+    let created: { player: YTPlayerInstance; stop: () => void } | null = null;
+    const detach = () => {
+      detached = true;
+      win.removeEventListener("pagehide", onClosed);
+      created?.stop();
+      pipPlayerRef.current = null;
+      pipRef.current = null;
+      pipOpenRef.current = false;
+    };
+    function onClosed() {
+      // 창이 닫힐 때는 창 안 플레이어가 이미 없을 수 있어 마지막으로 받은 시간·재생 상태를 쓴다
+      const time = latestProgressRef.current.currentTime;
+      const resume = playingRef.current && !pauseForShortsRef.current;
+      detach();
+      setPip(null);
+      const main = playerRef.current;
+      main?.seekTo?.(time, true);
+      if (resume) main?.playVideo?.();
+    }
+    win.addEventListener("pagehide", onClosed);
+    new Promise<Window>((resolve, reject) => {
+      frame.addEventListener("load", () => (frame.contentWindow ? resolve(frame.contentWindow) : reject(new Error("no frame"))), { once: true });
+      frame.addEventListener("error", reject, { once: true });
+    })
+      .then(frameWin => loadYouTubeIframeApi(undefined, frameWin).then(YT => ({ YT, frameWin })))
+      .then(({ YT, frameWin }) => {
+        if (detached) return;
+        // 창에서만 막히면 창을 닫고 본 화면으로
+        created = createPlayer(YT, frameWin.document, frameWin.document.body, startSeconds, autoPlayOnce, () => !detached, () => win.close());
+        pipPlayerRef.current = created.player;
+      })
+      .catch(() => win.close());
+    pipRef.current = { win, detach };
+    setPip({ win, layer });
+  }, [createPlayer]);
+
+  const togglePip = useCallback(() => {
+    if (pipRef.current) {
+      pipRef.current.win.close();
+      return;
+    }
+    if (playback.kind !== "youtube" || embedError || !documentPip()) return;
+    const startSeconds = playerRef.current?.getCurrentTime?.() ?? latestProgressRef.current.currentTime;
+    const resume = playingRef.current;
+    openDocPipWindow({ width: 480, height: 270 })
+      .then(win => attachPip(win, startSeconds, resume))
+      .catch(() => {});
+  }, [attachPip, embedError, playback.kind]);
+
+  // 이전 영상을 화면 속 화면으로 보던 중이면 그 창을 받아 이어 튼다 (본 화면 플레이어보다 먼저 받아야 본 화면이 자동 재생하지 않음)
+  useEffect(() => {
+    if (!youtubeId) return;
+    const win = takeParkedPipWindow();
+    if (win) attachPip(win, initialStartRef.current, true);
+  }, [youtubeId, attachPip]);
+
+  // 본 화면 플레이어
+  useEffect(() => {
+    if (!youtubeId) return;
+    let disposed = false;
+    let created: { player: YTPlayerInstance; stop: () => void } | null = null;
 
     loadYouTubeIframeApi()
       .then(YT => {
         if (disposed || !hostRef.current) return;
-        const player = new YT.Player(hostRef.current, {
-          host: "https://www.youtube-nocookie.com",
-          videoId: playback.videoId,
-          playerVars: {
-            autoplay: 0,
-            rel: 0,
-            modestbranding: 1,
-            playsinline: 1,
-            cc_load_policy: 0,
-            iv_load_policy: 3,
-            start: startSeconds,
-          },
-          events: {
-            onReady: event => {
-              if (disposed) return;
-              clearYouTubeCaptions(event.target);
-              const reportedDuration = event.target.getDuration?.();
-              if (Number.isFinite(reportedDuration) && reportedDuration > 0) {
-                setDuration(reportedDuration);
-              }
-            },
-            onApiChange: event => {
-              if (disposed || clearedOnApiChange) return;
-              clearedOnApiChange = true;
-              clearYouTubeCaptions(event.target);
-            },
-            onStateChange: event => {
-              if (disposed) return;
-              const state = event.data;
-              const isPlaying = state === (YT.PlayerState?.PLAYING ?? 1);
-              setPlaying(isPlaying);
-              if (isPlaying) {
-                if (!clearedOnFirstPlay) {
-                  clearedOnFirstPlay = true;
-                  clearYouTubeCaptions(event.target);
-                }
-                setCountdown(null);
-                const reportedDuration = event.target.getDuration?.();
-                if (Number.isFinite(reportedDuration) && reportedDuration > 0) {
-                  setDuration(reportedDuration);
-                }
-                clearPoll();
-                pollTimer = window.setInterval(() => {
-                  const time = event.target.getCurrentTime?.() ?? 0;
-                  setCurrentTime(time);
-                  if (Date.now() - lastSavedAtRef.current > PROGRESS_SAVE_INTERVAL_MS) {
-                    saveProgress();
-                  }
-                }, 400);
-              } else {
-                clearPoll();
-                const time = event.target.getCurrentTime?.() ?? 0;
-                setCurrentTime(time);
-                if (state === (YT.PlayerState?.PAUSED ?? 2) || state === (YT.PlayerState?.ENDED ?? 0)) {
-                  saveProgress(true);
-                }
-                if (state === (YT.PlayerState?.ENDED ?? 0) && next) {
-                  setCountdown(5);
-                }
-              }
-            },
-            onError: () => {
-              if (!disposed) {
-                setPlaying(false);
-                clearPoll();
-                setEmbedError("이 영상은 외부 사이트 정책상 내장 플레이어 재생이 제한되어 있습니다.");
-              }
-            },
-          },
-        });
-        playerRef.current = player;
+        created = createPlayer(YT, document, hostRef.current, initialStartRef.current, initialAutoPlayRef.current, () => !pipOpenRef.current,
+          () => setEmbedError("이 영상은 외부 사이트 정책상 내장 플레이어 재생이 제한되어 있습니다."));
+        playerRef.current = created.player;
       })
       .catch(() => {
         if (!disposed) {
@@ -229,16 +493,20 @@ export default function ExternalMediaPlayer({
 
     return () => {
       disposed = true;
-      clearPoll();
       saveProgress(true);
-      try {
-        playerRef.current?.destroy();
-      } catch {
-        // ignore YouTube iframe teardown errors
-      }
+      created?.stop();
       playerRef.current = null;
     };
-  }, [mediaId, next, playback, resumeFrom, saveProgress, startAt]);
+  }, [mediaId, youtubeId, saveProgress, createPlayer]);
+
+  // 플레이어가 사라질 때(다른 영상으로 바뀜 등) 창은 다음 플레이어에 넘긴다. 위 effect보다 뒤에 두어 진행률을 창 플레이어 기준으로 먼저 저장한다
+  useEffect(() => () => {
+    const entry = pipRef.current;
+    if (!entry) return;
+    entry.detach();
+    if (closingRef.current) entry.win.close();
+    else parkPipWindow(entry.win);
+  }, []);
 
   // 탭 전환/창 닫기 시 진행률 저장
   useEffect(() => {
@@ -259,7 +527,7 @@ export default function ExternalMediaPlayer({
   useEffect(() => {
     if (!activeSegment || !playing) return;
     if (currentTime >= activeSegment.endSec) {
-      playerRef.current?.pauseVideo?.();
+      activePlayer()?.pauseVideo?.();
       const raf = window.requestAnimationFrame(() => setActiveSegment(null));
       return () => window.cancelAnimationFrame(raf);
     }
@@ -267,31 +535,88 @@ export default function ExternalMediaPlayer({
 
   // 재생 완료 후 다음 영상 카운트다운
   useEffect(() => {
-    if (countdown === null || !next) return;
+    if (countdown === null || !upNext) return;
+    if (mini) {
+      // 카운트다운 중에 다른 화면으로 갔으면 화면은 그대로 두고 작은 창에서 바로 넘어간다
+      const timer = window.setTimeout(() => {
+        setCountdown(null);
+        setShuffleNext(null);
+        onMiniStepRef.current?.(shuffleNext ? "shuffle" : "next");
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
     if (countdown <= 0) {
-      router.push(next.href);
+      router.push(continuationHref(upNext.href));
       return;
     }
     const timer = window.setTimeout(() => setCountdown(c => (c === null ? null : c - 1)), 1000);
     return () => window.clearTimeout(timer);
-  }, [countdown, next, router]);
+  }, [countdown, upNext, router, mini, shuffleNext]);
 
   const getCurrentTime = useCallback(() => {
-    return playerRef.current?.getCurrentTime?.() ?? currentTime;
+    return activePlayer()?.getCurrentTime?.() ?? currentTime;
   }, [currentTime]);
 
   const seekTo = useCallback((seconds: number, autoPlay = false) => {
     const target = Math.max(0, seconds);
-    playerRef.current?.seekTo?.(target, true);
-    if (autoPlay) playerRef.current?.playVideo?.();
+    activePlayer()?.seekTo?.(target, true);
+    if (autoPlay) activePlayer()?.playVideo?.();
     setCurrentTime(target);
   }, []);
+
+  const togglePlay = useCallback(() => {
+    if (playback.kind !== "youtube" || embedError) return;
+    if (playing) {
+      activePlayer()?.pauseVideo?.();
+    } else {
+      activePlayer()?.playVideo?.();
+    }
+  }, [embedError, playback.kind, playing]);
+
+  const goPrev = useCallback(() => {
+    if (!prev) return;
+    saveProgress(true);
+    router.push(continuationHref(prev.href));
+  }, [prev, router, saveProgress]);
+
+  const goNext = useCallback(() => {
+    if (!next) return;
+    saveProgress(true);
+    router.push(continuationHref(next.href));
+  }, [next, router, saveProgress]);
+
+  // 이전(Shift+P) / 다음(Shift+N) 영상 키보드 단축키 (작은 창일 땐 보고 있는 화면을 옮기지 않게 끔)
+  useEffect(() => {
+    if (mini) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('dialog, [role="dialog"][aria-modal="true"]')) return;
+      if (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if (e.key === "N") {
+        goNext();
+      } else if (e.key === "P") {
+        goPrev();
+      } else if (e.key === "i" || e.key === "I") {
+        togglePip(); // 내 파일 영상과 같은 화면 속 화면 단축키
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [goNext, goPrev, mini, togglePip]);
 
   const showFallbackCard = playback.kind === "external-page" || Boolean(embedError);
   const externalHostname = playback.kind === "external-page" ? playback.hostname : "youtube.com";
 
+  const returnToVideo = () => {
+    saveProgress(true);
+    router.push(`/play/${mediaId}${listQuery ?? ""}`);
+  };
+
+  // 작은 창과 재생 화면을 오가도 유튜브 iframe이 다시 만들어지지 않도록 .stage는 늘 같은 자리에 두고, 그 뒤의 형제만 바꾼다
   return (
-    <div className={styles.wrap}>
+    <div className={`${styles.wrap}${mini ? ` ${styles.mini}` : ""}`}>
       <div className={styles.stage}>
         {showFallbackCard ? (
           <div className={styles.fallbackCard}>
@@ -323,17 +648,32 @@ export default function ExternalMediaPlayer({
           <div ref={hostRef} className={styles.iframeHost} aria-label={`${title} YouTube 플레이어`} />
         )}
 
-        <ReactionOverlay items={reactions.floating} />
+        {pip && !showFallbackCard && (
+          <div className={styles.pipAway} role="status">
+            <Icon name="pictureInPicture" size={mini ? 18 : 28} />
+            <strong>화면 속 화면에서 재생 중</strong>
+            {!mini && <span>창을 닫으면 여기서 이어서 재생합니다</span>}
+            {!mini && <button type="button" className="btn btn-primary btn-sm" onClick={togglePip}>여기서 보기</button>}
+          </div>
+        )}
+        {pip && currentCue && createPortal(
+          <div className="player-current-lyrics" aria-label="현재 재생 가사">
+            <p className="player-current-lyrics-text">{currentCue.text}</p>
+          </div>,
+          pip.layer,
+        )}
 
-        {countdown !== null && next && (
+        {!mini && <ReactionOverlay items={reactions.floating} />}
+
+        {countdown !== null && upNext && !mini && (
           <div className={styles.autoNextOverlay} role="status" aria-live="polite">
-            <span className={styles.autoNextTitle}>{countdown}초 후 다음 영상</span>
-            <span className={styles.autoNextName}>{next.title}</span>
+            <span className={styles.autoNextTitle}>{countdown}초 후 {shuffleNext ? "랜덤 영상" : "다음 영상"}</span>
+            <span className={styles.autoNextName}>{upNext.title}</span>
             <div className={styles.autoNextBtns}>
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => router.push(next.href)}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => router.push(continuationHref(upNext.href))}>
                 지금 재생
               </button>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setCountdown(null)}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setCountdown(null); setShuffleNext(null); }}>
                 취소
               </button>
             </div>
@@ -341,20 +681,101 @@ export default function ExternalMediaPlayer({
         )}
       </div>
 
+      {mini ? (
+        <div className="mini-player-controls" aria-label="재생 중인 영상">
+          <button type="button" className="mini-player-title" onClick={returnToVideo} title="재생 화면으로 돌아가기">
+            <span className="sr-only">재생 화면으로 돌아가기 · </span>
+            <span className="mini-player-title-text">{title}</span>
+            <Icon name="maximize" size={16} />
+          </button>
+          {/* 이전·다음도 화면은 그대로 두고 작은 창에서 바꿔 튼다 (내 파일 작은 창과 같게, 랜덤이면 다음은 무작위) */}
+          <button type="button" className="icon-btn" onClick={() => onMiniStep?.("prev")} disabled={pauseForShorts} aria-label="이전 곡 재생" title="이전 곡 재생"><Icon name="skipBackSolid" size={18} /></button>
+          <button type="button" className="icon-btn mini-player-play" onClick={togglePlay} disabled={pauseForShorts || showFallbackCard} aria-label={playing ? "일시정지" : "재생"} title={pauseForShorts ? "쇼츠를 보는 동안 일시정지" : undefined}><Icon name={playing ? "pauseSolid" : "play"} size={18} /></button>
+          <button type="button" className="icon-btn" onClick={() => onMiniStep?.(playMode === "shuffle" ? "shuffle" : "next")} disabled={pauseForShorts} aria-label="다음 곡 재생" title="다음 곡 재생"><Icon name="skipForwardSolid" size={18} /></button>
+          <button type="button" className="icon-btn" onClick={() => { closingRef.current = true; saveProgress(true); onCloseMini?.(); }} aria-label="재생 종료"><Icon name="x" size={18} /></button>
+        </div>
+      ) : (<>
+      <div className={styles.controlsBar} role="group" aria-label="재생 컨트롤">
+        <div className={styles.controlsGroup}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={goPrev}
+            disabled={!prev}
+            aria-label="이전 영상"
+            title={prev ? `이전 영상: ${prev.title} (Shift+P)` : "이전 영상 없음"}
+          >
+            <Icon name="skipBack" size={16} />
+            <span>이전</span>
+          </button>
+          {playback.kind === "youtube" && !embedError && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={togglePlay}
+              aria-label={playing ? "일시 정지" : "재생"}
+            >
+              <Icon name={playing ? "pause" : "play"} size={15} />
+              <span>{playing ? "일시 정지" : "재생"}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={goNext}
+            disabled={!next}
+            aria-label="다음 영상"
+            title={next ? `다음 영상: ${next.title} (Shift+N)` : "다음 영상 없음"}
+          >
+            <span>다음</span>
+            <Icon name="skipForward" size={16} />
+          </button>
+          {playback.kind === "youtube" && !embedError && (
+            <label className="player-control">
+              <span className="sr-only">재생 순서</span>
+              <select
+                className="input-field player-select"
+                value={playMode}
+                onChange={e => changePlayMode(e.target.value as PlayMode)}
+                title="영상이 끝난 뒤: 멈춤 · 순차 · 반복 · 랜덤 (내 파일 영상과 같은 설정)"
+              >
+                {(Object.keys(PLAY_MODES) as PlayMode[]).map(mode => {
+                  const unavailable = mode === "sequential" && !next;
+                  return (
+                    <option key={mode} value={mode} disabled={unavailable}>
+                      {PLAY_MODES[mode]}{unavailable ? " (다음 영상 없음)" : ""}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+          )}
+        </div>
+
+        <div className={styles.statusActions}>
+          {shareScene && playback.kind === "youtube" && !embedError && (
+            <ShareSceneButton
+              mediaId={mediaId}
+              title={shareScene.title}
+              origin={shareScene.origin}
+              getTime={getCurrentTime}
+            />
+          )}
+          {pipSupported && playback.kind === "youtube" && !embedError && (
+            <button type="button" className="btn btn-ghost btn-sm" aria-pressed={pip !== null} onClick={togglePip} title="화면 속 화면 (I)">
+              <Icon name="pictureInPicture" size={16} />
+              {pip ? "화면 속 화면 닫기" : "화면 속 화면"}
+            </button>
+          )}
+          {!showFallbackCard && canUpgrade && <UpgradeToLocalButton mediaId={mediaId} compact />}
+        </div>
+      </div>
+
       <div className={styles.statusStrip}>
-        <span className={styles.statusInfo} style={{ marginRight: "auto" }}>
+        <span className={styles.statusInfo}>
           <Icon name="link" size={14} />
           링크 스트리밍 모드 · 로컬 디스크 용량 0
         </span>
-        {shareScene && playback.kind === "youtube" && !embedError && (
-          <ShareSceneButton
-            mediaId={mediaId}
-            title={shareScene.title}
-            origin={shareScene.origin}
-            getTime={getCurrentTime}
-          />
-        )}
-        {canUpgrade && <UpgradeToLocalButton mediaId={mediaId} compact />}
       </div>
 
       {playback.kind === "youtube" && !embedError && duration > 0 && (chaptersList.length > 0 || markersList.length > 0 || reactions.buckets.length > 0) && (
@@ -371,6 +792,9 @@ export default function ExternalMediaPlayer({
           }}
         />
       )}
+
+      {/* 서버에서 넘어온 요소라 목록 자식으로 두면 key 경고가 나므로 조각 하나로 감싼다 */}
+      <>{header}</>
 
       {playback.kind === "youtube" && !embedError && (chaptersList.length > 0 || canEditMarkers) && (
         <ChapterList
@@ -405,20 +829,22 @@ export default function ExternalMediaPlayer({
         />
       )}
 
-      <ReactionBar
-        buckets={reactions.buckets}
-        total={reactions.total}
-        duration={duration}
-        currentTime={currentTime}
-        showOverlay={reactions.showOverlay}
-        sending={reactions.sending}
-        onToggleOverlay={() => reactions.setShowOverlay(prev => !prev)}
-        onStamp={emoji => reactions.stamp(emoji, getCurrentTime())}
-        onSeek={sec => {
-          reactions.showAt(sec);
-          seekTo(sec, true);
-        }}
-      />
+      {playback.kind === "youtube" && !embedError && (
+        <ReactionBar
+          buckets={reactions.buckets}
+          total={reactions.total}
+          duration={duration}
+          currentTime={currentTime}
+          showOverlay={reactions.showOverlay}
+          sending={reactions.sending}
+          onToggleOverlay={() => reactions.setShowOverlay(prev => !prev)}
+          onStamp={emoji => reactions.stamp(emoji, getCurrentTime())}
+          onSeek={sec => {
+            reactions.showAt(sec);
+            seekTo(sec, true);
+          }}
+        />
+      )}
 
       {(parsedLyrics.text || canEditLyrics) && (
         <LyricsPanel
@@ -429,12 +855,16 @@ export default function ExternalMediaPlayer({
           savedOffsetMs={savedOffsetMs}
           onOffsetSaved={setSavedOffsetMs}
           canEdit={canEditLyrics}
+          canAutoSync={false}
           onOffsetChange={setOffsetMs}
           onSeek={sec => seekTo(sec, true)}
           title={title}
           duration={duration > 0 ? duration : undefined}
           dirty={lyricsDraft !== null && lyricsDraft !== savedLyrics}
-          onLyricsChange={setLyricsDraft}
+          onLyricsChange={val => {
+            setLyricsDraft(val);
+            setOffsetMs(0);
+          }}
           onLyricsSaved={val => {
             setSavedLyrics(val);
             setLyricsDraft(null);
@@ -445,6 +875,7 @@ export default function ExternalMediaPlayer({
           }}
         />
       )}
+      </>)}
     </div>
   );
 }

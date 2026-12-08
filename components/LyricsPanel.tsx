@@ -17,6 +17,7 @@ interface Props {
   savedOffsetMs: number;
   onOffsetSaved: (value: number) => void;
   canEdit: boolean;
+  canAutoSync?: boolean;
   onOffsetChange: (value: number) => void;
   onSeek: (seconds: number) => void;
   title: string;
@@ -27,7 +28,7 @@ interface Props {
   onRevert: () => void;
 }
 
-export default function LyricsPanel({ mediaId, lyrics, activeIndex, offsetMs, savedOffsetMs, canEdit, onOffsetSaved, onOffsetChange, onSeek, title, duration, dirty, onLyricsChange, onLyricsSaved, onRevert }: Props) {
+export default function LyricsPanel({ mediaId, lyrics, activeIndex, offsetMs, savedOffsetMs, canEdit, canAutoSync = true, onOffsetSaved, onOffsetChange, onSeek, title, duration, dirty, onLyricsChange, onLyricsSaved, onRevert }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const toast = useToast();
   const [follow, setFollow] = useState(true);
@@ -45,7 +46,7 @@ export default function LyricsPanel({ mediaId, lyrics, activeIndex, offsetMs, sa
     setSaving(true);
     try {
       const res = await fetch(`/api/media/${mediaId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lyricsOffsetMs: offsetMs, ...(includeLyrics ? { lyrics: lyrics.text } : {}) }) });
-      if (!res.ok) { const data = await res.json(); throw new Error(data.error || "가사 시간을 저장하지 못했습니다."); }
+      if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.error || "가사 시간을 저장하지 못했습니다."); }
       onOffsetSaved(offsetMs);
       if (includeLyrics) onLyricsSaved(lyrics.text);
       toast(includeLyrics ? "시간 가사를 저장했습니다. 다음 재생에도 적용됩니다." : "이 영상의 가사 시간을 저장했습니다.", "success");
@@ -66,7 +67,7 @@ export default function LyricsPanel({ mediaId, lyrics, activeIndex, offsetMs, sa
       {timed && (dirty || offsetMs !== savedOffsetMs) && <p className="field-hint">시간 가사를 내보내려면 변경한 가사와 시간 조정을 먼저 저장해 주세요.</p>}
       {!timed && <p className="lyrics-timing-notice">이 가사는 시간 정보가 없어 영상 위에 표시하지 않습니다. 시간 가사를 적용하면 재생 시점에 해당하는 줄만 나옵니다.</p>}
       {canEdit && <>
-        <fieldset className="lyrics-sync-editor" disabled={saving}><LyricsAutoSync mediaId={mediaId} lyrics={lyrics} onApply={onLyricsChange} /><LyricsSyncTools title={title} lyrics={lyrics} duration={duration} onApply={onLyricsChange} /></fieldset>
+        <fieldset className="lyrics-sync-editor" disabled={saving}>{canAutoSync && <LyricsAutoSync mediaId={mediaId} lyrics={lyrics} onApply={onLyricsChange} />}<LyricsSyncTools title={title} lyrics={lyrics} duration={duration} onApply={onLyricsChange} /></fieldset>
         {dirty && <div className="lyrics-preview-notice" role="status"><span>시간 가사 미리보기 중 · 아직 저장하지 않았습니다.</span><div className="lyrics-panel-actions">
           <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => save(true)}>{saving ? "저장 중..." : "시간 가사 저장"}</button>
           <button type="button" className="btn btn-ghost btn-sm" disabled={saving} onClick={onRevert}>미리보기 취소</button>

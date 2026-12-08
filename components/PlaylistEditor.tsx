@@ -83,7 +83,11 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mediaIds: next.map(i => i.id) }),
     });
-    if (!ok) setItems(previous);
+    if (!ok) {
+      setItems(previous);
+      return;
+    }
+    router.refresh();
   };
 
   const removeItem = async (item: PlaylistEntry) => {
@@ -91,6 +95,7 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
     if (!ok) return;
     setItems(list => list.filter(i => i.id !== item.id));
     toast("재생목록에서 뺐습니다.", "success");
+    router.refresh();
   };
 
   const rename = async (e: React.FormEvent) => {
@@ -106,6 +111,7 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
     setName(value);
     setEditing(false);
     toast("이름을 바꿨습니다.", "success");
+    router.refresh();
   };
 
   const removePlaylist = async () => {
@@ -147,7 +153,7 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
           </p>
         </div>
         <div className="page-header-actions">
-          <button type="button" className="btn btn-secondary" ref={addButton} disabled={busy} aria-expanded={adding} aria-controls={adding ? "playlist-add-media" : undefined} onClick={() => setAdding(true)}>
+          <button type="button" className="btn btn-secondary" ref={addButton} disabled={busy} aria-expanded={adding} aria-controls={adding ? "playlist-add-media" : undefined} onClick={() => setAdding(prev => !prev)}>
             <Icon name="listPlus" size={16} />곡·영상 추가
           </button>
           {items.length > 0 && (
@@ -162,6 +168,7 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
               className="icon-btn"
               aria-label="이름 바꾸기"
               title="이름 바꾸기"
+              disabled={busy}
               onClick={() => { setEditName(name); setEditing(true); }}
             >
               <Icon name="pencil" size={17} />
@@ -172,6 +179,7 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
             className="icon-btn"
             aria-label="재생목록 삭제"
             title="재생목록 삭제"
+            disabled={busy}
             onClick={() => setConfirmingDelete(true)}
           >
             <Icon name="trash" size={17} />
@@ -188,10 +196,13 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
         </div>
       )}
 
-      {adding && <PlaylistAddMedia playlistId={playlist.id} items={items} busy={busy} setBusy={setBusy} onClose={() => { setAdding(false); requestAnimationFrame(() => addButton.current?.focus()); }} onAdded={added => setItems(previous => {
-        const existing = new Set(previous.map(item => item.id));
-        return [...previous, ...added.filter(item => !existing.has(item.id))];
-      })} />}
+      {adding && <PlaylistAddMedia playlistId={playlist.id} items={items} busy={busy} setBusy={setBusy} onClose={() => { setAdding(false); requestAnimationFrame(() => addButton.current?.focus()); }} onAdded={added => {
+        setItems(previous => {
+          const existing = new Set(previous.map(item => item.id));
+          return [...previous, ...added.filter(item => !existing.has(item.id))];
+        });
+        router.refresh();
+      }} />}
 
       {items.length === 0 ? (
         <div className="empty-state">

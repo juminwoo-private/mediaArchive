@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -55,6 +55,26 @@ export default function Nav() {
   const drawerRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!menuOpen) return;
+    const alignDropdown = () => {
+      const wrap = menuRef.current;
+      const drop = dropdownRef.current;
+      if (!wrap || !drop) return;
+      const rect = wrap.getBoundingClientRect();
+      const dropW = drop.offsetWidth || 192;
+      const preferredLeft = rect.right - dropW;
+      const maxLeft = Math.max(12, window.innerWidth - dropW - 12);
+      const clampedLeft = Math.max(12, Math.min(maxLeft, preferredLeft));
+      drop.style.left = `${clampedLeft - rect.left}px`;
+      drop.style.right = "auto";
+    };
+    alignDropdown();
+    window.addEventListener("resize", alignDropdown);
+    return () => window.removeEventListener("resize", alignDropdown);
+  }, [menuOpen]);
 
   const links = LINKS.filter(link =>
     !link.access || (link.access === "user" ? Boolean(session) : session?.role === "ADMIN")
@@ -197,7 +217,7 @@ export default function Nav() {
                 <Icon name="chevronDown" size={14} />
               </button>
               {menuOpen && (
-                <div id="user-menu" className="nav-user-dropdown">
+                <div id="user-menu" ref={dropdownRef} className="nav-user-dropdown">
                   {userMenuLinks.map(link => (
                     <Link
                       key={link.href}
@@ -242,6 +262,11 @@ export default function Nav() {
         )}
       </nav>
       <div className="nav-quick-tools">
+        {session && (
+          <Link href="/add" className="icon-btn hide-desktop" aria-label="영상 추가" title="영상 추가">
+            <Icon name="plus" size={18} strokeWidth={2.4} />
+          </Link>
+        )}
         <ThemeQuickSwitch />
         <CommandPalette loggedIn={Boolean(session)} />
       </div>

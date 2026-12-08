@@ -1,0 +1,160 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import Link from "next/link";
+import Icon from "@/components/Icon";
+import MediaVisibilityButton from "@/components/MediaVisibilityButton";
+import { requestConvertToLink } from "@/components/ConvertToLinkButton";
+
+interface PlayMoreMenuProps {
+  mediaId: string;
+  canEdit: boolean;
+  hasLyrics: boolean;
+  isHidden: boolean;
+  sourceUrl?: string | null;
+  /** 링크로 전환 항목 표시. 확인 창은 페이지의 ConvertToLinkButton(trigger="menu")이 띄운다 */
+  canConvertToLink?: boolean;
+}
+
+/** 재생 화면의 보조 관리 액션(가사 등록·수정·원본 보기·링크로 전환·숨기기)을 묶는 더보기 드롭다운 */
+export default function PlayMoreMenu({
+  mediaId,
+  canEdit,
+  hasLyrics,
+  isHidden,
+  sourceUrl,
+  canConvertToLink = false,
+}: PlayMoreMenuProps) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const alignMenu = () => {
+      const wrap = wrapRef.current;
+      const menu = menuRef.current;
+      if (!wrap || !menu) return;
+      const btnRect = wrap.getBoundingClientRect();
+      const menuWidth = menu.offsetWidth || 184;
+      const btnCenter = btnRect.left + btnRect.width / 2;
+      const preferredLeft = btnCenter > window.innerWidth / 2
+        ? btnRect.right - menuWidth
+        : btnRect.left;
+      const maxLeft = Math.max(12, window.innerWidth - menuWidth - 12);
+      const clampedLeft = Math.max(12, Math.min(maxLeft, preferredLeft));
+      menu.style.left = `${clampedLeft - btnRect.left}px`;
+      menu.style.right = "auto";
+
+      // 모바일 하단 탭바(약 64px) 또는 화면 아래로 잘리지 않도록 위쪽 공간이 더 크면 위로 펼친다
+      const menuHeight = menu.offsetHeight || 180;
+      const bottomMargin = window.innerWidth <= 640 ? 68 : 12;
+      const spaceBelow = window.innerHeight - bottomMargin - btnRect.bottom;
+      const spaceAbove = btnRect.top - 68;
+      if (spaceBelow < menuHeight + 8 && spaceAbove > spaceBelow) {
+        menu.style.top = "auto";
+        menu.style.bottom = "calc(100% + 0.4rem)";
+      } else {
+        menu.style.top = "calc(100% + 0.4rem)";
+        menu.style.bottom = "auto";
+      }
+    };
+    alignMenu();
+    window.addEventListener("resize", alignMenu);
+    return () => window.removeEventListener("resize", alignMenu);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  if (!canEdit && !sourceUrl) return null;
+
+  return (
+    <div className="play-more-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        title="추가 관리 메뉴"
+      >
+        <Icon name="moreHorizontal" size={16} />
+        <span>더보기</span>
+      </button>
+
+      {open && (
+        <div className="play-more-menu" ref={menuRef} role="menu">
+          {canEdit && !hasLyrics && (
+            <Link
+              href={`/edit/${mediaId}#edit-lyrics-title`}
+              className="nav-drawer-item"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+            >
+              <Icon name="captions" size={16} />
+              가사 등록
+            </Link>
+          )}
+          {canEdit && (
+            <Link
+              href={`/edit/${mediaId}`}
+              className="nav-drawer-item"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+            >
+              <Icon name="pencil" size={16} />
+              수정
+            </Link>
+          )}
+          {sourceUrl && (
+            <a
+              href={sourceUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="nav-drawer-item"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+            >
+              <Icon name="externalLink" size={16} />
+              원본 보기
+            </a>
+          )}
+          {canEdit && (
+            <div className="play-more-divider">
+              {canConvertToLink && (
+                <button
+                  type="button"
+                  className="nav-drawer-item danger"
+                  role="menuitem"
+                  title="PC의 영상 파일을 삭제하고 원본 링크 스트리밍 모드로 전환합니다"
+                  onClick={() => {
+                    setOpen(false);
+                    requestConvertToLink(mediaId);
+                  }}
+                >
+                  <Icon name="link" size={16} />
+                  링크로 전환 (파일 삭제)
+                </button>
+              )}
+              <MediaVisibilityButton mediaId={mediaId} isHidden={isHidden} leavePage />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

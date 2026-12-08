@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
@@ -10,10 +11,13 @@ import PersonOptions from "@/components/PersonOptions";
 import TagSuggestions from "@/components/TagSuggestions";
 import { useTaxonomy } from "@/lib/use-taxonomy";
 import { formatFileSize } from "@/lib/format-file-size";
+import { refreshDownloads } from "@/lib/use-downloads";
 import { getThumbnailSrc } from "@/lib/media-url";
 import { QUALITY_OPTIONS, parseTagInput } from "@/lib/media-form";
 import LyricsEditor from "@/components/LyricsEditor";
+import ConvertToLinkButton from "@/components/ConvertToLinkButton";
 import { validateLyricsInput } from "@/lib/lyrics";
+import { getLinkConversionPlayback } from "@/lib/external-media";
 
 interface MediaItem {
   id: string;
@@ -29,7 +33,7 @@ interface MediaItem {
   recordedAt?: string | Date;
 }
 
-export default function EditMediaForm({ media }: { media: MediaItem }) {
+export default function EditMediaForm({ media, isAdmin = false }: { media: MediaItem; isAdmin?: boolean }) {
   const router = useRouter();
   const toast = useToast();
   const { personNames, tagNames } = useTaxonomy();
@@ -67,18 +71,37 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
   const [fsLoading, setFsLoading] = useState(false);
 
   const [redownloading, setRedownloading] = useState(false);
+  const [redownloadCanceling, setRedownloadCanceling] = useState(false);
   const [redownloadProgress, setRedownloadProgress] = useState(0);
+  const [redownloadQueued, setRedownloadQueued] = useState(false);
   const [redownloadTotalBytes, setRedownloadTotalBytes] = useState<number | null>(null);
   const [redownloadSizeEstimated, setRedownloadSizeEstimated] = useState(false);
   const [redownloadQuality, setRedownloadQuality] = useState("best");
   const [redownloadError, setRedownloadError] = useState("");
+  const redownloadAbortRef = useRef<AbortController | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const redownloadUnmountedRef = useRef(false);
 
-  // 파일 선택 창: Esc로 닫기
+  // 페이지를 떠나면 진행률 받기만 멈춘다. 다운로드는 서버에서 끝까지 이어지고, 취소는 취소 버튼(DELETE)으로만 한다
+  useEffect(() => {
+    redownloadUnmountedRef.current = false;
+    return () => {
+      redownloadUnmountedRef.current = true;
+      redownloadAbortRef.current?.abort();
+    };
+  }, [id]);
+
+  // 파일 선택 창: Esc로 닫기 + 배경 스크롤 잠금
   useEffect(() => {
     if (!showFileBrowser) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") setShowFileBrowser(false); };
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
   }, [showFileBrowser]);
 
   const loadFs = async (path: string) => {
@@ -126,7 +149,17 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
           "Content-Type": "application/json",
           "ngrok-skip-browser-warning": "true"
         },
-        body: JSON.stringify({ title, sourceUrl, filePath, thumbnailPath, personName, tagsString: tags, memo, recordedAt: recordedAt || null, lyrics, lyricsOffsetMs })
+        body: JSON.stringify({
+          title,
+          sourceUrl,
+          ...(isAdmin ? { filePath, thumbnailPath } : {}),
+          personName,
+          tagsString: tags,
+          memo,
+          recordedAt: recordedAt || null,
+          lyrics,
+          lyricsOffsetMs,
+        })
       });
       if (res.ok) {
         toast("변경 사항을 저장했습니다.", "success");
@@ -163,9 +196,26 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
     }
   };
 
+  const handleCancelRedownload = async () => {
+    if (!jobId) return;
+    setRedownloadCanceling(true);
+    try {
+      const res = await fetch(`/api/media/${encodeURIComponent(id)}/redownload?job=${encodeURIComponent(jobId)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error();
+      await refreshDownloads();
+    } catch {
+      toast("취소 요청을 전달하지 못했습니다. 다시 시도해 주세요.", "error");
+      setRedownloadCanceling(false);
+    }
+  };
+
   const handleRedownload = async () => {
-    if (!id || !sourceUrl) return;
+    if (!id || !sourceUrl || redownloading) return;
+    const controller = new AbortController();
+    redownloadAbortRef.current = controller;
+    setJobId(null);
     setRedownloading(true);
+    setRedownloadCanceling(false);
     setRedownloadError("");
     setRedownloadProgress(0);
     setRedownloadTotalBytes(null);
@@ -178,25 +228,27 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
           "Content-Type": "application/json",
           "ngrok-skip-browser-warning": "true"
         },
-        body: JSON.stringify({ quality: redownloadQuality })
+        body: JSON.stringify({ quality: redownloadQuality }),
+        signal: controller.signal,
       });
 
       if (!res.ok) {
-        const errorData = await res.json();
+        const errorData = await res.json().catch(() => ({}));
         setRedownloadError(errorData.error || "다시 받기에 실패했습니다.");
-        setRedownloading(false);
         return;
       }
 
+      setJobId(res.headers.get("X-Download-Job"));
+      void refreshDownloads();
       if (!res.body) {
         setRedownloadError("서버 응답을 읽을 수 없습니다.");
-        setRedownloading(false);
         return;
       }
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let canceled = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -210,12 +262,16 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
           if (!part.trim()) continue;
           try {
             const data = JSON.parse(part);
+            if (data.canceled) {
+              canceled = true;
+              break;
+            }
             if (data.error) {
               setRedownloadError(data.error);
-              setRedownloading(false);
               return;
             }
             if (data.progress !== undefined) {
+              setRedownloadQueued(data.status === "QUEUED");
               setRedownloadProgress(data.progress);
               setRedownloadTotalBytes(typeof data.totalBytes === "number" && data.totalBytes > 0 ? data.totalBytes : null);
               setRedownloadSizeEstimated(Boolean(data.estimated));
@@ -230,11 +286,31 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
             // parsing error for partial chunks
           }
         }
+        if (canceled) break;
+      }
+
+      if (canceled) {
+        if (!redownloadUnmountedRef.current) {
+          setRedownloadProgress(0);
+          toast("다운로드를 취소했습니다.", "info");
+        }
       }
     } catch (err: unknown) {
-      setRedownloadError((err as Error).message);
+      const isAborted = (err instanceof DOMException && err.name === "AbortError");
+      if (isAborted) {
+        if (!redownloadUnmountedRef.current) {
+          setRedownloadProgress(0);
+          toast("다운로드를 취소했습니다.", "info");
+        }
+      } else if (!redownloadUnmountedRef.current) {
+        setRedownloadError((err as Error).message);
+      }
     } finally {
-      setRedownloading(false);
+      if (redownloadAbortRef.current === controller) redownloadAbortRef.current = null;
+      if (!redownloadUnmountedRef.current) {
+        setRedownloading(false);
+        setRedownloadCanceling(false);
+      }
     }
   };
 
@@ -381,41 +457,45 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
             </div>
           </div>
 
-          <div className="field">
-            <label className="field-label" htmlFor="edit-file">로컬 파일 경로</label>
-            <div className="path-row">
-              <input
-                id="edit-file"
-                type="text"
-                className="input-field"
-                value={filePath}
-                onChange={e => setFilePath(e.target.value)}
-                placeholder="예: /media/video.mp4"
-              />
-              <button type="button" className="btn btn-secondary" onClick={() => openFileBrowser("video")}>
-                <Icon name="folder" size={16} />
-                찾기
-              </button>
-            </div>
-          </div>
+          {isAdmin && (
+            <>
+              <div className="field">
+                <label className="field-label" htmlFor="edit-file">로컬 파일 경로</label>
+                <div className="path-row">
+                  <input
+                    id="edit-file"
+                    type="text"
+                    className="input-field"
+                    value={filePath}
+                    onChange={e => setFilePath(e.target.value)}
+                    placeholder="예: /media/video.mp4"
+                  />
+                  <button type="button" className="btn btn-secondary" onClick={() => openFileBrowser("video")}>
+                    <Icon name="folder" size={16} />
+                    찾기
+                  </button>
+                </div>
+              </div>
 
-          <div className="field">
-            <label className="field-label" htmlFor="edit-thumb">썸네일 경로</label>
-            <div className="path-row">
-              <input
-                id="edit-thumb"
-                type="text"
-                className="input-field"
-                value={thumbnailPath}
-                onChange={e => updateThumbnailPath(e.target.value)}
-                placeholder="예: /media/thumb.webp"
-              />
-              <button type="button" className="btn btn-secondary" onClick={() => openFileBrowser("thumbnail")}>
-                <Icon name="folder" size={16} />
-                찾기
-              </button>
-            </div>
-          </div>
+              <div className="field">
+                <label className="field-label" htmlFor="edit-thumb">썸네일 경로</label>
+                <div className="path-row">
+                  <input
+                    id="edit-thumb"
+                    type="text"
+                    className="input-field"
+                    value={thumbnailPath}
+                    onChange={e => updateThumbnailPath(e.target.value)}
+                    placeholder="예: /media/thumb.webp"
+                  />
+                  <button type="button" className="btn btn-secondary" onClick={() => openFileBrowser("thumbnail")}>
+                    <Icon name="folder" size={16} />
+                    찾기
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
 
           {sourceUrl && (
             <div className="subpanel">
@@ -448,8 +528,22 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
                   disabled={redownloading}
                 >
                   {redownloading ? <span className="spinner" /> : <Icon name="download" size={16} />}
-                  {redownloading ? (redownloadProgress > 0 ? `${redownloadProgress.toFixed(1)}%` : "준비 중... 0%") : "다운로드"}
+                  {redownloading
+                    ? (redownloadCanceling ? "취소 중..." : redownloadQueued ? "다운로드 대기 중" : redownloadProgress > 0 ? `${redownloadProgress.toFixed(1)}%` : "준비 중... 0%")
+                    : "다운로드"}
                 </button>
+                {redownloading && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={handleCancelRedownload}
+                    disabled={redownloadCanceling || !jobId}
+                    title="진행 중인 다운로드를 취소합니다"
+                  >
+                    <Icon name="x" size={16} />
+                    취소
+                  </button>
+                )}
               </div>
               {redownloading && (
                 <div className="download-progress">
@@ -457,6 +551,7 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
                     <span>
                       전체 용량: {redownloadTotalBytes === null ? "확인 중" : `${redownloadSizeEstimated ? "약 " : ""}${formatFileSize(redownloadTotalBytes)}`}
                     </span>
+                    <span>페이지를 떠나도 다운로드는 계속됩니다</span>
                   </div>
                   <div
                     role="progressbar"
@@ -470,6 +565,25 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {filePath.trim() && Boolean(getLinkConversionPlayback(media.sourceUrl)) && sourceUrl === (media.sourceUrl || "") && (
+            <div className="subpanel">
+              <h3 className="subpanel-title">
+                <Icon name="link" size={16} />
+                링크 재생으로 전환
+              </h3>
+              <p className="field-hint" style={{ marginBottom: "0.65rem" }}>
+                PC의 영상 파일을 지우고 원본 링크 스트리밍 모드로 전환합니다. 댓글·즐겨찾기·마커·가사는 유지됩니다.
+              </p>
+              <ConvertToLinkButton
+                mediaId={id}
+                onConverted={updated => {
+                  setFilePath("");
+                  if (updated.thumbnailPath) updateThumbnailPath(updated.thumbnailPath);
+                }}
+              />
             </div>
           )}
         </div>
@@ -533,7 +647,7 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
         </div>
       </section>
 
-      {showFileBrowser && (
+      {showFileBrowser && typeof document !== "undefined" && createPortal(
         <div
           className="modal-backdrop"
           onClick={e => { if (e.target === e.currentTarget) setShowFileBrowser(false); }}
@@ -549,7 +663,7 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
             </div>
 
             <form className="modal-toolbar" onSubmit={e => { e.preventDefault(); loadFs(currentPath); }}>
-              <div className="input-group" style={{ flex: 1 }}>
+              <div className="input-group" style={{ flex: 1, minWidth: 0 }}>
                 <Icon name="folder" size={16} className="input-icon" />
                 <input
                   type="text"
@@ -615,7 +729,8 @@ export default function EditMediaForm({ media }: { media: MediaItem }) {
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

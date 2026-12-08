@@ -1,4 +1,4 @@
-import { DEFAULT_SORT, parseLibraryFilter, RESOLUTION_FILTERS, SORT_OPTIONS, WATCH_STATES } from "@/lib/media-filter";
+import { DEFAULT_SORT, parseLibraryFilter, RESOLUTION_FILTERS, SORT_OPTIONS, SOURCE_FILTERS, WATCH_STATES } from "@/lib/media-filter";
 import { getThumbnailSrc } from "@/lib/media-url";
 
 export const PLAYLIST_COVER_SAMPLE_SIZE = 8;
@@ -49,6 +49,7 @@ export function smartPlaylistConditions(query: string): string[] {
   if (filter.days) labels.push(`최근 ${filter.days}일 추가`);
   if (filter.fav) labels.push("즐겨찾기만");
   if (filter.res) labels.push(RESOLUTION_FILTERS.find(item => item.value === filter.res)!.label);
+  if (filter.source) labels.push(SOURCE_FILTERS.find(item => item.value === filter.source)!.label);
   if (filter.sort !== DEFAULT_SORT) labels.push(SORT_OPTIONS.find(item => item.value === filter.sort)!.label);
   return labels.length ? labels : ["전체 영상"];
 }

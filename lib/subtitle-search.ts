@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { prisma } from "@/lib/prisma";
 import { autoSubtitleStatePath, findSubtitleFiles } from "@/lib/media-files";
+import { readImportedSubtitles } from "@/lib/imported-subtitles";
 import { parseLyrics } from "@/lib/lyrics";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import type { SessionUser } from "@/lib/api-auth";
@@ -17,9 +18,14 @@ async function ensureIndex() {
 
 export async function indexMediaSubtitles(media: { id: string; filePath: string }) {
   await ensureIndex();
-  const stateFile = autoSubtitleStatePath(media.filePath);
-  const files = [stateFile, ...findSubtitleFiles(media.filePath).filter(s => !s.lang.endsWith("-auto")).map(s => s.fullPath)].filter(file => fs.existsSync(file));
-  const fingerprint = files.map(file => { const stat = fs.statSync(file); return `${file}:${stat.size}:${stat.mtimeMs}`; }).join("|");
+  const stored = await readImportedSubtitles(media.id);
+  const byNumber = new Set(stored.map(track => `und-import${track.number}`));
+  const stateFile = media.filePath ? autoSubtitleStatePath(media.filePath) : null;
+  const files = [
+    ...(stateFile ? [stateFile] : []),
+    ...findSubtitleFiles(media.filePath).filter(s => !s.lang.endsWith("-auto") && !byNumber.has(s.lang)).map(s => s.fullPath),
+  ].filter(file => fs.existsSync(file));
+  const fingerprint = files.map(file => { const stat = fs.statSync(file); return `${file}:${stat.size}:${stat.mtimeMs}`; }).concat(stored.map(track => `import:${track.number}`)).join("|");
   const previous = (await prisma.$queryRawUnsafe<{ fingerprint: string }[]>('SELECT fingerprint FROM "SubtitleIndexMeta" WHERE mediaId=?', media.id))[0];
   if (previous?.fingerprint === fingerprint) return;
   const cues: { id: string; start: number; original: string; translation: string }[] = [];
@@ -34,6 +40,10 @@ export async function indexMediaSubtitles(media: { id: string; filePath: string 
         data.cues.forEach((c, i) => cues.push({ id: `${file}:${i}`, start: c.start, original: c.text, translation: "" }));
       }
     } catch { /* 손상된 자막 하나가 전체 검색을 막지 않게 한다. */ }
+  }
+  for (const track of stored) {
+    const parsed = parseLyrics(track.vtt);
+    parsed.cues.forEach((cue, index) => cues.push({ id: `import:${track.number}:${index}`, start: cue.start, original: cue.text, translation: "" }));
   }
   await prisma.$transaction(async tx => {
     await tx.$executeRawUnsafe('DELETE FROM "SubtitleCueIndex" WHERE mediaId=?', media.id);

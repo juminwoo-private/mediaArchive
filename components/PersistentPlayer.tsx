@@ -3,13 +3,37 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import VideoPlayer, { type VideoPlayerProps } from "@/components/VideoPlayer";
+import ExternalMediaPlayer, { type ExternalMediaPlayerProps } from "@/components/ExternalMediaPlayer";
+import { getExternalPlaybackInfo } from "@/lib/external-media";
+import type { QueueWindowItem } from "@/lib/play-queue";
+import { findQueueStep, type QueueStep } from "@/lib/play-order";
+
+/** 공통 플레이어에 올리는 영상: 내 파일·직링크(<video>) 또는 유튜브 링크 */
+type PlayerEntry =
+  | { kind: "local"; props: VideoPlayerProps }
+  | { kind: "youtube"; props: ExternalMediaPlayerProps };
+type MiniQueue = NonNullable<VideoPlayerProps["queue"]>;
+
+/** 작은 창에서 다음 영상으로 넘어갈 때 대기열 항목 하나로 플레이어를 만든다. 외부 사이트 페이지는 여기서 틀 수 없어 null */
+function miniEntryFor(item: QueueWindowItem, queue: MiniQueue, trackProgress?: boolean): PlayerEntry | null {
+  if (item.externalKind === "external-page") return null;
+  if (item.externalKind === "youtube") {
+    const playback = getExternalPlaybackInfo(item.youtubeUrl);
+    if (playback?.kind !== "youtube") return null;
+    return { kind: "youtube", props: { mediaId: item.id, title: item.title, playback, poster: item.poster, autoPlay: true, trackProgress, listQuery: queue.listQuery, queueOnly: true } };
+  }
+  return {
+    kind: "local",
+    props: { mediaId: item.id, title: item.title, src: item.directUrl ?? `/api/stream?id=${encodeURIComponent(item.id)}&type=video`, poster: item.poster, queue, trackProgress, isLocalVideo: !item.directUrl, queueOnly: true },
+  };
+}
 
 type Slot = { anchor: HTMLDivElement; setHeight: (height: number) => void };
-type Register = (props: VideoPlayerProps, slot: Slot) => () => void;
+type Register = (entry: PlayerEntry, slot: Slot) => () => void;
 interface PlayerContextValue {
   register: Register;
-  updateProps: (props: VideoPlayerProps) => void;
-  clear: () => void;
+  updateEntry: (entry: PlayerEntry) => void;
+  clear: (mediaIds?: readonly string[]) => ((convertedIds?: readonly string[]) => void) | undefined;
 }
 const PlayerContext = createContext<PlayerContextValue | null>(null);
 type Playback = { id: string; listQuery?: string; playing: boolean };
@@ -25,51 +49,95 @@ export function useClearPersistentPlayer() {
 
 /** 페이지 전환 시 플레이어의 DOM을 유지하고, 원래 자리 또는 작은 창에 표시한다. */
 export function PersistentPlayerProvider({ children }: { children: React.ReactNode }) {
-  const [props, setProps] = useState<VideoPlayerProps | null>(null);
+  const [entry, setEntry] = useState<PlayerEntry | null>(null);
   const [slot, setSlot] = useState<Slot | null>(null);
   const [generation, setGeneration] = useState(0);
   const [playback, setPlayback] = useState<Playback | null>(null);
   const activeId = useRef<string | null>(null);
   const initialId = useRef<string | null>(null);
+  const entryRef = useRef<PlayerEntry | null>(null);
+  const restoreVersion = useRef(0);
+  const slotRef = useRef<Slot | null>(null);
+  useLayoutEffect(() => {
+    entryRef.current = entry;
+    slotRef.current = slot;
+  });
   const host = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
   const comparing = pathname === "/compare";
+  useLayoutEffect(() => { if (comparing) restoreVersion.current++; }, [comparing]);
   const [wasComparing, setWasComparing] = useState(comparing);
   // Clear on route entry, during the same render that removes the video. Keeping
   // the old props would autoplay the mini player when leaving comparison.
   if (wasComparing !== comparing) {
     setWasComparing(comparing);
     if (comparing) {
-      setProps(null);
+      setEntry(null);
       setSlot(null);
       setPlayback(null);
     }
   }
   const register = useCallback<Register>((next, nextSlot) => {
-    if (initialId.current && (initialId.current !== next.mediaId || activeId.current !== next.mediaId)) {
+    restoreVersion.current++;
+    const nextId = next.props.mediaId;
+    if (initialId.current && (initialId.current !== nextId || activeId.current !== nextId)) {
       window.dispatchEvent(new Event("persistent-player-switch"));
     }
-    if (initialId.current === next.mediaId && (next.startAt !== undefined || (activeId.current && activeId.current !== next.mediaId))) setGeneration(value => value + 1);
-    initialId.current = next.mediaId;
-    setProps(next);
+    if (initialId.current === nextId && (next.props.startAt !== undefined || (activeId.current && activeId.current !== nextId))) setGeneration(value => value + 1);
+    initialId.current = nextId;
+    setEntry(next);
     setSlot(nextSlot);
     return () => setSlot(current => current === nextSlot ? null : current);
   }, []);
-  const updateProps = useCallback((next: VideoPlayerProps) => {
-    setProps(current => (current && current.mediaId === next.mediaId ? next : current));
+  const updateEntry = useCallback((next: PlayerEntry) => {
+    setEntry(current => (current && current.kind === next.kind && current.props.mediaId === next.props.mediaId ? next : current));
   }, []);
-  const clear = useCallback(() => {
+  const clear = useCallback((mediaIds?: readonly string[]) => {
+    const prevEntry = entryRef.current;
+    const currentId = activeId.current ?? prevEntry?.props.mediaId;
+    // 파일을 잡고 있는 <video>만 내린다 (유튜브 작은 창은 파일과 상관없어 그대로 둔다)
+    if (!prevEntry || prevEntry.kind === "youtube" || !currentId || (mediaIds && !mediaIds.includes(currentId))) return;
+    const version = ++restoreVersion.current;
+    const prevSlot = slotRef.current;
     initialId.current = null;
     activeId.current = null;
-    setProps(null);
+    setEntry(null);
     setSlot(null);
     setPlayback(null);
+    return (convertedIds?: readonly string[]) => {
+      if (version !== restoreVersion.current || convertedIds?.includes(currentId)) return;
+      restoreVersion.current++;
+      initialId.current = prevEntry.props.mediaId;
+      setEntry(prevEntry);
+      setSlot(prevSlot && document.contains(prevSlot.anchor) ? prevSlot : null);
+      setGeneration(value => value + 1);
+    };
   }, []);
-  const contextValue = useMemo<PlayerContextValue>(() => ({ register, updateProps, clear }), [register, updateProps, clear]);
+  const contextValue = useMemo<PlayerContextValue>(() => ({ register, updateEntry, clear }), [register, updateEntry, clear]);
   const updatePlayback = useCallback((id: string, playing: boolean, listQuery?: string) => {
     activeId.current = id;
     setPlayback({ id, playing, listQuery });
   }, []);
+  const closeMini = useCallback(() => { restoreVersion.current++; setEntry(null); }, []);
+
+  /** 작은 창에서 보던 영상(fromId)이 아직 그대로일 때만 다른 영상으로 바꿔 올린다 (그새 재생 화면으로 돌아갔거나 닫았으면 그대로 둠) */
+  const showInMini = useCallback((fromId: string, next: PlayerEntry | null) => {
+    if (!next || slotRef.current || entryRef.current?.props.mediaId !== fromId) return;
+    restoreVersion.current++;
+    initialId.current = next.props.mediaId;
+    setEntry(next);
+  }, []);
+  /** <video> 작은 창이 고른 다음 영상이 유튜브일 때: 재생 화면으로 옮기지 않고 작은 창에서 바로 튼다 */
+  const playLinkInMini = useCallback((fromId: string, item: QueueWindowItem, queue: MiniQueue, trackProgress?: boolean) => {
+    showInMini(fromId, miniEntryFor(item, queue, trackProgress));
+  }, [showInMini]);
+  /**
+   * 유튜브 작은 창에서 다른 영상으로 (끝났을 때·이전/다음 버튼): 작은 창에서 바로 튼다.
+   * 어느 영상으로 갈지는 findQueueStep (목록 끝이면 반대쪽 끝, 영상이 하나뿐인 목록이면 전체 목록, 작은 창에서 못 트는 외부 사이트는 건너뜀)
+   */
+  const stepLinkInMini = useCallback(async (fromId: string, step: QueueStep, listQuery: string | undefined, trackProgress?: boolean) => {
+    showInMini(fromId, await findQueueStep(listQuery ?? "", fromId, step, (item, queue) => miniEntryFor(item, queue, trackProgress)));
+  }, [showInMini]);
 
   useLayoutEffect(() => {
     const element = host.current;
@@ -128,36 +196,44 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
       window.removeEventListener("resize", schedulePosition);
       window.removeEventListener("scroll", schedulePosition);
     };
-  }, [slot, props?.mediaId]);
+  }, [slot, entry?.props.mediaId]);
+
+  const onShorts = pathname === "/shorts";
+  useEffect(() => {
+    if (onShorts) host.current?.querySelector("video")?.pause();
+  }, [onShorts]);
 
   useEffect(() => {
-    if (pathname === "/shorts") host.current?.querySelector("video")?.pause();
-  }, [pathname]);
-
-  useEffect(() => {
-    const stop = () => { setProps(null); setSlot(null); };
+    const stop = () => { restoreVersion.current++; setEntry(null); setSlot(null); };
     window.addEventListener("media-privacy-change", stop);
     return () => window.removeEventListener("media-privacy-change", stop);
   }, []);
 
+  const shown = entry && !comparing ? entry : null;
+  const playerKey = shown ? `${shown.kind}:${shown.props.mediaId}:${generation}` : "";
   return <PlayerContext.Provider value={contextValue}>
-    <PlaybackContext.Provider value={props && !comparing ? playback : null}>{children}</PlaybackContext.Provider>
-    {props && !comparing && <div ref={host} className={`persistent-player${slot ? "" : " is-mini"}`}>
-      <VideoPlayer key={`${props.mediaId}:${generation}`} {...props} mini={!slot} pauseForShorts={pathname === "/shorts"} onPlaybackChange={updatePlayback} onCloseMini={() => setProps(null)} />
+    <PlaybackContext.Provider value={shown ? playback : null}>{children}</PlaybackContext.Provider>
+    {shown && <div ref={host} className={`persistent-player${slot ? "" : " is-mini"}`}>
+      {shown.kind === "local"
+        ? <VideoPlayer key={playerKey} {...shown.props} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
+            onMiniLinkTarget={(fromId, item, queue) => playLinkInMini(fromId, item, queue, shown.props.trackProgress)} />
+        : <ExternalMediaPlayer key={playerKey} {...shown.props} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
+            onMiniStep={step => void stepLinkInMini(shown.props.mediaId, step, shown.props.listQuery, shown.props.trackProgress)} />}
     </div>}
   </PlayerContext.Provider>;
 }
 
-/** 서버 재생 페이지의 플레이어 위치를 공통 플레이어에 연결한다. */
-export function PersistentPlayerSlot(props: VideoPlayerProps) {
+/** 재생 페이지의 플레이어 자리를 공통 플레이어에 연결한다. (listKey: 바뀌면 다시 연결할 재생 목록 조건) */
+function PlayerSlot({ entry, listKey }: { entry: PlayerEntry; listKey?: string }) {
   const ctx = useContext(PlayerContext);
   const register = ctx?.register;
-  const updateProps = ctx?.updateProps;
+  const updateEntry = ctx?.updateEntry;
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number>();
-  const propsRef = useRef(props);
+  const entryRef = useRef(entry);
   const registeredRef = useRef(false);
-  useLayoutEffect(() => { propsRef.current = props; });
+  const { mediaId, startAt } = entry.props;
+  useLayoutEffect(() => { entryRef.current = entry; });
   useLayoutEffect(() => {
     if (typeof window === "undefined" || window.location.hash) return;
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
@@ -167,19 +243,31 @@ export function PersistentPlayerSlot(props: VideoPlayerProps) {
       }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [props.mediaId]);
+  }, [mediaId]);
   useLayoutEffect(() => {
     if (!register || !ref.current) return;
     registeredRef.current = true;
-    const unregister = register(propsRef.current, { anchor: ref.current, setHeight });
+    const unregister = register(entryRef.current, { anchor: ref.current, setHeight });
     return () => {
       registeredRef.current = false;
       unregister();
     };
-  }, [register, props.mediaId, props.queue?.listQuery, props.startAt]);
+  }, [register, mediaId, listKey, startAt]);
   useLayoutEffect(() => {
-    if (!registeredRef.current || !updateProps) return;
-    updateProps(props);
-  }, [updateProps, props]);
+    if (!registeredRef.current || !updateEntry) return;
+    updateEntry(entry);
+  }, [updateEntry, entry]);
   return <div ref={ref} className="persistent-player-slot" style={height ? { height } : undefined} />;
+}
+
+/** 서버 재생 페이지의 <video> 플레이어 자리 */
+export function PersistentPlayerSlot(props: VideoPlayerProps) {
+  const entry = useMemo<PlayerEntry>(() => ({ kind: "local", props }), [props]);
+  return <PlayerSlot entry={entry} listKey={props.queue?.listQuery} />;
+}
+
+/** 서버 재생 페이지의 유튜브 플레이어 자리 (다른 화면으로 가도 작은 창으로 이어 재생) */
+export function PersistentYouTubeSlot(props: ExternalMediaPlayerProps) {
+  const entry = useMemo<PlayerEntry>(() => ({ kind: "youtube", props }), [props]);
+  return <PlayerSlot entry={entry} />;
 }

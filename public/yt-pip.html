@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>화면 속 화면</title>
+<!-- 유튜브 화면 속 화면 창 안의 틀(ExternalMediaPlayer). 화면 속 화면 창은 주소가 about:blank라
+     그 안에서 바로 유튜브를 띄우면 출처 정보가 없어 오류 153이 난다. 이 페이지 주소로 띄우면 정상 재생된다 -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+  body > div, iframe { display: block; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body></body>
+</html>

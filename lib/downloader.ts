@@ -1,6 +1,7 @@
 import { spawn, execFile } from "child_process";
 import { promisify } from "util";
 import fs from "fs";
+import { randomUUID } from "node:crypto";
 import path from "path";
 import { prisma } from "@/lib/prisma";
 import ffmpegStatic from "ffmpeg-static";
@@ -108,20 +109,22 @@ async function mergeStreams(
   videoPath: string,
   audioPath: string,
   outBase: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const out = `${outBase}.mkv`;
-  const args = ["-y", "-i", videoPath, "-i", audioPath, "-map", "0", "-map", "1", "-c", "copy", out];
+  const args = ["-y", "-i", videoPath, "-i", audioPath, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", out];
   console.log(`[downloader] ffmpeg merge: ${path.basename(videoPath)} + ${path.basename(audioPath)} → ${path.basename(out)}`);
 
   return new Promise((resolve, reject) => {
-    const proc = spawn(ffmpegBin, args, { windowsHide: true });
+    const proc = spawn(ffmpegBin, args, { windowsHide: true, signal });
     let stderr = "";
     proc.stderr?.on("data", (d: Buffer) => { stderr += d.toString(); });
     proc.on("error", (err) => {
       console.error("[downloader] ffmpeg spawn error:", err.message);
-      reject(err);
+      if (!signal?.aborted) reject(err);
     });
     proc.on("close", (code) => {
+      if (signal?.aborted) { reject(new DownloadCanceledError()); return; }
       if (code === 0) {
         console.log("[downloader] ffmpeg merge OK →", path.basename(out));
         resolve(out);
@@ -179,16 +182,60 @@ export async function downloadMedia(
   }
   if (!fs.existsSync(/* turbopackIgnore: true */ mediaDir)) fs.mkdirSync(/* turbopackIgnore: true */ mediaDir, { recursive: true });
 
-  // ── 2. Fetch metadata ──────────────────────────────────────────────────────
+  // 작업마다 별도 폴더와 파일 이름을 써서 기존 영상·자막과 경로가 겹치지 않게 한다.
+  const workDir = fs.mkdtempSync(path.join(/* turbopackIgnore: true */ mediaDir, ".download-"));
+  const suffix = randomUUID().slice(0, 12);
+  const published: string[] = [];
+  const publish = (name: string, destination: string) => {
+    const source = path.join(workDir, name);
+    const target = path.join(destination, name);
+    // 같은 디스크에서는 파일 내용을 복사하지 않고, 기존 파일이 있으면 덮어쓰지 않는다.
+    try {
+      fs.linkSync(source, target);
+    } catch (error) {
+      if (!["EXDEV", "ENOTSUP", "EOPNOTSUPP", "EPERM", "ENOSYS"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+    }
+    published.push(target);
+    return destination === PUBLIC_MEDIA_DIR ? `/media/${name}` : target;
+  };
+  try {
+    return await downloadIntoWorkspace(url, quality, { onProgress, signal, subtitles }, mediaDir, workDir, suffix, publish);
+  } catch (error) {
+    for (const file of published) {
+      try { fs.unlinkSync(file); } catch (cleanupError) { console.warn("[downloader] 파일 정리 실패", cleanupError); }
+    }
+    if (signal?.aborted) throw new DownloadCanceledError();
+    throw error;
+  } finally {
+    try { fs.rmSync(workDir, { recursive: true, force: true }); }
+    catch (error) { console.warn("[downloader] 임시 폴더 정리 실패", error); }
+  }
+}
+
+async function downloadIntoWorkspace(
+  url: string,
+  quality: string,
+  { onProgress, signal, subtitles }: DownloadOptions,
+  mediaDir: string,
+  workDir: string,
+  suffix: string,
+  publish: (name: string, destination: string) => string,
+): Promise<DownloadResult> {
+  const throwIfCanceled = () => {
+    if (signal?.aborted) throw new DownloadCanceledError();
+  };
+
   if (isMissavUrl(url)) {
     const missavData = await resolveMissavUrl(url);
+    throwIfCanceled();
     const ffmpegBin = findFfmpeg();
     if (!ffmpegBin) throw new Error("ffmpeg is required for MissAV downloads");
 
     const dateStr = toLocalDateString();
     const safeTitle = (missavData.title || "UnknownVideo").replace(/[\\/:*?"<>|#]/g, "");
-    const baseNameTemplate = `${dateStr}_${safeTitle}_missav_${missavData.id}`;
-    const outputTemplate = path.join(mediaDir, `${baseNameTemplate}.mp4`);
+    const baseNameTemplate = `${dateStr}_${safeTitle}_missav_${String(missavData.id).replace(/[^\w-]/g, "_")}_${suffix}`;
+    const outputTemplate = path.join(workDir, `${baseNameTemplate}.mp4`);
 
     console.log(`[downloader] MissAV ffmpeg direct download: ${outputTemplate}`);
 
@@ -226,8 +273,9 @@ export async function downloadMedia(
           }
         }
       });
-      child.on("error", reject);
+      child.on("error", error => { if (!signal?.aborted) reject(error); });
       child.on("close", (code) => {
+        if (signal?.aborted) { reject(new DownloadCanceledError()); return; }
         if (code === 0) {
           if (fs.existsSync(outputTemplate)) onProgress?.(100, fs.statSync(outputTemplate).size);
           resolve();
@@ -235,23 +283,20 @@ export async function downloadMedia(
       });
     });
 
-    const thumbTemplate = path.join(/* turbopackIgnore: true */ mediaDir, `${baseNameTemplate}.jpg`);
+    const thumbTemplate = path.join(/* turbopackIgnore: true */ workDir, `${baseNameTemplate}.jpg`);
     try {
       const thumbCheck = validateExternalMediaUrl(missavData.thumbnail);
       if (thumbCheck.ok) {
-        const res = await fetch(thumbCheck.url);
-        const buffer = await res.arrayBuffer();
-        fs.writeFileSync(/* turbopackIgnore: true */ thumbTemplate, Buffer.from(buffer));
+        const res = await fetch(thumbCheck.url, { signal });
+        if (res.ok) fs.writeFileSync(/* turbopackIgnore: true */ thumbTemplate, Buffer.from(await res.arrayBuffer()));
       }
     } catch (e) {
       console.error("Failed to download MissAV thumbnail", e);
     }
 
-    const isDefault = mediaDir === PUBLIC_MEDIA_DIR;
-    const thumbPath = fs.existsSync(thumbTemplate)
-      ? (isDefault ? `/media/${path.basename(thumbTemplate)}` : thumbTemplate)
-      : missavData.thumbnail;
-    const videoPath = isDefault ? `/media/${path.basename(outputTemplate)}` : outputTemplate;
+    throwIfCanceled();
+    const thumbPath = fs.existsSync(thumbTemplate) ? publish(path.basename(thumbTemplate), mediaDir) : missavData.thumbnail;
+    const videoPath = publish(path.basename(outputTemplate), mediaDir);
 
     return {
       filePath: videoPath,
@@ -267,7 +312,7 @@ export async function downloadMedia(
   const ytDlp = findYtDlp();
 
   // ── 3. Check ffmpeg availability (tested once, then cached) ───────────────
-  const ffmpegBin = quality === "audio" ? null : findFfmpeg();
+  const ffmpegBin = findFfmpeg();
 
   // ── 4. Build format & args ────────────────────────────────────────────────
   let formatArg: string[];
@@ -298,7 +343,7 @@ export async function downloadMedia(
 
   // 해상도·프레임이 같다면 H.264 영상 + AAC 음성을 우선 골라, 합친 결과를 mp4로 만들 수 있게 한다.
   // (mkv는 Safari·iOS에서 재생되지 않음. mp4에 담을 수 없는 조합이면 --merge-output-format이 mkv로 대체)
-  const sortArg = ffmpegBin ? ["-S", "res,fps,vcodec:h264,acodec:aac"] : [];
+  const sortArg = ffmpegBin && quality !== "audio" ? ["-S", "res,fps,vcodec:h264,acodec:aac"] : [];
 
   // ── 5. Fetch metadata with the same format selection ──────────────────────
   // requested_formats에 실제로 받을 파일(영상·음성) 목록과 크기가 담긴다
@@ -310,7 +355,7 @@ export async function downloadMedia(
   }
   const safeTitle = (meta.title || "UnknownVideo").replace(/[\\/:*?"<>|#]/g, "");
   const qualityStr = quality === "audio" ? "audio" : "%(height)sp";
-  const baseNameTemplate = `${dateStr}_${safeTitle}_${qualityStr}_${meta.id}`;
+  const baseNameTemplate = `${dateStr}_${safeTitle.replace(/%/g, "%%")}_${qualityStr}_${String(meta.id).replace(/[^\w-]/g, "_")}_${suffix}`;
 
   // 영상·음성을 따로 받으면 파일마다 0→100%가 반복되므로, 받을 파일 전체 기준 진행률로 환산한다
   const requested: { format_id: string; filesize?: number; filesize_approx?: number }[] = meta.requested_formats ?? [];
@@ -328,7 +373,7 @@ export async function downloadMedia(
     return (index * 100 + percent) / formatIds.length;
   };
 
-  const outputTemplate = path.join(mediaDir, `${baseNameTemplate}.%(ext)s`);
+  const outputTemplate = path.join(workDir, `${baseNameTemplate}.%(ext)s`);
   const args: string[] = [
     ...formatArg,
     ...sortArg,
@@ -340,7 +385,7 @@ export async function downloadMedia(
       "--ffmpeg-location", ffmpegBin,
     ] : []),
     // 자막: 한국어·영어(자동 생성 포함)만 .vtt로 저장. 자막 요청이 실패해도(429 등) 영상은 계속 받는다
-    ...(subtitles && ffmpegBin ? [
+    ...(subtitles && ffmpegBin && quality !== "audio" ? [
       "--write-subs", "--write-auto-subs",
       "--sub-langs", "ko,en",
       "--convert-subs", "vtt",
@@ -354,7 +399,7 @@ export async function downloadMedia(
 
   console.log("[yt-dlp]", args.join(" "));
 
-  // ── 6. Run yt-dlp — don't reject on non-0; check for files first ──────────
+  // 자막·썸네일 오류로 종료했어도 완성된 영상이 있는지 확인한다.
   let ytdlpCode = 0;
   await new Promise<void>((resolve) => {
     const child = spawn(ytDlp, args, { windowsHide: true, signal });
@@ -385,7 +430,7 @@ export async function downloadMedia(
     });
     child.on("error", (err) => {
       console.error("[yt-dlp error]", err.message);
-      resolve(); // still check for partial files
+      ytdlpCode = 1;
     });
     child.on("close", (code) => {
       ytdlpCode = code ?? 1;
@@ -394,138 +439,83 @@ export async function downloadMedia(
     });
   });
 
-  // ── 7. Find output files ──────────────────────────────────────────────────
-  const files = fs.readdirSync(/* turbopackIgnore: true */ mediaDir);
-  let allRelated = files.filter(f => f.includes(meta.id) && f.includes(dateStr));
-  if (allRelated.length === 0) {
-    console.warn("[downloader] primary scan (id+date) found nothing — widening to id-only");
-    allRelated = files.filter(f => f.includes(meta.id));
-  }
-
-  // 취소됐으면 받던 조각 파일을 모두 지우고 중단
-  if (signal?.aborted) {
-    for (const f of files.filter(f => f.includes(meta.id) && f.includes(dateStr))) {
-      try { fs.unlinkSync(path.join(mediaDir, f)); } catch {}
-    }
-    throw new DownloadCanceledError();
-  }
-
-  // Clean up .part files from interrupted downloads
-  for (const f of allRelated.filter(f => f.endsWith(".part"))) {
-    try { fs.unlinkSync(path.join(mediaDir, f)); } catch {}
-  }
-
+  throwIfCanceled();
+  const allRelated = fs.readdirSync(/* turbopackIgnore: true */ workDir);
   const thumbFile = allRelated.find(f => /\.(jpg|jpeg|webp|png)$/i.test(f));
-  // 자막(.vtt 등)·채팅 기록(.json)은 영상 파일 후보에서 제외
-  const mediaFiles = allRelated.filter(f => !/\.(jpg|jpeg|webp|png|part|vtt|srt|ass|json)$/i.test(f));
+  const mediaFiles = allRelated.filter(f =>
+    /\.(mp4|mkv|webm|mov|m4v|avi|mp3|m4a|aac|ogg|opus|wav|flac|mpa)$/i.test(f) &&
+    fs.statSync(path.join(workDir, f)).size > 0,
+  );
+  if (!mediaFiles.length) throw new Error(`yt-dlp failed (exit ${ytdlpCode}) and produced no output files`);
 
-  if (ytdlpCode !== 0 && mediaFiles.length === 0) {
-    throw new Error(`yt-dlp failed (exit ${ytdlpCode}) and produced no output files`);
-  }
-
-  // Files with a format-ID segment (.f137.mp4, .f251.webm) are still-separate streams
-  const mergedFiles = mediaFiles.filter(f => !/\.f\d+\.[^.]+$/.test(f));
-  const streamFiles  = mediaFiles.filter(f =>  /\.f\d+\.[^.]+$/.test(f));
-
-  let videoFile: string | undefined;
-
-  if (mergedFiles.length > 0) {
-    // 모든 브라우저에서 재생되는 mp4를 우선 선택
-    videoFile = mergedFiles.find(f => f.endsWith(".mp4"))
-      ?? mergedFiles.find(f => f.endsWith(".mkv"))
-      ?? mergedFiles.find(f => f.endsWith(".webm"))
-      ?? mergedFiles[0];
-    // Clean up any leftover stream files alongside a successfully merged file
-    for (const sf of streamFiles) {
-      try { fs.unlinkSync(path.join(mediaDir, sf)); } catch {}
-    }
-    console.log("[downloader] merged file:", videoFile);
-
-  } else if (streamFiles.length >= 2 && ffmpegBin) {
-    console.log("[downloader] separate streams, merging manually:", streamFiles);
-
-    const videoStream = streamFiles.find(f => /\.(mp4|webm|mkv)$/i.test(f));
-    const audioStream = streamFiles.find(f => /\.(m4a|aac|ogg|opus|webm|mpa|mp3|wav|flac)$/i.test(f) && f !== videoStream);
-
-    if (videoStream && audioStream) {
-      const outBase = path.join(mediaDir, videoStream.replace(/\.f\d+\.[^.]+$/, ""));
-      try {
-        const mergedPath = await mergeStreams(
-          ffmpegBin,
-          path.join(mediaDir, videoStream),
-          path.join(mediaDir, audioStream),
-          outBase,
-        );
-        for (const sf of streamFiles) {
-          try { fs.unlinkSync(path.join(mediaDir, sf)); } catch {}
-        }
-        videoFile = path.basename(mergedPath);
-      } catch (err) {
-        console.error("[downloader] manual merge failed:", (err as Error).message.slice(0, 200));
-        // Keep the video stream; discard the unusable audio stream
-        for (const sf of streamFiles.filter(f => f !== videoStream)) {
-          try { fs.unlinkSync(path.join(mediaDir, sf)); } catch {}
-        }
-        videoFile = videoStream;
-      }
-    } else {
-      videoFile = streamFiles[0];
-    }
-
-  } else {
-    videoFile = mediaFiles[0];
-  }
-
-  // ── 8. Thumbnail — copy to public/media/ for web access ─────────────────
-  const publicMediaDir = PUBLIC_MEDIA_DIR;
-  const isDefault = mediaDir === publicMediaDir;
-
-  // Move a downloaded thumbnail into public/media/ and return the web path.
-  // If copy fails (custom dir), falls back to absolute path — stream API handles it.
-  const moveThumbnail = (srcDir: string, fileName: string): string => {
-    if (isDefault) return `/media/${fileName}`;
-    if (!fs.existsSync(publicMediaDir)) fs.mkdirSync(publicMediaDir, { recursive: true });
-    try {
-      fs.copyFileSync(path.join(srcDir, fileName), path.join(publicMediaDir, fileName));
-      fs.unlinkSync(path.join(srcDir, fileName));
-      return `/media/${fileName}`;
-    } catch (err) {
-      console.warn("[downloader] thumbnail copy failed, serving from archive:", (err as Error).message);
-      return path.join(srcDir, fileName);
-    }
+  const streamSuffix = (file: string) => {
+    const stem = path.parse(file).name;
+    return formatIds.map(id => `.f${id}`).find(suffix => stem.endsWith(suffix))
+      ?? /\.f\d+$/.exec(stem)?.[0];
   };
-
-  let webThumbPath: string = meta.thumbnail ?? "";
-  if (thumbFile) {
-    webThumbPath = moveThumbnail(mediaDir, thumbFile);
-    console.log("[downloader] thumbnail →", webThumbPath);
-  } else if (meta.thumbnail) {
-    // yt-dlp wrote no thumbnail file — retry with --skip-download --write-thumbnail
-    console.warn("[downloader] yt-dlp wrote no thumbnail; attempting explicit thumb download");
-    const thumbDir = isDefault ? publicMediaDir : mediaDir;
-    if (!fs.existsSync(/* turbopackIgnore: true */ thumbDir)) fs.mkdirSync(/* turbopackIgnore: true */ thumbDir, { recursive: true });
-    const thumbTemplate = path.join(/* turbopackIgnore: true */ thumbDir, `${dateStr}_${safeTitle}_${meta.id}.%(ext)s`);
-    await new Promise<void>((res) => {
-      const child = spawn(ytDlp, ["--skip-download", "--write-thumbnail", "--no-playlist", "-o", thumbTemplate, "--", url]);
+  const completeFiles = mediaFiles.filter(file => !streamSuffix(file));
+  let videoFile = completeFiles.find(file => file.endsWith(quality === "audio" ? ".mp3" : ".mp4"))
+    ?? completeFiles[0];
+  const incomplete = "요청한 영상과 음성을 모두 다운로드하지 못했습니다.";
+  if (!videoFile && ffmpegBin && formatIds.length === 2) {
+    const findStream = (id: string) => mediaFiles.find(file => streamSuffix(file) === `.f${id}`);
+    const videoStream = findStream(formatIds[0]);
+    const audioStream = findStream(formatIds[1]);
+    if (videoStream && audioStream) {
+      const outStem = path.parse(videoStream).name.slice(0, -`.f${formatIds[0]}`.length);
+      const merged = await mergeStreams(ffmpegBin, path.join(workDir, videoStream), path.join(workDir, audioStream), path.join(workDir, outStem), signal);
+      videoFile = path.basename(merged);
+    }
+  }
+  if (!videoFile || (!ffmpegBin && ytdlpCode !== 0)) throw new Error(incomplete);
+  if (quality === "audio" && path.extname(videoFile).toLowerCase() !== ".mp3") {
+    throw new Error("다운로드한 음성을 MP3로 변환하지 못했습니다.");
+  }
+  if (ffmpegBin) {
+    const maps = [
+      ...(quality !== "audio" && (formatIds.length > 1 || meta.vcodec !== "none") ? ["-map", "0:v:0"] : []),
+      ...(quality === "audio" || formatIds.length > 1 || meta.acodec !== "none" ? ["-map", "0:a:0"] : []),
+    ];
+    try {
+      await execFileAsync(ffmpegBin, [
+        "-hide_banner", "-loglevel", "error", "-nostdin", "-i", path.join(workDir, videoFile),
+        ...maps, "-t", "0", "-c", "copy", "-f", "null", "-",
+      ], { windowsHide: true, signal, timeout: 15_000 });
+    } catch {
+      throwIfCanceled();
+      throw new Error(incomplete);
+    }
+  }
+  let thumbnail = thumbFile;
+  if (!thumbnail && meta.thumbnail) {
+    const template = path.join(/* turbopackIgnore: true */ workDir, `${path.parse(videoFile).name.replace(/%/g, "%%")}.%(ext)s`);
+    await new Promise<void>(resolve => {
+      const child = spawn(ytDlp, ["--skip-download", "--write-thumbnail", "--no-playlist", "-o", template, "--", url], { windowsHide: true, signal });
       child.stderr?.on("data", (d: Buffer) => console.log("[yt-dlp thumb]", d.toString().trimEnd()));
-      child.on("close", () => res());
-      child.on("error", () => res());
+      child.on("error", () => {});
+      child.on("close", () => resolve());
     });
-    const fallbackThumb = fs.readdirSync(/* turbopackIgnore: true */ thumbDir).find(
-      f => f.includes(meta.id) && /\.(jpg|jpeg|webp|png)$/i.test(f)
-    );
-    if (fallbackThumb) {
-      webThumbPath = moveThumbnail(thumbDir, fallbackThumb);
-      console.log("[downloader] fallback thumbnail →", webThumbPath);
-    } else {
-      console.warn("[downloader] fallback also failed; using CDN URL:", meta.thumbnail);
+    thumbnail = fs.readdirSync(workDir).find(f => /\.(jpg|jpeg|webp|png)$/i.test(f));
+  }
+
+  throwIfCanceled();
+  const videoStem = path.parse(videoFile).name;
+  for (const file of allRelated) {
+    if (file.startsWith(`${videoStem}.`) && /\.vtt$/i.test(file)) publish(file, mediaDir);
+  }
+  let webThumbPath = meta.thumbnail ?? "";
+  if (thumbnail) {
+    try {
+      fs.mkdirSync(PUBLIC_MEDIA_DIR, { recursive: true });
+      webThumbPath = publish(thumbnail, PUBLIC_MEDIA_DIR);
+    } catch (error) {
+      if (mediaDir === PUBLIC_MEDIA_DIR) throw error;
+      webThumbPath = publish(thumbnail, mediaDir);
     }
   }
 
   return {
-    filePath: videoFile
-      ? (isDefault ? `/media/${videoFile}` : path.join(mediaDir, videoFile))
-      : "",
+    filePath: publish(videoFile, mediaDir),
     thumbnailPath: webThumbPath,
     title: meta.title ?? "Unknown",
     durationSec: typeof meta.duration === "number" ? meta.duration : null,

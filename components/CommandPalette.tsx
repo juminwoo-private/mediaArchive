@@ -23,7 +23,7 @@ const PAGES: Command[] = [
   { label: "영상 추가", href: "/add", icon: "plus", account: true },
   { label: "설정", href: "/settings", icon: "settings" },
 ];
-const OPEN_MODAL = 'dialog[open], [role="dialog"][aria-modal="true"]';
+const OPEN_MODAL = 'dialog[open]:modal, [role="dialog"][aria-modal="true"]';
 
 export default function CommandPalette({ loggedIn }: { loggedIn: boolean }) {
   const router = useRouter();

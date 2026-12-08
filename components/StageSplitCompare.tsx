@@ -25,8 +25,17 @@ interface ComparisonProps {
   startAt: number;
 }
 
+type Recovery = {
+  positions: [number, number];
+  starts: [number, number];
+  basis: keyof typeof basisLabels;
+  audio: 0 | 1;
+  playing: boolean;
+};
+
 export default function StageSplitCompare(props: ComparisonProps) {
   const [loadId, setLoadId] = useState(0);
+  const [recovery, setRecovery] = useState<Recovery | null>(null);
   const [quality, setQuality] = useState<LowQualityStatus[]>(() =>
     props.stages.map(stage => stage.lowQualityReady ? "ready" : "pending"),
   );
@@ -67,27 +76,36 @@ export default function StageSplitCompare(props: ComparisonProps) {
     setQuality(current => current.map(status => status === "pending" ? "unavailable" : status));
   }
 
-  return <ComparisonPlayer key={loadId} {...props} quality={quality} onOpenAvailable={openAvailable}
+  const fallbackOriginal = useCallback((index: number, snapshot: Recovery | null) => {
+    if (snapshot) setRecovery(snapshot);
+    setQuality(current => current.map((status, at) => (at === index ? "unavailable" : status)));
+    setLoadId(value => value + 1);
+  }, []);
+
+  return <ComparisonPlayer key={loadId} {...props} recovery={recovery} quality={quality} onOpenAvailable={openAvailable}
+    onFallbackOriginal={fallbackOriginal}
     onRetry={() => setLoadId(value => value + 1)} />;
 }
 
-function ComparisonPlayer({ stages, startAt, quality, onOpenAvailable, onRetry }: ComparisonProps & {
+function ComparisonPlayer({ stages, startAt, quality, recovery, onOpenAvailable, onFallbackOriginal, onRetry }: ComparisonProps & {
   quality: LowQualityStatus[];
   onOpenAvailable: () => void;
+  recovery: Recovery | null;
+  onFallbackOriginal: (index: number, snapshot: Recovery | null) => void;
   onRetry: () => void;
 }) {
   const videos = useRef<[HTMLVideoElement | null, HTMLVideoElement | null]>([null, null]);
-  const wantsPlay = useRef(false);
+  const wantsPlay = useRef(recovery?.playing ?? false);
   const attempt = useRef(0);
   const phase = useRef<"idle" | "starting" | "running">("idle");
   const initialized = useRef(false);
   const offsets = useRef<[number, number]>([0, 0]);
   const span = useRef(0);
   const [ready, setReady] = useState(false);
-  const [playState, setPlayState] = useState<"paused" | "buffering" | "playing">("paused");
+  const [playState, setPlayState] = useState<"paused" | "buffering" | "playing">(recovery?.playing ? "buffering" : "paused");
   const [elapsed, setElapsed] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [audio, setAudio] = useState<0 | 1>(0);
+  const [audio, setAudio] = useState<0 | 1>(recovery?.audio ?? 0);
   const [error, setError] = useState("");
   const [slowLoad, setSlowLoad] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -110,6 +128,18 @@ function ComparisonPlayer({ stages, startAt, quality, onOpenAvailable, onRetry }
     setLoadFailed(true);
     setError(`${index === 0 ? "왼쪽" : "오른쪽"} 영상을 불러오지 못했어요. 다시 불러오거나 해당 영상을 개별로 열어 보세요.`);
   }, [pause]);
+
+  const handleMediaError = useCallback((index: number) => {
+    if (quality[index] === "ready") {
+      const [left, right] = videos.current;
+      const snapshot = initialized.current && left && right
+        ? { positions: [left.currentTime, right.currentTime] as [number, number], starts: offsets.current, basis, audio, playing: wantsPlay.current }
+        : null;
+      onFallbackOriginal(index, snapshot);
+      return;
+    }
+    failMedia(index);
+  }, [quality, onFallbackOriginal, failMedia, basis, audio]);
 
   async function resume(fromTap = false) {
     const pair = videos.current;
@@ -135,24 +165,27 @@ function ComparisonPlayer({ stages, startAt, quality, onOpenAvailable, onRetry }
     const [left, right] = videos.current;
     if (initialized.current || !left || !right || left.error || right.error) return;
     if (!Number.isFinite(left.duration) || !Number.isFinite(right.duration) || left.duration <= 0 || right.duration <= 0) return;
-    const leftStart = Math.min(startAt, Math.max(0, left.duration - 5));
-    const corresponding = correspondingStageScene(leftStart, left.duration, right.duration, timing[0], timing[1]);
+    const leftStart = recovery?.starts[0] ?? Math.min(startAt, Math.max(0, left.duration - 5));
+    const corresponding = recovery
+      ? { start: recovery.starts[1], basis: recovery.basis }
+      : correspondingStageScene(leftStart, left.duration, right.duration, timing[0], timing[1]);
     offsets.current = [leftStart, corresponding.start];
     setStarts([leftStart, corresponding.start]);
     span.current = Math.max(0, Math.min(left.duration - leftStart, right.duration - corresponding.start));
     initialized.current = true;
-    left.currentTime = leftStart;
-    right.currentTime = corresponding.start;
+    left.currentTime = Math.min(left.duration, recovery?.positions[0] ?? leftStart);
+    right.currentTime = Math.min(right.duration, recovery?.positions[1] ?? corresponding.start);
+    setElapsed(Math.min(span.current, Math.max(0, left.currentTime - leftStart)));
     setBasis(corresponding.basis);
     setDuration(span.current);
     setReady(span.current > 0);
-  }, [startAt, timing]);
+  }, [recovery, startAt, timing]);
 
   useEffect(() => {
     // The media elements can finish loading before React attaches their event handlers.
     const frame = window.requestAnimationFrame(() => {
       const failedIndex = videos.current.findIndex(video => video?.error);
-      if (failedIndex >= 0) failMedia(failedIndex);
+      if (failedIndex >= 0) handleMediaError(failedIndex);
       else metadata();
     });
     const timeout = preparing ? undefined : window.setTimeout(() => {
@@ -162,7 +195,7 @@ function ComparisonPlayer({ stages, startAt, quality, onOpenAvailable, onRetry }
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timeout);
     };
-  }, [metadata, failMedia, preparing]);
+  }, [metadata, handleMediaError, preparing]);
 
   const seek = useCallback((value: number) => {
     pause();
@@ -210,7 +243,8 @@ function ComparisonPlayer({ stages, startAt, quality, onOpenAvailable, onRetry }
       const [left, right] = pair;
       if (!left || !right || phase.current !== "running") return;
       const time = Math.max(0, left.currentTime - offsets.current[0]);
-      setElapsed(Math.min(span.current, time));
+      const nextElapsed = Math.min(span.current, time);
+      setElapsed(nextElapsed);
       if (time >= span.current - .06) {
         wantsPlay.current = false;
         phase.current = "idle";
@@ -247,11 +281,11 @@ function ComparisonPlayer({ stages, startAt, quality, onOpenAvailable, onRetry }
       {stages.map((stage, index) => <article key={stage.id} className={styles.stage}>
         <video ref={element => { videos.current[index] = element; }}
           src={quality[index] === "pending" ? undefined : `/api/stream?id=${encodeURIComponent(stage.id)}&type=video${quality[index] === "ready" ? "&q=720" : ""}`}
-          poster={stage.poster} muted={audio !== index} playsInline preload="metadata" disablePictureInPicture disableRemotePlayback aria-label={`${index === 0 ? "왼쪽" : "오른쪽"} 무대: ${stage.title}`}
+          poster={stage.poster} muted={audio !== index} playsInline preload={recovery?.playing ? "auto" : "metadata"} disablePictureInPicture disableRemotePlayback aria-label={`${index === 0 ? "왼쪽" : "오른쪽"} 무대: ${stage.title}`}
           onLoadedMetadata={metadata} onDurationChange={metadata} onCanPlay={() => void resume()} onSeeked={() => void resume()}
           onWaiting={() => { if (wantsPlay.current && phase.current === "running") pause(); }}
           onEnded={() => { wantsPlay.current = false; pause(); }}
-          onError={() => failMedia(index)} />
+          onError={() => handleMediaError(index)} />
         <div className={styles.caption}><span>{index === 0 ? "LEFT" : "RIGHT"} · {audio === index ? "소리 켜짐" : "음소거"}{quality[index] === "ready" && " · 720p"}</span><Link href={`/play/${stage.id}`}>{stage.title}</Link></div>
       </article>)}
     </div>

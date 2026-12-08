@@ -62,23 +62,32 @@ export function _resetYouTubeIframeApiLoaderForTest() {
 /**
  * YouTube IFrame API 스크립트를 한 번만 로드하고, 실패/타임아웃 시에는 실패한 `<script>` 태그와 캐시를 정리해
  * 이후 다른 YouTube 영상을 열 때 깨끗하게 재시도할 수 있게 한다.
+ * target: 다른 창(화면 속 화면 창 등)에 플레이어를 띄울 때 그 창에 따로 불러온다. API는 자기 창으로 오는 메시지만 듣기 때문
  */
-export function loadYouTubeIframeApi(timeoutMs = DEFAULT_LOAD_TIMEOUT_MS): Promise<YTNamespace> {
+export function loadYouTubeIframeApi(timeoutMs = DEFAULT_LOAD_TIMEOUT_MS, target?: Window): Promise<YTNamespace> {
   if (typeof window === "undefined") {
     return Promise.reject(new Error("YouTube IFrame API requires browser environment"));
+  }
+  if (target && target !== window) {
+    return target.YT?.Player ? Promise.resolve(target.YT) : injectYouTubeIframeApi(target, timeoutMs, () => {});
   }
   if (window.YT?.Player) {
     return Promise.resolve(window.YT);
   }
   if (ytApiPromise) return ytApiPromise;
+  ytApiPromise = injectYouTubeIframeApi(window, timeoutMs, () => { ytApiPromise = null; });
+  return ytApiPromise;
+}
 
-  ytApiPromise = new Promise<YTNamespace>((resolve, reject) => {
+function injectYouTubeIframeApi(target: Window, timeoutMs: number, onFailure: () => void): Promise<YTNamespace> {
+  const doc = target === window ? document : target.document;
+  return new Promise<YTNamespace>((resolve, reject) => {
     let settled = false;
     let scriptEl: HTMLScriptElement | null = null;
-    const previousReady = window.onYouTubeIframeAPIReady;
+    const previousReady = target.onYouTubeIframeAPIReady;
 
     const cleanupFailure = (removeScript: boolean) => {
-      ytApiPromise = null;
+      onFailure();
       if (removeScript && scriptEl) {
         try {
           scriptEl.remove();
@@ -95,13 +104,13 @@ export function loadYouTubeIframeApi(timeoutMs = DEFAULT_LOAD_TIMEOUT_MS): Promi
       reject(new Error("YouTube IFrame API load timed out"));
     }, timeoutMs);
 
-    window.onYouTubeIframeAPIReady = () => {
+    target.onYouTubeIframeAPIReady = () => {
       previousReady?.();
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
-      if (window.YT?.Player) {
-        resolve(window.YT);
+      if (target.YT?.Player) {
+        resolve(target.YT);
       } else {
         cleanupFailure(true);
         reject(new Error("YouTube IFrame API failed to initialize"));
@@ -109,7 +118,7 @@ export function loadYouTubeIframeApi(timeoutMs = DEFAULT_LOAD_TIMEOUT_MS): Promi
     };
 
     // 이전 시도에서 남아 있을 수 있는 미완성/실패 스크립트를 제거하고 새로 추가한다
-    const stale = document.querySelector<HTMLScriptElement>(`script[src="${YOUTUBE_IFRAME_API_SRC}"]`);
+    const stale = doc.querySelector<HTMLScriptElement>(`script[src="${YOUTUBE_IFRAME_API_SRC}"]`);
     if (stale) {
       try {
         stale.remove();
@@ -118,7 +127,7 @@ export function loadYouTubeIframeApi(timeoutMs = DEFAULT_LOAD_TIMEOUT_MS): Promi
       }
     }
 
-    const script = document.createElement("script");
+    const script = doc.createElement("script");
     scriptEl = script;
     script.src = YOUTUBE_IFRAME_API_SRC;
     script.async = true;
@@ -129,8 +138,6 @@ export function loadYouTubeIframeApi(timeoutMs = DEFAULT_LOAD_TIMEOUT_MS): Promi
       cleanupFailure(true);
       reject(new Error("Failed to load YouTube IFrame API script"));
     };
-    document.head.appendChild(script);
+    doc.head.appendChild(script);
   });
-
-  return ytApiPromise;
 }

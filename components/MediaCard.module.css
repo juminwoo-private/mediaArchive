@@ -15,9 +15,99 @@
   flex-wrap: wrap;
 }
 
+.added {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.added[data-fresh] {
+  color: var(--primary-text);
+}
+
 .views {
   margin-inline-start: auto;
   font-variant-numeric: tabular-nums;
+}
+
+.rankBadge {
+  position: absolute;
+  top: 0.45rem;
+  left: 0.45rem;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  min-width: 1.75rem;
+  height: 1.75rem;
+  padding: 0 0.35rem;
+  border: 1px solid rgb(255 255 255 / 32%);
+  border-radius: 999px;
+  background: rgb(10 14 26 / 82%);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.ranked :global(.media-card-fav) {
+  left: 2.55rem;
+}
+
+.ranked :global(.media-card-watched) {
+  left: 4.9rem;
+}
+
+.stageSub {
+  margin: -0.25rem 0 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(.media-card).borderless {
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+:global(.media-card).borderless:hover,
+:global(.media-card).borderless:focus-within {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:global(.media-card).borderless::before,
+:global(.media-card).borderless::after {
+  content: none !important;
+  display: none !important;
+}
+
+.borderless :global(.media-card-thumb) {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--card-shadow);
+  transition: box-shadow var(--transition), transform var(--transition);
+}
+
+.borderless:hover :global(.media-card-thumb) {
+  box-shadow: var(--card-shadow-hover);
+}
+
+.borderless :global(.media-card-body) {
+  padding: 0.55rem 0.15rem 0.1rem;
+}
+
+.borderless :global(.media-card-title) {
+  min-height: 0;
+}
+
+:global(.media-card).borderless:global(.is-selected) {
+  padding: 4px;
+  border-color: var(--primary);
+  background: var(--primary-soft);
 }
 
 .feed :global(.media-card-footer) {
@@ -52,6 +142,25 @@
 
 .feed :global(.media-card-footer) :global(.media-visibility-button) {
   margin-inline-start: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .feed :global(.media-card-footer) {
+    opacity: 0.28;
+    transition: opacity 0.2s var(--ease-out);
+  }
+
+  .feed:is(:hover, :focus-within) :global(.media-card-footer) {
+    opacity: 1;
+  }
+
+  .feed :global(.media-card-img) {
+    transition: transform 0.35s var(--ease-out);
+  }
+
+  .feed:hover :global(.media-card-img) {
+    transform: scale(1.04);
+  }
 }
 
 @media (pointer: coarse) {

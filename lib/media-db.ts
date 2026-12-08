@@ -1,10 +1,13 @@
 // 영상 추가(POST /api/media)와 수정(PATCH /api/media/[id])이 함께 쓰는 DB 헬퍼
-import type { Prisma } from "@prisma/client";
+import fs from "node:fs";
+import type { Media, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { parseTagInput } from "@/lib/media-form";
 import { getYouTubeVideoId } from "@/lib/media-url";
-import { deleteDerivedFiles, deleteMediaFiles, resolveMediaPath } from "@/lib/media-files";
+import { deleteMediaFiles, mediaDeletionPaths, resolveMediaPath } from "@/lib/media-files";
 import { saveChapters } from "@/lib/media-markers";
+import { archiveImportedSubtitles } from "@/lib/imported-subtitles";
+import { DownloadCanceledError } from "@/lib/downloader";
 import { probeMediaInfo } from "@/lib/media-probe";
 import type { DownloadResult } from "@/lib/downloader";
 
@@ -123,28 +126,78 @@ export function createMediaWithRelations(input: NewMediaInput) {
  * (수정 화면의 "다시 받기"와 대기열의 여러 개 다시 받기 공용)
  */
 export async function replaceMediaFile(
-  media: { id: string; title: string; filePath: string; thumbnailPath: string | null },
+  media: Pick<Media, "id" | "filePath" | "thumbnailPath" | "sourceUrl">,
   result: DownloadResult,
+  signal?: AbortSignal,
 ) {
-  const probed = await probeMediaInfo(resolveMediaPath(result.filePath));
-  const updated = await prisma.media.update({
-    where: { id: media.id },
-    data: {
-      filePath: result.filePath,
-      thumbnailPath: result.thumbnailPath,
-      title: media.title !== "Unknown" ? media.title : result.title,
-      durationSec: result.durationSec ?? probed.durationSec,
-      width: result.width ?? probed.width,
-      height: result.height ?? probed.height,
-      fileSize: probed.fileSize,
-    },
-  });
-  deleteMediaFiles({
-    filePath: media.filePath && media.filePath !== result.filePath ? media.filePath : null,
-    thumbnailPath: media.thumbnailPath && media.thumbnailPath !== result.thumbnailPath ? media.thumbnailPath : null,
-  });
-  // 같은 파일 이름으로 받았어도 탐색 미리보기·720p 사본은 새 영상 기준으로 다시 만든다
-  deleteDerivedFiles(result.filePath);
+  if (!result.filePath) throw new Error("다운로드한 파일을 찾을 수 없습니다.");
+  let updated: Media;
+  try {
+    const probed = await probeMediaInfo(resolveMediaPath(result.filePath));
+    updated = await prisma.$transaction(async tx => {
+      if (signal?.aborted) throw new DownloadCanceledError();
+      const where = { id: media.id, filePath: media.filePath, thumbnailPath: media.thumbnailPath, sourceUrl: media.sourceUrl, deletedAt: null };
+      const current = await tx.media.findUnique({ where, select: { title: true } });
+      if (!current) throw new Error("다운로드 중 영상 정보가 변경되었습니다. 현재 원본 주소를 확인한 뒤 다시 시도해 주세요.");
+      await archiveImportedSubtitles(media, tx);
+      if (signal?.aborted) throw new DownloadCanceledError();
+      return tx.media.update({
+        where,
+        data: {
+          filePath: result.filePath,
+          thumbnailPath: result.thumbnailPath,
+          ...(current.title === "Unknown" ? { title: result.title } : {}),
+          durationSec: result.durationSec ?? probed.durationSec,
+          width: result.width ?? probed.width,
+          height: result.height ?? probed.height,
+          fileSize: probed.fileSize,
+        },
+      });
+    });
+  } catch (error) {
+    deleteMediaFiles({
+      filePath: result.filePath !== media.filePath ? result.filePath : null,
+      thumbnailPath: result.thumbnailPath !== media.thumbnailPath ? result.thumbnailPath : null,
+    });
+    throw error;
+  }
+  try {
+    await removeUnreferencedMediaFiles({
+      filePath: media.filePath !== updated.filePath ? media.filePath : null,
+      thumbnailPath: media.thumbnailPath !== updated.thumbnailPath ? media.thumbnailPath : null,
+    });
+  } catch (error) {
+    console.warn("[redownload] 이전 파일 정리 보류", error);
+  }
   if (result.chapters?.length) await saveChapters(media.id, result.chapters);
   return updated;
+}
+
+async function removeUnreferencedMediaFiles(previous: { filePath: string | null; thumbnailPath: string | null }) {
+  const directoryEntries = new Map<string, string[]>();
+  const previousFiles = mediaDeletionPaths(previous, directoryEntries).filter(file => fs.existsSync(file));
+  if (!previousFiles.length) return;
+
+  // 새 파일 경로가 커밋된 뒤 참조를 다시 확인한다. 휴지통 항목과 경로 별칭도 포함한다.
+  const rows = await prisma.media.findMany({ select: { filePath: true, thumbnailPath: true } });
+  const canonicalKey = (file: string) => {
+    try {
+      const canonical = fs.realpathSync.native(file);
+      return process.platform === "win32" ? canonical.toLowerCase() : canonical;
+    } catch (error) {
+      if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+      throw error;
+    }
+  };
+  const referencePaths = new Set(rows.flatMap(row => mediaDeletionPaths(row, directoryEntries)));
+  const referenced = new Set([...referencePaths].map(canonicalKey));
+  for (const file of previousFiles) {
+    const key = canonicalKey(file);
+    if (!key || referenced.has(key)) continue;
+    try {
+      fs.unlinkSync(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn("[redownload] 이전 파일 정리 보류", file, error);
+    }
+  }
 }
