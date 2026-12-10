@@ -24,7 +24,7 @@ import { ReactionBar, ReactionOverlay, useMediaReactions } from "@/components/Re
 import type { PreviewInfo } from "@/lib/media-preview";
 import type { QueueWindow, QueueWindowItem } from "@/lib/play-queue";
 import { continuationHref } from "@/lib/external-media";
-import { documentPip, openDocPipWindow } from "@/lib/doc-pip";
+import { documentPip, openDocPipWindow, parkPipWindow, takeParkedPipWindow } from "@/lib/doc-pip";
 import { PLAY_MODES, findQueueStep, isSingleItemList, loadPlayMode, markPlayed, pickShuffleItem, savePlayMode, type PlayMode, type QueueStep } from "@/lib/play-order";
 import { playVideo } from "@/lib/player-audio";
 import type { SubtitleSourceLanguage } from "@/lib/subtitle-languages";
@@ -231,8 +231,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const fsLayerRef = useRef<HTMLDivElement>(null);
   const fsUi = fullscreen || pseudoFullscreen || videoFullscreen;
   const [pipActive, setPipActive] = useState(false);
-  // 문서 화면 속 화면 창과 그 창에 가사를 그릴 자리 (열려 있을 때만)
-  const [docPip, setDocPip] = useState<{ win: Window; layer: HTMLDivElement } | null>(null);
+  // 문서 화면 속 화면 창과 그 창에 가사를 그릴 자리 (열려 있을 때만). detach = 창을 다음 플레이어에 넘기기 전에 이 플레이어와 떼기
+  const [docPip, setDocPip] = useState<{ win: Window; layer: HTMLDivElement; detach: () => void } | null>(null);
   const docPipRef = useRef(docPip);
   useEffect(() => { docPipRef.current = docPip; }, [docPip]);
   const videoHostRef = useRef<HTMLDivElement>(null);
@@ -632,34 +632,56 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
 
   // 문서 화면 속 화면: 같은 <video>를 작은 창 문서로 옮기고(재생은 그대로 이어짐) 그 위에 가사를 그린다.
   // 창을 닫으면 원래 자리로 돌려놓는다. 기본 PiP 이벤트가 없으므로 같은 이름의 이벤트를 보내 기존 처리(상태·페이지 복귀)를 그대로 쓴다
-  const openDocPip = useCallback(async () => {
+  // 새로 연 창이든 이전 플레이어(유튜브 포함)가 맡겨 둔 창이든 같은 방법으로 <video>를 옮겨 넣는다
+  const attachDocPip = useCallback((win: Window) => {
     const video = videoRef.current;
-    if (!video) throw new Error("no video");
-    const ratio = video.videoWidth > 0 && video.videoHeight > 0 ? video.videoHeight / video.videoWidth : 9 / 16;
-    const width = ratio > 1 ? 300 : 480;
-    const win = await openDocPipWindow({ width, height: Math.round(width * ratio) });
+    if (!video) { win.close(); return; }
     const layer = win.document.createElement("div");
     layer.className = "pip-lyrics-layer";
     // 문서를 옮기면 브라우저가 재생을 멈추는 경우가 있어, 보던 중이었으면 다시 튼다
     const resume = (playing: boolean) => { if (playing) video.play().catch(() => {}); };
     const wasPlaying = !video.paused;
-    win.document.body.append(video, layer);
+    win.document.body.replaceChildren(video, layer);
     resume(wasPlaying);
-    win.addEventListener("pagehide", () => {
+    const onClosed = () => {
       const host = videoHostRef.current;
       const playing = !video.paused;
       if (host && video.ownerDocument !== document) host.append(video);
       resume(playing);
       setDocPip(null);
       video.dispatchEvent(new Event("leavepictureinpicture"));
-    }, { once: true });
-    setDocPip({ win, layer });
+    };
+    win.addEventListener("pagehide", onClosed, { once: true });
+    const detach = () => {
+      win.removeEventListener("pagehide", onClosed);
+      video.pause();
+    };
+    setDocPip({ win, layer, detach });
     video.dispatchEvent(new Event("enterpictureinpicture"));
   }, []);
+  const openDocPip = useCallback(async () => {
+    const video = videoRef.current;
+    if (!video) throw new Error("no video");
+    const ratio = video.videoWidth > 0 && video.videoHeight > 0 ? video.videoHeight / video.videoWidth : 9 / 16;
+    const width = ratio > 1 ? 300 : 480;
+    attachDocPip(await openDocPipWindow({ width, height: Math.round(width * ratio) }));
+  }, [attachDocPip]);
   const openDocPipRef = useRef(openDocPip);
   useEffect(() => { openDocPipRef.current = openDocPip; }, [openDocPip]);
-  // 플레이어가 사라지면(다른 페이지 등) 문서 화면 속 화면 창도 닫는다
-  useEffect(() => () => docPipRef.current?.win.close(), []);
+  // 이전 플레이어가 화면 속 화면 창을 맡겨 두었으면(유튜브 → 내 파일 영상 등) 받아서 그 창에서 이어 튼다
+  useEffect(() => {
+    const win = takeParkedPipWindow();
+    if (win) attachDocPip(win);
+  }, [attachDocPip]);
+  // 플레이어가 사라지면(다음 영상 페이지 등) 창은 다음 플레이어가 받아 가게 맡겨 둔다. 작은 창의 닫기 버튼으로 끝낼 때는 바로 닫는다
+  const closingRef = useRef(false);
+  useEffect(() => () => {
+    const entry = docPipRef.current;
+    if (!entry) return;
+    entry.detach();
+    if (closingRef.current) entry.win.close();
+    else parkPipWindow(entry.win);
+  }, []);
   useEffect(() => { docPip?.win.document.body.setAttribute("data-caption-bg", captionBg); }, [docPip, captionBg]);
 
   const togglePip = useCallback(() => {
@@ -1391,7 +1413,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         <button type="button" className="icon-btn" onClick={goPrevious} disabled={pauseForShorts || !previousTarget} aria-label={miniPreviousLabel} title={miniPreviousLabel}><Icon name="skipBackSolid" size={18} /></button>
         <button type="button" className="icon-btn mini-player-play" onClick={togglePlay} disabled={pauseForShorts} aria-label={playing ? "일시정지" : "재생"} title={pauseForShorts ? "쇼츠를 보는 동안 일시정지" : undefined}><Icon name={playing ? "pauseSolid" : "play"} size={18} /></button>
         <button type="button" className="icon-btn" onClick={goNext} disabled={pauseForShorts || !hasNextTarget} aria-label={miniNextLabel} title={miniNextLabel}><Icon name="skipForwardSolid" size={18} /></button>
-        <button type="button" className="icon-btn" onClick={() => { saveProgress(true); onCloseMini?.(); }} aria-label="재생 종료"><Icon name="x" size={18} /></button>
+        <button type="button" className="icon-btn" onClick={() => { closingRef.current = true; saveProgress(true); onCloseMini?.(); }} aria-label="재생 종료"><Icon name="x" size={18} /></button>
       </div>}
 
       <div className="player-seek-row" role="group" aria-label="앞뒤로 넘기기">

@@ -14,7 +14,7 @@ import { ReactionBar, ReactionOverlay, useMediaReactions } from "@/components/Re
 import { activeLyricIndex, parseLyrics } from "@/lib/lyrics";
 import { continuationHref, type ExternalPlaybackInfo } from "@/lib/external-media";
 import { PLAY_MODES, fetchPlayQueue, loadPlayMode, markPlayed, pickShuffleItem, savePlayMode, type PlayMode } from "@/lib/play-order";
-import { documentPip, openDocPipWindow } from "@/lib/doc-pip";
+import { documentPip, openDocPipWindow, parkPipWindow, takeParkedPipWindow } from "@/lib/doc-pip";
 import { clearYouTubeCaptions, loadYouTubeIframeApi, type YTNamespace, type YTPlayerInstance } from "@/lib/youtube-iframe-api";
 import styles from "./ExternalMediaPlayer.module.css";
 
@@ -55,32 +55,6 @@ export interface ExternalMediaPlayerProps {
 
 const PROGRESS_SAVE_INTERVAL_MS = 10_000;
 const subscribeNothing = () => () => {};
-
-// ── 화면 속 화면 창 넘겨주기 ──────────────────────
-// 다음·이전 영상으로 바뀌면 이 플레이어는 사라지고 새 플레이어가 생긴다. 그 사이 창을 잠깐 맡겨 두고,
-// 새 유튜브 플레이어가 받아 가면 창 안에서 이어 튼다. 아무도 안 받으면(내 파일 영상·작은 창 닫기 등) 닫는다
-const PIP_HANDOFF_MS = 4000;
-let parkedPip: { win: Window; timer: number } | null = null;
-function parkPipWindow(win: Window) {
-  if (parkedPip) {
-    window.clearTimeout(parkedPip.timer);
-    if (parkedPip.win !== win) parkedPip.win.close();
-  }
-  win.document.body.replaceChildren();
-  const timer = window.setTimeout(() => {
-    if (parkedPip?.win === win) parkedPip = null;
-    win.close();
-  }, PIP_HANDOFF_MS);
-  parkedPip = { win, timer };
-}
-function takeParkedPipWindow(): Window | null {
-  const parked = parkedPip;
-  if (!parked) return null;
-  parkedPip = null;
-  window.clearTimeout(parked.timer);
-  return parked.win.closed ? null : parked.win;
-}
-
 
 export default function ExternalMediaPlayer({
   mediaId,
@@ -203,20 +177,26 @@ export default function ExternalMediaPlayer({
     if (listQuery !== undefined) markPlayed(listQuery, mediaId);
   }, [listQuery, mediaId]);
 
+  /** 랜덤 재생으로 갈 영상: 목록에서 이번 탭에서 아직 안 본 영상 하나 */
+  const pickShuffleTarget = useCallback(async () => {
+    const queue = await fetchPlayQueue({ listQuery: listQuery ?? "", id: mediaId });
+    const item = queue && pickShuffleItem(queue.items, mediaId, queue.listQuery);
+    return item ? { href: `/play/${item.id}${queue.listQuery}`, title: item.title } : null;
+  }, [listQuery, mediaId]);
+
   /** 재생 화면에서 랜덤 재생으로 끝났을 때: 목록에서 안 본 영상 하나를 골라 카운트다운 뒤 그 재생 화면으로 */
   // (유튜브 재생 이벤트 안에서 부르므로 ref에 담아 둔다)
   const queueShuffleNextRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
     queueShuffleNextRef.current = async () => {
-      const queue = await fetchPlayQueue({ listQuery: listQuery ?? "", id: mediaId });
-      const item = queue && pickShuffleItem(queue.items, mediaId, queue.listQuery);
-      if (!item || playModeRef.current !== "shuffle") return;
+      const target = await pickShuffleTarget();
+      if (!target || playModeRef.current !== "shuffle") return;
       // 고르는 사이 다른 화면으로 갔으면 작은 창에서 바로 넘어간다
       if (miniRef.current) return onMiniStepRef.current?.("shuffle");
-      setShuffleNext({ href: `/play/${item.id}${queue.listQuery}`, title: item.title });
+      setShuffleNext(target);
       setCountdown(5);
     };
-  }, [listQuery, mediaId]);
+  }, [pickShuffleTarget]);
 
   const pauseForShortsRef = useRef(pauseForShorts);
   useLayoutEffect(() => {
@@ -585,6 +565,19 @@ export default function ExternalMediaPlayer({
     router.push(continuationHref(next.href));
   }, [next, router, saveProgress]);
 
+  // 화면 속 화면 창의 이전·다음: 작은 창이면 작은 창 버튼과, 재생 화면이면 버튼 줄과 같게 넘긴다 (랜덤 재생이면 다음은 무작위).
+  // 화면이 바뀌어도 창은 다음 플레이어가 이어 받는다
+  const pipShuffle = playMode === "shuffle";
+  const pipPrev = () => (mini ? onMiniStep?.("prev") : goPrev());
+  const pipNext = async () => {
+    if (mini) return onMiniStep?.(pipShuffle ? "shuffle" : "next");
+    if (!pipShuffle) return goNext();
+    const target = await pickShuffleTarget();
+    if (!target) return;
+    saveProgress(true);
+    router.push(continuationHref(target.href));
+  };
+
   // 이전(Shift+P) / 다음(Shift+N) 영상 키보드 단축키 (작은 창일 땐 보고 있는 화면을 옮기지 않게 끔)
   useEffect(() => {
     if (mini) return;
@@ -656,10 +649,23 @@ export default function ExternalMediaPlayer({
             {!mini && <button type="button" className="btn btn-primary btn-sm" onClick={togglePip}>여기서 보기</button>}
           </div>
         )}
-        {pip && currentCue && createPortal(
-          <div className="player-current-lyrics" aria-label="현재 재생 가사">
-            <p className="player-current-lyrics-text">{currentCue.text}</p>
-          </div>,
+        {pip && createPortal(
+          <>
+            {currentCue && (
+              <div className="player-current-lyrics" aria-label="현재 재생 가사">
+                <p className="player-current-lyrics-text">{currentCue.text}</p>
+              </div>
+            )}
+            {/* 마우스가 창 안에 있을 때만 보인다 (globals.css .pip-nav) */}
+            <div className="pip-nav">
+              <button type="button" className="pip-nav-btn is-prev" onClick={pipPrev} disabled={mini ? pauseForShorts : !prev} aria-label="이전 영상" title={!mini && prev ? `이전 영상: ${prev.title}` : "이전 영상"}>
+                <Icon name="skipBackSolid" size={18} />
+              </button>
+              <button type="button" className="pip-nav-btn is-next" onClick={() => void pipNext()} disabled={mini ? pauseForShorts : !next && !pipShuffle} aria-label="다음 영상" title={pipShuffle ? "랜덤 영상" : !mini && next ? `다음 영상: ${next.title}` : "다음 영상"}>
+                <Icon name="skipForwardSolid" size={18} />
+              </button>
+            </div>
+          </>,
           pip.layer,
         )}
 
