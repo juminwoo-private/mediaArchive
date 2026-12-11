@@ -63,6 +63,14 @@
   }
 }
 
+@media (max-width: 1280px) {
+  .nav-pill .nav-link-btn {
+    padding: 0 0.44rem;
+    gap: 0.25rem;
+    font-size: 0.79rem;
+  }
+}
+
 @media (max-width: 1200px) {
   [data-theme="y2k"] .brand-name::after {
     display: none;

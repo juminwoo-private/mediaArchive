@@ -60,7 +60,7 @@ test.before(async () => {
   load = modules({
     "@/lib/prisma": { prisma: db },
     "@/lib/api-auth": { getSessionUser: async () => user, unauthorized: () => Response.json({}, { status: 401 }), notFound: () => Response.json({}, { status: 404 }), forbidden: () => Response.json({}, { status: 403 }), canEditMedia: (u, m) => !!u && (u.role === "ADMIN" || m.userId === u.id) },
-    "@/lib/download-queue": { kickQueue: () => {}, isQueuePaused: () => false },
+    "@/lib/download-queue": { kickQueue: () => {}, isQueuePaused: () => false, queueStorageProblem: () => null },
   });
 });
 

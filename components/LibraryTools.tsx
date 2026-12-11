@@ -11,6 +11,8 @@ interface StorageInfo {
   mediaCount: number;
   libraryBytes: number;
   missingFiles: number;
+  /** 저장 폴더(NAS)에 연결되지 않아 확인하지 못한 영상 수 */
+  offlineFiles: number;
   downloadDir: string;
   disk: { freeBytes: number; totalBytes: number } | null;
 }
@@ -141,6 +143,12 @@ export default function LibraryTools() {
                 <div className="alert alert-warning" role="status">
                   <Icon name="alertTriangle" size={18} />
                   <div className="alert-body">파일을 찾을 수 없는 영상이 {storage.missingFiles}개 있습니다. 수정 화면에서 파일 경로를 확인해 주세요.</div>
+                </div>
+              )}
+              {storage.offlineFiles > 0 && (
+                <div className="alert alert-warning" role="status">
+                  <Icon name="alertTriangle" size={18} />
+                  <div className="alert-body">저장 폴더(NAS)에 연결할 수 없어 영상 {storage.offlineFiles}개를 확인하지 못했습니다. 사용량에서 빠져 있습니다.</div>
                 </div>
               )}
             </>

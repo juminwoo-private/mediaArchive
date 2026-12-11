@@ -1147,7 +1147,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   };
 
   // 원본을 이 기기에서 열 수 없으면(아이폰의 .mkv·AV1 등) 720p로
-  const handleError = () => {
+  const handleError = async () => {
     // 화면 밖에서 이어 트는 영상: 720p 사본이 안 열리면 원본으로 한 번만 다시 시도한다
     if (inPlace) {
       if (inPlace.low) {
@@ -1155,6 +1155,19 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         setInPlace({ ...inPlace, low: false });
       }
       return;
+    }
+    // 저장 폴더(NAS)가 끊겼으면 /api/stream이 503으로 답한다: 720p로 바꿔도 소용없으므로 이유만 알린다
+    if (videoSrc?.startsWith("/api/stream")) {
+      const offline = await fetch(videoSrc, { headers: { Range: "bytes=0-0" }, cache: "no-store" })
+        .then(res => {
+          if (res.status === 503) return res.text();
+          void res.body?.cancel().catch(() => {});
+          return null;
+        }, () => null);
+      if (offline) {
+        setQualityNotice(offline);
+        return;
+      }
     }
     if (useLow || quality === "original" || effectiveLowStatus === "unavailable") return;
     setStruggling(true);

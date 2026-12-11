@@ -18,6 +18,7 @@ const PAGES: Command[] = [
   { label: "무대 룩북", href: "/lookbook", icon: "image" },
   { label: "15초 무대 VS", href: "/versus", icon: "zap" },
   { label: "재생목록", href: "/playlists", icon: "listVideo", account: true },
+  { label: "AI 큐레이터", href: "/assistant", icon: "sparkles" },
   { label: "영상 탐색", href: "/discover", icon: "search" },
   { label: "나의 리포트", href: "/stats", icon: "barChart", account: true },
   { label: "영상 추가", href: "/add", icon: "plus", account: true },

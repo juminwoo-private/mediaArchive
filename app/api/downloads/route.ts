@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser, unauthorized } from "@/lib/api-auth";
-import { isQueuePaused, kickQueue, setQueuePaused } from "@/lib/download-queue";
+import { isQueuePaused, kickQueue, queueStorageProblem, setQueuePaused } from "@/lib/download-queue";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 const RECENT_JOB_LIMIT = 50;
 const FINISHED = ["DONE", "FAILED", "CANCELED"];
 
-/** 대기열 목록 (최근 순) + 진행 중인 작업 수 + 일시정지 여부 */
+/** 대기열 목록 (최근 순) + 진행 중인 작업 수 + 일시정지 여부 + 저장 폴더(NAS) 연결 대기 이유 */
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return unauthorized();
@@ -27,7 +27,7 @@ export async function GET() {
   const jobs = [...ongoing, ...recent];
   const active = ongoing.length;
   if (ongoing.some(j => j.status === "QUEUED")) kickQueue();
-  return NextResponse.json({ jobs, active, paused: isQueuePaused() });
+  return NextResponse.json({ jobs, active, paused: isQueuePaused(), storageProblem: queueStorageProblem() });
 }
 
 /** 대기열 일시정지·다시 시작 { paused } */

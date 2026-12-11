@@ -20,6 +20,8 @@ import MediaRow from "@/components/MediaRow";
 import BulkActionBar from "@/components/BulkActionBar";
 import MediaTable from "@/components/MediaTable";
 import Icon, { type IconName } from "@/components/Icon";
+import RadialMindmap from "@/components/RadialMindmap";
+import type { MindmapMediaItem } from "@/lib/mindmap-layout";
 import { useSession } from "@/app/providers";
 import { useNewSince } from "@/lib/use-new-since";
 import type { HomeFeed } from "@/lib/home-feed";
@@ -46,6 +48,84 @@ function sameCoverPixels(first?: Uint8ClampedArray | null, second?: Uint8Clamped
     difference += Math.abs(first[i] - second[i]) + Math.abs(first[i + 1] - second[i + 1]) + Math.abs(first[i + 2] - second[i + 2]);
   }
   return difference / (first.length / 4 * 3) <= 5;
+}
+
+function toMindmapItem(m: MediaItem, newSinceVal: number | null): MindmapMediaItem {
+  return {
+    id: m.id,
+    title: m.title,
+    memo: m.memo,
+    thumbnailPath: m.thumbnailPath,
+    durationSec: m.durationSec,
+    height: m.height,
+    viewCount: m.viewCount,
+    person: m.person?.id ? { id: m.person.id, name: m.person.name, profileImage: m.person.profileImage } : null,
+    tags: m.tags?.map(t => t.tag.name) ?? [],
+    hasNew: isAddedSince(m, newSinceVal),
+  };
+}
+
+function LibraryMindmapSection({
+  filterQuery,
+  fallbackItems,
+  fallbackTotal,
+  selectedPersonId,
+  listQuery,
+  onFilterPerson,
+  onFilterTag,
+}: {
+  filterQuery: string;
+  fallbackItems: MindmapMediaItem[];
+  fallbackTotal: number;
+  selectedPersonId: string | null;
+  listQuery: string;
+  onFilterPerson: (name: string) => void;
+  onFilterTag: (tag: string) => void;
+}) {
+  const [loaded, setLoaded] = useState<{ query: string; total: number; items: MindmapMediaItem[] } | null>(null);
+  const [errorQuery, setErrorQuery] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`/api/library/mindmap${filterQuery}`, { signal: controller.signal })
+      .then(response => (response.ok ? response.json() : Promise.reject(new Error("mindmap"))))
+      .then((data: { total?: number; items?: MindmapMediaItem[] }) => {
+        if (controller.signal.aborted) return;
+        if (Array.isArray(data.items)) {
+          setErrorQuery(null);
+          setLoaded({
+            query: filterQuery,
+            total: typeof data.total === "number" ? data.total : data.items.length,
+            items: data.items,
+          });
+        } else {
+          setErrorQuery(filterQuery);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setErrorQuery(filterQuery);
+      });
+    return () => controller.abort();
+  }, [filterQuery]);
+
+  const hasLoaded = loaded?.query === filterQuery;
+  const hasFailed = errorQuery === filterQuery;
+  const currentItems = hasLoaded ? loaded.items : fallbackItems;
+  const currentTotal = hasLoaded ? loaded.total : fallbackTotal;
+  const isLoading = !hasLoaded && !hasFailed;
+
+  return (
+    <RadialMindmap
+      items={currentItems}
+      totalVideos={currentTotal}
+      initialFocusId={selectedPersonId}
+      listQuery={listQuery}
+      loading={isLoading}
+      allowGroupSwitch
+      onFilterPerson={onFilterPerson}
+      onFilterTag={onFilterTag}
+    />
+  );
 }
 
 interface MediaItem {
@@ -296,6 +376,19 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
     [search, personFilter, tagFilter, sortBy, favOnly, watchedFilter, resFilter, sourceFilter, daysFilter]
   );
   const sortedMedia = useMemo(() => serverPaging ? initialMedia : filterAndSortMedia(initialMedia, filter), [initialMedia, filter, serverPaging]);
+  const mindmapMode = viewMode === "mindmap";
+  const selectedPersonId = useMemo(
+    () => (personFilter ? facets?.persons.find(p => p.name === personFilter)?.id ?? selectedStory?.id ?? null : null),
+    [facets?.persons, personFilter, selectedStory?.id],
+  );
+  const feedMindmapItems = useMemo(
+    () => feedSource.map(item => toMindmapItem(item, newSince)),
+    [feedSource, newSince],
+  );
+  const fallbackMindmapItems = useMemo(
+    () => sortedMedia.map(item => toMindmapItem(item, newSince)),
+    [sortedMedia, newSince],
+  );
   // 검색어가 구간·챕터 이름과 맞으면 결과에 그 장면을 함께 보여 준다
   const searchTerms = useMemo(() => parseSearchQuery(filter.q), [filter.q]);
   const matchedMarker = (media: { markers?: SceneMarker[] }) => findMatchedMarker(media.markers, searchTerms);
@@ -864,7 +957,11 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
               </Link>
             </div>
           </section>
-          {stories.length > 0 && <div id="browse-people"><PersonStories stories={stories} selected={personFilter} onSelect={handlePerson} /></div>}
+          {stories.length > 0 && (
+            <div id="browse-people">
+              <PersonStories stories={stories} selected={personFilter} onSelect={handlePerson} media={feedMindmapItems} listQuery={listQuery} />
+            </div>
+          )}
           {stageSpread}
           {session && !openComparison && <FollowedStages key={session.id} userId={session.id} />}
           <ColorMoodExplorer items={feedSource} />
@@ -944,7 +1041,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
                   {GRID_SIZES.map(size => <option key={size.value} value={size.value}>크기 {size.label}</option>)}
                 </select>
               )}
-              {!binder && <select
+              {!binder && !mindmapMode && <select
                 className="input-field view-select"
                 aria-label="한 페이지 개수"
                 value={pageSize}
@@ -1003,7 +1100,17 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
               </Link>)}
             </nav>
           )}
-          {viewMode === "table" ? (
+          {mindmapMode ? (
+            <LibraryMindmapSection
+              filterQuery={filterQuery}
+              fallbackItems={fallbackMindmapItems}
+              fallbackTotal={serverPaging?.total ?? sortedMedia.length}
+              selectedPersonId={selectedPersonId}
+              listQuery={listQuery}
+              onFilterPerson={handlePerson}
+              onFilterTag={handleTag}
+            />
+          ) : viewMode === "table" ? (
             <MediaTable
               items={paged}
               listQuery={listQuery}
@@ -1026,7 +1133,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
           )}
 
           {/* 2번: 페이지네이션 */}
-          {!binder && totalPages > 1 && (
+          {!binder && !mindmapMode && totalPages > 1 && (
             <nav className="pagination" aria-label="페이지 이동">
               <button
                 type="button"

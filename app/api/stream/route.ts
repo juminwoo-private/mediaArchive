@@ -7,6 +7,7 @@ import { readImportedSubtitle } from "@/lib/imported-subtitles";
 import { findSubtitleFiles, lowQualityPath, previewImagePath, resolveMediaPath } from "@/lib/media-files";
 import { getSessionUser } from "@/lib/api-auth";
 import { trashMediaWhere, visibleMediaWhere } from "@/lib/media-visibility";
+import { isFolderReachable, isNetworkPath, STORAGE_OFFLINE_HINT, STORAGE_OFFLINE_MESSAGE } from "@/lib/media-storage";
 
 export const dynamic = "force-dynamic";
 
@@ -108,7 +109,11 @@ export async function GET(req: Request) {
     const visibility = trashThumb && user ? trashMediaWhere(user) : visibleMediaWhere(user);
     const media = await prisma.media.findFirst({ where: { id, AND: visibility } });
     if (!media) return new NextResponse("Not found", { status: 404 });
+    // NAS 공유 폴더가 끊기면 아래의 동기 파일 확인이 서버 전체를 오래 멈추므로 먼저 짧게 확인한다
     const storedPath = isThumbnail ? media.thumbnailPath : media.filePath;
+    if (storedPath && isNetworkPath(storedPath) && !await isFolderReachable(path.dirname(storedPath))) {
+      return new NextResponse(`${STORAGE_OFFLINE_MESSAGE} ${STORAGE_OFFLINE_HINT}`, { status: 503, headers: { "Cache-Control": "no-store" } });
+    }
     const isHidden = Boolean(media.isHidden);
     const hasVersion = searchParams.has("v");
     const ifNoneMatch = req.headers.get("if-none-match");

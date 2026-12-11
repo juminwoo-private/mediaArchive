@@ -30,6 +30,7 @@ const LINKS: NavLink[] = [
   { href: "/lookbook", label: "무대 룩북", icon: "image" },
   { href: "/versus", label: "무대 VS", icon: "zap", inUserMenu: true },
   { href: "/discover", label: "영상 탐색", icon: "search" },
+  { href: "/assistant", label: "AI 큐레이터", icon: "sparkles" },
   { href: "/playlists", label: "재생목록", icon: "listVideo", access: "user" },
   { href: "/stats", label: "나의 리포트", icon: "barChart", access: "user", inUserMenu: true },
   { href: "/downloads", label: "다운로드", icon: "download", access: "user", inUserMenu: true },
@@ -79,7 +80,7 @@ export default function Nav() {
   const links = LINKS.filter(link =>
     !link.access || (link.access === "user" ? Boolean(session) : session?.role === "ADMIN")
   );
-  const headerLinks = links.filter(link => TAB_HREFS.has(link.href) || link.href === "/discover" || link.href === "/lookbook");
+  const headerLinks = links.filter(link => TAB_HREFS.has(link.href) || link.href === "/discover" || link.href === "/lookbook" || link.href === "/assistant");
   const userMenuLinks = links.filter(link => link.inUserMenu);
   // 모바일 하단 탭은 탐색·시청 중심으로 두고, 추가·관리는 메뉴에서 연다.
   const tabLinks = links.filter(link => TAB_HREFS.has(link.href));

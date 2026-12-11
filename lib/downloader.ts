@@ -3,9 +3,9 @@ import { promisify } from "util";
 import fs from "fs";
 import { randomUUID } from "node:crypto";
 import path from "path";
-import { prisma } from "@/lib/prisma";
 import ffmpegStatic from "ffmpeg-static";
 import { PUBLIC_MEDIA_DIR } from "@/lib/media-files";
+import { downloadDirectory, isFolderReachable, isNetworkPath, StorageUnavailableError } from "@/lib/media-storage";
 import { isMissavUrl, validateExternalMediaUrl } from "@/lib/url-safety";
 import { resolveMissavUrl } from "./missav-resolver";
 import { toLocalDateString } from "./local-date";
@@ -172,15 +172,11 @@ export async function downloadMedia(
 ): Promise<DownloadResult> {
   if (signal?.aborted) throw new DownloadCanceledError();
   // ── 1. Resolve download directory ─────────────────────────────────────────
-  let mediaDir = PUBLIC_MEDIA_DIR;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const setting = await (prisma as any).settings.findUnique({ where: { key: "DOWNLOAD_PATH" } });
-    if (setting?.value?.trim()) mediaDir = setting.value.trim();
-  } catch (err) {
-    console.error("Error reading settings:", err);
-  }
-  if (!fs.existsSync(/* turbopackIgnore: true */ mediaDir)) fs.mkdirSync(/* turbopackIgnore: true */ mediaDir, { recursive: true });
+  const mediaDir = await downloadDirectory();
+  // NAS 공유 폴더는 만들지 않는다: 끊긴 경로에서 동기 호출은 서버 전체를 멈추므로 짧게 확인하고, 대기열이 다시 시도하게 알린다
+  if (isNetworkPath(mediaDir)) {
+    if (!await isFolderReachable(mediaDir)) throw new StorageUnavailableError(mediaDir);
+  } else if (!fs.existsSync(/* turbopackIgnore: true */ mediaDir)) fs.mkdirSync(/* turbopackIgnore: true */ mediaDir, { recursive: true });
 
   // 작업마다 별도 폴더와 파일 이름을 써서 기존 영상·자막과 경로가 겹치지 않게 한다.
   const workDir = fs.mkdtempSync(path.join(/* turbopackIgnore: true */ mediaDir, ".download-"));

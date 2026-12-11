@@ -3643,6 +3643,44 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
   border-bottom: 1px solid var(--border);
 }
 
+.story-head-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.story-mode-switch {
+  display: inline-flex;
+  gap: 0.2rem;
+  padding: 0.18rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+}
+
+.story-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  min-height: 28px;
+  padding: 0.18rem 0.65rem;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+
+.story-mode-btn[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-ink);
+}
+
 .story-list {
   display: flex;
   gap: 0.9rem;

@@ -210,7 +210,8 @@ D:\Myproject\
 │       │   └── profile/        ← PUT 소개·프로필 표 저장(+ 가져온 사진), DELETE 지우기, fetch/ POST 나무위키에서 가져오기(저장 안 함) (관리자)
 │       ├── tags/[id]/          ← PATCH 이름 변경·합치기, DELETE (관리자)
 │       ├── library/
-│       │   ├── storage/        ← GET 라이브러리 용량·디스크 남은 공간
+│       │   ├── storage/        ← GET 라이브러리 용량·디스크 남은 공간 (NAS가 끊긴 영상은 따로 셈)
+│       │   ├── relocate/       ← POST 옛 저장 경로를 가리키는 영상 경로를 새 경로로 바꾸기 (관리자)
 │       │   ├── refresh-info/   ← POST 비어 있는 길이·해상도·용량 채우기
 │       │   ├── fetch-chapters/ ← GET 진행 상황 / POST 기존 영상 챕터 가져오기 시작
 │       │   ├── export/         ← GET 라이브러리 JSON 내보내기
@@ -218,7 +219,7 @@ D:\Myproject\
 │       ├── stream/             ← GET 영상/썸네일/자막 스트리밍
 │       ├── comments/[mediaId]/ ← GET·POST 댓글
 │       │   └── [commentId]/    ← DELETE 댓글 삭제
-│       ├── settings/           ← GET·POST 앱 설정
+│       ├── settings/           ← GET·POST 앱 설정 (관리자, 바뀐 저장 경로는 실제로 써 보고 저장)
 │       └── fs/                 ← GET 폴더 탐색 (다운로드 경로 설정용)
 │
 ├── components/                 ← 재사용 UI 컴포넌트
@@ -266,11 +267,13 @@ D:\Myproject\
 │   ├── prisma.ts               ← DB 클라이언트 (싱글톤)
 │   ├── session.ts              ← JWT 로그인/세션 관리
 │   ├── api-auth.ts             ← API 공용 인증 헬퍼 (getSessionUser, 401/403/404 응답, 수정 권한)
-│   ├── downloader.ts           ← yt-dlp·ffmpeg 영상 다운로드 (진행률·취소·자막·원본 챕터), 챕터만 다시 읽기(fetchChapters)
-│   ├── download-queue.ts       ← 다운로드 대기열 실행기 (한 번에 1개, 추가 시각 순, 서버 시작 시 재개, 일시정지(메모리)·맨 앞으로, options.replaceMediaId면 기존 영상 파일 바꾸기)
+│   ├── downloader.ts           ← yt-dlp·ffmpeg 영상 다운로드 (진행률·취소·자막·원본 챕터), 챕터만 다시 읽기(fetchChapters). 저장 폴더가 NAS 공유 폴더면 만들지 않고 닿지 않을 때 StorageUnavailableError (로컬 폴더는 없으면 만듦)
+│   ├── download-queue.ts       ← 다운로드 대기열 실행기 (한 번에 1개, 추가 시각 순, 서버 시작 시 재개, 일시정지(메모리)·맨 앞으로, options.replaceMediaId면 기존 영상 파일 바꾸기). 저장 폴더(NAS)에 닿지 않으면 작업을 실패시키지 않고 대기에 둔 채 루프를 빠져나와 60초 뒤 다시 시도(queueStorageProblem)
 │   ├── download-errors.ts      ← 다운로드 오류 → 한국어 안내 문구
 │   ├── media-db.ts             ← 인물·태그 이름 정리/연결, 중복 영상 찾기, 영상 저장 트랜잭션, 다시 받은 파일로 바꾸기(replaceMediaFile)
 │   ├── media-files.ts          ← 저장 경로 해석, 자막 파일 찾기, 탐색 미리보기 경로(`영상이름.preview.jpg`)·720p 사본 경로(`영상이름.720p.mp4`)·자동 번역 상태·자막 경로(`영상이름.auto-subtitles.json`·`영상이름.ko-auto.vtt`), 영상 파일 삭제(자막·미리보기·720p 사본·자동 번역 파일 포함, 다시 받을 때도 두 파생 파일 삭제), 인물 사진 폴더(public/media/persons)·삭제, DB 파일 위치
+│   ├── media-storage.ts        ← 저장 폴더 연결 확인. 끊긴 네트워크 경로에 동기 fs 호출을 하면 서버 전체가 수십 초 멈추므로 NAS 공유 경로(isNetworkPath)만 비동기로 3초 안에 확인하고 20초 기억(isFolderReachable), 새 영상 받을 폴더(downloadDirectory), 설정 저장 전 쓰기 검사(writableFolderProblem, 10초 제한), 파일 짧게 확인(fileExistsSoon)
+│   ├── media-relocate.ts       ← NAS 주소 변경 등으로 저장 경로가 바뀌었을 때 DB의 영상·썸네일 경로 앞부분을 새 경로로 바꿈 (대소문자 무시·폴더 경계 기준, 숨김·휴지통 포함, 미리 세기 때 새 경로에서 5개까지 실제 파일 확인, 적용 전 DB 백업, 파일은 옮기지 않음)
 │   ├── media-probe.ts          ← ffmpeg로 길이·해상도, 파일 크기 읽기
 │   ├── media-filter.ts         ← 검색·필터·정렬 (URL 쿼리 ↔ 필터, 목록·재생 화면 공용). 검색 문법(모두 포함·a|b·-빼기·"구절", 제목·인물·태그·메모·구간·챕터 이름), 맞은 장면 고르기(findMatchedMarker), 시청 상태 필터(?watched=), 해상도 필터(?res= sd·fhd·qhd·uhd), 정렬 12가지(추가·조회·날짜·길이·용량·해상도 × 오름·내림)
 │   ├── library-data.ts         ← 사용자별 즐겨찾기·재생 위치 조회, 이어보기 판단, 시청 상태(안 본·보는 중·다 본)
@@ -344,7 +347,7 @@ D:\Myproject\
 | GET | `/api/media/[id]/auto-subtitles?after=seq` | 자동 번역 자막 상태·새 번역 줄 `{status, progress, notice, lang, lastSeq, cues}` | ✗ (볼 수 있는 영상만) |
 | POST | `/api/media/[id]/auto-subtitles` | `{startSec}` 위치부터 자동 번역 자막 만들기(이미 만든 구간 건너뜀) | ✓ (등록자·ADMIN) |
 | DELETE | `/api/media/[id]/auto-subtitles` | 자동 번역 자막 만들기 멈춤 | ✓ (등록자·ADMIN) |
-| GET | `/api/downloads` | 최근 대기열 작업 50개 + 진행 중 개수 + 일시정지 여부 `{jobs, active, paused}` | ✓ |
+| GET | `/api/downloads` | 최근 대기열 작업 50개 + 진행 중 개수 + 일시정지 여부 + 저장 폴더(NAS) 연결 대기 이유 `{jobs, active, paused, storageProblem}` | ✓ |
 | PATCH | `/api/downloads` | 대기열 일시정지·다시 시작 `{paused}` (지금 받는 작업은 끝까지, 서버 재시작 시 풀림) | ✓ |
 | DELETE | `/api/downloads` | 끝난 작업 목록에서 정리 | ✓ |
 | POST | `/api/downloads/[id]` | 실패·취소된 작업 다시 시도 | ✓ |
@@ -367,17 +370,18 @@ D:\Myproject\
 | POST | `/api/persons/[id]/profile/fetch` | 나무위키 문서(`{wikiUrl}`, `https://namu.wiki/w/…`만)에서 `{summary, facts, imageUrl}` 가져오기. 저장하지 않음 | ✓ (ADMIN) |
 | PUT / DELETE | `/api/persons/[id]/profile` | 소개·프로필 표 저장 `{wikiUrl, summary, facts, fetched, imageUrl?}` (직접 올린 사진이 없을 때만 `i.namu.wiki` 사진을 받아 프로필 사진으로) / 지우기(사진은 유지) | ✓ (ADMIN) |
 | PATCH / DELETE | `/api/tags/[id]` | 태그 이름 변경(같은 이름이 있으면 합치기) / 삭제 | ✓ (ADMIN) |
-| GET | `/api/library/storage` | 라이브러리 용량, 파일 없는 영상 수, 디스크 남은 공간 | ✓ |
+| GET | `/api/library/storage` | 라이브러리 용량, 파일 없는 영상 수, 저장 폴더(NAS)에 닿지 않아 확인 못 한 영상 수(`offlineFiles`), 디스크 남은 공간 | ✓ |
+| POST | `/api/library/relocate` | `{from, to, apply}` 옛 저장 경로 안의 영상·썸네일 경로를 새 경로로 바꿈. `apply:false`면 개수와 새 경로에서 확인한 파일 수 `{count, sampled, found}`(설정 화면은 found=0이면 "그대로 두기"를 권함), `true`면 DB 백업 후 한 트랜잭션으로 바꿈 `{count, backup}` | ✓ (ADMIN) |
 | POST | `/api/library/refresh-info` | 길이·해상도·용량이 빈 영상을 파일에서 읽어 채움 | ✓ |
 | GET / POST | `/api/library/fetch-chapters` | 기존 영상 챕터 가져오기 진행 상황 `{running, total, checked, found, failed}` / 시작 (영상은 다시 받지 않음) | ✓ |
 | GET | `/api/library/export` | 라이브러리 JSON 내보내기 (계정 정보 제외) | ✓ |
 | GET | `/api/library/backup` | DB 파일 내려받기 | ✓ (ADMIN) |
-| GET | `/api/stream?id=&type=` | 영상/썸네일/자막(`type=sub&lang=`)/탐색 미리보기(`type=preview`) 스트리밍. `type=video&q=720`이면 720p 사본(없으면 404 — 원본으로 바꿔 주지 않음, 이어 받던 Range가 어긋나므로). 내려받기(`download=1`)는 늘 원본 | ✗ |
+| GET | `/api/stream?id=&type=` | 영상/썸네일/자막(`type=sub&lang=`)/탐색 미리보기(`type=preview`) 스트리밍. `type=video&q=720`이면 720p 사본(없으면 404 — 원본으로 바꿔 주지 않음, 이어 받던 Range가 어긋나므로). 내려받기(`download=1`)는 늘 원본. NAS 공유 폴더에 닿지 않으면 503과 안내 문구(플레이어가 읽어 720p 전환 대신 표시) | ✗ |
 | GET | `/api/comments/[mediaId]` | 댓글 목록 (페이지네이션) | ✗ |
 | POST | `/api/comments/[mediaId]` | 댓글 작성 | ✓ |
 | DELETE | `/api/comments/[mediaId]/[commentId]` | 댓글 삭제 | ✓ (본인/ADMIN) |
-| GET | `/api/settings` | 앱 설정 조회 | ✗ |
-| POST | `/api/settings` | 앱 설정 저장 | ✓ |
+| GET | `/api/settings` | 앱 설정 조회 | ✓ (ADMIN) |
+| POST | `/api/settings` | 앱 설정 저장 (`DOWNLOAD_PATH`·`REGISTRATION_OPEN`만). 저장 경로가 바뀌면 폴더에 검사 파일을 실제로 쓰고 지워 본 뒤 저장. 설정 화면은 저장 뒤 옛 경로를 가리키는 영상이 있으면 `/api/library/relocate`로 바꿀지 물음 | ✓ (ADMIN) |
 | GET | `/api/fs?path=` | 서버 폴더 목록 탐색 | ✗ |
 
 ---
@@ -406,6 +410,8 @@ D:\Myproject\
 lib/download-queue.ts (서버 프로세스 안, 한 번에 1개, 추가 시각이 이른 것부터)
   │
   ├─► 일시정지면 다음 작업을 꺼내지 않음 (맨 앞으로 = 가장 이른 대기 작업보다 앞선 시각으로 바꿈)
+  ├─► 저장 폴더(NAS)에 닿지 않으면 작업은 QUEUED로 두고 멈춤 → 60초 뒤(또는 화면 조회 때) 다시 확인
+  │     (받기 시작 직후 끊겨도 실패 대신 QUEUED, 다운로드 화면에 안내 띠)
   ├─► 상태 RUNNING, 진행률은 1초에 한 번 DB에 기록
   ├─► yt-dlp 실행 → 영상 다운로드 (자막 선택 시 ko/en .vtt 함께)
   ├─► ffmpeg → 영상+음성 병합 → .mp4 (호환 안 되면 .mkv)
