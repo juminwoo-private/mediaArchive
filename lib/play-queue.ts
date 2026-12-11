@@ -15,6 +15,8 @@ export interface QueueWindowItem {
   poster?: string;
   externalKind?: "youtube" | "direct-video" | "external-page";
   directUrl?: string;
+  /** 유튜브 링크 영상의 원본 주소 (작은 창에서 다음 영상으로 바로 바꿔 틀 때 씀) */
+  youtubeUrl?: string;
 }
 
 export interface QueueWindow {
@@ -89,6 +91,7 @@ export function toQueueWindowItem(item: {
     poster: getThumbnailSrc(item.id, item.thumbnailPath) ?? undefined,
     ...(info ? { externalKind: info.kind } : {}),
     ...(info?.kind === "direct-video" ? { directUrl: info.url } : {}),
+    ...(info?.kind === "youtube" ? { youtubeUrl: info.sourceUrl } : {}),
   };
 }
 

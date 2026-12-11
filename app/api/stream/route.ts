@@ -3,9 +3,11 @@ import { prisma } from "@/lib/prisma";
 import fs from "fs";
 import path from "path";
 import { fileResponseStream } from "@/lib/file-response-stream";
+import { readImportedSubtitle } from "@/lib/imported-subtitles";
 import { findSubtitleFiles, lowQualityPath, previewImagePath, resolveMediaPath } from "@/lib/media-files";
 import { getSessionUser } from "@/lib/api-auth";
-import { visibleMediaWhere } from "@/lib/media-visibility";
+import { trashMediaWhere, visibleMediaWhere } from "@/lib/media-visibility";
+import { isFolderReachable, isNetworkPath, STORAGE_OFFLINE_HINT, STORAGE_OFFLINE_MESSAGE } from "@/lib/media-storage";
 
 export const dynamic = "force-dynamic";
 
@@ -95,14 +97,23 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
-    const type = searchParams.get("type") || "video"; // "video" | "thumb" | "sub" | "preview" (video는 q=720이면 720p 사본)
-    const download = searchParams.get("download") === "1";
+    const type = searchParams.get("type") || "video";
+    const trashThumb = type === "trash-thumb";
+    const isThumbnail = type === "thumb" || trashThumb;
+    const download = !trashThumb && searchParams.get("download") === "1";
 
     if (!id) return new NextResponse("ID required", { status: 400 });
 
     const user = await getSessionUser();
-    const media = await prisma.media.findFirst({ where: { id, AND: visibleMediaWhere(user) } });
+    if (trashThumb && !user) return new NextResponse("Not found", { status: 404 });
+    const visibility = trashThumb && user ? trashMediaWhere(user) : visibleMediaWhere(user);
+    const media = await prisma.media.findFirst({ where: { id, AND: visibility } });
     if (!media) return new NextResponse("Not found", { status: 404 });
+    // NAS 공유 폴더가 끊기면 아래의 동기 파일 확인이 서버 전체를 오래 멈추므로 먼저 짧게 확인한다
+    const storedPath = isThumbnail ? media.thumbnailPath : media.filePath;
+    if (storedPath && isNetworkPath(storedPath) && !await isFolderReachable(path.dirname(storedPath))) {
+      return new NextResponse(`${STORAGE_OFFLINE_MESSAGE} ${STORAGE_OFFLINE_HINT}`, { status: 503, headers: { "Cache-Control": "no-store" } });
+    }
     const isHidden = Boolean(media.isHidden);
     const hasVersion = searchParams.has("v");
     const ifNoneMatch = req.headers.get("if-none-match");
@@ -110,9 +121,11 @@ export async function GET(req: Request) {
     // 자막: 영상과 같은 이름으로 저장된 .vtt (lib/media-files.ts)
     if (type === "sub") {
       const lang = searchParams.get("lang");
-      const subtitle = findSubtitleFiles(media.filePath).find(s => s.lang === lang);
-      if (!subtitle) return new NextResponse("Subtitle not found", { status: 404 });
-      const data = await fs.promises.readFile(subtitle.fullPath);
+      const imported = /^und-import([1-9]\d*)$/.exec(lang ?? "");
+      const saved = imported && await readImportedSubtitle(media.id, Number(imported[1]));
+      const subtitle = saved ? null : findSubtitleFiles(media.filePath).find(s => s.lang === lang);
+      if (!saved && !subtitle) return new NextResponse("Subtitle not found", { status: 404 });
+      const data = saved || await fs.promises.readFile(subtitle!.fullPath);
       return new NextResponse(data, {
         headers: {
           "Content-Type": "text/vtt; charset=utf-8",
@@ -138,7 +151,7 @@ export async function GET(req: Request) {
       });
     }
 
-    const targetPath = type === "thumb" ? media.thumbnailPath : media.filePath;
+    const targetPath = storedPath;
     if (!targetPath) return new NextResponse("Path not found in DB", { status: 404 });
 
     // q=720: 미리 만들어 둔 720p 사본 (lib/media-transcode.ts). 없으면 원본으로 바꿔 주지 않는다 —
@@ -157,7 +170,7 @@ export async function GET(req: Request) {
         return new NextResponse("Invalid redirect target", { status: 400 });
       }
       const response = NextResponse.redirect(targetPath);
-      response.headers.set("Cache-Control", isHidden ? PRIVATE_NO_STORE : "public, max-age=3600");
+      response.headers.set("Cache-Control", isHidden || trashThumb ? PRIVATE_NO_STORE : "public, max-age=3600");
       return response;
     }
 
@@ -173,12 +186,12 @@ export async function GET(req: Request) {
     const etag = `W/"${fileSize}-${Math.round(stat.mtimeMs)}"`;
 
     const ext = path.extname(fullPath).toLowerCase();
-    const kind = type === "thumb" ? "thumb" : "media";
-    const cacheHeaders = download
+    const kind = isThumbnail ? "thumb" : "media";
+    const cacheHeaders = download || trashThumb
       ? { "Cache-Control": PRIVATE_NO_STORE, Vary: "Cookie", "X-Content-Type-Options": "nosniff" }
       : buildAssetCacheHeaders(isHidden, kind, hasVersion, etag);
 
-    if (!download && !isHidden && !req.headers.get("range") && ifNoneMatch === etag) {
+    if (!download && !trashThumb && !isHidden && !req.headers.get("range") && ifNoneMatch === etag) {
       return new NextResponse(null, { status: 304, headers: cacheHeaders });
     }
 

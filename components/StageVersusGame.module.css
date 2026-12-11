@@ -21,9 +21,18 @@
   gap: 0.6rem;
   font-size: 0.85rem;
   font-weight: 700;
+  flex: 1 1 16rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.deckPicker span {
+  flex-shrink: 0;
 }
 
 .deckPicker select {
+  flex: 1;
+  min-width: 0;
   max-width: 19rem;
 }
 

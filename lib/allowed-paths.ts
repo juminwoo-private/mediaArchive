@@ -23,8 +23,8 @@ export function canonicalMediaPath(value: string, allowMissing = false): string 
   if (parent === full) throw new Error("파일 경로를 확인하세요");
   return path.join(canonicalMediaPath(parent, true), path.basename(full));
 }
-export async function isAllowedMediaPath(value: string, allowMissing = false) {
-  try { const full = canonicalMediaPath(value, allowMissing); return (await allowedMediaRoots()).some(root => within(root, full)); }
+export async function isAllowedMediaPath(value: string, allowMissing = false, roots?: readonly string[]) {
+  try { const full = canonicalMediaPath(value, allowMissing); return (roots ?? await allowedMediaRoots()).some(root => within(root, full)); }
   catch { return false; }
 }
 

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import Icon from "@/components/Icon";
 import { ACCENTS, THEMES } from "@/lib/ui-theme";
@@ -20,11 +21,41 @@ export default function ThemeQuickSwitch() {
   const { enabled: soundOn, toggle: toggleSound } = useTactileSound();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const placePopover = () => {
+      const root = rootRef.current;
+      const pop = popoverRef.current;
+      if (!root || !pop) return;
+      const rect = root.getBoundingClientRect();
+      const popW = pop.offsetWidth || Math.min(280, window.innerWidth * 0.86);
+      const popH = pop.offsetHeight || 260;
+      const preferredLeft = rect.right - popW;
+      const left = Math.max(12, Math.min(window.innerWidth - popW - 12, preferredLeft));
+      const bottomMargin = window.innerWidth <= 640 ? 68 : 12;
+      const spaceBelow = window.innerHeight - bottomMargin - rect.bottom - 8;
+      const top = spaceBelow >= Math.min(popH, 180)
+        ? rect.bottom + 8
+        : Math.max(12, rect.top - popH - 8);
+      pop.style.left = `${left}px`;
+      pop.style.top = `${top}px`;
+    };
+    placePopover();
+    window.addEventListener("resize", placePopover);
+    window.addEventListener("scroll", placePopover, { passive: true });
+    return () => {
+      window.removeEventListener("resize", placePopover);
+      window.removeEventListener("scroll", placePopover);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (!rootRef.current?.contains(target) && !popoverRef.current?.contains(target)) setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
@@ -52,8 +83,14 @@ export default function ThemeQuickSwitch() {
         <span className={styles.label}>{SHORT_LABEL[theme.themeMode]}</span>
       </button>
 
-      {open && (
-        <div id="theme-quick-popover" className={styles.popover} role="dialog" aria-label="화면 무드 선택">
+      {open && typeof document !== "undefined" && createPortal(
+        <div
+          id="theme-quick-popover"
+          ref={popoverRef}
+          className={styles.popover}
+          role="dialog"
+          aria-label="화면 무드 선택"
+        >
           <div className={styles.group}>
             <span className={styles.groupTitle}>무드 테마</span>
             <div className={styles.themes} role="radiogroup" aria-label="무드 테마">
@@ -112,7 +149,8 @@ export default function ThemeQuickSwitch() {
             <Icon name="sparkles" size={14} />
             상세 꾸미기·브랜드 이름 설정
           </Link>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

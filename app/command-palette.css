@@ -66,6 +66,11 @@
 .command-results li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .command-results li svg { flex-shrink: 0; }
 @media (max-width: 640px) {
+  .command-dialog {
+    margin-top: 0.75rem;
+    max-height: calc(100dvh - 1.5rem);
+    overscroll-behavior: contain;
+  }
   .header .command-trigger { order: 1; }
   .command-trigger kbd { display: none; }
   .header:has(.nav-secret-status) { column-gap: .5rem; }

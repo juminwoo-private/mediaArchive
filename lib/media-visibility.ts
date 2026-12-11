@@ -10,3 +10,12 @@ export function visibleMediaWhere(user: SessionUser | null, includeDeleted = fal
   const privacy = !user?.secretMode ? { isHidden: false } : user.role === "ADMIN" ? {} : { OR: [{ isHidden: false }, { userId: user.id }] };
   return includeDeleted ? privacy : { AND: [{ deletedAt: null }, privacy] };
 }
+
+/** 휴지통의 항목과 썸네일은 복원할 수 있는 사용자만 본다. */
+export function trashMediaWhere(user: SessionUser): Prisma.MediaWhereInput {
+  return {
+    deletedAt: { not: null },
+    AND: visibleMediaWhere(user, true),
+    ...(user.role === "ADMIN" ? {} : { userId: user.id }),
+  };
+}

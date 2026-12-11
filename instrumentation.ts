@@ -11,6 +11,8 @@ export async function register() {
     await ensureMediaVisibilitySchema();
     const { startAutomaticBackups } = await import("@/lib/library-backups");
     startAutomaticBackups();
+    const { startMusicChartUpdates } = await import("@/lib/music-charts");
+    startMusicChartUpdates();
     const { kickQueue } = await import("@/lib/download-queue");
     kickQueue();
   }

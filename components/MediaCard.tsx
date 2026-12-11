@@ -9,7 +9,8 @@ import FavoriteButton from "@/components/FavoriteButton";
 import WatchedButton from "@/components/WatchedButton";
 import PreviewVideo from "@/components/PreviewVideo";
 import { getThumbnailSrc } from "@/lib/media-url";
-import { displayTitle, formatDuration, formatMediaDate, formatStampDate } from "@/lib/format-media";
+import { displayTitle, formatAddedAgo, formatDuration, formatMediaDate, formatStampDate } from "@/lib/format-media";
+import { featuredMusic } from "@/lib/featured-caption";
 import type { SceneMarker, WatchState } from "@/lib/media-filter";
 import { HOVER_PREVIEW_OK, MOTION_OK, useMediaQuery } from "@/lib/use-media-query";
 import MediaVisibilityButton from "@/components/MediaVisibilityButton";
@@ -31,6 +32,7 @@ interface MediaCardProps {
   media: {
     id: string;
     title: string;
+    memo?: string | null;
     userId?: string | null;
     isHidden?: boolean;
     isExternal?: boolean;
@@ -56,6 +58,8 @@ interface MediaCardProps {
   eager?: boolean;
   /** 지난 방문 이후 추가된 영상 */
   isNew?: boolean;
+  /** "새로 추가한 영상" 줄: 아래 줄에 "3일 전 추가"를 보여 준다 */
+  showAdded?: boolean;
   /** 홈 피드 가로 줄에서는 영상 중심의 간결한 카드 사용 */
   variant?: "library" | "feed";
   /** 재생 화면에 넘길 목록 조건(쿼리스트링). 이전/다음 영상이 보던 목록 순서를 따르게 한다 */
@@ -68,9 +72,15 @@ interface MediaCardProps {
   matchedMarker?: SceneMarker;
   albumEdge?: "start" | "middle" | "end";
   onCoverLoad?: (src: string, image: HTMLImageElement) => void;
+  /** 인기 순위 배지 (1~4 등) */
+  rank?: number;
+  /** 유튜브 원제에서 곡명을 분리해 제목을 정리 */
+  cleanTitle?: boolean;
+  /** 외곽 박스·테두리를 제거한 갤러리형 카드 */
+  borderless?: boolean;
 }
 
-function MediaCard({ media, eager = false, isNew = false, variant = "library", listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker, albumEdge, onCoverLoad }: MediaCardProps) {
+function MediaCard({ media, eager = false, isNew = false, showAdded = false, variant = "library", listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker, albumEdge, onCoverLoad, rank, cleanTitle = false, borderless = false }: MediaCardProps) {
   const session = useSession();
   const canEdit = session?.role === "ADMIN" || (!!media.userId && media.userId === session?.id);
   const inFeed = variant === "feed";
@@ -128,8 +138,12 @@ function MediaCard({ media, eager = false, isNew = false, variant = "library", l
   const date = recordedDate || formatMediaDate(media.createdAt);
   const stamp = formatStampDate(media.recordedAt) || formatStampDate(media.createdAt);
   const dateLabel = recordedDate ? "촬영일" : "추가일";
+  const added = showAdded ? formatAddedAgo(media.createdAt) : null;
   const personName = media.person?.name ?? "인물 미상";
   const duration = formatDuration(media.durationSec);
+  const music = cleanTitle || inFeed ? featuredMusic(media.title, media.memo) : null;
+  const cardTitle = music?.song || displayTitle(media.title);
+  const stageSub = music?.song && music.stage && music.stage !== music.song ? music.stage : "";
 
   // 선택 모드에서는 카드의 링크 이동을 막고 선택만 바꾼다. 일반 이동 시에는 View Transitions 모핑 이름을 지정한다.
   const handleSelectClick = (e: React.MouseEvent) => {
@@ -139,13 +153,7 @@ function MediaCard({ media, eager = false, isNew = false, variant = "library", l
   };
 
   const handleThumbClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-    if (selectMode) {
-      handleSelectClick(e);
-      return;
-    }
-    try {
-      e.currentTarget.style.viewTransitionName = "active-media-stage";
-    } catch {}
+    if (selectMode) handleSelectClick(e);
   };
 
   const viewCount = (
@@ -173,7 +181,7 @@ function MediaCard({ media, eager = false, isNew = false, variant = "library", l
 
   return (
     <article
-      className={`media-card${inFeed ? ` ${styles.feed}` : ""}${selectMode ? " is-selectable" : ""}${selected ? " is-selected" : ""}`}
+      className={`media-card${inFeed ? ` ${styles.feed}` : ""}${borderless ? ` ${styles.borderless}` : ""}${rank !== undefined ? ` ${styles.ranked}` : ""}${selectMode ? " is-selectable" : ""}${selected ? " is-selected" : ""}`}
       data-album-edge={albumEdge}
       data-vertical={vertical ? "" : undefined}
       onMouseEnter={startPreview}
@@ -207,7 +215,9 @@ function MediaCard({ media, eager = false, isNew = false, variant = "library", l
             <span>썸네일 없음</span>
           </span>
         )}
+        {rank !== undefined && <span className={styles.rankBadge} aria-label={`인기 ${rank}위`}>{rank}</span>}
         {vertical && <span className="media-card-orient">세로</span>}
+        {isExternal && <span className="media-card-source"><Icon name="link" size={11} />링크</span>}
         {previewing && !isExternal && <PreviewVideo mediaId={media.id} durationSec={media.durationSec} />}
         <span className="media-card-play-overlay">
           <span className="media-card-play-btn">
@@ -241,8 +251,9 @@ function MediaCard({ media, eager = false, isNew = false, variant = "library", l
 
       <div className="media-card-body">
         <Link href={playHref} className="media-card-title-link" onClick={handleSelectClick}>
-          <h3 className="media-card-title" title={media.title}>{displayTitle(media.title)}</h3>
+          <h3 className="media-card-title" title={media.title}>{cardTitle}</h3>
         </Link>
+        {stageSub && <p className={styles.stageSub} title={stageSub}>{stageSub}</p>}
         <span className="media-card-person">
           {media.person?.id && !selectMode ? (
             <Link href={`/persons/${media.person.id}`} className="media-card-person-link" title={`${personName} 인물 페이지`}>
@@ -271,8 +282,13 @@ function MediaCard({ media, eager = false, isNew = false, variant = "library", l
             {media.watchState === "watched" && <Icon name="check" size={12} />}
             {WATCH_LABELS[media.watchState]}
           </span>}
+          {added && (
+            // 서버와 브라우저가 자정을 사이에 두고 그리면 글자가 다를 수 있어 경고를 끈다
+            <span className={styles.added} data-fresh={added.fresh ? "" : undefined} title={`${formatMediaDate(media.createdAt)} 추가`} suppressHydrationWarning>
+              {added.text}
+            </span>
+          )}
           {media.isHidden && <span className="badge secret-media-badge"><Icon name="lock" size={12} />시크릿 영상</span>}
-          {isExternal && <span className="badge external-link-badge"><Icon name="link" size={11} />링크</span>}
           <span className={`meta-item ${styles.views}`}>{viewCount}</span>
           {comments > 0 && (
             <span className="meta-item">
@@ -289,9 +305,9 @@ function MediaCard({ media, eager = false, isNew = false, variant = "library", l
             : <StickerTags className="media-card-tags" names={tagNames} max={MAX_VISIBLE_TAGS} />}
         </div>
 
-        {(inFeed ? management : canEdit && !selectMode) && (
+        {inFeed && management && (
           <div className="media-card-footer">
-            {inFeed && management}
+            {management}
             {canEdit && <MediaVisibilityButton mediaId={media.id} isHidden={media.isHidden} />}
           </div>
         )}

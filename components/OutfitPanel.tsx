@@ -39,13 +39,26 @@ interface Props {
   sourceConfigured?: boolean;
   getTime: () => number;
   onSeek: (time: number) => void;
+  onChange?: (outfits: Outfit[]) => void;
 }
 
-export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, aiConfigured, webConfigured, sourceConfigured = false, getTime, onSeek }: Props) {
+export default function OutfitPanel({ mediaId, initialOutfits, artist, canEdit, aiConfigured, webConfigured, sourceConfigured = false, getTime, onSeek, onChange }: Props) {
   const session = useSession();
   const draftsRef = useRef<Record<string, OutfitFields>>({});
   const initialPhotoId = useRef(initialOutfits[0]?.id);
   const [outfits, setOutfits] = useState(initialOutfits);
+  const onChangeRef = useRef(onChange);
+  const skipFirstOnChangeRef = useRef(true);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+  useEffect(() => {
+    if (skipFirstOnChangeRef.current) {
+      skipFirstOnChangeRef.current = false;
+      return;
+    }
+    onChangeRef.current?.(outfits);
+  }, [outfits]);
   const [selectedId, setSelectedId] = useState(initialOutfits[0]?.id ?? "");
   const [draft, setDraft] = useState<OutfitFields | null>(null);
   const [candidates, setCandidates] = useState<{ ticket: string; candidates: OutfitCandidate[] } | null>(null);

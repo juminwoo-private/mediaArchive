@@ -3,7 +3,10 @@
   padding: clamp(1rem, 2.2vw, 2rem);
   border: 1px solid var(--border-strong);
   border-radius: 16px;
-  background: linear-gradient(105deg, var(--surface-1) 20%, var(--background) 100%);
+  background:
+    radial-gradient(ellipse at 85% 15%, var(--primary-soft), transparent 62%),
+    linear-gradient(108deg, var(--surface-1) 20%, var(--background) 100%);
+  box-shadow: var(--shadow-sm);
 }
 .header { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: .6rem 1rem; margin-bottom: 1rem; }
 .kicker { color: var(--primary-text); font-size: .85rem; font-weight: 700; }

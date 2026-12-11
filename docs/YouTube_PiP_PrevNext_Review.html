@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>화면 속 화면 이전·다음</title>
+<style>
+  @font-face {
+    font-family: "Pretendard Doc";
+    src: url("../node_modules/pretendard/dist/web/variable/woff2/PretendardVariable.woff2") format("woff2");
+    font-weight: 45 920;
+  }
+  :root {
+    --bg: #f7f3ec; --paper: #fffdf9; --ink: #24212a; --sub: #57515e; --line: #e6dfd3;
+    --primary: #e03a62; --primary-text: #c42d52; --primary-soft: #fbe6ec;
+    --ok-soft: #e3f3ea; --ok-text: #16704a;
+    --font: "Pretendard Doc", "Pretendard", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.6; word-break: keep-all; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; letter-spacing: -0.02em; }
+  h2.opt { font-size: 18px; margin: 36px 0 4px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .lead, .desc, .note { color: var(--sub); }
+  .lead { margin-top: 6px; }
+  .desc { margin-bottom: 12px; }
+  .note { font-size: 13px; margin-top: 8px; }
+  ul.points { margin: 8px 0 0 20px; color: var(--sub); }
+  ul.points li { margin: 3px 0; }
+  .tag { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 99px; background: #ece6db; color: var(--sub); }
+  .tag.rec { background: var(--primary-soft); color: var(--primary-text); }
+  .tag.now { background: var(--ok-soft); color: var(--ok-text); }
+  .pair { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+  .label { font-size: 12.5px; font-weight: 800; color: var(--sub); margin-bottom: 6px; }
+  table { width: 100%; border-collapse: collapse; background: var(--paper); border: 1px solid var(--line); font-size: 14px; margin-top: 12px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #f1ebe0; white-space: nowrap; }
+
+  /* ---------- 화면 속 화면 창 흉내 (사용자 화면 사진 크기) ---------- */
+  .pip { width: 320px; max-width: 100%; border-radius: 8px; overflow: hidden; background: #000; box-shadow: 0 10px 28px rgba(0,0,0,.25); border: 1px solid #2b2b2b; }
+  .pip .top { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; background: #202124; color: #e8eaed; font-size: 12px; }
+  .pip .top .r { margin-left: auto; letter-spacing: 8px; opacity: .85; }
+  .v { position: relative; aspect-ratio: 16 / 9; background:
+      radial-gradient(ellipse at 30% 45%, #f4d6de, transparent 45%),
+      radial-gradient(ellipse at 75% 50%, #e7c9d9, transparent 45%),
+      linear-gradient(160deg, #7fb6e3, #c9a9c9 60%, #8aa0c0); }
+  /* 유튜브 플레이어 자체 조작 (마우스가 창 안에 있을 때) */
+  .yt-title { position: absolute; left: 10px; top: 8px; display: flex; gap: 7px; align-items: center; color: #fff; font-size: 13px; font-weight: 800; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+  .yt-title i { width: 26px; height: 26px; border-radius: 50%; background: #333; display: block; }
+  .yt-title small { display: block; font-size: 10.5px; font-weight: 600; }
+  .yt-cc { position: absolute; right: 10px; top: 12px; color: #fff; font-size: 10px; border: 1.5px solid #fff; border-radius: 3px; padding: 0 3px; opacity: .8; }
+  .yt-play { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(0,0,0,.45); }
+  .yt-play::before, .yt-play::after { content: ""; position: absolute; top: 14px; width: 5px; height: 18px; background: #fff; border-radius: 1px; }
+  .yt-play::before { left: 16px; } .yt-play::after { right: 16px; }
+  .yt-seek { position: absolute; left: 10px; right: 10px; bottom: 30px; height: 3px; background: rgba(255,255,255,.45); }
+  .yt-seek::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 58%; background: #f00; }
+  .yt-seek::after { content: ""; position: absolute; left: 58%; top: -4px; width: 11px; height: 11px; margin-left: -5px; border-radius: 50%; background: #f00; }
+  .yt-logo { position: absolute; right: 10px; bottom: 6px; color: #fff; font-size: 12px; font-weight: 800; }
+
+  /* 새로 넣는 이전·다음 */
+  .nav-btn { position: absolute; top: 50%; width: 36px; height: 36px; margin-top: -18px; border-radius: 50%; background: rgba(0,0,0,.45); display: grid; place-items: center; color: #fff; box-shadow: 0 0 0 2px rgba(224,58,98,.0); }
+  .nav-btn svg { width: 16px; height: 16px; fill: currentColor; }
+  .nav-btn.prev { left: calc(50% - 82px); } .nav-btn.next { left: calc(50% + 46px); }
+  .nav-btn.new, .pill.new { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .pill { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); display: flex; gap: 2px; padding: 3px; border-radius: 99px; background: rgba(0,0,0,.55); }
+  .pill span { display: inline-flex; align-items: center; gap: 4px; color: #fff; font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 99px; }
+  .pill svg { width: 11px; height: 11px; fill: currentColor; }
+  .idle .nav-btn, .idle .pill, .idle .yt-title, .idle .yt-cc, .idle .yt-play, .idle .yt-seek, .idle .yt-logo { display: none; }
+  .lyr { position: absolute; left: 8px; right: 8px; bottom: 8px; text-align: center; color: #fff; font-size: 13px; font-weight: 700; text-shadow: 0 1px 3px rgba(0,0,0,.85); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>화면 속 화면 창에 이전·다음 영상 버튼</h1>
+  <p class="lead">유튜브 링크 영상을 화면 속 화면(PC)으로 볼 때 창 안에는 유튜브 자체 재생·일시 정지만 있어 이전·다음 영상으로 넘길 수 없습니다. 창 안에 이전·다음 버튼을 넣는 시안입니다.</p>
+  <ul class="points">
+    <li>누르면 재생 화면의 이전·다음 버튼과 같게 넘어가고, 창은 그대로 둔 채 창 안에서 다음 영상이 이어 재생됩니다(지금 끝난 뒤 동작과 같음). 다른 화면을 보는 중(작은 창)이면 작은 창의 이전·다음과 같게 넘어갑니다.</li>
+    <li>재생 순서가 랜덤이면 다음은 무작위 영상, 다음 영상이 없으면 버튼이 흐리게 보이고 눌리지 않습니다.</li>
+    <li>버튼은 유튜브 조작처럼 <b>마우스가 창 안에 있을 때만</b> 보이고, 창 밖으로 나가면 숨습니다(영상을 가리지 않게).</li>
+  </ul>
+
+  <h2 class="opt">지금 <span class="tag now">현재</span></h2>
+  <p class="desc">보내 주신 화면과 같은 상태. 유튜브 재생·일시 정지와 시간 막대만 있습니다.</p>
+  <div class="pip">
+    <div class="top">ⓘ localhost:7788<span class="r">⛶ ✕</span></div>
+    <div class="v">
+      <div class="yt-title"><i></i><div>220618 아린 ARIN<small>DaftTaengk</small></div></div>
+      <div class="yt-cc">CC</div><div class="yt-play"></div><div class="yt-seek"></div><div class="yt-logo">▶ YouTube</div>
+    </div>
+  </div>
+
+  <h2 class="opt">A. 가운데 재생 버튼 양옆 <span class="tag rec">추천</span> <span class="tag now">2026-12-09 적용</span></h2>
+  <p class="desc">유튜브 가운데 재생 버튼 왼쪽에 이전, 오른쪽에 다음. 휴대폰 동영상 앱과 같은 자리라 바로 알아봅니다. 같은 모양(반투명 검정 원)이라 유튜브 조작과 한 묶음으로 보입니다.</p>
+  <div class="pair">
+    <div>
+      <div class="label">마우스가 창 안에 있을 때</div>
+      <div class="pip">
+        <div class="top">ⓘ localhost:7788<span class="r">⛶ ✕</span></div>
+        <div class="v">
+          <div class="yt-title"><i></i><div>220618 아린 ARIN<small>DaftTaengk</small></div></div>
+          <div class="yt-cc">CC</div><div class="yt-play"></div><div class="yt-seek"></div><div class="yt-logo">▶ YouTube</div>
+          <span class="nav-btn prev new" title="이전 영상"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></span>
+          <span class="nav-btn next new" title="다음 영상"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></span>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="label">마우스가 창 밖에 있을 때 (가사만)</div>
+      <div class="pip idle">
+        <div class="top">ⓘ localhost:7788<span class="r">⛶ ✕</span></div>
+        <div class="v">
+          <span class="nav-btn prev"></span><span class="nav-btn next"></span>
+          <div class="lyr">지금 부르는 가사 한 줄</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="opt">B. 시간 막대 위 알약</h2>
+  <p class="desc">시간 막대 바로 위 가운데에 "이전 · 다음" 글자 버튼. 글자가 있어 뜻은 더 분명하지만, 가사 줄·시간 막대와 가까워 창이 작으면 답답해 보입니다.</p>
+  <div class="pip">
+    <div class="top">ⓘ localhost:7788<span class="r">⛶ ✕</span></div>
+    <div class="v">
+      <div class="yt-title"><i></i><div>220618 아린 ARIN<small>DaftTaengk</small></div></div>
+      <div class="yt-cc">CC</div><div class="yt-play"></div><div class="yt-seek"></div><div class="yt-logo">▶ YouTube</div>
+      <div class="pill new"><span><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>이전</span><span>다음<svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></span></div>
+    </div>
+  </div>
+
+  <h2 class="opt">동작 (A·B 공통)</h2>
+  <table>
+    <tr><th>상황</th><th>이전·다음 버튼</th></tr>
+    <tr><td>재생 화면에서 창을 연 상태</td><td>재생 화면의 이전·다음과 같음. 화면이 그 영상으로 바뀌고 창 안에서 이어 재생</td></tr>
+    <tr><td>다른 화면을 보는 중 (작은 창)</td><td>작은 창의 이전·다음과 같음 (보던 화면은 그대로)</td></tr>
+    <tr><td>다음이 내 파일 영상</td><td>창은 닫히고 본 화면에서 이어 재생 (지금 끝난 뒤 동작과 같음)</td></tr>
+    <tr><td>다음·이전 영상 없음</td><td>버튼 흐리게, 눌리지 않음</td></tr>
+  </table>
+  <p class="note">유튜브 플레이어 안의 마우스 움직임은 바깥에서 알 수 없어서, "창 안에 들어옴 / 나감"으로만 보이고 숨깁니다. 창 안에서 가만히 있어도 버튼은 계속 보입니다.</p>
+</div>
+</body>
+</html>

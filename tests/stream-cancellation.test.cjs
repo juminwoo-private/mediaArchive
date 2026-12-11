@@ -38,23 +38,26 @@ test("cancellation while opening a file closes the late handle without emitting 
   assert.equal(closed, 1);
 });
 
-test("redownload progress and completion after client cancellation do not write to a closed response", async () => {
-  let progress, finish, replacements = 0;
+test("disconnecting the progress stream leaves the registered download active", async () => {
+  const job = { id: "job", status: "RUNNING", progress: 25 };
+  let kicked = 0;
+  const prisma = {
+    media: { findFirst: async () => ({ id: "video", sourceUrl: "https://example.com/video" }) },
+    downloadJob: { findFirst: async () => job, findUnique: async () => job },
+    $transaction: fn => fn(prisma),
+  };
   const route = modules({
-    "@/lib/prisma": { prisma: { media: { findFirst: async () => ({ sourceUrl: "https://example.com/video" }) } } },
+    "@/lib/prisma": { prisma },
+    "@/lib/download-queue": { activeRedownloadWhere: id => ({ mediaId: id }), kickQueue: () => kicked++, isEstimatedDownloadSize: () => false },
     "@/lib/api-auth": { getSessionUser: async () => ({ id: "owner" }), canEditMedia: () => true },
     "@/lib/media-visibility": { visibleMediaWhere: () => ({}) },
-    "@/lib/downloader": { downloadMedia: (_url, _quality, options) => { progress = options.onProgress; return new Promise(resolve => { finish = resolve; }); } },
-    "@/lib/media-db": { replaceMediaFile: async () => { replacements++; return {}; } },
   })("app/api/media/[id]/redownload/route.ts");
-  const response = await route.POST(new Request("http://local", { method: "POST", body: JSON.stringify({}) }), { params: Promise.resolve({ id: "video" }) });
+  const response = await route.POST(new Request("http://local", { method: "POST" }), { params: Promise.resolve({ id: "video" }) });
   const reader = response.body.getReader();
-  const cancelled = reader.cancel();
-  progress(0.5);
-  finish({});
-  await cancelled;
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(replacements, 1);
+  assert.equal(JSON.parse(new TextDecoder().decode((await reader.read()).value)).progress, 25);
+  await reader.cancel();
+  assert.equal(kicked, 1);
+  assert.equal(job.status, "RUNNING");
 });
 
 test("a read completing after cancellation cannot enqueue into the closed controller", async () => {
@@ -71,4 +74,115 @@ test("a read completing after cancellation cannot enqueue into the closed contro
   assert.deepEqual(await reading, { done: true, value: undefined });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(closed, 1);
+});
+
+test("취소한 다운로드는 같은 영상 ID와 날짜의 기존 영상 및 자막을 지우지 않는다", async () => {
+  const { EventEmitter } = require("node:events");
+  const { promisify } = require("node:util");
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "download-cancel-isolation-"));
+  const controller = new AbortController();
+  const existing = ["2026-10-01_Stage_720p_demo.mp4", "2026-10-01_Stage_720p_demo.und-import1.vtt"];
+  try {
+    for (const name of existing) fs.writeFileSync(path.join(root, name), "existing");
+    const execFile = () => {};
+    execFile[promisify.custom] = async () => ({ stdout: JSON.stringify({ id: "demo", title: "Stage", upload_date: "20261001" }) });
+    const spawn = (_exe, args, options) => {
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      const output = args[args.indexOf("-o") + 1];
+      const work = path.dirname(output);
+      assert.notEqual(work, root);
+      assert.equal(path.dirname(work), root);
+      fs.writeFileSync(path.join(work, "new.mp3.part"), "incomplete");
+      setImmediate(() => { assert.equal(options.signal, controller.signal); controller.abort(); child.emit("error", new Error("aborted")); child.emit("close", 1); });
+      return child;
+    };
+    const { downloadMedia, DownloadCanceledError } = modules({
+      child_process: { execFile, spawn },
+      "@/lib/prisma": { prisma: { settings: { findUnique: async () => ({ value: root }) } } },
+      "@/lib/media-files": { PUBLIC_MEDIA_DIR: root },
+      "./missav-resolver": {}, "./media-markers": {}, "ffmpeg-static": null,
+    })("lib/downloader.ts");
+    await assert.rejects(downloadMedia("https://example.com/video", "audio", { signal: controller.signal }), DownloadCanceledError);
+    assert.deepEqual(fs.readdirSync(root).sort(), existing.sort());
+    for (const name of existing) assert.equal(fs.readFileSync(path.join(root, name), "utf8"), "existing");
+  } finally {
+    assert.equal(path.dirname(root), fs.realpathSync(os.tmpdir()));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("분리 다운로드에서 영상 조각만 남으면 결과를 게시하지 않는다", async t => {
+  const { EventEmitter } = require("node:events");
+  const { promisify } = require("node:util");
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "download-missing-track-"));
+  t.after(() => {
+    assert.equal(path.dirname(root), fs.realpathSync(os.tmpdir()));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const execFile = () => {};
+  execFile[promisify.custom] = async () => ({
+    stdout: JSON.stringify({ id: "demo", requested_formats: [{ format_id: "v-main" }, { format_id: "a-main" }] }),
+  });
+  const spawn = (_exe, args) => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    const work = path.dirname(args[args.indexOf("-o") + 1]);
+    fs.writeFileSync(path.join(work, "new.fv-main.mp4"), "video only");
+    setImmediate(() => child.emit("close", 1));
+    return child;
+  };
+  const { downloadMedia } = modules({
+    child_process: { execFile, spawn },
+    "@/lib/prisma": { prisma: { settings: { findUnique: async () => ({ value: root }) } } },
+    "@/lib/media-files": { PUBLIC_MEDIA_DIR: root },
+    "./missav-resolver": {}, "./media-markers": {},
+  })("lib/downloader.ts");
+  await assert.rejects(downloadMedia("https://example.com/video", "best"), /영상과 음성/);
+  assert.deepEqual(fs.readdirSync(root), []);
+});
+
+test("ffmpeg가 실제 트랙을 검사하고 자막 오류가 나도 영상·음성이 있으면 저장한다", async t => {
+  const { EventEmitter } = require("node:events");
+  const { execFile: run, execFileSync } = require("node:child_process");
+  const { promisify } = require("node:util");
+  const ffmpeg = require("ffmpeg-static");
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "download-verify-tracks-"));
+  t.after(() => {
+    assert.equal(path.dirname(root), fs.realpathSync(os.tmpdir()));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const source = path.join(root, "fixture.mp4");
+  const makeVideo = (hasAudio) => execFileSync(ffmpeg, [
+    "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=s=32x32",
+    ...(hasAudio ? ["-f", "lavfi", "-i", "anullsrc", "-c:a", "aac"] : []),
+    "-t", "0.2", "-c:v", "libx264", source,
+  ]);
+  const execFile = () => {};
+  execFile[promisify.custom] = async (bin, args, options) => args.includes("--dump-json")
+    ? { stdout: JSON.stringify({ id: "demo", vcodec: "h264", acodec: "aac" }) }
+    : promisify(run)(bin, args, options);
+  const spawn = (_bin, args) => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    const work = path.dirname(args[args.indexOf("-o") + 1]);
+    fs.copyFileSync(source, path.join(work, "downloaded.mp4"));
+    setImmediate(() => child.emit("close", 1));
+    return child;
+  };
+  const { downloadMedia } = modules({
+    child_process: { execFile, spawn },
+    "@/lib/prisma": { prisma: { settings: { findUnique: async () => ({ value: root }) } } },
+    "@/lib/media-files": { PUBLIC_MEDIA_DIR: root },
+    "./missav-resolver": {}, "./media-markers": { parseChapters: () => [] },
+  })("lib/downloader.ts");
+  makeVideo(false);
+  await assert.rejects(downloadMedia("https://example.com/video", "best", { subtitles: true }), /영상과 음성/);
+  assert.deepEqual(fs.readdirSync(root), ["fixture.mp4"]);
+  makeVideo(true);
+  assert.equal((await downloadMedia("https://example.com/video", "best", { subtitles: true })).filePath, "/media/downloaded.mp4");
+  assert.deepEqual(fs.readdirSync(root).sort(), ["downloaded.mp4", "fixture.mp4"]);
 });

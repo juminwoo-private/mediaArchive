@@ -10,8 +10,9 @@ import { getOutfits } from "@/lib/media-outfits";
 import { outfitAnalysisStatus } from "@/lib/outfit-analysis";
 import { getSessionUser, canEditMedia, type SessionUser } from "@/lib/api-auth";
 import { getThumbnailSrc } from "@/lib/media-url";
-import { getExternalPlaybackInfo, isExternalLinkPath } from "@/lib/external-media";
+import { getExternalPlaybackInfo, getLinkConversionPlayback, isExternalLinkPath } from "@/lib/external-media";
 import { type SearchParamsRecord } from "@/lib/media-filter";
+import { listImportedSubtitleNumbers } from "@/lib/imported-subtitles";
 import { findSubtitleFiles, resolveMediaPath } from "@/lib/media-files";
 import { getUserMediaState, resumePosition, watchState, type UserMediaState } from "@/lib/library-data";
 import { loadPlayQueueWindow, type QueueNeighbor } from "@/lib/play-queue";
@@ -21,12 +22,13 @@ import Icon from "@/components/Icon";
 import CommentSection from "@/components/CommentSection";
 import ViewCounter from "@/components/ViewCounter";
 import SaveMediaAs from "@/components/SaveMediaAs";
-import { PersistentPlayerSlot } from "@/components/PersistentPlayer";
-import ExternalMediaPlayer from "@/components/ExternalMediaPlayer";
+import { PersistentPlayerSlot, PersistentYouTubeSlot } from "@/components/PersistentPlayer";
+import ExternalMediaPlayer, { type ExternalMediaPlayerProps } from "@/components/ExternalMediaPlayer";
 import UpgradeToLocalButton from "@/components/UpgradeToLocalButton";
+import ConvertToLinkButton from "@/components/ConvertToLinkButton";
 import FavoriteButton from "@/components/FavoriteButton";
 import AddToPlaylist from "@/components/AddToPlaylist";
-import MediaVisibilityButton from "@/components/MediaVisibilityButton";
+import PlayMoreMenu from "@/components/PlayMoreMenu";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { getMarkers } from "@/lib/media-markers";
 import { getPreviewInfo } from "@/lib/media-preview";
@@ -207,7 +209,7 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
 
   const thumb = getThumbnailSrc(media.id, media.thumbnailPath);
   // 자동 번역 자막(-auto)은 플레이어가 만들어지는 대로 따로 받아 넣으므로 파일 트랙에서는 뺀다 (components/useAutoSubtitles.ts)
-  const subtitles = fileExists
+  const legacySubtitles = fileExists
     ? findSubtitleFiles(media.filePath).filter(s => !s.lang.toLowerCase().endsWith("-auto")).map(s => ({
         lang: s.lang,
         label: s.label,
@@ -217,6 +219,82 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
   const duration = formatDuration(media.durationSec);
   const resolution = formatResolution(media.height);
   const recordedDate = formatMediaDate(media.recordedAt);
+  const importedSubtitles = (fileExists || externalInfo?.kind === "direct-video") ? await listImportedSubtitleNumbers(media.id) : [];
+  const subtitles = new Map(legacySubtitles.map(track => [track.lang, track]));
+  for (const number of importedSubtitles) {
+    const lang = `und-import${number}`;
+    subtitles.set(lang, { lang, label: `불러온 자막 ${number}`, src: `/api/stream?id=${media.id}&type=sub&lang=${lang}` });
+  }
+  const canConvertToLink = Boolean(fileExists && canEdit && getLinkConversionPlayback(media.sourceUrl));
+  const byline = [recordedDate, `조회 ${media.viewCount.toLocaleString()}회`].filter(Boolean).join(" · ");
+
+  // 제목·인물·버튼 묶음: 플레이어가 영상·장면 막대 바로 아래(반응·챕터·착장 칸 위)에 그린다
+  const playHeader = (
+    <section className="play-info" aria-label="영상 제목과 정보">
+      <h1 className="play-title">{media.title}</h1>
+      {media.isHidden && <p className="secret-media-notice"><Icon name="lock" size={16} />시크릿 영상 · 등록자와 관리자만 볼 수 있습니다</p>}
+
+      <div className="play-meta-row">
+        <div className="play-meta">
+          {media.person ? (
+            <Link href={`/persons/${media.person.id}`} className="play-person" title={`${media.person.name} 인물 페이지`}>
+              <PersonAvatar person={media.person} />
+              <span className="play-person-text">
+                <strong>{media.person.name}</strong>
+                <small>{byline}</small>
+              </span>
+            </Link>
+          ) : (
+            <span className="play-byline">{byline}</span>
+          )}
+          <span className="play-meta-chips">
+            {duration && <span className="meta-chip"><Icon name="clock" size={13} />{duration}</span>}
+            {resolution && <span className="meta-chip">{resolution}</span>}
+            {media.fileSize ? <span className="meta-chip"><Icon name="hardDrive" size={13} />{formatFileSize(media.fileSize)}</span> : null}
+            {!fileExists && <span className="meta-chip"><Icon name="link" size={13} />링크 스트리밍</span>}
+          </span>
+        </div>
+        <div className="play-actions">
+          <FavoriteButton mediaId={media.id} initialFavorite={userState.favorites.has(media.id)} />
+          <AddToPlaylist mediaId={media.id} />
+          {!fileExists && externalInfo?.kind === "direct-video" && canEdit && media.sourceUrl && (
+            <UpgradeToLocalButton mediaId={media.id} compact />
+          )}
+          <PlayMoreMenu
+            mediaId={media.id}
+            canEdit={Boolean(canEdit)}
+            hasLyrics={Boolean(media.lyrics)}
+            isHidden={media.isHidden}
+            sourceUrl={media.sourceUrl}
+            canConvertToLink={canConvertToLink}
+          />
+        </div>
+      </div>
+    </section>
+  );
+  // 링크 영상 플레이어(유튜브·그 밖의 외부 사이트)에 함께 넘기는 값
+  const externalProps: Omit<ExternalMediaPlayerProps, "playback"> = {
+    mediaId: media.id,
+    title: media.title,
+    autoPlay: query.autoplay === "1",
+    poster: thumb ?? undefined,
+    durationSec: media.durationSec,
+    lyrics: media.lyrics,
+    lyricsOffsetMs: media.lyricsOffsetMs,
+    canEditLyrics: Boolean(canEdit),
+    resumeFrom: resumePosition(userState.progress.get(media.id)),
+    trackProgress: Boolean(user),
+    prev: prevMedia ? { href: `/play/${prevMedia.id}${listQuery}`, title: prevMedia.title } : null,
+    next: nextMedia ? { href: `/play/${nextMedia.id}${listQuery}`, title: nextMedia.title } : null,
+    markers: markers.segments,
+    chapters: markers.chapters,
+    canEditMarkers: Boolean(canEdit),
+    canUpgrade: Boolean(canEdit && media.sourceUrl),
+    startAt,
+    shareScene: media.isHidden ? undefined : { title: sceneTitle(media), origin: publicShareOrigin() },
+    header: playHeader,
+    listQuery,
+  };
 
   return (
     <div className="play-page">
@@ -273,7 +351,7 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
             title={media.title}
             src={fileExists ? `/api/stream?id=${media.id}&type=video` : externalInfo!.sourceUrl}
             poster={thumb ?? undefined}
-            subtitles={subtitles}
+            subtitles={[...subtitles.values()]}
             lyrics={media.lyrics}
             lyricsOffsetMs={media.lyricsOffsetMs}
             canEditLyrics={Boolean(canEdit)}
@@ -292,96 +370,24 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
             startAt={startAt}
             shareScene={media.isHidden ? undefined : { title: sceneTitle(media), origin: publicShareOrigin() }}
             outfits={fileExists ? outfits : []}
+            isLocalVideo={fileExists && media.type === "VIDEO"}
             outfitArtist={media.person?.name ?? ""}
             outfitAiConfigured={fileExists && outfitStatus.aiConfigured}
             outfitWebConfigured={fileExists && outfitStatus.webConfigured}
             outfitSourceConfigured={fileExists && outfitStatus.sourceConfigured}
+            header={playHeader}
           />
+        ) : externalInfo?.kind === "youtube" ? (
+          // 유튜브는 공통 플레이어에 올려 다른 화면으로 가도 작은 창으로 이어 재생한다
+          <PersistentYouTubeSlot key={`${media.id}:youtube`} {...externalProps} playback={externalInfo} />
         ) : (
-          <ExternalMediaPlayer
-            key={`${media.id}:external`}
-            mediaId={media.id}
-            title={media.title}
-            playback={externalInfo!}
-            poster={thumb ?? undefined}
-            durationSec={media.durationSec}
-            lyrics={media.lyrics}
-            lyricsOffsetMs={media.lyricsOffsetMs}
-            canEditLyrics={Boolean(canEdit)}
-            resumeFrom={resumePosition(userState.progress.get(media.id))}
-            trackProgress={Boolean(user)}
-            next={nextMedia ? { href: `/play/${nextMedia.id}${listQuery}`, title: nextMedia.title } : null}
-            markers={markers.segments}
-            chapters={markers.chapters}
-            canEditMarkers={Boolean(canEdit)}
-            canUpgrade={Boolean(canEdit && media.sourceUrl)}
-            startAt={startAt}
-            shareScene={media.isHidden ? undefined : { title: sceneTitle(media), origin: publicShareOrigin() }}
-          />
+          // 그 밖의 외부 사이트는 여기서 재생할 수 없어 원본 링크 안내만 보여 준다
+          <ExternalMediaPlayer key={`${media.id}:external`} {...externalProps} playback={externalInfo!} />
         )}
       </div>
 
-      <h1 className="play-title">{media.title}</h1>
-      {media.isHidden && <p className="secret-media-notice"><Icon name="lock" size={16} />시크릿 영상 · 등록자와 관리자만 볼 수 있습니다</p>}
-
-      {/* 3번: 메타정보 */}
-      <div className="play-meta-row">
-        <div className="play-meta">
-          {media.person && (
-            <Link href={`/persons/${media.person.id}`} className="play-person" title={`${media.person.name} 인물 페이지`}>
-              <PersonAvatar person={media.person} />
-              {media.person.name}
-            </Link>
-          )}
-          {recordedDate && (
-            <span className="meta-item">
-              <Icon name="calendar" size={15} />
-              {recordedDate}
-            </span>
-          )}
-          <span className="meta-item">
-            <Icon name="eye" size={15} />
-            조회 {media.viewCount.toLocaleString()}회
-          </span>
-          {duration && (
-            <span className="meta-item">
-              <Icon name="clock" size={15} />
-              {duration}
-            </span>
-          )}
-          {(resolution || media.fileSize) && (
-            <span className="meta-item">
-              <Icon name="hardDrive" size={15} />
-              {[resolution, media.fileSize ? formatFileSize(media.fileSize) : ""].filter(Boolean).join(" · ")}
-            </span>
-          )}
-          {!fileExists && (
-            <span className="meta-item">
-              <Icon name="link" size={15} />
-              링크 스트리밍
-            </span>
-          )}
-        </div>
-        <div className="play-actions">
-          {!fileExists && canEdit && media.sourceUrl && <UpgradeToLocalButton mediaId={media.id} compact />}
-          {canEdit && !media.lyrics && <Link href={`/edit/${media.id}#edit-lyrics-title`} className="btn btn-secondary btn-sm"><Icon name="captions" size={15} />가사 등록</Link>}
-          {canEdit && <MediaVisibilityButton mediaId={media.id} isHidden={media.isHidden} leavePage />}
-          <FavoriteButton mediaId={media.id} initialFavorite={userState.favorites.has(media.id)} />
-          <AddToPlaylist mediaId={media.id} />
-          {media.sourceUrl && (
-            <a href={media.sourceUrl} target="_blank" rel="noreferrer" className="btn btn-secondary btn-sm">
-              <Icon name="externalLink" size={15} />
-              원본 보기
-            </a>
-          )}
-          {canEdit && (
-            <Link href={`/edit/${media.id}`} className="btn btn-secondary btn-sm">
-              <Icon name="pencil" size={15} />
-              수정
-            </Link>
-          )}
-        </div>
-      </div>
+      {/* 링크로 전환 확인 창은 플레이어 밖에 둔다: 전환 중 플레이어를 내려도(파일 잠금 해제) 창이 사라지지 않게 */}
+      {canConvertToLink && <ConvertToLinkButton mediaId={media.id} fileSize={media.fileSize} trigger="menu" />}
 
       {otherStage && <section className="play-stage-compare card card-body" aria-label="같은 곡의 다른 무대">
         <div><strong>같은 곡, 다른 무대</strong><p>{otherStageLabel}</p></div>

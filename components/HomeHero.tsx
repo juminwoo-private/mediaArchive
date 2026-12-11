@@ -155,6 +155,29 @@ export default function HomeHero({ media: original, reason, stages = [], initial
       list.scrollTop += (choice.top + choice.bottom - viewport.top - viewport.bottom) / 2;
     }
   }, [allScenesOpen, lastScene, needle]);
+  const sceneMoreRef = useRef<HTMLDetailsElement>(null);
+  const [sceneMoreOpen, setSceneMoreOpen] = useState(false);
+  useEffect(() => {
+    if (!sceneMoreOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (sceneMoreRef.current && !sceneMoreRef.current.contains(event.target as Node)) {
+        sceneMoreRef.current.open = false;
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && sceneMoreRef.current?.open) {
+        event.stopPropagation();
+        sceneMoreRef.current.open = false;
+        sceneMoreRef.current.querySelector("summary")?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [sceneMoreOpen]);
   const touchOrigin = useRef<{ x: number; y: number } | null>(null);
   const suppressTap = useRef(false);
   const swipeEnabled = scenePickerOpen && scenePoints.length > 1;
@@ -281,6 +304,11 @@ export default function HomeHero({ media: original, reason, stages = [], initial
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
+        if (sceneMoreRef.current?.open) {
+          sceneMoreRef.current.open = false;
+          sceneMoreRef.current.querySelector("summary")?.focus();
+          return;
+        }
         closeScenePicker();
         return;
       }
@@ -524,7 +552,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
                   </button>
                 ))}
               </div>
-              {sceneHref && <details className="home-hero-scene-more"><summary>장면 더 보기</summary><div className="home-hero-scene-chips home-hero-scene-footer">
+              {sceneHref && <details ref={sceneMoreRef} className="home-hero-scene-more" onToggle={e => setSceneMoreOpen(e.currentTarget.open)}><summary>장면 더 보기</summary><div className="home-hero-scene-chips home-hero-scene-footer">
                 <Link href={sceneHref} prefetch={false} className="btn btn-primary btn-sm">
                   <Icon name="play" size={14} /> {formatDuration(selectedTime)}부터 보기
                 </Link>

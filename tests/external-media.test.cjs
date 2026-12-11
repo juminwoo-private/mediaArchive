@@ -49,6 +49,14 @@ test("getExternalPlaybackInfo는 YouTube, 직링크 영상, 일반 웹페이지,
   assert.equal(externalMedia.getExternalPlaybackInfo(""), null);
 });
 
+test("파일 삭제 후 링크 전환은 확인 가능한 공개 영상 주소만 지원한다", () => {
+  const convert = externalMedia.getLinkConversionPlayback;
+  assert.equal(convert("https://youtu.be/dQw4w9WgXcQ").kind, "youtube");
+  assert.equal(convert("https://example.com/stage.mp4").kind, "direct-video");
+  assert.equal(convert("https://vimeo.com/123456"), null);
+  assert.equal(convert("http://127.0.0.1/stage.mp4"), null);
+});
+
 test("fallbackTitleFromUrl은 파일명과 도메인에서 읽기 좋은 제목을 만든다", () => {
   assert.equal(externalMedia.fallbackTitleFromUrl("https://cdn.example.com/clips/encore_stage-01.mp4"), "encore stage 01");
   assert.equal(externalMedia.fallbackTitleFromUrl("https://www.vimeo.com/"), "vimeo.com");
@@ -139,4 +147,11 @@ test("POST /api/media(saveMode: link)는 filePath 없이 즉시 201로 저장하
   assert.equal("filePath" in list[1], false);
   assert.equal(list[0].isExternal, true);
   assert.equal(list[1].isExternal, false);
+});
+
+test("다음 영상 자동 재생 주소는 목록·시작 시각·앵커를 보존한다", () => {
+  const next = externalMedia.continuationHref("/play/next?playlist=one&t=15#scene");
+  assert.equal(next, "/play/next?playlist=one&t=15&autoplay=1#scene");
+  assert.equal(externalMedia.continuationHref(next), next);
+  assert.equal(externalMedia.continuationHref("/play/next"), "/play/next?autoplay=1");
 });

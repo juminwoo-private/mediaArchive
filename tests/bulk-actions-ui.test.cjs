@@ -6,6 +6,7 @@ const { modules } = require('./helpers.cjs');
 let secretMode = false;
 const load = modules({
   'next/navigation': { useRouter: () => ({ refresh() {} }) },
+  '@/components/PersistentPlayer': { useClearPersistentPlayer: () => null },
   '@/components/Toast': { useToast: () => () => {} },
   '@/app/providers': { useSession: () => ({ id: 'owner', secretMode }) },
   '@/lib/use-taxonomy': { useTaxonomy: () => ({ personNames: [], tagNames: [] }) },

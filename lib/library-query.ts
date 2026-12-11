@@ -19,6 +19,8 @@ export function libraryWhere(filter: LibraryFilter, user: SessionUser | null): P
   if (filter.watched === "unwatched" && user) conditions.push({ NOT: { watchProgress: { some: { userId: user.id, OR: [{ completed: true }, watching] } } } });
   const res = RESOLUTION_FILTERS.find(r => r.value === filter.res);
   if (res) conditions.push({ height: { gte: res.min, ...(Number.isFinite(res.max) ? { lte: res.max } : {}) } });
+  if (filter.source === "link") conditions.push({ filePath: "" });
+  if (filter.source === "local") conditions.push({ NOT: { filePath: "" } });
   for (const term of parseSearchQuery(filter.q).slice(0, 30)) {
     const any: Prisma.MediaWhereInput[] = term.any.slice(0, 20).map(text => ({ searchFields: { some: { text: { contains: text } } } }));
     conditions.push(term.exclude ? { NOT: { OR: any } } : { OR: any });

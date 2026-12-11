@@ -103,8 +103,10 @@ export default function SceneBar({ duration, currentTime, chapters, segments, pr
       ref={barRef}
       className="scene-bar"
       aria-hidden="true"
-      onPointerMove={e => setHover(timeAt(e.clientX))}
+      onPointerMove={e => { if (e.pointerType === "mouse") setHover(timeAt(e.clientX)); }}
       onPointerLeave={() => setHover(null)}
+      onPointerUp={() => setHover(null)}
+      onPointerCancel={() => setHover(null)}
       onClick={e => onSeek(timeAt(e.clientX).time)}
     >
       {curvePath && (

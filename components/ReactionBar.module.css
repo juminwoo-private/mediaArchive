@@ -173,6 +173,31 @@
   font-size: 0.7rem;
 }
 
+@media (max-width: 640px) {
+  .bubble {
+    bottom: 2.5rem;
+    padding: 0.35rem 0.72rem;
+    font-size: 0.84rem;
+    animation-name: reaction-float-mobile;
+  }
+
+  .bubbleEmoji {
+    font-size: 1.25rem;
+  }
+
+  .bubbleLabel {
+    font-size: 0.78rem;
+  }
+}
+
+@keyframes reaction-float-mobile {
+  0% { opacity: 0; transform: translateY(0) scale(0.8); }
+  12% { opacity: 1; transform: translateY(-14px) scale(1.06); }
+  24% { opacity: 1; transform: translateY(-24px) scale(1); }
+  82% { opacity: 1; transform: translateY(-76px) scale(1); }
+  100% { opacity: 0; transform: translateY(-96px) scale(0.95); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bubble { animation: none; }
 }

@@ -13,6 +13,8 @@
     "package:local": "powershell -ExecutionPolicy Bypass -File scripts/make-package.ps1 -UseCurrentLibrary"
   },
   "dependencies": {
+    "@a2ui/react": "^0.17.0",
+    "@a2ui/web_core": "^0.17.0",
     "@prisma/client": "5.22.0",
     "bcryptjs": "^3.0.3",
     "ffmpeg-static": "^5.3.0",
@@ -23,7 +25,8 @@
     "puppeteer-extra": "^3.3.6",
     "puppeteer-extra-plugin-stealth": "^2.11.2",
     "react": "19.2.4",
-    "react-dom": "19.2.4"
+    "react-dom": "19.2.4",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

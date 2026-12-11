@@ -16,6 +16,16 @@
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+/* 다른 화면으로 가서 작은 창(.persistent-player.is-mini)으로 이어 재생할 때 */
+.mini {
+  gap: 0.35rem;
+}
+
+.mini .stage {
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+
 .iframeHost {
   width: 100%;
   height: 100%;
@@ -26,6 +36,47 @@
   height: 100%;
   border: 0;
   display: block;
+}
+
+/* 화면 속 화면 창이 열린 동안 본 화면 자리 (그 아래 유튜브 iframe은 그대로 두어 닫으면 바로 이어 튼다) */
+.pipAway {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 1rem;
+  text-align: center;
+  color: #fff;
+  background:
+    radial-gradient(ellipse at 45% 40%, rgba(var(--primary-rgb), 0.32), transparent 62%),
+    linear-gradient(135deg, #4e2a36, #262130);
+}
+
+.pipAway strong {
+  font-size: 1rem;
+}
+
+.pipAway span {
+  font-size: 0.85rem;
+  opacity: 0.88;
+}
+
+.pipAway :global(.btn) {
+  margin-top: 0.25rem;
+}
+
+.mini .pipAway {
+  flex-direction: row;
+  gap: 0.4rem;
+  padding: 0.5rem;
+}
+
+.mini .pipAway strong {
+  font-size: 0.78rem;
 }
 
 .fallbackCard {
@@ -86,6 +137,25 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
+}
+
+.controlsBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.55rem 0.85rem;
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+}
+
+.controlsGroup {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .statusStrip {

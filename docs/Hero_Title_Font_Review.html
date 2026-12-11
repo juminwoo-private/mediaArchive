@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오늘의 한 장 글자 꾸밈</title>
+<style>
+  /* 앱과 같은 Pretendard (이 문서를 D:\mediaArchive 루트로 띄울 때 보임) */
+  @font-face {
+    font-family: "Pretendard Doc";
+    src: url("../node_modules/pretendard/dist/web/variable/woff2/PretendardVariable.woff2") format("woff2");
+    font-weight: 45 920;
+  }
+  :root {
+    --bg: #f6f6f1; --paper: #fffefb; --ink: #24212a; --sub: #57515e; --line: #e3e2da;
+    --accent: #10794f; --accent-rgb: 16, 121, 79; --accent-soft: #dcf2e7; --accent-text: #0b6b45;
+    --font: "Pretendard Doc", "Pretendard", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  body.cherry { --accent: #e03a62; --accent-rgb: 224, 58, 98; --accent-soft: #fde2e8; --accent-text: #9d1c3e; --bg: #f7f3ec; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.6; word-break: keep-all; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; letter-spacing: -0.02em; }
+  h2.opt { font-size: 18px; margin: 40px 0 4px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .lead, .desc, .note { color: var(--sub); }
+  .desc { margin-bottom: 12px; }
+  .note { font-size: 13px; margin-top: 8px; }
+  code { background: #ebeae2; padding: 1px 5px; border-radius: 4px; font-size: .88em; }
+  .tag { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 99px; background: #e9e8df; color: var(--sub); }
+  .tag.rec { background: var(--accent-soft); color: var(--accent-text); }
+  .toolbar { position: sticky; top: 0; z-index: 5; margin: 16px -16px 0; padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); display: flex; gap: 18px; flex-wrap: wrap; font-size: 14px; }
+  .toolbar label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 860px) { .pair { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; background: var(--paper); border: 1px solid var(--line); font-size: 14px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #efeee6; }
+
+  /* ---------- 홈 배너 흉내 ---------- */
+  .hero { display: grid; grid-template-columns: minmax(0, 1fr) 170px; gap: 18px; align-items: center; padding: 22px 20px; border: 1px solid var(--line); border-radius: 16px; background: radial-gradient(circle at 1px 1px, rgba(0,0,0,.06) 1px, transparent 0) 0 0 / 14px 14px, var(--paper); overflow: hidden; }
+  .hero-body { min-width: 0; display: grid; justify-items: start; gap: 8px; }
+  .person { color: var(--accent-text); font-size: 14px; font-weight: 700; }
+  .actions { display: flex; gap: 8px; margin-top: 6px; }
+  .btn { height: 38px; padding: 0 16px; border-radius: 9px; font: inherit; font-size: 14px; font-weight: 700; border: 1px solid var(--line); background: #f1efe8; color: var(--ink); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .card { padding: 7px 7px 0; border: 1px solid #e6e1d6; border-radius: 12px; background: #fff; box-shadow: 0 12px 24px rgba(0,0,0,.14); transform: rotate(2.5deg); }
+  .card .ph { aspect-ratio: 4 / 3; border-radius: 7px; background: radial-gradient(ellipse at 40% 35%, #c9d6cf, transparent 60%), radial-gradient(ellipse at 70% 70%, #2f4a3d, transparent 60%), #1d2622; }
+  .card .cap { height: 22px; }
+  @media (max-width: 520px) { .hero { grid-template-columns: 1fr; } .card { width: 60%; justify-self: center; order: -1; } }
+
+  /* 지금 */
+  .now .eyebrow { display: inline-flex; align-items: center; gap: 10px; color: var(--accent-text); font-family: var(--mono); font-size: 12px; font-weight: 700; letter-spacing: .07em; }
+  .now .eyebrow::before { content: ""; width: 28px; height: 2px; background: currentColor; border-radius: 1px; }
+  .now .title { font-size: clamp(30px, 4.6vw, 56px); font-weight: 850; letter-spacing: -.055em; line-height: 1.1; }
+  .now .title.long { font-size: clamp(22px, 2.4vw, 30px); font-weight: 750; letter-spacing: -.045em; line-height: 1.35; }
+
+  /* A. 도장 라벨 + 형광펜 */
+  .a .eyebrow { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border: 1.5px solid var(--accent); border-radius: 6px; background: #fff; color: var(--accent-text); font-size: 12.5px; font-weight: 800; letter-spacing: .12em; transform: rotate(-2deg); box-shadow: 2px 2px 0 rgba(var(--accent-rgb), .25); }
+  .a .eyebrow::before { content: "✦"; font-size: 11px; letter-spacing: 0; }
+  .a .title { font-size: clamp(30px, 4.6vw, 56px); font-weight: 900; letter-spacing: -.05em; line-height: 1.12; }
+  .a .title.long { font-size: clamp(22px, 2.4vw, 30px); font-weight: 800; line-height: 1.4; }
+  .a .title span { background: linear-gradient(transparent 58%, rgba(var(--accent-rgb), .26) 58%, rgba(var(--accent-rgb), .26) 92%, transparent 92%); -webkit-box-decoration-break: clone; box-decoration-break: clone; padding: 0 .06em; }
+
+  /* B. 레트로 스티커 글자 (겹친 그림자) */
+  .b .eyebrow { display: inline-block; padding: 2px 12px; background: rgba(var(--accent-rgb), .18); color: var(--accent-text); font-size: 12.5px; font-weight: 800; letter-spacing: .1em; transform: rotate(-3deg); clip-path: polygon(3% 0, 100% 4%, 97% 100%, 0 94%); }
+  .b .title { font-size: clamp(30px, 4.6vw, 56px); font-weight: 900; letter-spacing: -.04em; line-height: 1.12; color: var(--ink); text-shadow: .05em .05em 0 rgba(var(--accent-rgb), .38); }
+  .b .title.long { font-size: clamp(22px, 2.4vw, 30px); font-weight: 850; line-height: 1.4; text-shadow: .045em .05em 0 rgba(var(--accent-rgb), .32); }
+
+  /* C. 매거진 세리프 (영문만 Georgia, 한글은 Pretendard) */
+  .c .eyebrow { display: inline-flex; align-items: baseline; gap: 8px; color: var(--accent-text); font-size: 12.5px; font-weight: 700; letter-spacing: .04em; }
+  .c .eyebrow i { font-family: Georgia, "Times New Roman", serif; font-size: 17px; font-weight: 400; letter-spacing: 0; }
+  .c .eyebrow::after { content: ""; align-self: center; width: 40px; height: 1px; background: currentColor; }
+  .c .title { font-family: Georgia, "Times New Roman", var(--font); font-size: clamp(32px, 4.8vw, 58px); font-weight: 700; letter-spacing: -.02em; line-height: 1.08; }
+  .c .title.long { font-family: var(--font); font-size: clamp(22px, 2.4vw, 30px); font-weight: 700; letter-spacing: -.035em; line-height: 1.4; }
+  .c .title.long b { font-family: Georgia, "Times New Roman", serif; font-style: italic; font-weight: 400; color: var(--accent-text); }
+
+  .hidden-long .long-hero { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>오늘의 한 장 글자 꾸밈</h1>
+  <p class="lead">2026-12-01 · 대상 <code>components/HomeHero.tsx</code>의 "오늘의 한 장" 라벨(<code>.home-hero-eyebrow</code>)과 제목(<code>.home-hero-title</code>). 짧은 영문 제목과 긴 한글 제목을 함께 놓았습니다. 새 글꼴 파일은 받지 않고 앱에 있는 Pretendard와 PC 기본 글꼴만 씁니다. 모두 CSS만 바뀌어 저사양 PC 부담은 없습니다.</p>
+
+  <div class="toolbar">
+    <label><input type="checkbox" id="cherry"> 체리 강조색으로 보기</label>
+    <span class="note" style="margin:0">지금 스크린샷의 초록 대신 기본 체리색일 때 모습</span>
+  </div>
+
+  <h2 class="opt">지금</h2>
+  <div class="pair now">
+    <div class="hero"><div class="hero-body"><span class="eyebrow">오늘의 한 장</span><span class="person">◎ 아일릿 앨범 보기</span><h3 class="title">NOT ME</h3><div class="actions"><button class="btn primary">▶ 지금 보기</button><button class="btn">♡ 즐겨찾기</button></div></div><div class="card"><div class="ph"></div><div class="cap"></div></div></div>
+    <div class="hero long-hero"><div class="hero-body"><span class="eyebrow">오늘의 한 장</span><span class="person">◎ 프로미스나인 앨범 보기</span><h3 class="title long">감탄이 나오는 실물 이나경 [프로미스나인 나경]</h3><div class="actions"><button class="btn primary">▶ 지금 보기</button><button class="btn">♡ 즐겨찾기</button></div></div><div class="card"><div class="ph"></div><div class="cap"></div></div></div>
+  </div>
+
+  <h2 class="opt">A. 도장 라벨 + 형광펜 제목 <span class="tag rec">추천</span></h2>
+  <p class="desc">"오늘의 한 장"은 살짝 기운 도장 라벨로, 제목은 더 굵게 하고 아래쪽에 강조색 형광펜을 칠합니다. 포토카드 바인더(도장·스티커·마스킹테이프)와 같은 손작업 느낌이고, 한글 긴 제목도 두 줄 모두 형광펜이 따라가 잘 읽힙니다.</p>
+  <div class="pair a">
+    <div class="hero"><div class="hero-body"><span class="eyebrow">오늘의 한 장</span><span class="person">◎ 아일릿 앨범 보기</span><h3 class="title"><span>NOT ME</span></h3><div class="actions"><button class="btn primary">▶ 지금 보기</button><button class="btn">♡ 즐겨찾기</button></div></div><div class="card"><div class="ph"></div><div class="cap"></div></div></div>
+    <div class="hero long-hero"><div class="hero-body"><span class="eyebrow">오늘의 한 장</span><span class="person">◎ 프로미스나인 앨범 보기</span><h3 class="title long"><span>감탄이 나오는 실물 이나경 [프로미스나인 나경]</span></h3><div class="actions"><button class="btn primary">▶ 지금 보기</button><button class="btn">♡ 즐겨찾기</button></div></div><div class="card"><div class="ph"></div><div class="cap"></div></div></div>
+  </div>
+
+  <h2 class="opt">B. 레트로 스티커 글자 <span class="tag">선택</span></h2>
+  <p class="desc">제목 뒤에 강조색 그림자를 살짝 비껴 겹쳐 스티커·포스터처럼 떠 보이게 하고, 라벨은 찢은 테이프 모양으로 붙입니다. 가장 경쾌하지만 긴 한글 제목에서는 그림자 때문에 글자가 조금 무거워 보입니다.</p>
+  <div class="pair b">
+    <div class="hero"><div class="hero-body"><span class="eyebrow">오늘의 한 장</span><span class="person">◎ 아일릿 앨범 보기</span><h3 class="title">NOT ME</h3><div class="actions"><button class="btn primary">▶ 지금 보기</button><button class="btn">♡ 즐겨찾기</button></div></div><div class="card"><div class="ph"></div><div class="cap"></div></div></div>
+    <div class="hero long-hero"><div class="hero-body"><span class="eyebrow">오늘의 한 장</span><span class="person">◎ 프로미스나인 앨범 보기</span><h3 class="title long">감탄이 나오는 실물 이나경 [프로미스나인 나경]</h3><div class="actions"><button class="btn primary">▶ 지금 보기</button><button class="btn">♡ 즐겨찾기</button></div></div><div class="card"><div class="ph"></div><div class="cap"></div></div></div>
+  </div>
+
+  <h2 class="opt">C. 매거진 세리프 <span class="tag">선택</span></h2>
+  <p class="desc">글꼴 자체를 바꿉니다. 영문 제목은 잡지 표지 같은 세리프(Georgia), 라벨은 기울인 세리프 "Today's pick"을 붙입니다. 한글은 PC에 쓸 만한 세리프 글꼴이 없어(바탕체는 오래된 느낌) 지금 글꼴 그대로라, 한글 제목에서는 차이가 작습니다.</p>
+  <div class="pair c">
+    <div class="hero"><div class="hero-body"><span class="eyebrow"><i>Today's pick</i>오늘의 한 장</span><span class="person">◎ 아일릿 앨범 보기</span><h3 class="title">NOT ME</h3><div class="actions"><button class="btn primary">▶ 지금 보기</button><button class="btn">♡ 즐겨찾기</button></div></div><div class="card"><div class="ph"></div><div class="cap"></div></div></div>
+    <div class="hero long-hero"><div class="hero-body"><span class="eyebrow"><i>Today's pick</i>오늘의 한 장</span><span class="person">◎ 프로미스나인 앨범 보기</span><h3 class="title long">감탄이 나오는 실물 이나경 [프로미스나인 나경]</h3><div class="actions"><button class="btn primary">▶ 지금 보기</button><button class="btn">♡ 즐겨찾기</button></div></div><div class="card"><div class="ph"></div><div class="cap"></div></div></div>
+  </div>
+
+  <h2 class="opt">비교</h2>
+  <table>
+    <tr><th></th><th>A. 도장 + 형광펜</th><th>B. 레트로 스티커</th><th>C. 매거진 세리프</th></tr>
+    <tr><td>바뀌는 느낌</td><td>손으로 꾸민 다이어리</td><td>포스터·스티커, 가장 경쾌</td><td>잡지 표지, 차분</td></tr>
+    <tr><td>한글 긴 제목</td><td>잘 읽힘 (두 줄 모두 형광펜)</td><td>조금 무거워 보임</td><td>지금과 거의 같음</td></tr>
+    <tr><td>강조색 따라가기</td><td>예 (테마 스튜디오 색)</td><td>예</td><td>라벨만</td></tr>
+    <tr><td>고칠 곳</td><td>CSS + 제목을 <code>&lt;span&gt;</code>으로 감싸기</td><td>CSS만</td><td>CSS + 라벨에 영문 한 줄</td></tr>
+  </table>
+  <h2 class="opt">적용 현황 (2026-12-01)</h2>
+  <p class="desc"><b>A안 적용.</b> <code>app/globals.css</code>의 <code>.home-hero-eyebrow</code>(도장 라벨)·<code>.home-hero-title-mark</code>(형광펜), <code>components/HomeHero.tsx</code>(라벨 앞 ✦, 제목 글자 span). 라벨 글꼴은 <code>mz-experience.css</code>의 고정폭 글꼴보다 우선해 본문 글꼴을 씁니다. 강조색은 테마 스튜디오 색을 그대로 따라갑니다.</p>
+  <p class="note">휴대폰(좁은 화면)에서는 같은 꾸밈을 글자 크기만 줄여 씁니다. 화면 낭독기가 읽는 제목 글자는 바뀌지 않습니다(C의 "Today's pick"은 꾸밈으로 숨김).</p>
+</div>
+<script>
+  document.getElementById("cherry").addEventListener("change", e => document.body.classList.toggle("cherry", e.target.checked));
+</script>
+</body>
+</html>

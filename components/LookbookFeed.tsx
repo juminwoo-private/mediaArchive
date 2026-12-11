@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import Icon from "@/components/Icon";
@@ -20,21 +20,55 @@ function LookbookCard({ photo }: { photo: LookbookPhoto }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const panelId = useId();
+  const photoRef = useRef<HTMLDivElement>(null);
   const detail = photo.hotspots.find(item => item.id === (hovered ?? selected));
   const person = photo.media.person?.name;
   const date = formatMediaDate(photo.media.recordedAt);
   const timestamp = formatDuration(photo.timeSec);
   const playHref = `/play/${photo.media.id}?t=${photo.timeSec}`;
 
+  useEffect(() => {
+    if (selected === null && hovered === null) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!photoRef.current?.contains(event.target as Node)) {
+        setSelected(null);
+        setHovered(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSelected(null);
+        setHovered(null);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [selected, hovered]);
+
   return (
     <article className={styles.card}>
-      <div className={styles.photo} onPointerLeave={() => setHovered(null)} onKeyDown={event => {
-        if (event.key === "Escape" && detail) {
-          setSelected(null);
-          setHovered(null);
-          event.stopPropagation();
-        }
-      }}>
+      <div
+        ref={photoRef}
+        className={styles.photo}
+        onPointerLeave={() => setHovered(null)}
+        onClick={event => {
+          if (event.target === event.currentTarget || (event.target as HTMLElement).tagName === "IMG") {
+            setSelected(null);
+            setHovered(null);
+          }
+        }}
+        onKeyDown={event => {
+          if (event.key === "Escape" && detail) {
+            setSelected(null);
+            setHovered(null);
+            event.stopPropagation();
+          }
+        }}
+      >
         <Image src={`/api/media/${photo.media.id}/outfits/${photo.id}`} alt={person ? `${person}의 착장` : "영상에서 저장한 착장"} width={960} height={540} unoptimized sizes="(max-width: 560px) 100vw, (max-width: 950px) 50vw, 33vw" />
         {photo.hotspots.map(({ id, bounds, name, category }, index) => (
           <button key={id} type="button" className={styles.dot} aria-label={`${index + 1}번 ${name || category}`}
@@ -53,7 +87,17 @@ function LookbookCard({ photo }: { photo: LookbookPhoto }) {
               <span>{detail.category} · {OUTFIT_STATUS[detail.status]}</span>
               <strong>{[detail.brand, detail.name].filter(Boolean).join(" · ") || detail.category}</strong>
             </div>
-            <Link href={playHref} aria-label={`${timestamp}부터 영상 보기`}><Icon name="play" size={16} />영상 보기</Link>
+            <div className={styles.popoverActions}>
+              <Link href={playHref} aria-label={`${timestamp}부터 영상 보기`}><Icon name="play" size={16} />영상 보기</Link>
+              <button
+                type="button"
+                className={styles.closeBtn}
+                aria-label="착장 정보 닫기"
+                onClick={() => { setSelected(null); setHovered(null); }}
+              >
+                <Icon name="x" size={15} />
+              </button>
+            </div>
           </div>
         )}
       </div>

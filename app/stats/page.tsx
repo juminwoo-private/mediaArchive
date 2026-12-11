@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
-import { getThumbnailSrc } from "@/lib/media-url";
+import { getThumbnailSrc, personImageSrc } from "@/lib/media-url";
 import Icon from "@/components/Icon";
+import PersonThumbnail from "@/components/PersonThumbnail";
 import LoginRequired from "@/components/LoginRequired";
 import WatchHeatmap from "@/components/WatchHeatmap";
 import StatsRecapExporter from "@/components/StatsRecapExporter";
@@ -22,7 +22,8 @@ const TOP_PERSONS = 3;
 interface PersonRank {
   name: string;
   count: number;
-  cover: string | null;
+  photo: string | null;
+  thumbnail: string | null;
 }
 
 export default async function StatsPage() {
@@ -39,7 +40,7 @@ export default async function StatsPage() {
     prisma.watchProgress.findMany({
       where: { userId: user.id, media: visible },
       orderBy: { updatedAt: "desc" },
-      include: { media: { select: { id: true, thumbnailPath: true, person: { select: { name: true } } } } },
+      include: { media: { select: { id: true, thumbnailPath: true, person: { select: { id: true, name: true, profileImage: true } } } } },
     }),
     prisma.favorite.count({ where: { userId: user.id, media: visible } }),
     prisma.playlist.count({ where: { userId: user.id } }),
@@ -74,11 +75,12 @@ export default async function StatsPage() {
   // 이번 달 가장 많이 본 인물 (최근 본 순으로 돌기 때문에 표지는 가장 최근 본 영상)
   const ranks = new Map<string, PersonRank>();
   for (const p of progress) {
-    const name = p.media.person?.name;
-    if (!name || p.updatedAt < monthStart) continue;
-    const rank = ranks.get(name) ?? { name, count: 0, cover: getThumbnailSrc(p.media.id, p.media.thumbnailPath) };
+    const person = p.media.person;
+    if (!person || p.updatedAt < monthStart) continue;
+    const rank = ranks.get(person.id) ?? { name: person.name, count: 0, photo: personImageSrc(person), thumbnail: null };
+    rank.thumbnail ??= getThumbnailSrc(p.media.id, p.media.thumbnailPath);
     rank.count++;
-    ranks.set(name, rank);
+    ranks.set(person.id, rank);
   }
   const topPersons = [...ranks.values()].sort((a, b) => b.count - a.count).slice(0, TOP_PERSONS);
 
@@ -138,9 +140,7 @@ export default async function StatsPage() {
               <li key={person.name}>
                 <Link href={`/?person=${encodeURIComponent(person.name)}`} className="stats-rank">
                   <span className="stats-rank-no">{index + 1}</span>
-                  <span className="stats-rank-avatar">
-                    {person.cover ? <Image src={person.cover} alt="" fill unoptimized /> : person.name.charAt(0)}
-                  </span>
+                  <PersonThumbnail person={person} className="stats-rank-avatar" />
                   <span className="stats-rank-name">{person.name}</span>
                   <span className="stats-rank-count">{person.count}편</span>
                 </Link>

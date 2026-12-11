@@ -89,11 +89,21 @@ model Media {
   outfits       MediaOutfit[]
   reactions     MediaReaction[]
   searchFields  LibrarySearchField[]
+  importedSubtitles ImportedSubtitle[]
 
   @@index([deletedAt, isHidden, createdAt])
   @@index([deletedAt, isHidden, type, createdAt])
   @@index([personId])
   @@index([userId])
+}
+
+model ImportedSubtitle {
+  mediaId String
+  media   Media  @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  number  Int
+  vtt     String
+
+  @@id([mediaId, number])
 }
 
 model MediaReaction {

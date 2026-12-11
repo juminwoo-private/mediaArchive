@@ -144,3 +144,45 @@ test("여러 개 다시 받기: 수정 권한·원본 주소가 있고 대기 �
   assert.deepEqual(replaced, [["mine", "/media/new-3.mp4"]]);
   assert.equal(await db.media.count(), mediaCount); // 새 영상을 만들지 않는다
 });
+
+test("대기 중 원본 주소가 바뀌면 이전 링크를 다운로드하지 않는다", async () => {
+  const job = await addJob("stale-source", "2026-01-03T00:00:00Z", {
+    url: "https://example.com/previous", options: JSON.stringify({ replaceMediaId: "mine" }),
+  });
+  const count = downloads.length;
+  queue.kickQueue();
+  await waitFor(async () => (await jobStatus(job.id)) === "FAILED");
+  const failed = await db.downloadJob.findUnique({ where: { id: job.id } });
+  assert.match(failed.error, /원본 주소가 변경/);
+  assert.equal(downloads.length, count);
+});
+
+test("링크 영상 소장 작업은 재요청·페이지 이탈 뒤에도 매니저에서 대기부터 완료까지 한 건으로 보인다", async () => {
+  const auth = { getSessionUser: async () => owner, canEditMedia: () => true };
+  const load = modules({ "@/lib/prisma": { prisma: db }, "@/lib/download-queue": queue, "@/lib/api-auth": auth });
+  const route = load("app/api/media/[id]/redownload/route.ts");
+  const manager = load("app/api/downloads/route.ts");
+  const id = "link-to-file";
+  await db.media.create({ data: { id, filePath: "", title: "링크 영상", type: "VIDEO", sourceUrl: "https://example.com/link.mp4", userId: owner.id } });
+  const submit = () => route.POST(new Request("http://local", { method: "POST" }), { params: Promise.resolve({ id }) });
+  const matching = async () => (await (await manager.GET()).json()).jobs.filter(job => job.mediaId === id);
+  queue.setQueuePaused(true);
+  const first = await submit();
+  const second = await submit();
+  await first.body.cancel();
+  await second.body.cancel();
+  let jobs = await matching();
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].status, "QUEUED");
+  assert.equal(jobs[0].title, "링크 영상");
+  const startCount = downloads.length;
+  queue.setQueuePaused(false);
+  await waitFor(() => downloads.length === startCount + 1);
+  assert.equal((await matching())[0].status, "RUNNING");
+  releaseDownload();
+  await waitFor(async () => (await jobStatus(jobs[0].id)) === "DONE");
+  jobs = await matching();
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].status, "DONE");
+  assert.equal(jobs[0].progress, 100);
+});

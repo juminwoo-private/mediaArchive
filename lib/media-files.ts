@@ -23,13 +23,19 @@ export interface SubtitleFile {
 }
 
 /** 영상 파일과 같은 이름으로 저장된 자막(`영상이름.ko.vtt`)을 찾는다 */
-export function findSubtitleFiles(videoPath: string): SubtitleFile[] {
+export function findSubtitleFiles(videoPath: string, directoryEntries?: Map<string, string[]>): SubtitleFile[] {
+  if (!videoPath.trim()) return [];
   const fullPath = resolveMediaPath(videoPath);
   const dir = path.dirname(fullPath);
   const base = path.basename(fullPath, path.extname(fullPath));
-  if (!fs.existsSync(/* turbopackIgnore: true */ dir)) return [];
-  return fs.readdirSync(/* turbopackIgnore: true */ dir)
-    .filter(name => name.startsWith(`${base}.`) && SUBTITLE_FILE.test(name))
+  let entries = directoryEntries?.get(dir);
+  if (!entries) {
+    entries = fs.existsSync(/* turbopackIgnore: true */ dir) ? fs.readdirSync(/* turbopackIgnore: true */ dir) : [];
+    directoryEntries?.set(dir, entries);
+  }
+  const prefix = `${process.platform === "win32" ? base.toLowerCase() : base}.`;
+  return entries
+    .filter(name => (process.platform === "win32" ? name.toLowerCase() : name).startsWith(prefix) && name.slice(base.length).match(SUBTITLE_FILE)?.index === 0)
     .map(name => {
       const lang = name.slice(base.length + 1, -".vtt".length);
       const baseLang = lang.split(/[-_]/)[0].toLowerCase();
@@ -81,9 +87,9 @@ export function deleteDerivedFiles(videoPath: string) {
 }
 
 /** 영상 파일, 로컬 썸네일, 같은 이름의 자막·미리보기·720p 사본을 지운다 */
-export function mediaDeletionPaths(media: { filePath: string | null; thumbnailPath: string | null }) {
+export function mediaDeletionPaths(media: { filePath: string | null; thumbnailPath: string | null }, directoryEntries?: Map<string, string[]>) {
   const files: string[] = [];
-  if (media.filePath) files.push(resolveMediaPath(media.filePath), previewImagePath(media.filePath), lowQualityPath(media.filePath), autoSubtitleStatePath(media.filePath), ...findSubtitleFiles(media.filePath).map(sub => sub.fullPath));
+  if (media.filePath) files.push(resolveMediaPath(media.filePath), previewImagePath(media.filePath), lowQualityPath(media.filePath), autoSubtitleStatePath(media.filePath), ...findSubtitleFiles(media.filePath, directoryEntries).map(sub => sub.fullPath));
   if (media.thumbnailPath && !/^https?:/i.test(media.thumbnailPath)) files.push(resolveMediaPath(media.thumbnailPath));
   return [...new Set(files)];
 }

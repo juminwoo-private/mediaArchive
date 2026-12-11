@@ -102,11 +102,11 @@
   .home-hero-sleeve[data-tracking] .home-hero-media::after { opacity: 0.65; }
 
   /* Lift a portrait slightly out of the row, like picking a card from a binder. */
-  .story-list li { --fan-angle: -3deg; }
-  .story-list li:nth-child(even) { --fan-angle: 3deg; }
-  .story-photo { transform-origin: center 90%; transition: transform 230ms var(--ease-out); }
-  .story-list:not(.is-dragging) .story:is(:hover, :focus-visible) .story-photo {
-    transform: translateY(-2px) rotate(var(--fan-angle));
+  .story-list li { --fan-angle: -2deg; }
+  .story-list li:nth-child(even) { --fan-angle: 2deg; }
+  .story { transform-origin: center 90%; }
+  .story-list:not(.is-dragging) .story:is(:hover, :focus-visible) {
+    transform: translateY(-3px) rotate(var(--fan-angle));
   }
   .story-list.is-dragging .story { transform: none; }
 

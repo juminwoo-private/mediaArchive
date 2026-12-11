@@ -39,6 +39,14 @@ export const RESOLUTION_FILTERS = [
 
 export type ResolutionFilter = (typeof RESOLUTION_FILTERS)[number]["value"];
 
+// 저장 방식(로컬 소장 파일 / 링크 전용) 필터
+export const SOURCE_FILTERS = [
+  { value: "local", label: "소장 파일" },
+  { value: "link", label: "링크 전용" },
+] as const;
+
+export type SourceFilter = (typeof SOURCE_FILTERS)[number]["value"];
+
 export interface LibraryFilter {
   /** 최근 N일 이내 추가 (스마트 목록). 0 또는 생략 = 전체 */
   days?: number;
@@ -52,9 +60,11 @@ export interface LibraryFilter {
   watched: WatchState | "";
   /** 해상도로 거르기 ("" = 전체) */
   res: ResolutionFilter | "";
+  /** 저장 방식으로 거르기 ("" = 전체) */
+  source: SourceFilter | "";
 }
 
-export const EMPTY_FILTER: LibraryFilter = { q: "", person: "", tag: "", sort: DEFAULT_SORT, fav: false, watched: "", res: "" };
+export const EMPTY_FILTER: LibraryFilter = { q: "", person: "", tag: "", sort: DEFAULT_SORT, fav: false, watched: "", res: "", source: "" };
 
 export interface FilterableMedia {
   title: string;
@@ -65,6 +75,8 @@ export interface FilterableMedia {
   durationSec?: number | null;
   fileSize?: number | null;
   height?: number | null;
+  isExternal?: boolean;
+  filePath?: string | null;
   isFavorite?: boolean;
   watchState?: WatchState;
   person?: { name: string } | null;
@@ -92,6 +104,10 @@ function isResolutionFilter(value: string): value is ResolutionFilter {
   return RESOLUTION_FILTERS.some(o => o.value === value);
 }
 
+function isSourceFilter(value: string): value is SourceFilter {
+  return SOURCE_FILTERS.some(o => o.value === value);
+}
+
 function firstParam(params: SearchParamsRecord, key: string): string {
   const value = params[key];
   return (Array.isArray(value) ? value[0] : value) ?? "";
@@ -102,6 +118,7 @@ export function parseLibraryFilter(params: SearchParamsRecord): LibraryFilter {
   const sort = firstParam(params, "sort");
   const watched = firstParam(params, "watched");
   const res = firstParam(params, "res");
+  const source = firstParam(params, "source");
   return {
     ...(Number(firstParam(params, "days")) > 0 ? { days: Math.min(3650, Math.floor(Number(firstParam(params, "days")))) } : {}),
     q: firstParam(params, "q"),
@@ -111,6 +128,7 @@ export function parseLibraryFilter(params: SearchParamsRecord): LibraryFilter {
     fav: firstParam(params, "fav") === "1",
     watched: isWatchState(watched) ? watched : "",
     res: isResolutionFilter(res) ? res : "",
+    source: isSourceFilter(source) ? source : "",
   };
 }
 
@@ -124,6 +142,7 @@ export function toLibraryQuery(filter: LibraryFilter, extra: Record<string, stri
   if (filter.fav) params.set("fav", "1");
   if (filter.watched) params.set("watched", filter.watched);
   if (filter.res) params.set("res", filter.res);
+  if (filter.source) params.set("source", filter.source);
   if (filter.sort !== DEFAULT_SORT) params.set("sort", filter.sort);
   for (const [key, value] of Object.entries(extra)) params.set(key, value);
   const query = params.toString();
@@ -171,6 +190,11 @@ export function filterAndSortMedia<T extends FilterableMedia>(list: T[], filter:
     if (filter.fav && !m.isFavorite) return false;
     if (filter.watched && m.watchState !== filter.watched) return false;
     if (res && !(m.height && m.height >= res.min && m.height <= res.max)) return false;
+    if (filter.source) {
+      const external = m.isExternal ?? !(m.filePath && m.filePath.trim());
+      if (filter.source === "link" && !external) return false;
+      if (filter.source === "local" && external) return false;
+    }
     if (filter.person && m.person?.name !== filter.person) return false;
     if (filter.tag && !m.tags?.some(mt => mt.tag.name === filter.tag)) return false;
     if (terms.length === 0) return true;

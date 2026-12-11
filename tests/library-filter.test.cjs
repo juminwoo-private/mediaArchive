@@ -106,3 +106,16 @@ test("여러 링크 입력: 빈 줄·중복은 한 번만, 링크가 아닌 줄�
   );
   assert.deepEqual(parseUrlList(""), { urls: [], invalid: 0 });
 });
+
+test("저장 방식(소장 파일/링크 전용) 필터로 거르고 쿼리로 왕복한다", () => {
+  const list = [
+    media("loc", { isExternal: false, filePath: "/media/loc.mp4" }),
+    media("lnk", { isExternal: true, filePath: "" }),
+  ];
+  assert.deepEqual(ids(filterAndSortMedia(list, { ...EMPTY_FILTER, source: "local" })), ["loc"]);
+  assert.deepEqual(ids(filterAndSortMedia(list, { ...EMPTY_FILTER, source: "link" })), ["lnk"]);
+
+  const filter = { ...EMPTY_FILTER, source: "link" };
+  assert.deepEqual(parseLibraryFilter(Object.fromEntries(new URLSearchParams(toLibraryQuery(filter)))), filter);
+  assert.equal(parseLibraryFilter({ source: "cloud" }).source, "");
+});

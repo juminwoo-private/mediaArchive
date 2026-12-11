@@ -28,6 +28,7 @@ test("자막 불러오기는 편집 권한을 확인하며 기존 번역을 보�
     const video = path.join(dir, "영상.mp4"); fs.writeFileSync(video, "video");
     const existing = path.join(dir, "영상.ko-auto.vtt"); fs.writeFileSync(existing, "기존 번역");
     let user = { id: "owner" }, canEdit = true, visible = true, where;
+    const stored = [];
     const route = modules({
       "@/lib/prisma": { prisma: { media: { findFirst: async query => { where = query.where; return visible ? { id: "video", filePath: video, userId: "owner" } : null; } } } },
       "@/lib/api-auth": {
@@ -36,6 +37,7 @@ test("자막 불러오기는 편집 권한을 확인하며 기존 번역을 보�
       },
       "@/lib/media-visibility": { visibleMediaWhere: current => ({ visibleTo: current.id }) },
       "@/lib/media-files": { resolveMediaPath: value => value },
+      "@/lib/imported-subtitles": { storeImportedSubtitle: async (media, vtt) => stored.push({ mediaId: media.id, vtt }) },
     })("app/api/media/[id]/subtitles/import/route.ts");
     const post = (name = "test.srt", content = sample) => {
       const body = new FormData(); body.append("file", new File([content], name));
@@ -49,12 +51,10 @@ test("자막 불러오기는 편집 권한을 확인하며 기존 번역을 보�
     const first = await post(); assert.equal(first.status, 200);
     const info = await first.json(); assert.equal(info.lang, "und-import1"); assert.equal(info.count, 2);
     assert.deepEqual(where, { id: "video", AND: { visibleTo: "owner" } });
-    assert.match(fs.readFileSync(path.join(dir, "영상.und-import1.vtt"), "utf8"), /안녕하세요/);
+    assert.deepEqual(stored.map(item => item.mediaId), ["video"]);
+    assert.match(stored[0].vtt, /안녕하세요/);
     const second = await post(); assert.equal((await second.json()).lang, "und-import2");
     assert.equal(fs.readFileSync(existing, "utf8"), "기존 번역");
-    const { findSubtitleFiles } = modules()("lib/media-files.ts");
-    const tracks = findSubtitleFiles(video);
-    assert.equal(tracks.find(track => track.lang === "und-import1")?.label, "불러온 자막 1");
-    assert.equal(tracks.find(track => track.lang === "und-import2")?.label, "불러온 자막 2");
+    assert.equal(stored.length, 2);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

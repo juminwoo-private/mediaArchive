@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -30,6 +30,7 @@ const LINKS: NavLink[] = [
   { href: "/lookbook", label: "무대 룩북", icon: "image" },
   { href: "/versus", label: "무대 VS", icon: "zap", inUserMenu: true },
   { href: "/discover", label: "영상 탐색", icon: "search" },
+  { href: "/assistant", label: "AI 큐레이터", icon: "sparkles" },
   { href: "/playlists", label: "재생목록", icon: "listVideo", access: "user" },
   { href: "/stats", label: "나의 리포트", icon: "barChart", access: "user", inUserMenu: true },
   { href: "/downloads", label: "다운로드", icon: "download", access: "user", inUserMenu: true },
@@ -55,11 +56,31 @@ export default function Nav() {
   const drawerRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!menuOpen) return;
+    const alignDropdown = () => {
+      const wrap = menuRef.current;
+      const drop = dropdownRef.current;
+      if (!wrap || !drop) return;
+      const rect = wrap.getBoundingClientRect();
+      const dropW = drop.offsetWidth || 192;
+      const preferredLeft = rect.right - dropW;
+      const maxLeft = Math.max(12, window.innerWidth - dropW - 12);
+      const clampedLeft = Math.max(12, Math.min(maxLeft, preferredLeft));
+      drop.style.left = `${clampedLeft - rect.left}px`;
+      drop.style.right = "auto";
+    };
+    alignDropdown();
+    window.addEventListener("resize", alignDropdown);
+    return () => window.removeEventListener("resize", alignDropdown);
+  }, [menuOpen]);
 
   const links = LINKS.filter(link =>
     !link.access || (link.access === "user" ? Boolean(session) : session?.role === "ADMIN")
   );
-  const headerLinks = links.filter(link => TAB_HREFS.has(link.href) || link.href === "/discover" || link.href === "/lookbook");
+  const headerLinks = links.filter(link => TAB_HREFS.has(link.href) || link.href === "/discover" || link.href === "/lookbook" || link.href === "/assistant");
   const userMenuLinks = links.filter(link => link.inUserMenu);
   // 모바일 하단 탭은 탐색·시청 중심으로 두고, 추가·관리는 메뉴에서 연다.
   const tabLinks = links.filter(link => TAB_HREFS.has(link.href));
@@ -197,7 +218,7 @@ export default function Nav() {
                 <Icon name="chevronDown" size={14} />
               </button>
               {menuOpen && (
-                <div id="user-menu" className="nav-user-dropdown">
+                <div id="user-menu" ref={dropdownRef} className="nav-user-dropdown">
                   {userMenuLinks.map(link => (
                     <Link
                       key={link.href}
@@ -242,6 +263,11 @@ export default function Nav() {
         )}
       </nav>
       <div className="nav-quick-tools">
+        {session && (
+          <Link href="/add" className="icon-btn hide-desktop" aria-label="영상 추가" title="영상 추가">
+            <Icon name="plus" size={18} strokeWidth={2.4} />
+          </Link>
+        )}
         <ThemeQuickSwitch />
         <CommandPalette loggedIn={Boolean(session)} />
       </div>

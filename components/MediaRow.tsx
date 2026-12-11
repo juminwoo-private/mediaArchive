@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import MediaCard from "@/components/MediaCard";
 import Icon, { type IconName } from "@/components/Icon";
 import type { HomeRowKind } from "@/lib/home-feed";
@@ -13,6 +14,15 @@ const ROW_ICONS: Record<HomeRowKind, IconName> = {
   favorites: "heart",
   popular: "eye",
   unwatched: "sparkles",
+};
+
+const ROW_KICKERS: Record<HomeRowKind | "related", string> = {
+  latest: "NEW ARRIVALS",
+  person: "ARTIST PICK",
+  favorites: "FAVORITES",
+  popular: "MOST PLAYED",
+  unwatched: "UNWATCHED",
+  related: "UP NEXT",
 };
 
 interface MediaRowProps {
@@ -55,23 +65,39 @@ export default function MediaRow({ kind, title, items, isNew }: MediaRowProps) {
   return (
     <section className={`media-row media-row-${kind}`} id={kind === "latest" ? "new-videos" : undefined} aria-labelledby={headingId}>
       <div className="collection-section-head">
-        <h2 className="section-title" id={headingId}>
-          <Icon name={kind === "related" ? "listVideo" : ROW_ICONS[kind]} size={18} />
-          {title}
-        </h2>
-        <div className="collection-rail-controls" aria-label={`${title} 목록 이동`}>
-          <button type="button" className="icon-btn" disabled={!edges.previous} onClick={() => scroll(-1)} aria-label={`${title} 이전 영상들`}>
-            <Icon name="chevronLeft" size={17} />
-          </button>
-          <button type="button" className="icon-btn" disabled={!edges.next} onClick={() => scroll(1)} aria-label={`${title} 다음 영상들`}>
-            <Icon name="chevronRight" size={17} />
-          </button>
+        <div className="section-head-stack">
+          <span className="section-kicker">{ROW_KICKERS[kind]}</span>
+          <h2 className="section-title" id={headingId}>
+            <Icon name={kind === "related" ? "listVideo" : ROW_ICONS[kind]} size={18} />
+            {title}
+          </h2>
+        </div>
+        <div className="section-head-right">
+          {kind === "latest" && (
+            <Link href="/library" className="section-more-link">
+              전체 보기 <Icon name="chevronRight" size={14} />
+            </Link>
+          )}
+          <div className="collection-rail-controls" aria-label={`${title} 목록 이동`}>
+            <button type="button" className="icon-btn" disabled={!edges.previous} onClick={() => scroll(-1)} aria-label={`${title} 이전 영상들`}>
+              <Icon name="chevronLeft" size={17} />
+            </button>
+            <button type="button" className="icon-btn" disabled={!edges.next} onClick={() => scroll(1)} aria-label={`${title} 다음 영상들`}>
+              <Icon name="chevronRight" size={17} />
+            </button>
+          </div>
         </div>
       </div>
-      <ul ref={railRef} className={`media-row-list${dragging ? " is-dragging" : ""}`} {...handlers}>
+      <ul
+        ref={railRef}
+        className={`media-row-list${dragging ? " is-dragging" : ""}`}
+        data-fade-left={edges.previous ? "true" : undefined}
+        data-fade-right={edges.next ? "true" : undefined}
+        {...handlers}
+      >
         {items.map(media => (
           <li key={media.id}>
-            <MediaCard media={media} variant={kind === "related" ? "library" : "feed"} isNew={isNew?.(media) ?? false} />
+            <MediaCard media={media} variant={kind === "related" ? "library" : "feed"} isNew={isNew?.(media) ?? false} showAdded={kind === "latest"} />
           </li>
         ))}
       </ul>

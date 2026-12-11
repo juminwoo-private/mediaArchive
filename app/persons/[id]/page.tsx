@@ -10,11 +10,12 @@ import { EMPTY_FILTER, toLibraryQuery } from "@/lib/media-filter";
 import { getThumbnailSrc } from "@/lib/media-url";
 import { isExternalLinkPath } from "@/lib/external-media";
 import Icon from "@/components/Icon";
-import MediaCard from "@/components/MediaCard";
 import PersonAvatar from "@/components/PersonAvatar";
 import PersonPhotoEditor from "@/components/PersonPhotoEditor";
 import PersonProfile from "@/components/PersonProfile";
 import ArtistAlbums from "@/components/ArtistAlbums";
+import PersonRandomButton from "@/components/PersonRandomButton";
+import { featuredMusic } from "@/lib/featured-caption";
 import { getPersonProfile } from "@/lib/person-profile";
 import { isFollowingArtist } from "@/lib/artist-follow";
 import { detectAnniversaries } from "@/lib/anniversary";
@@ -40,7 +41,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
   const person = await getPerson(id);
   if (!person) notFound();
 
-  const [media, profile, following] = await Promise.all([
+  const [media, profile, following, rawPeers] = await Promise.all([
     prisma.media.findMany({
       where: { personId: id, AND: visibleMediaWhere(user) },
       orderBy: { createdAt: "desc" },
@@ -68,7 +69,26 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
     }),
     getPersonProfile(id),
     user ? isFollowingArtist(user.id, id) : Promise.resolve(null),
+    prisma.person.findMany({
+      where: { id: { not: id }, medias: { some: visibleMediaWhere(user) } },
+      select: {
+        id: true,
+        name: true,
+        profileImage: true,
+        _count: { select: { medias: { where: visibleMediaWhere(user) } } },
+        medias: {
+          where: visibleMediaWhere(user),
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          select: { id: true, thumbnailPath: true },
+        },
+      },
+      orderBy: { name: "asc" },
+    }),
   ]);
+  const otherPersons = [...rawPeers]
+    .sort((a, b) => b._count.medias - a._count.medias || a.name.localeCompare(b.name, "ko"))
+    .slice(0, 16);
   if (media.length === 0 && !isAdmin(user) && !user?.secretMode) {
     const anyHiddenOrDeleted = await prisma.media.count({ where: { personId: id } });
     if (anyHiddenOrDeleted > 0) notFound();
@@ -78,6 +98,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
   const items = media.map(m => ({
     id: m.id,
     title: m.title,
+    memo: m.memo,
     type: m.type,
     isExternal: isExternalLinkPath(m.filePath),
     thumbnailPath: m.thumbnailPath,
@@ -105,19 +126,38 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
   const latest = items[0];
   const cover = items.find(m => m.thumbnailPath);
   const videoCount = items.filter(m => m.type === "VIDEO" && !m.isExternal).length;
+  const uniqueSongs = new Set(media.map(m => featuredMusic(m.title, m.memo).song?.trim()).filter(Boolean));
+  const uniqueTags = new Set(media.flatMap(m => m.tags.map(t => t.tag.name)));
   const anniversaries = profile ? detectAnniversaries(profile.facts) : [];
   const showcaseItems = items.map(m => ({
     id: m.id,
     title: m.title,
+    memo: m.memo ?? null,
+    type: m.type,
+    isExternal: m.isExternal,
+    createdAt: new Date(m.createdAt).toISOString(),
     recordedAt: m.recordedAt ? new Date(m.recordedAt).toISOString() : null,
     thumbnailPath: m.thumbnailPath ?? null,
     durationSec: m.durationSec ?? null,
+    viewCount: m.viewCount,
+    width: m.width ?? null,
+    height: m.height ?? null,
+    userId: m.userId ?? null,
+    isHidden: m.isHidden,
     isFavorite: m.isFavorite,
+    progress: m.progress,
     watchState: m.watchState,
+    person: m.person,
+    tags: m.tags,
+    _count: m._count,
   }));
 
   return (
     <div className="person-page">
+      <Link href="/library" className="back-link">
+        <Icon name="arrowLeft" size={16} />
+        전체 보관함
+      </Link>
       <AnniversaryBanner personName={person.name} matches={anniversaries} />
       <header className="person-hero">
         <PersonAvatar
@@ -127,12 +167,6 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
         />
         <div className="person-hero-body">
           <h1 className="person-name">{person.name}</h1>
-          <p className="person-stats">
-            <span><strong>{items.length.toLocaleString()}</strong> 영상</span>
-            <span><strong>{views.toLocaleString()}</strong> 조회</span>
-            {user && <span><strong>{favorites.toLocaleString()}</strong> 즐겨찾기</span>}
-            {latest && <span>최근 추가 {new Date(latest.createdAt).toLocaleDateString("ko-KR")}</span>}
-          </p>
           <div className="person-actions">
             {query.albums !== "1" && <ArtistFollowButton personId={id} following={following} returnTo={`/persons/${encodeURIComponent(id)}`} />}
             {latest && (
@@ -141,6 +175,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
                 모두 재생
               </Link>
             )}
+            <PersonRandomButton mediaIds={items.map(m => m.id)} listQuery={listQuery} />
             {videoCount > 0 && (
               <Link href={`/shorts?person=${person.id}`} className="btn btn-secondary btn-sm">
                 <Icon name="smartphone" size={15} />
@@ -152,9 +187,52 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
               라이브러리에서 찾기
             </Link>
           </div>
+          <dl className="person-kpi-strip" aria-label="인물 통계">
+            <div>
+              <dt>영상</dt>
+              <dd>{items.length.toLocaleString()}</dd>
+            </div>
+            <div>
+              <dt>총 조회</dt>
+              <dd>{views.toLocaleString()}</dd>
+            </div>
+            <div>
+              <dt>{uniqueSongs.size > 0 ? "대표 곡" : "태그"}</dt>
+              <dd>{(uniqueSongs.size > 0 ? uniqueSongs.size : uniqueTags.size).toLocaleString()}</dd>
+            </div>
+            <div>
+              <dt>{user ? "즐겨찾기" : "최근 추가"}</dt>
+              <dd>{user ? favorites.toLocaleString() : (latest ? new Date(latest.createdAt).toLocaleDateString("ko-KR") : "—")}</dd>
+            </div>
+          </dl>
           {isAdmin(user) && <PersonPhotoEditor personId={person.id} hasPhoto={Boolean(person.profileImage)} />}
         </div>
       </header>
+
+      {otherPersons.length > 0 && (
+        <section className="person-peers" aria-label="다른 인물 바로 보기">
+          <div className="person-peers-head">
+            <h2 className="person-peers-title">다른 인물</h2>
+            <span className="person-peers-note">{otherPersons.length}명</span>
+          </div>
+          <ul className="person-peers-list">
+            {otherPersons.map(peer => {
+              const fallbackThumb = peer.medias[0]?.thumbnailPath
+                ? getThumbnailSrc(peer.medias[0].id, peer.medias[0].thumbnailPath)
+                : null;
+              return (
+                <li key={peer.id}>
+                  <Link href={`/persons/${encodeURIComponent(peer.id)}`} className="person-peer-card">
+                    <PersonAvatar person={peer} className="avatar person-peer-avatar" fallbackSrc={fallbackThumb} />
+                    <span className="person-peer-name">{peer.name}</span>
+                    <span className="person-peer-count">영상 {peer._count.medias}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       <Suspense key={JSON.stringify([query.albums, query.q, query.artist, query.album, query.albumPage])}
         fallback={<section id="artist-albums" className="card card-body" role="status">앨범 정보를 불러오는 중…</section>}>
@@ -174,19 +252,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
           <p className="empty-state-title">볼 수 있는 영상이 없습니다</p>
         </div>
       ) : (
-        <section aria-labelledby="person-media-title">
-          <h2 className="section-title" id="person-media-title">
-            <Icon name="film" size={18} />
-            영상
-          </h2>
-          <PersonMediaShowcase personName={person.name} items={showcaseItems} listQuery={listQuery}>
-            <div className="media-grid">
-              {items.map((m, index) => (
-                <MediaCard key={m.id} media={m} listQuery={listQuery} eager={index < 4} />
-              ))}
-            </div>
-          </PersonMediaShowcase>
-        </section>
+        <PersonMediaShowcase personName={person.name} items={showcaseItems} listQuery={listQuery} />
       )}
     </div>
   );

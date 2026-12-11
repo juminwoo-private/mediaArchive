@@ -14,6 +14,23 @@ export function formatStampDate(value: string | Date | null | undefined): string
   return `${two(date.getFullYear() % 100)}.${two(date.getMonth() + 1)}.${two(date.getDate())}`;
 }
 
+/** "새로 추가한 영상" 줄의 추가 시각: 오늘·어제·N일 전·N주 전, 한 달이 넘으면 날짜. fresh는 일주일 안 */
+export function formatAddedAgo(value: string | Date | null | undefined, now = new Date()): { text: string; fresh: boolean } | null {
+  const date = validMediaDate(value);
+  if (!date) return null;
+  // 시각이 아니라 달력 날짜로 센다 (어젯밤 11시에 추가한 영상은 "어제")
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.max(0, Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000));
+  const two = (n: number) => String(n).padStart(2, "0");
+  const text = days === 0 ? "오늘"
+    : days === 1 ? "어제"
+    : days < 7 ? `${days}일 전`
+    : days < 30 ? `${Math.floor(days / 7)}주 전`
+    : date.getFullYear() === now.getFullYear() ? `${two(date.getMonth() + 1)}.${two(date.getDate())}`
+    : formatStampDate(date);
+  return { text: `${text} 추가`, fresh: days < 7 };
+}
+
 function validMediaDate(value: string | Date | null | undefined): Date | null {
   if (!value) return null;
   const date = new Date(value);

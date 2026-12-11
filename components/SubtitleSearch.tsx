@@ -1,20 +1,49 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { formatDuration } from "@/lib/format-media";
 import Icon from "@/components/Icon";
 type Results = { results: { mediaId: string; title: string; startSec: number; original: string; translation: string }[]; total: number; page: number; pageSize: number };
 export default function SubtitleSearch({ compact = false }: { compact?: boolean }) {
   const [query, setQuery] = useState(""); const [data, setData] = useState<Results | null>(null); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (detailsRef.current && !detailsRef.current.contains(e.target as Node)) {
+        detailsRef.current.open = false;
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && detailsRef.current?.open) {
+        detailsRef.current.open = false;
+        detailsRef.current.querySelector("summary")?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
   const search = async (page = 0) => { setBusy(true); setError(""); try { const res = await fetch(`/api/library/subtitle-search?q=${encodeURIComponent(query)}&page=${page}`, { cache: "no-store" }); const result = await res.json(); if (!res.ok) throw new Error(result.error); setData(result); } catch (e) { setError(e instanceof Error ? e.message : "검색 실패"); } finally { setBusy(false); } };
   return (
-    <details className={compact ? "library-subtitle-search" : "card"} onKeyDown={event => {
-      if (event.key === "Escape" && event.currentTarget.open) {
-        event.stopPropagation();
-        event.currentTarget.open = false;
-        event.currentTarget.querySelector("summary")?.focus();
-      }
-    }}>
+    <details
+      ref={detailsRef}
+      className={compact ? "library-subtitle-search" : "card"}
+      onToggle={e => setOpen(e.currentTarget.open)}
+      onKeyDown={event => {
+        if (event.key === "Escape" && event.currentTarget.open) {
+          event.stopPropagation();
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector("summary")?.focus();
+        }
+      }}
+    >
       <summary className={compact ? "btn btn-secondary" : "card-header"} style={{ cursor: "pointer" }}>
         {compact && <Icon name="captions" size={16} />}
         대사로 장면 찾기

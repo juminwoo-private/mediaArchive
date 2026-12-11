@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Icon, { type IconName } from "@/components/Icon";
+import PersonThumbnail from "@/components/PersonThumbnail";
 import { useToast } from "@/components/Toast";
 import { useTaxonomy, type TaxonomyItem } from "@/lib/use-taxonomy";
 
@@ -27,7 +28,7 @@ const KIND_INFO: Record<Kind, { title: string; icon: IconName; api: string; filt
 
 /** 분류 관리 — 인물·태그 이름 바꾸기(같은 이름이면 합치기), 삭제 */
 export default function TaxonomyManager() {
-  const { persons, tags, loaded, reload } = useTaxonomy();
+  const { persons, tags, loaded, reload } = useTaxonomy({ withImages: true });
 
   if (!loaded) {
     return (
@@ -134,6 +135,7 @@ function TaxonomySection({ kind, items, onChanged }: { kind: Kind; items: Taxono
           <ul className="taxonomy-list">
             {visible.map(item => (
               <li key={item.id} className="taxonomy-row">
+                {kind === "person" && <PersonThumbnail person={item} />}
                 {editingId === item.id ? (
                   <form className="taxonomy-edit" onSubmit={e => rename(e, item)}>
                     <input

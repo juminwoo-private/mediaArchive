@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
+import Link from "next/link";
+import { refreshDownloads } from "@/lib/use-downloads";
 import { useToast } from "@/components/Toast";
 
 interface UpgradeToLocalButtonProps {
@@ -19,17 +21,50 @@ export default function UpgradeToLocalButton({ mediaId, compact = false, label =
   const router = useRouter();
   const toast = useToast();
   const [downloading, setDownloading] = useState(false);
+  const [canceling, setCanceling] = useState(false);
+  const [queued, setQueued] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const unmountedRef = useRef(false);
+
+  // 페이지를 떠나면 진행률 받기만 멈춘다. 다운로드는 서버에서 끝까지 이어지고, 취소는 취소 버튼(DELETE)으로만 한다
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      abortRef.current?.abort();
+    };
+  }, [mediaId]);
+
+  const handleCancel = async () => {
+    if (!jobId) return;
+    setCanceling(true);
+    try {
+      const res = await fetch(`/api/media/${encodeURIComponent(mediaId)}/redownload?job=${encodeURIComponent(jobId)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error();
+      await refreshDownloads();
+    } catch {
+      toast("취소 요청을 전달하지 못했습니다. 다시 시도해 주세요.", "error");
+      setCanceling(false);
+    }
+  };
 
   const handleUpgrade = async () => {
     if (downloading) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setJobId(null);
     setDownloading(true);
+    setCanceling(false);
     setProgress(0);
+    setQueued(true);
     try {
       const res = await fetch(`/api/media/${encodeURIComponent(mediaId)}/redownload`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ quality: "best" }),
+        signal: controller.signal,
       });
 
       if (!res.ok) {
@@ -37,6 +72,8 @@ export default function UpgradeToLocalButton({ mediaId, compact = false, label =
         throw new Error(data.error || `다운로드 요청에 실패했습니다 (${res.status})`);
       }
 
+      setJobId(res.headers.get("X-Download-Job"));
+      void refreshDownloads();
       if (!res.body) {
         throw new Error("서버 응답 스트림을 읽을 수 없습니다.");
       }
@@ -45,6 +82,27 @@ export default function UpgradeToLocalButton({ mediaId, compact = false, label =
       const decoder = new TextDecoder();
       let buffer = "";
       let succeeded = false;
+      let canceled = false;
+
+      const handlePayloadLine = (rawLine: string) => {
+        const line = rawLine.trim();
+        if (!line) return;
+        const payload = JSON.parse(line) as { status?: string; progress?: number; success?: boolean; canceled?: boolean; error?: string };
+        setQueued(payload.status === "QUEUED");
+        if (typeof payload.progress === "number") {
+          setProgress(Math.max(0, Math.min(100, Math.round(payload.progress))));
+        }
+        if (payload.canceled) {
+          canceled = true;
+          return;
+        }
+        if (payload.error) {
+          throw new Error(payload.error);
+        }
+        if (payload.success) {
+          succeeded = true;
+        }
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -53,25 +111,21 @@ export default function UpgradeToLocalButton({ mediaId, compact = false, label =
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
         for (const raw of lines) {
-          const line = raw.trim();
-          if (!line) continue;
-          const payload = JSON.parse(line) as { progress?: number; success?: boolean; error?: string };
-          if (typeof payload.progress === "number") {
-            setProgress(Math.max(0, Math.min(100, Math.round(payload.progress))));
-          }
-          if (payload.error) {
-            throw new Error(payload.error);
-          }
-          if (payload.success) {
-            succeeded = true;
-          }
+          handlePayloadLine(raw);
+          if (canceled) break;
         }
+        if (canceled) break;
       }
 
-      if (buffer.trim()) {
-        const payload = JSON.parse(buffer.trim()) as { success?: boolean; error?: string };
-        if (payload.error) throw new Error(payload.error);
-        if (payload.success) succeeded = true;
+      if (!canceled && buffer.trim()) {
+        handlePayloadLine(buffer);
+      }
+
+      if (canceled) {
+        if (!unmountedRef.current) {
+          toast("소장 다운로드를 취소했습니다.", "info");
+        }
+        return;
       }
 
       if (!succeeded) {
@@ -81,32 +135,60 @@ export default function UpgradeToLocalButton({ mediaId, compact = false, label =
       toast("파일로 소장 완료! 로컬 플레이어로 전환합니다.", "success");
       router.refresh();
     } catch (error: unknown) {
-      toast(error instanceof Error ? error.message : "파일로 소장하지 못했습니다.", "error");
+      const isAborted = (error instanceof DOMException && error.name === "AbortError");
+      if (isAborted) {
+        if (!unmountedRef.current) {
+          toast("소장 다운로드를 취소했습니다.", "info");
+        }
+      } else if (!unmountedRef.current) {
+        toast(error instanceof Error ? error.message : "파일로 소장하지 못했습니다.", "error");
+      }
     } finally {
-      setDownloading(false);
-      setProgress(null);
+      if (abortRef.current === controller) abortRef.current = null;
+      if (!unmountedRef.current) {
+        setDownloading(false);
+        setCanceling(false);
+        setProgress(null);
+      }
     }
   };
+
+  if (downloading) {
+    return (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+        <button
+          type="button"
+          className={`btn btn-secondary${compact ? " btn-sm" : ""}`}
+          disabled
+          title="소장 다운로드를 진행하고 있습니다. 페이지를 떠나도 다운로드는 계속됩니다"
+        >
+          <span className="spinner" />
+          {canceling ? "취소 중..." : queued ? "다운로드 대기 중" : `소장 다운로드 중 ${progress ?? 0}%`}
+        </button>
+        <button
+          type="button"
+          className={`btn btn-ghost${compact ? " btn-sm" : ""}`}
+          onClick={handleCancel}
+          disabled={canceling || !jobId}
+          title="진행 중인 소장 다운로드를 취소합니다"
+        >
+          <Icon name="x" size={compact ? 14 : 16} />
+          취소
+        </button>
+        <Link href="/downloads" className="btn btn-ghost btn-sm">다운로드 목록</Link>
+      </span>
+    );
+  }
 
   return (
     <button
       type="button"
       className={`btn btn-secondary${compact ? " btn-sm" : ""}`}
       onClick={handleUpgrade}
-      disabled={downloading}
       title="원본 영상을 내 PC에 파일로 내려받아 4컷·착장·자동자막·오프라인 재생을 사용합니다"
     >
-      {downloading ? (
-        <>
-          <span className="spinner" />
-          {progress !== null ? `소장 다운로드 중 ${progress}%` : "소장 다운로드 중..."}
-        </>
-      ) : (
-        <>
-          <Icon name="download" size={compact ? 15 : 17} />
-          {label}
-        </>
-      )}
+      <Icon name="download" size={compact ? 15 : 17} />
+      {label}
     </button>
   );
 }

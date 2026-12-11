@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>추가 날짜 표시</title>
+<style>
+  @font-face {
+    font-family: "Pretendard Doc";
+    src: url("../node_modules/pretendard/dist/web/variable/woff2/PretendardVariable.woff2") format("woff2");
+    font-weight: 45 920;
+  }
+  :root {
+    --bg: #f6f6f1; --paper: #fffefb; --ink: #24212a; --sub: #57515e; --line: #e3e2da;
+    --accent: #10794f; --accent-soft: #dcf2e7; --accent-text: #0b6b45;
+    --ok-soft: #e3f3ea; --ok-text: #16704a;
+    --font: "Pretendard Doc", "Pretendard", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.6; word-break: keep-all; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; letter-spacing: -0.02em; }
+  h2.opt { font-size: 18px; margin: 40px 0 4px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .lead, .desc, .note { color: var(--sub); }
+  .desc { margin-bottom: 12px; }
+  .note { font-size: 13px; margin-top: 8px; }
+  .tag { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 99px; background: #e9e8df; color: var(--sub); }
+  .tag.rec { background: var(--accent-soft); color: var(--accent-text); }
+  table { width: 100%; border-collapse: collapse; background: var(--paper); border: 1px solid var(--line); font-size: 14px; margin-top: 12px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #efeee6; }
+
+  /* ---------- 홈 가로 줄 흉내 ---------- */
+  .row-head { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 17px; margin-bottom: 10px; }
+  .row-head svg { color: var(--accent); }
+  .rail { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 6px; }
+  .card { flex: 0 0 236px; display: flex; flex-direction: column; background: #fff; border: 1px solid #ebe7df; border-radius: 12px; padding: 6px; box-shadow: 0 2px 6px rgba(0,0,0,.05); }
+  .thumb { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; }
+  .t1 { background: radial-gradient(ellipse at 45% 40%, #e8c4b8, transparent 55%), linear-gradient(135deg, #4a2b33, #1c1a22); }
+  .t2 { background: radial-gradient(ellipse at 50% 50%, #9fb8ff, transparent 60%), linear-gradient(135deg, #1b2c8a, #3a52d8); }
+  .t3 { background: radial-gradient(ellipse at 40% 45%, #b9a69c, transparent 55%), linear-gradient(135deg, #5b4a44, #2b2523); }
+  .t4 { background: radial-gradient(ellipse at 55% 45%, #e9c79c, transparent 55%), linear-gradient(135deg, #7d5a3a, #3a2c22); }
+  .dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.72); color: #fff; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 5px; }
+  .src { position: absolute; left: 6px; bottom: 6px; background: rgba(0,0,0,.6); color: #fff; font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 5px; }
+  .body { display: flex; flex-direction: column; gap: 6px; padding: 8px 6px 4px; flex: 1; }
+  .title { font-size: 13.5px; font-weight: 650; line-height: 1.45; height: 2.9em; overflow: hidden; }
+  .person { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--accent-text); }
+  .avatar { width: 20px; height: 20px; border-radius: 50%; background: linear-gradient(135deg, #3b2a2a, #8c6d5d); flex: none; }
+  .stamp { margin-left: auto; color: var(--sub); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .facts { display: flex; align-items: center; gap: 6px; margin-top: 10px; color: var(--sub); font-size: 12px; }
+  .watch { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border-radius: 6px; font-weight: 650; background: var(--ok-soft); color: var(--ok-text); }
+  .watch.ing { background: var(--accent-soft); color: var(--accent-text); }
+  .views { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .foot { display: flex; gap: 10px; align-items: center; border-top: 1px solid #eee9e0; padding: 6px 2px 2px; margin-top: 6px; font-size: 12.5px; color: var(--sub); }
+  .foot .hide { margin-left: auto; }
+
+  /* A. 사실 줄의 추가 시각 */
+  .added { display: inline-flex; align-items: center; gap: 3px; color: var(--sub); font-weight: 600; }
+  .added.fresh { color: var(--accent-text); }
+
+  /* B. 날짜 도장을 추가일로 */
+  .stamp.addb::before { content: "추가 "; font-weight: 700; color: var(--accent-text); }
+
+  /* C. 썸네일 왼쪽 위 띠 */
+  .corner { position: absolute; left: 6px; top: 6px; background: #fff; color: var(--accent-text); font-size: 11px; font-weight: 800; padding: 1px 7px; border-radius: 5px; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>"새로 추가한 영상" 줄에 추가 날짜 보이기</h1>
+  <p class="lead" style="margin-top:8px">지금 카드 오른쪽의 <b>26.10.30</b> 같은 날짜는 <b>촬영일</b>입니다. 촬영일이 없을 때만 추가일을 보여 줍니다. 그래서 이 줄에서도 언제 추가했는지 알 수 없습니다.<br>
+  아래 세 가지 방법 모두 <b>"새로 추가한 영상" 줄에서만</b> 바뀝니다. 다른 줄과 라이브러리 카드는 그대로입니다.</p>
+
+  <!-- ===== 지금 ===== -->
+  <h2 class="opt">지금</h2>
+  <p class="desc">촬영일만 보입니다. 추가한 날은 알 수 없습니다.</p>
+  <div class="row-head"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>새로 추가한 영상</div>
+  <div class="rail">
+    <div class="card"><div class="thumb t1"><span class="src">링크</span><span class="dur">3:30</span></div><div class="body"><div class="title">아일릿 (ILLIT) '체포하겠어' 4K Bonus Ver. @뮤직뱅크 261030</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp">26.10.30</span></div><div class="facts"><span class="watch">✓ 다 봄</span><span class="views">👁 2</span></div><div class="foot">✓ 다 봄 ✎<span class="hide">숨기기</span></div></div></div>
+    <div class="card"><div class="thumb t2"><span class="dur">7:04</span></div><div class="body"><div class="title">ILLIT - 체포하겠어 + It's Me (4K)</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp">26.11.15</span></div><div class="facts"><span class="watch ing">보는 중</span><span class="views">👁 11</span></div><div class="foot">✓ ✎<span class="hide">숨기기</span></div></div></div>
+    <div class="card"><div class="thumb t3"><span class="src">링크</span><span class="dur">3:09</span></div><div class="body"><div class="title">ILLIT (아일릿) 'Magnetic' Official MV</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp">24.03.20</span></div><div class="facts"><span class="watch">✓ 다 봄</span><span class="views">👁 6</span></div><div class="foot">✓ 다 봄 ✎<span class="hide">숨기기</span></div></div></div>
+    <div class="card"><div class="thumb t4"><span class="src">링크</span><span class="dur">3:22</span></div><div class="body"><div class="title">ILLIT (아일릿) '빌려온 고양이 (Do the Dance)' Official MV</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp">25.06.10</span></div><div class="facts"><span class="watch">✓ 다 봄</span><span class="views">👁 4</span></div><div class="foot">✓ 다 봄 ✎<span class="hide">숨기기</span></div></div></div>
+  </div>
+
+  <!-- ===== A ===== -->
+  <h2 class="opt">A. 아래 줄에 "3일 전 추가" <span class="tag rec">추천</span> <span class="tag rec">2026-12-02 적용</span></h2>
+  <p class="desc">시청 상태와 조회수 사이에 추가 시각을 넣습니다. 촬영일 도장은 그대로 둡니다. 최근 일주일은 "오늘·어제·N일 전"으로 쓰고 초록색, 그보다 오래되면 "N주 전", 한 달이 넘으면 "11.02 추가"로 씁니다. 마우스를 올리면 정확한 날짜가 나옵니다.</p>
+  <div class="row-head"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>새로 추가한 영상</div>
+  <div class="rail">
+    <div class="card"><div class="thumb t1"><span class="src">링크</span><span class="dur">3:30</span></div><div class="body"><div class="title">아일릿 (ILLIT) '체포하겠어' 4K Bonus Ver. @뮤직뱅크 261030</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp">26.10.30</span></div><div class="facts"><span class="watch">✓ 다 봄</span><span class="added fresh" title="2026년 12월 2일 추가">오늘 추가</span><span class="views">👁 2</span></div><div class="foot">✓ 다 봄 ✎<span class="hide">숨기기</span></div></div></div>
+    <div class="card"><div class="thumb t2"><span class="dur">7:04</span></div><div class="body"><div class="title">ILLIT - 체포하겠어 + It's Me (4K)</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp">26.11.15</span></div><div class="facts"><span class="watch ing">보는 중</span><span class="added fresh" title="2026년 11월 29일 추가">3일 전 추가</span><span class="views">👁 11</span></div><div class="foot">✓ ✎<span class="hide">숨기기</span></div></div></div>
+    <div class="card"><div class="thumb t3"><span class="src">링크</span><span class="dur">3:09</span></div><div class="body"><div class="title">ILLIT (아일릿) 'Magnetic' Official MV</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp">24.03.20</span></div><div class="facts"><span class="watch">✓ 다 봄</span><span class="added" title="2026년 11월 18일 추가">2주 전 추가</span><span class="views">👁 6</span></div><div class="foot">✓ 다 봄 ✎<span class="hide">숨기기</span></div></div></div>
+    <div class="card"><div class="thumb t4"><span class="src">링크</span><span class="dur">3:22</span></div><div class="body"><div class="title">ILLIT (아일릿) '빌려온 고양이 (Do the Dance)' Official MV</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp">25.06.10</span></div><div class="facts"><span class="watch">✓ 다 봄</span><span class="added" title="2026년 10월 21일 추가">10.21 추가</span><span class="views">👁 4</span></div><div class="foot">✓ 다 봄 ✎<span class="hide">숨기기</span></div></div></div>
+  </div>
+  <p class="note">로그인하지 않아 시청 상태가 없을 때는 "3일 전 추가"가 줄 맨 앞에 옵니다. 카드 높이는 그대로입니다.</p>
+
+  <!-- ===== B ===== -->
+  <h2 class="opt">B. 날짜 도장을 추가일로 바꾸기</h2>
+  <p class="desc">이 줄에서만 오른쪽 도장이 촬영일 대신 추가일이 됩니다. 가장 간단하지만 이 줄에서는 촬영일이 안 보입니다. 다른 줄과 같은 자리에 다른 뜻의 날짜가 나와 헷갈릴 수 있습니다.</p>
+  <div class="rail">
+    <div class="card"><div class="thumb t1"><span class="src">링크</span><span class="dur">3:30</span></div><div class="body"><div class="title">아일릿 (ILLIT) '체포하겠어' 4K Bonus Ver. @뮤직뱅크 261030</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp addb">26.12.02</span></div><div class="facts"><span class="watch">✓ 다 봄</span><span class="views">👁 2</span></div><div class="foot">✓ 다 봄 ✎<span class="hide">숨기기</span></div></div></div>
+    <div class="card"><div class="thumb t2"><span class="dur">7:04</span></div><div class="body"><div class="title">ILLIT - 체포하겠어 + It's Me (4K)</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp addb">26.11.29</span></div><div class="facts"><span class="watch ing">보는 중</span><span class="views">👁 11</span></div><div class="foot">✓ ✎<span class="hide">숨기기</span></div></div></div>
+    <div class="card"><div class="thumb t3"><span class="src">링크</span><span class="dur">3:09</span></div><div class="body"><div class="title">ILLIT (아일릿) 'Magnetic' Official MV</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp addb">26.11.18</span></div><div class="facts"><span class="watch">✓ 다 봄</span><span class="views">👁 6</span></div><div class="foot">✓ 다 봄 ✎<span class="hide">숨기기</span></div></div></div>
+  </div>
+
+  <!-- ===== C ===== -->
+  <h2 class="opt">C. 썸네일 왼쪽 위에 작은 띠</h2>
+  <p class="desc">눈에 가장 잘 띕니다. 하지만 썸네일 위 왼쪽에는 이미 즐겨찾기 하트가 있어서, 띠를 하트 옆으로 옮겨야 합니다. 그림을 가리는 글자도 늘어납니다.</p>
+  <div class="rail">
+    <div class="card"><div class="thumb t1"><span class="corner">오늘 추가</span><span class="src">링크</span><span class="dur">3:30</span></div><div class="body"><div class="title">아일릿 (ILLIT) '체포하겠어' 4K Bonus Ver. @뮤직뱅크 261030</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp">26.10.30</span></div><div class="facts"><span class="watch">✓ 다 봄</span><span class="views">👁 2</span></div><div class="foot">✓ 다 봄 ✎<span class="hide">숨기기</span></div></div></div>
+    <div class="card"><div class="thumb t2"><span class="corner">3일 전</span><span class="dur">7:04</span></div><div class="body"><div class="title">ILLIT - 체포하겠어 + It's Me (4K)</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp">26.11.15</span></div><div class="facts"><span class="watch ing">보는 중</span><span class="views">👁 11</span></div><div class="foot">✓ ✎<span class="hide">숨기기</span></div></div></div>
+    <div class="card"><div class="thumb t3"><span class="corner">2주 전</span><span class="src">링크</span><span class="dur">3:09</span></div><div class="body"><div class="title">ILLIT (아일릿) 'Magnetic' Official MV</div><div class="person"><span class="avatar"></span>아일릿<span class="stamp">24.03.20</span></div><div class="facts"><span class="watch">✓ 다 봄</span><span class="views">👁 6</span></div><div class="foot">✓ 다 봄 ✎<span class="hide">숨기기</span></div></div></div>
+  </div>
+
+  <h2 class="opt">비교</h2>
+  <table>
+    <tr><th></th><th>A. 아래 줄 (추천)</th><th>B. 도장 바꾸기</th><th>C. 썸네일 띠</th></tr>
+    <tr><td>촬영일</td><td>그대로 보임</td><td>이 줄에서는 안 보임</td><td>그대로 보임</td></tr>
+    <tr><td>눈에 띄는 정도</td><td>보통, 최근 것만 초록</td><td>낮음</td><td>높음</td></tr>
+    <tr><td>헷갈림</td><td>없음</td><td>같은 자리, 다른 날짜</td><td>하트와 자리 겹침</td></tr>
+    <tr><td>바뀌는 곳</td><td>카드 아래 줄 한 칸</td><td>도장 글자</td><td>썸네일 위</td></tr>
+  </table>
+</div>
+</body>
+</html>

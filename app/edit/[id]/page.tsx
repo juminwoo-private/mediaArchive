@@ -64,7 +64,7 @@ export default async function EditMedia({ params }: { params: Promise<{ id: stri
           돌아가기
         </Link>
       </div>
-      <EditMediaForm media={serializableMedia} />
+      <EditMediaForm media={serializableMedia} isAdmin={userRole === "ADMIN"} />
     </div>
   );
 }

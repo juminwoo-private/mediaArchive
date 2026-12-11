@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useSession } from "@/app/providers";
@@ -45,7 +45,7 @@ interface BatchResult {
 export default function AddMedia() {
   const session = useSession();
   const toast = useToast();
-  const { personNames, tagNames } = useTaxonomy();
+  const { persons, tagNames } = useTaxonomy({ withImages: true });
   const { jobs } = useDownloads(Boolean(session));
   const [mode, setMode] = useState<AddMode>("single");
   const [saveMode, setSaveMode] = useState<SaveMode>("link");
@@ -60,28 +60,54 @@ export default function AddMedia() {
   const [subtitles, setSubtitles] = useState(false);
   const [recordedAt, setRecordedAt] = useState(() => toLocalDateString());
 
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [previewResult, setPreview] = useState<{ key: string; data: Preview } | null>(null);
+  const preview = previewResult?.key === `${saveMode}:${url.trim()}` ? previewResult.data : null;
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [previewStatus, setPreviewStatus] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const lastAutoPreviewRef = useRef("");
 
   const activeJobs = jobs.filter(j => j.status === "QUEUED" || j.status === "RUNNING");
 
-  const handleUrlChange = (value: string) => {
-    setUrl(value);
-    // 다른 링크의 미리보기가 남아 있으면 혼동되므로 지운다
-    if (preview) setPreview(null);
+  const resetPreview = () => {
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+    setLoadingPreview(false);
+    setPreviewStatus("");
+    lastAutoPreviewRef.current = "";
+    setPreview(null);
+    setError("");
   };
 
-  const handlePreview = async () => {
-    if (!url) return;
+  const handleUrlChange = (value: string) => {
+    if (value.trim() !== url.trim()) resetPreview();
+    setUrl(value);
+  };
+
+  const changeSaveMode = (next: SaveMode) => {
+    if (next === saveMode) return;
+    resetPreview();
+    setSaveMode(next);
+    setLastSavedLink(null);
+  };
+
+  const handlePreview = useCallback(async (targetUrl?: string) => {
+    const rawUrl = (typeof targetUrl === "string" ? targetUrl : url).trim();
+    if (!rawUrl) return;
+    previewAbortRef.current?.abort();
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+    const key = `${saveMode}:${rawUrl}`;
+    lastAutoPreviewRef.current = key;
     setLoadingPreview(true);
     setPreviewStatus(saveMode === "link" ? "링크 메타데이터 불러오는 중..." : "영상 정보 요청 중...");
     setError("");
 
-    const isMissav = url.includes("missav");
+    const isMissav = rawUrl.includes("missav");
     const timer1 = setTimeout(() => {
+      if (controller.signal.aborted) return;
       setPreviewStatus(
         saveMode === "link"
           ? "페이지 제목·썸네일 확인 중..."
@@ -92,6 +118,7 @@ export default function AddMedia() {
     }, 2000);
 
     const timer2 = setTimeout(() => {
+      if (controller.signal.aborted) return;
       setPreviewStatus("영상 스트림 및 썸네일 정보 수신 중...");
     }, 8000);
 
@@ -102,23 +129,53 @@ export default function AddMedia() {
           "Content-Type": "application/json",
           "ngrok-skip-browser-warning": "true"
         },
-        body: JSON.stringify({ url, saveMode })
+        body: JSON.stringify({ url: rawUrl, saveMode }),
+        signal: controller.signal,
       });
       const data = await res.json();
+      if (controller.signal.aborted || previewAbortRef.current !== controller) return;
       if (res.ok) {
-        setPreview(data);
+        setPreview({ key, data });
       } else {
         setError(getFriendlyErrorMessage(data.error || "Failed to fetch metadata"));
       }
     } catch (err: unknown) {
+      if (controller.signal.aborted || previewAbortRef.current !== controller) return;
       setError(getFriendlyErrorMessage((err as Error).message));
     } finally {
       clearTimeout(timer1);
       clearTimeout(timer2);
-      setLoadingPreview(false);
-      setPreviewStatus("");
+      if (previewAbortRef.current === controller) {
+        previewAbortRef.current = null;
+        setLoadingPreview(false);
+        setPreviewStatus("");
+      }
     }
-  };
+  }, [url, saveMode]);
+
+  // 유효한 URL을 붙여넣거나 입력하면 잠시 뒤 자동으로 미리보기·중복 검사를 실행한다
+  useEffect(() => {
+    if (mode !== "single" || submitting) return;
+    const trimmed = url.trim();
+    const previewKey = `${saveMode}:${trimmed}`;
+    if (!trimmed || previewKey === lastAutoPreviewRef.current) return;
+    let validHttp = false;
+    try {
+      const parsed = new URL(trimmed);
+      validHttp = (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname.includes(".");
+    } catch {
+      validHttp = false;
+    }
+    if (!validHttp) return;
+    const timer = window.setTimeout(() => {
+      void handlePreview(trimmed);
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [mode, url, saveMode, submitting, handlePreview]);
+
+  useEffect(() => () => {
+    previewAbortRef.current?.abort();
+  }, []);
 
   // 등록·대기열 추가 요청 (한 개·여러 개 공용). 저장 옵션은 모든 링크에 같이 적용된다
   const queueRequest = (
@@ -147,6 +204,10 @@ export default function AddMedia() {
   // 저장 후 바로 다음 링크를 입력할 수 있게 한다 (인물·태그·저장 방식은 연달아 추가하기 편하도록 유지)
   const handleDownload = async () => {
     if (!url) return;
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+    setLoadingPreview(false);
+    setPreviewStatus("");
     setSubmitting(true);
     setError("");
     setLastSavedLink(null);
@@ -161,6 +222,7 @@ export default function AddMedia() {
         setError(getFriendlyErrorMessage(data.error || `오류가 발생했습니다. (${res.status})`));
         return;
       }
+      lastAutoPreviewRef.current = "";
       if (saveMode === "link" && data.media?.id) {
         toast("링크를 보관함에 바로 등록했습니다.", "success");
         setLastSavedLink({ id: data.media.id, title: data.media.title || "등록된 영상" });
@@ -221,6 +283,8 @@ export default function AddMedia() {
   };
 
   const changeMode = (next: AddMode) => {
+    if (next === mode) return;
+    resetPreview();
     setMode(next);
     setError("");
     setBatchResult(null);
@@ -334,6 +398,42 @@ export default function AddMedia() {
             </div>
           </div>
           <div className="card-body">
+            <div className="field">
+              <span className="field-label" id="add-savemode-label">저장 방식</span>
+              <div className="quality-options save-mode-options" role="radiogroup" aria-labelledby="add-savemode-label">
+                <div className="quality-option">
+                  <input
+                    type="radio"
+                    id="add-savemode-link"
+                    name="saveMode"
+                    value="link"
+                    checked={saveMode === "link"}
+                    onChange={() => changeSaveMode("link")}
+                    disabled={submitting}
+                  />
+                  <label htmlFor="add-savemode-link">
+                    <strong><Icon name="link" size={15} /> 링크만 등록 (빠름 · 용량 0)</strong>
+                    <span>YouTube·링크로 바로 재생 · 나중에 소장 다운로드 가능</span>
+                  </label>
+                </div>
+                <div className="quality-option">
+                  <input
+                    type="radio"
+                    id="add-savemode-download"
+                    name="saveMode"
+                    value="download"
+                    checked={saveMode === "download"}
+                    onChange={() => changeSaveMode("download")}
+                    disabled={submitting}
+                  />
+                  <label htmlFor="add-savemode-download">
+                    <strong><Icon name="download" size={15} /> 파일 다운로드 (소장용)</strong>
+                    <span>로컬 PC에 보관 · 4컷·착장·자동자막·오프라인 지원</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
             {mode === "multi" ? (
               <div className="field">
                 <label className="sr-only" htmlFor="add-urls">동영상 링크 목록</label>
@@ -468,40 +568,6 @@ export default function AddMedia() {
             </div>
           </div>
           <fieldset className="card-body" disabled={submitting}>
-            <div className="field">
-              <span className="field-label" id="add-savemode-label">저장 방식</span>
-              <div className="quality-options save-mode-options" role="radiogroup" aria-labelledby="add-savemode-label">
-                <div className="quality-option">
-                  <input
-                    type="radio"
-                    id="add-savemode-link"
-                    name="saveMode"
-                    value="link"
-                    checked={saveMode === "link"}
-                    onChange={() => { setSaveMode("link"); setLastSavedLink(null); }}
-                  />
-                  <label htmlFor="add-savemode-link">
-                    <strong><Icon name="link" size={15} /> 링크만 등록 (빠름 · 용량 0)</strong>
-                    <span>YouTube·링크로 바로 재생 · 나중에 소장 다운로드 가능</span>
-                  </label>
-                </div>
-                <div className="quality-option">
-                  <input
-                    type="radio"
-                    id="add-savemode-download"
-                    name="saveMode"
-                    value="download"
-                    checked={saveMode === "download"}
-                    onChange={() => { setSaveMode("download"); setLastSavedLink(null); }}
-                  />
-                  <label htmlFor="add-savemode-download">
-                    <strong><Icon name="download" size={15} /> 파일 다운로드 (소장용)</strong>
-                    <span>로컬 PC에 보관 · 4컷·착장·자동자막·오프라인 지원</span>
-                  </label>
-                </div>
-              </div>
-            </div>
-
             {saveMode === "download" && (
               <div className="field">
                 <span className="field-label" id="add-quality-label">화질</span>
@@ -543,17 +609,14 @@ export default function AddMedia() {
                 </label>
                 <div className="input-group">
                   <Icon name="user" size={17} className="input-icon" />
-                  <input
+                  <PersonOptions
                     id="add-person"
                     type="text"
-                    className="input-field"
                     placeholder="예: 아이유, 손흥민..."
                     value={personName}
-                    onChange={e => setPersonName(e.target.value)}
-                    list="add-person-options"
-                    autoComplete="off"
+                    onChange={setPersonName}
+                    persons={persons}
                   />
-                  <PersonOptions id="add-person-options" names={personNames} />
                 </div>
               </div>
 

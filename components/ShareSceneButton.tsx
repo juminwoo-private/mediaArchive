@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
 import { formatDuration } from "@/lib/format-media";
@@ -15,6 +15,15 @@ export default function ShareSceneButton({ mediaId, title, origin, getTime }: {
   const panelId = useId();
   const addressRef = useRef<HTMLTextAreaElement>(null);
   const toast = useToast();
+
+  useEffect(() => {
+    if (!scene) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setScene(null);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [scene]);
 
   function toggleShare() {
     if (scene) {
@@ -53,7 +62,12 @@ export default function ShareSceneButton({ mediaId, title, origin, getTime }: {
       <Icon name="link" size={16} />이 장면 공유
     </button>
     {scene && <div id={panelId} className="scene-share-url">
-      <label htmlFor={`${panelId}-address`}>{scene.timeLabel}부터 재생되는 링크</label>
+      <div className="scene-share-header">
+        <label htmlFor={`${panelId}-address`}>{scene.timeLabel}부터 재생되는 링크</label>
+        <button type="button" className="icon-btn icon-btn-sm" aria-label="공유 링크 닫기" onClick={() => setScene(null)}>
+          <Icon name="x" size={16} />
+        </button>
+      </div>
       <textarea id={`${panelId}-address`} ref={addressRef} className="input-field" rows={2}
         value={scene.url} readOnly onFocus={event => event.currentTarget.select()} />
       <div className="scene-share-actions">

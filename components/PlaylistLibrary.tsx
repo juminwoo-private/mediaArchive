@@ -218,9 +218,14 @@ export default function PlaylistLibrary({ playlists, smartPlaylists }: { playlis
                       </Link>
                     )}
                     {smart && !p.firstMediaId && <Link href={href} className="btn btn-secondary btn-sm">목록 보기</Link>}
-                    {!smart && p.count === 0 && <Link href="/library" className="btn btn-secondary btn-sm">보관함에서 영상 담기</Link>}
+                    {!smart && p.count === 0 && <Link href={`/playlists/${p.id}`} className="btn btn-secondary btn-sm">영상 담기</Link>}
                     <span className="bulk-spacer" />
-                    {smart && <button type="button" className="icon-btn icon-btn-sm" disabled={busy || creator !== null} aria-label={`${p.name} 스마트 목록 수정`} title="이름·조건 수정" ref={element => { if (element) smartEditButtons.current.set(p.id, element); else smartEditButtons.current.delete(p.id); }} onClick={() => { setEditingSmart(p); setCreator("smart"); setDeletingId(null); }}><Icon name="pencil" size={15} /></button>}
+                    {smart && <button type="button" className="icon-btn icon-btn-sm" disabled={busy || creator !== null} aria-label={`${p.name} 스마트 목록 수정`} title="이름·조건 수정" ref={element => { if (element) smartEditButtons.current.set(p.id, element); else smartEditButtons.current.delete(p.id); }} onClick={() => {
+                      setEditingSmart(p);
+                      setCreator("smart");
+                      setDeletingId(null);
+                      requestAnimationFrame(() => document.getElementById("playlist-creator")?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+                    }}><Icon name="pencil" size={15} /></button>}
                     {!smart && <button
                       type="button"
                       className="icon-btn icon-btn-sm"

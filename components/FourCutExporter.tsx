@@ -97,6 +97,15 @@ function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w:
   ctx.roundRect(x, y, w, h, r);
 }
 
+function truncateCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let end = text.length;
+  while (end > 1 && ctx.measureText(`${text.slice(0, end).trimEnd()}…`).width > maxWidth) {
+    end -= 1;
+  }
+  return `${text.slice(0, end).trimEnd()}…`;
+}
+
 function drawCoverImage(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y: number, w: number, h: number) {
   const imgRatio = img.width / img.height;
   const boxRatio = w / h;
@@ -135,6 +144,7 @@ export default function FourCutExporter({
   const toast = useToast();
   const { theme } = useUiTheme();
   const [open, setOpen] = useState(false);
+  const [captureOnly, setCaptureOnly] = useState(false);
   const [shots, setShots] = useState<CapturedShot[]>([]);
   const [frame, setFrame] = useState<FrameStyle>("cherry");
   const [caption, setCaption] = useState(() => {
@@ -153,6 +163,7 @@ export default function FourCutExporter({
   const [busy, setBusy] = useState(false);
   const [videoTime, setVideoTime] = useState(0);
   const [videoPlaying, setVideoPlaying] = useState(false);
+  const [stageWidth, setStageWidth] = useState(0);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -165,10 +176,14 @@ export default function FourCutExporter({
   const windowOffsetRef = useRef({ x: 0, y: 0 });
   const windowDragRef = useRef<{ pointerId: number; startX: number; startY: number; base: { x: number; y: number } } | null>(null);
 
-  // 머리줄이 늘 화면 안에 남도록 제한해서 창을 옮긴다
+  // 머리줄이 늘 화면 안에 남도록 제한해서 창을 옮긴다 (모바일에서는 하단 시트 고정)
   const placeWindow = useCallback((x: number, y: number) => {
     const dialog = dialogRef.current;
     if (!dialog) return;
+    if (window.innerWidth <= 760) {
+      dialog.style.translate = "";
+      return;
+    }
     const rect = dialog.getBoundingClientRect();
     const left = rect.left - windowOffsetRef.current.x;
     const top = rect.top - windowOffsetRef.current.y;
@@ -179,7 +194,7 @@ export default function FourCutExporter({
   }, []);
 
   const startMoveWindow = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || (event.target as Element).closest("button, a, input")) return;
+    if (window.innerWidth <= 760 || event.button !== 0 || (event.target as Element).closest("button, a, input")) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     windowDragRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, base: { ...windowOffsetRef.current } };
   };
@@ -369,25 +384,31 @@ export default function FourCutExporter({
 
   const startDragSticker = (id: number, event: React.PointerEvent<HTMLDivElement>) => {
     event.stopPropagation();
+    const pointerId = event.pointerId;
+    try {
+      event.currentTarget.setPointerCapture(pointerId);
+    } catch {}
     playTactileSound("pop");
     setSelectedStickerId(id);
     const stageEl = stageRef.current;
     if (!stageEl) return;
     dragCleanupRef.current?.();
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       const rect = stageEl.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const nx = Math.max(0.06, Math.min(0.94, (ev.clientX - rect.left) / rect.width));
       const ny = Math.max(0.05, Math.min(0.95, (ev.clientY - rect.top) / rect.height));
       setDecoStickers(prev => prev.map(item => (item.id === id ? { ...item, nx, ny } : item)));
     };
-    const cleanup = () => {
+    const cleanup = (ev?: PointerEvent) => {
+      if (ev && ev.pointerId !== pointerId) return;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", cleanup);
       window.removeEventListener("pointercancel", cleanup);
       if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
     };
-    dragCleanupRef.current = cleanup;
+    dragCleanupRef.current = () => cleanup();
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", cleanup);
     window.addEventListener("pointercancel", cleanup);
@@ -555,7 +576,7 @@ export default function FourCutExporter({
     ctx.fillStyle = palette.ink;
     ctx.font = `700 ${24 * exportScale}px ${family}`;
     const line = caption.trim() || displayTitle(title);
-    ctx.fillText(line.slice(0, 32), padX, H - 68 * exportScale);
+    ctx.fillText(truncateCanvasText(ctx, line, W - padX * 2), padX, H - 68 * exportScale);
 
     ctx.fillStyle = palette.sub;
     ctx.font = `600 ${15 * exportScale}px ${family}`;
@@ -599,19 +620,86 @@ export default function FourCutExporter({
     const dialog = dialogRef.current;
     if (!open || !dialog) return;
     if (!dialog.open) dialog.show();
-    // 전에 옮겨 둔 자리로 열고, 창 크기가 바뀌면 화면 안으로 다시 맞춘다
+    // 전에 옮겨 둔 자리로 열고, 창 크기가 바뀌거나 접힘/펼침이 바뀌면 화면 안으로 다시 맞춘다
     const keepInView = () => placeWindow(windowOffsetRef.current.x, windowOffsetRef.current.y);
-    keepInView();
+    const raf = window.requestAnimationFrame(keepInView);
     window.addEventListener("resize", keepInView);
-    return () => window.removeEventListener("resize", keepInView);
-  }, [open, placeWindow]);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("resize", keepInView);
+    };
+  }, [open, captureOnly, placeWindow]);
+
+  // 비모달 dialog.show() 사용 중 Esc 키로 창 닫기 지원 (입력창/한글 조합 중 제외)
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      dialogRef.current?.close();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
+  // DOM 미리보기 스티커 크기를 저장 PNG 비율(W / 420)과 동일하게 맞추기 위해 무대 너비 추적
+  useEffect(() => {
+    if (!open || captureOnly) return;
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+    const updateWidth = () => setStageWidth(stageEl.getBoundingClientRect().width);
+    updateWidth();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(stageEl);
+    return () => observer.disconnect();
+  }, [open, captureOnly, shots.length, frame]);
 
   useEffect(() => {
-    if (!open || !previewCanvasRef.current) return;
+    if (!open || captureOnly || !previewCanvasRef.current) return;
     let cancelled = false;
     void renderPoster(previewCanvasRef.current, 0.5, null, () => cancelled).catch(() => {});
     return () => { cancelled = true; };
-  }, [open, renderPoster]);
+  }, [open, captureOnly, renderPoster]);
+
+  const scrollToVideoTop = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    const rect = video.getBoundingClientRect();
+    const targetY = Math.max(0, rect.top + window.scrollY - 68);
+    window.scrollTo({ top: targetY, behavior: "smooth" });
+  }, [videoRef]);
+
+  const openStudio = () => {
+    const mobile = typeof window !== "undefined" && window.innerWidth <= 760;
+    const compactMode = mobile && shots.length < 4;
+    setCaptureOnly(compactMode);
+    setOpen(true);
+    if (mobile) scrollToVideoTop();
+  };
+
+  const renderShotList = () => shots.length > 0 && (
+    <div className={styles.shotList}>
+      {shots.map((shot, idx) => (
+        <div key={shot.id} className={styles.shotThumb}>
+          {/* eslint-disable-next-line @next/next/no-img-element -- 로컬 Canvas 캡처 dataURL 미리보기 */}
+          <img src={shot.dataUrl} alt={`캡처 ${idx + 1}`} />
+          <span>{formatDuration(shot.timeSec)}</span>
+          <button
+            type="button"
+            aria-label={`${idx + 1}번 컷 지우기`}
+            onClick={() => setShots(prev => prev.filter(item => item.id !== shot.id))}
+          >
+            <Icon name="x" size={12} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
 
   const downloadPng = async () => {
     if (!shots.length || busy) return;
@@ -648,7 +736,7 @@ export default function FourCutExporter({
       <button
         type="button"
         className="btn btn-secondary btn-sm"
-        onClick={() => setOpen(true)}
+        onClick={openStudio}
         title="영상 속 장면으로 즉석 네컷·포토카드 PNG 만들기"
       >
         <Icon name="camera" size={16} />
@@ -659,6 +747,7 @@ export default function FourCutExporter({
         <dialog
           ref={dialogRef}
           className={styles.dialog}
+          data-compact={captureOnly ? "true" : undefined}
           aria-label="즉석 4컷·포토카드 만들기"
           onClose={() => setOpen(false)}
         >
@@ -674,13 +763,62 @@ export default function FourCutExporter({
             >
               <div>
                 <span className={styles.kicker}>INSTANT GOODS &amp; DECO STUDIO{draftSaved && shots.length > 0 ? " · 자동 임시저장됨" : ""}</span>
-                <h2>즉석 4컷 · 포카 자유 다꾸 메이커</h2>
+                <h2>{captureOnly ? `영상 보며 장면 찍기 (${shots.length}/4)` : "즉석 4컷 · 포카 자유 다꾸 메이커"}</h2>
               </div>
-              <button type="button" className="icon-btn" onClick={() => dialogRef.current?.close()} aria-label="닫기">
-                <Icon name="x" size={18} />
-              </button>
+              <div className={styles.headerActions}>
+                {captureOnly ? (
+                  <button
+                    type="button"
+                    className={`btn ${shots.length >= 4 ? "btn-primary" : "btn-secondary"} btn-sm`}
+                    onClick={() => setCaptureOnly(false)}
+                  >
+                    꾸미기·저장
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => {
+                      setCaptureOnly(true);
+                      if (window.innerWidth <= 760) scrollToVideoTop();
+                    }}
+                  >
+                    영상 보며 찍기
+                  </button>
+                )}
+                <button type="button" className="icon-btn" onClick={() => dialogRef.current?.close()} aria-label="닫기">
+                  <Icon name="x" size={18} />
+                </button>
+              </div>
             </div>
 
+            {captureOnly ? (
+              <div className={styles.compactBody}>
+                <div className={styles.captureTop}>
+                  <div className={styles.transport}>
+                    <span className={styles.timeReadout}>{formatDuration(videoTime)}</span>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => seekBy(-5)}>-5초</button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={toggleVideoPlay}>
+                      <Icon name={videoPlaying ? "pause" : "play"} size={14} />
+                      {videoPlaying ? "일시정지" : "재생"}
+                    </button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => seekBy(5)}>+5초</button>
+                  </div>
+                  <div className={styles.captureActions}>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={captureCurrentFrame}>
+                      <Icon name="camera" size={15} />
+                      지금 화면 찍기
+                    </button>
+                    {shots.length > 0 && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShots([])}>
+                        비우기
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {renderShotList()}
+              </div>
+            ) : (
             <div className={styles.body}>
               <div className={styles.controls}>
                 <div className={styles.captureBox}>
@@ -707,24 +845,7 @@ export default function FourCutExporter({
                     </button>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => seekBy(5)}>+5초</button>
                   </div>
-                  {shots.length > 0 && (
-                    <div className={styles.shotList}>
-                      {shots.map((shot, idx) => (
-                        <div key={shot.id} className={styles.shotThumb}>
-                          {/* eslint-disable-next-line @next/next/no-img-element -- 로컬 Canvas 캡처 dataURL 미리보기 */}
-                          <img src={shot.dataUrl} alt={`캡처 ${idx + 1}`} />
-                          <span>{formatDuration(shot.timeSec)}</span>
-                          <button
-                            type="button"
-                            aria-label={`${idx + 1}번 컷 지우기`}
-                            onClick={() => setShots(prev => prev.filter(item => item.id !== shot.id))}
-                          >
-                            <Icon name="x" size={12} />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  {renderShotList()}
                 </div>
 
                 <div className={styles.section}>
@@ -844,6 +965,7 @@ export default function FourCutExporter({
                     <div className={styles.stickerLayer}>
                       {decoStickers.map(s => {
                         const isBadge = s.text.length > 2;
+                        const ratio = stageWidth > 0 ? stageWidth / 420 : 0.78;
                         return (
                           <div
                             key={s.id}
@@ -851,7 +973,7 @@ export default function FourCutExporter({
                             style={{
                               left: `${s.nx * 100}%`,
                               top: `${s.ny * 100}%`,
-                              fontSize: isBadge ? `${Math.round(s.size * 0.36)}px` : `${Math.round(s.size * 0.78)}px`,
+                              fontSize: isBadge ? `${Math.round(s.size * 0.44 * ratio)}px` : `${Math.round(s.size * ratio)}px`,
                               transform: `translate(-50%, -50%) rotate(${s.rot}deg)`,
                             }}
                             onPointerDown={e => startDragSticker(s.id, e)}
@@ -865,6 +987,7 @@ export default function FourCutExporter({
                 </div>
               </div>
             </div>
+            )}
           </div>
         </dialog>,
         document.body,

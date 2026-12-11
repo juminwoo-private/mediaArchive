@@ -1,9 +1,11 @@
 import fs from "fs";
+import path from "path";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser, unauthorized } from "@/lib/api-auth";
 import { PUBLIC_MEDIA_DIR, lowQualityPath, resolveMediaPath } from "@/lib/media-files";
 import { visibleMediaWhere } from "@/lib/media-visibility";
+import { isFolderReachable, isNetworkPath } from "@/lib/media-storage";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +21,13 @@ export async function GET() {
 
   let libraryBytes = 0;
   let missingFiles = 0;
+  let offlineFiles = 0;
   for (const m of medias) {
+    // 끊긴 NAS 폴더에 동기 확인을 하면 서버 전체가 멈추므로 건너뛰고 따로 센다
+    if (isNetworkPath(m.filePath) && !await isFolderReachable(path.dirname(m.filePath))) {
+      offlineFiles++;
+      continue;
+    }
     const fullPath = resolveMediaPath(m.filePath);
     if (fs.existsSync(fullPath)) libraryBytes += fs.statSync(fullPath).size;
     else missingFiles++;
@@ -31,11 +39,12 @@ export async function GET() {
   const downloadDir = setting?.value?.trim() || PUBLIC_MEDIA_DIR;
   let disk: { freeBytes: number; totalBytes: number } | null = null;
   try {
-    const stats = await fs.promises.statfs(fs.existsSync(downloadDir) ? downloadDir : process.cwd());
+    const reachable = isNetworkPath(downloadDir) ? await isFolderReachable(downloadDir) : fs.existsSync(downloadDir);
+    const stats = await fs.promises.statfs(reachable ? downloadDir : process.cwd());
     disk = { freeBytes: stats.bavail * stats.bsize, totalBytes: stats.blocks * stats.bsize };
   } catch {
     disk = null;
   }
 
-  return NextResponse.json({ mediaCount: medias.length, libraryBytes, missingFiles, downloadDir, disk });
+  return NextResponse.json({ mediaCount: medias.length, libraryBytes, missingFiles, offlineFiles, downloadDir, disk });
 }

@@ -99,8 +99,13 @@ test("Windows package installer updates code, preserves live data, and rolls bac
     write(stage, "server.js", delayedServer);
     write(stage, "scripts/reset-password.cjs", "updated-recovery");
     runningFixture = spawn(process.execPath, [path.join(live, "server.js")], { windowsHide: true, stdio: "ignore" });
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    assert.equal((await fetch("http://127.0.0.1:59139/")).status, 200);
+    const readyDeadline = Date.now() + 15_000;
+    let firstResponse;
+    do {
+      firstResponse = await fetch("http://127.0.0.1:59139/", { signal: AbortSignal.timeout(4500) }).catch(() => null);
+      if (!firstResponse && runningFixture.exitCode === null) await new Promise(resolve => setTimeout(resolve, 200));
+    } while (!firstResponse && runningFixture.exitCode === null && Date.now() < readyDeadline);
+    assert.equal(firstResponse?.status, 200, "The delayed test server should accept connections");
     assert.match(invoke(), /code updated/);
     assert.equal((await fetch("http://127.0.0.1:59139/")).status, 200);
     assert.equal((await db.watchProgress.findFirst()).position, 137);

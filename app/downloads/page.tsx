@@ -10,7 +10,7 @@ import { refreshDownloads, useDownloads } from "@/lib/use-downloads";
 export default function DownloadsPage() {
   const session = useSession();
   const toast = useToast();
-  const { jobs, active, paused, loaded } = useDownloads(Boolean(session));
+  const { jobs, active, paused, storageProblem, loaded } = useDownloads(Boolean(session));
   const finished = jobs.length - active;
   const running = jobs.some(j => j.status === "RUNNING");
 
@@ -80,6 +80,13 @@ export default function DownloadsPage() {
           </Link>
         </div>
       </div>
+
+      {storageProblem && (
+        <div className="alert alert-warning" role="status">
+          <Icon name="alertCircle" size={18} />
+          <div className="alert-body">{storageProblem}. 연결되면 대기 중인 영상을 자동으로 이어서 받습니다.</div>
+        </div>
+      )}
 
       {!loaded ? (
         <div className="stack" aria-busy="true" aria-label="불러오는 중">

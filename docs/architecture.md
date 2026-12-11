@@ -210,7 +210,8 @@ D:\Myproject\
 │       │   └── profile/        ← PUT 소개·프로필 표 저장(+ 가져온 사진), DELETE 지우기, fetch/ POST 나무위키에서 가져오기(저장 안 함) (관리자)
 │       ├── tags/[id]/          ← PATCH 이름 변경·합치기, DELETE (관리자)
 │       ├── library/
-│       │   ├── storage/        ← GET 라이브러리 용량·디스크 남은 공간
+│       │   ├── storage/        ← GET 라이브러리 용량·디스크 남은 공간 (NAS가 끊긴 영상은 따로 셈)
+│       │   ├── relocate/       ← POST 옛 저장 경로를 가리키는 영상 경로를 새 경로로 바꾸기 (관리자)
 │       │   ├── refresh-info/   ← POST 비어 있는 길이·해상도·용량 채우기
 │       │   ├── fetch-chapters/ ← GET 진행 상황 / POST 기존 영상 챕터 가져오기 시작
 │       │   ├── export/         ← GET 라이브러리 JSON 내보내기
@@ -218,13 +219,13 @@ D:\Myproject\
 │       ├── stream/             ← GET 영상/썸네일/자막 스트리밍
 │       ├── comments/[mediaId]/ ← GET·POST 댓글
 │       │   └── [commentId]/    ← DELETE 댓글 삭제
-│       ├── settings/           ← GET·POST 앱 설정
+│       ├── settings/           ← GET·POST 앱 설정 (관리자, 바뀐 저장 경로는 실제로 써 보고 저장)
 │       └── fs/                 ← GET 폴더 탐색 (다운로드 경로 설정용)
 │
 ├── components/                 ← 재사용 UI 컴포넌트
 │   ├── Nav.tsx                 ← 상단 네비게이션 바 (데스크톱: 홈·탐색·재생목록 + 프로필 메뉴(다운로드·분류 관리·설정·로그아웃), 모바일: 하단 탭 바 + "메뉴" 탭의 드로어, 다운로드 진행 배지·완료 알림)
 │   ├── MediaGrid.tsx           ← 영상 카드 그리드 + 인물 스토리 + 검색/필터(필터 버튼으로 펼침)/즐겨찾기 + 여러 개 선택
-│   ├── MediaCard.tsx           ← 영상 카드 1개 (인물(누르면 인물 페이지)·짧은 제목 1줄·날짜/태그 한 줄, 길이·시청 진행률·즐겨찾기·NEW·선택 체크)
+│   ├── MediaCard.tsx           ← 영상 카드 1개 (인물(누르면 인물 페이지)·짧은 제목 1줄·날짜/태그 한 줄, 길이·시청 진행률·즐겨찾기·NEW·선택 체크, "새로 추가한 영상" 줄은 showAdded로 "3일 전 추가")
 │   ├── PersonStories.tsx       ← 홈 상단 인물 줄 (프로필 사진, 없으면 최신 썸네일 동그라미, 새 영상이 있으면 링 강조, 누르면 인물 필터 + 결과 막대에 "인물 페이지" 링크, 마우스로 끌어 좌우 이동)
 │   ├── PersonAvatar.tsx        ← 인물 동그라미 (프로필 사진 → 대체 이미지 → 이름 첫 글자)
 │   ├── PersonPhotoEditor.tsx   ← 인물 페이지의 프로필 사진 바꾸기·지우기 (관리자)
@@ -237,8 +238,8 @@ D:\Myproject\
 │   ├── BulkActionBar.tsx       ← 선택한 영상 일괄 작업 막대 (태그·인물·재생목록·숨기기·시크릿 모드의 숨기기 해제·다시 받기·삭제). 숨김 변경 후 선택 해제, 목록 갱신 및 다른 탭에 개인정보 상태 변경 통지
 │   ├── MediaTable.tsx          ← 홈 "표" 보기 (길이·해상도·용량·조회·추가일 머리글로 정렬, 여러 개 선택)
 │   ├── FavoriteButton.tsx      ← 즐겨찾기 버튼 (카드용/재생 화면용)
-│   ├── PersistentPlayer.tsx    ← 공통 재생 영역과 재생 화면의 위치 연결. 페이지 이동 시 같은 플레이어를 작은 창에 유지, 쇼츠에서는 일시정지하고 숨김 변경 시 종료. 작은 창에 이전·다음 버튼 제공: 첫 곡의 이전은 마지막 곡, 마지막 곡의 다음은 첫 곡으로 이동하며 한 곡짜리 목록은 처음부터 다시 재생. 작은 창에서 곡이 끝나면 저장된 재생 방식에 따라 순차는 마지막 곡 뒤 첫 곡부터, 반복은 현재 곡, 랜덤은 목록을 다시 섞어 이어 재생하고 멈춤은 종료
-│   ├── VideoPlayer.tsx         ← 영상 플레이어 (이어보기·앞뒤로 넘기기(10초·1분·10분 버튼: 좁은 화면·터치 기기에서 영상 아래 줄, 전체 화면에서는 기본 재생 막대 위에 겹쳐 만지면 보이고 3초 뒤 숨음 + 전체 화면 끝내기. 기본 전체 화면 버튼은 <video>만 키워 버튼이 가려지므로 controlsList="nofullscreen"으로 빼고 플레이어 틀로 전체 화면, 휴대폰에서 가로 영상이면 가로로 고정)·자막(툴바에서 끔·파일 자막·"한국어 (자동 번역)" 고르기, 자막을 켜면 자막 배경 진하기(진하게=브라우저 기본·보통 50%·연하게 25%·없음=글자 그림자, localStorage captionBg, .video-frame[data-caption-bg] ::cue), 등록자·ADMIN에게 "번역 자막 만들기" 버튼·진행률·멈춤·"번역 안 된 N줄 다시 번역", docs/auto-subtitles.md)·단축키·재생 속도·재생 순서(끝나면 멈춤·순차·반복·랜덤, localStorage 기억, 예전 자동 재생 끔→멈춤으로 이어받음. 랜덤은 재생 화면이 넘긴 목록(queue)에서 이 탭에서 아직 안 본 영상을 고르고 다 보면 다시 섞음, sessionStorage player-shuffle-played:목록쿼리. 화면 속 화면·다른 창을 보는 중에 끝나면 카운트다운·페이지 이동 없이 같은 <video>에서 다음 영상을 바로 틀어 PiP 창을 유지(진행 저장·조회수·랜덤 기록은 그 영상 기준, 이 페이지 자막·가사 트랙은 뗌, 720p로 보던 중이면 사본이 있을 때만 720p), PiP가 닫히고 탭이 보이면 그 영상 페이지로 이동(위치 저장 후). Media Session nexttrack으로 PiP 창·OS 미디어 조작에 다음 버튼)·구간 재생·극장 모드(T)·화면 속 화면(I, 탭 전환 등으로 화면을 벗어나면 지원 브라우저에서 자동 전환: Media Session `enterpictureinpicture` + Safari `autopictureinpicture`), 화질(자동·원본·720p, 자동 = 바깥 접속(사설 IP·localhost 아님)·데이터 절약 모드·30초 안에 2번 끊김·이 기기에서 열 수 없는 형식이면 720p, 바꿀 때 위치·재생 상태 유지, 720p 사본으로 재생 중이면 영상 왼쪽 위에 "720p" 배지, 설정은 localStorage))
+│   ├── PersistentPlayer.tsx    ← 공통 재생 영역과 재생 화면의 위치 연결. 페이지 이동 시 같은 플레이어를 작은 창에 유지, 쇼츠에서는 일시정지하고 숨김 변경 시 종료. 작은 창에 이전·다음 버튼 제공: 첫 곡의 이전은 마지막 곡, 마지막 곡의 다음은 첫 곡으로 이동하며 한 곡짜리 목록은 처음부터 다시 재생. 작은 창에서 곡이 끝나면 저장된 재생 방식에 따라 순차는 마지막 곡 뒤 첫 곡부터, 반복은 현재 곡, 랜덤은 목록을 다시 섞어 이어 재생하고 멈춤은 종료. 유튜브 링크 영상(ExternalMediaPlayer)도 같은 자리(PersistentYouTubeSlot)로 올려 작은 창에서 이어 재생하며, 작은 창 버튼은 돌아가기·이전·재생/일시정지·다음·닫기(내 파일 작은 창과 같음)이고, 끝나거나 이전/다음을 눌러도 화면은 옮기지 않음(이전=목록 앞, 처음이면 마지막 / 다음=목록 뒤, 마지막이면 처음, 랜덤이면 무작위). 대신 순차 재생이면 공통 플레이어가 /api/play-queue로 목록의 다음 영상(마지막이면 처음, 외부 사이트 페이지는 건너뜀)을 작은 창에 바로 올림(유튜브→유튜브·내 파일 모두). <video> 작은 창에서 다음이 유튜브여도 재생 화면으로 옮기지 않고 같은 방법으로 작은 창에서 바꿔 틂(onMiniLinkTarget). 대기열 항목에 youtubeUrl이 있음. 작은 창이 목록 정보만으로 만든 플레이어는 queueOnly라서, 그 영상의 재생 화면으로 돌아오면 같은 플레이어를 이어 쓰되 받은 가사·구간·챕터로 한 번 맞춤. 작은 창에서 영상이 바뀌어도 보던 화면은 위로 올리지 않고, 재생 화면 카운트다운 중에 다른 화면으로 가면 작은 창에서 바로 다음 영상으로 넘어감. 두 작은 창 모두 영상이 하나뿐인 목록(영상 1개인 가수의 앨범 등)에서는 다음·이전·끝난 뒤를 전체 목록 기준으로 넘김(lib/play-order.ts findQueueStep·isSingleItemList, 그 뒤로는 전체 목록을 따름). 링크로 전환할 때 내리는 clear()는 파일을 잡은 <video>만 내리고 유튜브 작은 창은 그대로 둠. 그 밖의 외부 사이트(원본 링크 안내)는 재생 페이지 안에 그대로 둠
+│   ├── VideoPlayer.tsx         ← 영상 플레이어 (이어보기·앞뒤로 넘기기(10초·1분·10분 버튼: 좁은 화면·터치 기기에서 영상 아래 줄, 전체 화면에서는 기본 재생 막대 위에 겹쳐 만지면 보이고 3초 뒤 숨음 + 전체 화면 끝내기. 기본 전체 화면 버튼은 <video>만 키워 버튼이 가려지므로 controlsList="nofullscreen"으로 빼고 플레이어 틀로 전체 화면, 휴대폰에서 가로 영상이면 가로로 고정)·자막(툴바에서 끔·파일 자막·"한국어 (자동 번역)" 고르기, 자막을 켜면 자막 배경 진하기(진하게=브라우저 기본·보통 50%·연하게 25%·없음=글자 그림자, localStorage captionBg, .video-frame[data-caption-bg] ::cue), 등록자·ADMIN에게 "번역 자막 만들기" 버튼·진행률·멈춤·"번역 안 된 N줄 다시 번역", docs/auto-subtitles.md)·단축키·재생 속도·재생 순서(끝나면 멈춤·순차·반복·랜덤, localStorage 기억, 예전 자동 재생 끔→멈춤으로 이어받음. 랜덤은 재생 화면이 넘긴 목록(queue)에서 이 탭에서 아직 안 본 영상을 고르고 다 보면 다시 섞음, sessionStorage player-shuffle-played:목록쿼리. 화면 속 화면·다른 창을 보는 중에 끝나면 카운트다운·페이지 이동 없이 같은 <video>에서 다음 영상을 바로 틀어 PiP 창을 유지(진행 저장·조회수·랜덤 기록은 그 영상 기준, 이 페이지 자막·가사 트랙은 뗌, 720p로 보던 중이면 사본이 있을 때만 720p), PiP가 닫히고 탭이 보이면 그 영상 페이지로 이동(위치 저장 후). 다음이 유튜브라 페이지가 바뀌면 PC 크롬·엣지 문서 화면 속 화면 창은 닫지 않고 lib/doc-pip.ts에 4초 맡겨 유튜브 플레이어가 이어 받고, 반대로 유튜브가 맡겨 둔 창도 받아 이어 틂(작은 창 닫기 버튼으로 끝낼 때만 바로 닫음, 영상만 띄우는 기본 PiP는 넘길 수 없어 닫힘). Media Session nexttrack으로 PiP 창·OS 미디어 조작에 다음 버튼)·구간 재생·극장 모드(T)·화면 속 화면(I, 탭 전환 등으로 화면을 벗어나면 지원 브라우저에서 자동 전환: Media Session `enterpictureinpicture` + Safari `autopictureinpicture`), 화질(자동·원본·720p, 자동 = 바깥 접속(사설 IP·localhost 아님)·데이터 절약 모드·30초 안에 2번 끊김·이 기기에서 열 수 없는 형식이면 720p, 바꿀 때 위치·재생 상태 유지, 720p 사본으로 재생 중이면 영상 왼쪽 위에 "720p" 배지, 설정은 localStorage))
 │   ├── useAutoSubtitles.ts     ← (클라이언트) 자동 번역 자막: 스크립트 TextTrack(ko-auto)에 번역 줄을 4초마다 `?after=seq`로 받아 넣음, 시작·멈춤
 │   ├── PlaylistPanel.tsx       ← 재생 화면 재생목록 패널 (재생목록으로 재생 중일 때, 지금 영상 강조)
 │   ├── CollapsibleText.tsx     ← 긴 글 접기 (3줄 또는 180자 넘으면 "더보기/접기", 재생 화면 메모)
@@ -266,11 +267,13 @@ D:\Myproject\
 │   ├── prisma.ts               ← DB 클라이언트 (싱글톤)
 │   ├── session.ts              ← JWT 로그인/세션 관리
 │   ├── api-auth.ts             ← API 공용 인증 헬퍼 (getSessionUser, 401/403/404 응답, 수정 권한)
-│   ├── downloader.ts           ← yt-dlp·ffmpeg 영상 다운로드 (진행률·취소·자막·원본 챕터), 챕터만 다시 읽기(fetchChapters)
-│   ├── download-queue.ts       ← 다운로드 대기열 실행기 (한 번에 1개, 추가 시각 순, 서버 시작 시 재개, 일시정지(메모리)·맨 앞으로, options.replaceMediaId면 기존 영상 파일 바꾸기)
+│   ├── downloader.ts           ← yt-dlp·ffmpeg 영상 다운로드 (진행률·취소·자막·원본 챕터), 챕터만 다시 읽기(fetchChapters). 저장 폴더가 NAS 공유 폴더면 만들지 않고 닿지 않을 때 StorageUnavailableError (로컬 폴더는 없으면 만듦)
+│   ├── download-queue.ts       ← 다운로드 대기열 실행기 (한 번에 1개, 추가 시각 순, 서버 시작 시 재개, 일시정지(메모리)·맨 앞으로, options.replaceMediaId면 기존 영상 파일 바꾸기). 저장 폴더(NAS)에 닿지 않으면 작업을 실패시키지 않고 대기에 둔 채 루프를 빠져나와 60초 뒤 다시 시도(queueStorageProblem)
 │   ├── download-errors.ts      ← 다운로드 오류 → 한국어 안내 문구
 │   ├── media-db.ts             ← 인물·태그 이름 정리/연결, 중복 영상 찾기, 영상 저장 트랜잭션, 다시 받은 파일로 바꾸기(replaceMediaFile)
 │   ├── media-files.ts          ← 저장 경로 해석, 자막 파일 찾기, 탐색 미리보기 경로(`영상이름.preview.jpg`)·720p 사본 경로(`영상이름.720p.mp4`)·자동 번역 상태·자막 경로(`영상이름.auto-subtitles.json`·`영상이름.ko-auto.vtt`), 영상 파일 삭제(자막·미리보기·720p 사본·자동 번역 파일 포함, 다시 받을 때도 두 파생 파일 삭제), 인물 사진 폴더(public/media/persons)·삭제, DB 파일 위치
+│   ├── media-storage.ts        ← 저장 폴더 연결 확인. 끊긴 네트워크 경로에 동기 fs 호출을 하면 서버 전체가 수십 초 멈추므로 NAS 공유 경로(isNetworkPath)만 비동기로 3초 안에 확인하고 20초 기억(isFolderReachable), 새 영상 받을 폴더(downloadDirectory), 설정 저장 전 쓰기 검사(writableFolderProblem, 10초 제한), 파일 짧게 확인(fileExistsSoon)
+│   ├── media-relocate.ts       ← NAS 주소 변경 등으로 저장 경로가 바뀌었을 때 DB의 영상·썸네일 경로 앞부분을 새 경로로 바꿈 (대소문자 무시·폴더 경계 기준, 숨김·휴지통 포함, 미리 세기 때 새 경로에서 5개까지 실제 파일 확인, 적용 전 DB 백업, 파일은 옮기지 않음)
 │   ├── media-probe.ts          ← ffmpeg로 길이·해상도, 파일 크기 읽기
 │   ├── media-filter.ts         ← 검색·필터·정렬 (URL 쿼리 ↔ 필터, 목록·재생 화면 공용). 검색 문법(모두 포함·a|b·-빼기·"구절", 제목·인물·태그·메모·구간·챕터 이름), 맞은 장면 고르기(findMatchedMarker), 시청 상태 필터(?watched=), 해상도 필터(?res= sd·fhd·qhd·uhd), 정렬 12가지(추가·조회·날짜·길이·용량·해상도 × 오름·내림)
 │   ├── library-data.ts         ← 사용자별 즐겨찾기·재생 위치 조회, 이어보기 판단, 시청 상태(안 본·보는 중·다 본)
@@ -299,7 +302,7 @@ D:\Myproject\
 │   ├── missav-resolver.ts      ← 헤드리스 브라우저로 특정 사이트의 실제 스트림(m3u8) 주소 추출
 │   ├── media-form.ts           ← 화질 옵션 목록, 태그 입력 파싱 (추가·수정 화면 공용)
 │   ├── media-url.ts            ← 썸네일·인물 사진 표시 주소 계산, YouTube 영상 ID 추출
-│   ├── format-media.ts         ← 길이("3:05")·해상도("1080p") 표시 형식
+│   ├── format-media.ts         ← 길이("3:05")·해상도("1080p")·추가 시각("3일 전 추가") 표시 형식
 │   ├── format-file-size.ts     ← 바이트 → 읽기 쉬운 용량 문자열
 │   ├── local-date.ts           ← 로컬 시간 기준 YYYY-MM-DD
 │   └── fetch-polyfill.ts       ← 서버사이드 fetch 폴리필
@@ -344,7 +347,7 @@ D:\Myproject\
 | GET | `/api/media/[id]/auto-subtitles?after=seq` | 자동 번역 자막 상태·새 번역 줄 `{status, progress, notice, lang, lastSeq, cues}` | ✗ (볼 수 있는 영상만) |
 | POST | `/api/media/[id]/auto-subtitles` | `{startSec}` 위치부터 자동 번역 자막 만들기(이미 만든 구간 건너뜀) | ✓ (등록자·ADMIN) |
 | DELETE | `/api/media/[id]/auto-subtitles` | 자동 번역 자막 만들기 멈춤 | ✓ (등록자·ADMIN) |
-| GET | `/api/downloads` | 최근 대기열 작업 50개 + 진행 중 개수 + 일시정지 여부 `{jobs, active, paused}` | ✓ |
+| GET | `/api/downloads` | 최근 대기열 작업 50개 + 진행 중 개수 + 일시정지 여부 + 저장 폴더(NAS) 연결 대기 이유 `{jobs, active, paused, storageProblem}` | ✓ |
 | PATCH | `/api/downloads` | 대기열 일시정지·다시 시작 `{paused}` (지금 받는 작업은 끝까지, 서버 재시작 시 풀림) | ✓ |
 | DELETE | `/api/downloads` | 끝난 작업 목록에서 정리 | ✓ |
 | POST | `/api/downloads/[id]` | 실패·취소된 작업 다시 시도 | ✓ |
@@ -367,17 +370,18 @@ D:\Myproject\
 | POST | `/api/persons/[id]/profile/fetch` | 나무위키 문서(`{wikiUrl}`, `https://namu.wiki/w/…`만)에서 `{summary, facts, imageUrl}` 가져오기. 저장하지 않음 | ✓ (ADMIN) |
 | PUT / DELETE | `/api/persons/[id]/profile` | 소개·프로필 표 저장 `{wikiUrl, summary, facts, fetched, imageUrl?}` (직접 올린 사진이 없을 때만 `i.namu.wiki` 사진을 받아 프로필 사진으로) / 지우기(사진은 유지) | ✓ (ADMIN) |
 | PATCH / DELETE | `/api/tags/[id]` | 태그 이름 변경(같은 이름이 있으면 합치기) / 삭제 | ✓ (ADMIN) |
-| GET | `/api/library/storage` | 라이브러리 용량, 파일 없는 영상 수, 디스크 남은 공간 | ✓ |
+| GET | `/api/library/storage` | 라이브러리 용량, 파일 없는 영상 수, 저장 폴더(NAS)에 닿지 않아 확인 못 한 영상 수(`offlineFiles`), 디스크 남은 공간 | ✓ |
+| POST | `/api/library/relocate` | `{from, to, apply}` 옛 저장 경로 안의 영상·썸네일 경로를 새 경로로 바꿈. `apply:false`면 개수와 새 경로에서 확인한 파일 수 `{count, sampled, found}`(설정 화면은 found=0이면 "그대로 두기"를 권함), `true`면 DB 백업 후 한 트랜잭션으로 바꿈 `{count, backup}` | ✓ (ADMIN) |
 | POST | `/api/library/refresh-info` | 길이·해상도·용량이 빈 영상을 파일에서 읽어 채움 | ✓ |
 | GET / POST | `/api/library/fetch-chapters` | 기존 영상 챕터 가져오기 진행 상황 `{running, total, checked, found, failed}` / 시작 (영상은 다시 받지 않음) | ✓ |
 | GET | `/api/library/export` | 라이브러리 JSON 내보내기 (계정 정보 제외) | ✓ |
 | GET | `/api/library/backup` | DB 파일 내려받기 | ✓ (ADMIN) |
-| GET | `/api/stream?id=&type=` | 영상/썸네일/자막(`type=sub&lang=`)/탐색 미리보기(`type=preview`) 스트리밍. `type=video&q=720`이면 720p 사본(없으면 404 — 원본으로 바꿔 주지 않음, 이어 받던 Range가 어긋나므로). 내려받기(`download=1`)는 늘 원본 | ✗ |
+| GET | `/api/stream?id=&type=` | 영상/썸네일/자막(`type=sub&lang=`)/탐색 미리보기(`type=preview`) 스트리밍. `type=video&q=720`이면 720p 사본(없으면 404 — 원본으로 바꿔 주지 않음, 이어 받던 Range가 어긋나므로). 내려받기(`download=1`)는 늘 원본. NAS 공유 폴더에 닿지 않으면 503과 안내 문구(플레이어가 읽어 720p 전환 대신 표시) | ✗ |
 | GET | `/api/comments/[mediaId]` | 댓글 목록 (페이지네이션) | ✗ |
 | POST | `/api/comments/[mediaId]` | 댓글 작성 | ✓ |
 | DELETE | `/api/comments/[mediaId]/[commentId]` | 댓글 삭제 | ✓ (본인/ADMIN) |
-| GET | `/api/settings` | 앱 설정 조회 | ✗ |
-| POST | `/api/settings` | 앱 설정 저장 | ✓ |
+| GET | `/api/settings` | 앱 설정 조회 | ✓ (ADMIN) |
+| POST | `/api/settings` | 앱 설정 저장 (`DOWNLOAD_PATH`·`REGISTRATION_OPEN`만). 저장 경로가 바뀌면 폴더에 검사 파일을 실제로 쓰고 지워 본 뒤 저장. 설정 화면은 저장 뒤 옛 경로를 가리키는 영상이 있으면 `/api/library/relocate`로 바꿀지 물음 | ✓ (ADMIN) |
 | GET | `/api/fs?path=` | 서버 폴더 목록 탐색 | ✗ |
 
 ---
@@ -406,6 +410,8 @@ D:\Myproject\
 lib/download-queue.ts (서버 프로세스 안, 한 번에 1개, 추가 시각이 이른 것부터)
   │
   ├─► 일시정지면 다음 작업을 꺼내지 않음 (맨 앞으로 = 가장 이른 대기 작업보다 앞선 시각으로 바꿈)
+  ├─► 저장 폴더(NAS)에 닿지 않으면 작업은 QUEUED로 두고 멈춤 → 60초 뒤(또는 화면 조회 때) 다시 확인
+  │     (받기 시작 직후 끊겨도 실패 대신 QUEUED, 다운로드 화면에 안내 띠)
   ├─► 상태 RUNNING, 진행률은 1초에 한 번 DB에 기록
   ├─► yt-dlp 실행 → 영상 다운로드 (자막 선택 시 ko/en .vtt 함께)
   ├─► ffmpeg → 영상+음성 병합 → .mp4 (호환 안 되면 .mkv)
@@ -552,8 +558,9 @@ page.tsx (메인)
         └── BulkActionBar.tsx    ← "여러 개 선택" 모드일 때
 
 play/[id]/page.tsx
-  ├── VideoPlayer.tsx      ← 영상 재생 (이어보기, 자막, 단축키, 재생 순서: 멈춤·순차·반복·랜덤, 극장 모드·화면 속 화면)
+  ├── VideoPlayer.tsx      ← 영상 재생 (이어보기, 자막, 단축키, 재생 순서: 멈춤·순차·반복·랜덤, 극장 모드·화면 속 화면) — 재생 순서는 lib/play-order.ts(player-prefs의 playMode, 랜덤 재생 기록)에 두고 유튜브 플레이어(ExternalMediaPlayer)와 같이 씀
   │     ├── SceneBar.tsx / ChapterList.tsx / SegmentMarkers.tsx  ← 구간·챕터 목록은 VideoPlayer가 들고 셋이 함께 씀
+  ├── ExternalMediaPlayer.tsx ← 유튜브 링크 영상 재생 (lib/youtube-iframe-api.ts). PC 크롬·엣지에선 화면 속 화면 버튼(I): lib/doc-pip.ts 창 안 public/yt-pip.html 틀(창 주소가 about:blank라 바로 띄우면 유튜브 오류 153)에 유튜브 플레이어를 새로 띄워 보던 시간부터 잇고 가사 줄도 띄움, 본 화면은 멈춤·닫으면 그 시간부터 이어 재생, 다른 영상으로 바뀌면 창을 4초 맡겨(lib/doc-pip.ts parkPipWindow) 다음 플레이어가 이어 받음(유튜브·내 파일 영상 모두). 창 안 가운데 양옆 이전·다음 버튼(.pip-nav, 재생 화면이면 버튼 줄과, 작은 창이면 작은 창 버튼과 같게 넘김)
   ├── PlaylistPanel.tsx    ← 재생목록으로 재생 중일 때 목록
   ├── CollapsibleText.tsx  ← 긴 메모 접기
   ├── FavoriteButton.tsx / AddToPlaylist.tsx

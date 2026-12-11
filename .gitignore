@@ -62,6 +62,7 @@ missav_cookies*.txt
 /.agent/
 /.claude/
 /.codex/
+/.codex-attachments/
 /AGENTS.md
 /CLAUDE.md
 /RULES.md

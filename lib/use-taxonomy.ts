@@ -6,6 +6,8 @@ export interface TaxonomyItem {
   id: string;
   name: string;
   count: number;
+  photo?: string | null;
+  thumbnail?: string | null;
 }
 
 export interface Taxonomy {
@@ -21,7 +23,11 @@ const EMPTY: Taxonomy = { persons: [], tags: [] };
  */
 let cached: Promise<Taxonomy> | null = null;
 
-function fetchTaxonomy(): Promise<Taxonomy> {
+function fetchTaxonomy(withImages: boolean): Promise<Taxonomy> {
+  if (withImages) {
+    return fetch("/api/taxonomy?images=1", { cache: "no-store" })
+      .then(res => res.ok ? res.json() : EMPTY).catch(() => EMPTY);
+  }
   cached ??= fetch("/api/taxonomy")
     .then(res => (res.ok ? res.json() : EMPTY))
     .catch(() => {
@@ -31,24 +37,24 @@ function fetchTaxonomy(): Promise<Taxonomy> {
   return cached;
 }
 
-export function useTaxonomy() {
+export function useTaxonomy({ withImages = false } = {}) {
   const [data, setData] = useState<Taxonomy>(EMPTY);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    fetchTaxonomy().then(result => {
+    fetchTaxonomy(withImages).then(result => {
       if (alive) {
         setData(result);
         setLoaded(true);
       }
     });
     return () => { alive = false; };
-  }, []);
+  }, [withImages]);
 
   const reload = async () => {
     cached = null;
-    const result = await fetchTaxonomy();
+    const result = await fetchTaxonomy(withImages);
     setData(result);
     setLoaded(true);
   };

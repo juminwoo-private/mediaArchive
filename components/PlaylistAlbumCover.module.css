@@ -16,6 +16,14 @@
   min-height: 0;
 }
 
+.compact {
+  flex: 0 0 3.5rem;
+  height: 2.5rem;
+  gap: 2px;
+}
+.compact .photo { border-radius: var(--radius-xs); }
+.compact .photo img { object-fit: cover; }
+
 /* Pull the jacket aside just far enough to expose the disc in its sleeve. */
 @media (prefers-reduced-motion: no-preference) {
   .cover:has(.photo)::before {

@@ -80,10 +80,13 @@ export default function ContinueWatching({ items }: { items: ContinueItem[] }) {
   return (
     <section className="continue-section" aria-labelledby="continue-title">
       <div className="collection-section-head">
-        <h2 className="section-title" id="continue-title">
-          <Icon name="clock" size={18} />
-          이어서 보기
-        </h2>
+        <div className="section-head-stack">
+          <span className="section-kicker">CONTINUE WATCHING</span>
+          <h2 className="section-title" id="continue-title">
+            <Icon name="clock" size={18} />
+            이어서 보기
+          </h2>
+        </div>
       </div>
       <div className="continue-shelf">
         {(edges.previous || edges.next) && ([-1, 1] as const).map(direction => {
@@ -97,7 +100,14 @@ export default function ContinueWatching({ items }: { items: ContinueItem[] }) {
             </button>
           );
         })}
-        <ul id={listId} ref={listRef} className={`continue-list${dragging ? " is-dragging" : ""}`} {...handlers}>
+        <ul
+          id={listId}
+          ref={listRef}
+          className={`continue-list${dragging ? " is-dragging" : ""}`}
+          data-fade-left={edges.previous ? "true" : undefined}
+          data-fade-right={edges.next ? "true" : undefined}
+          {...handlers}
+        >
           {visible.map(item => {
             const thumb = getThumbnailSrc(item.id, item.thumbnailPath);
             const resumeTime = formatDuration(item.position);

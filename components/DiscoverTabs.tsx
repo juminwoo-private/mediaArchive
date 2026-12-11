@@ -1,0 +1,19 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import styles from "./MusicChartTimeline.module.css";
+
+const links = [
+  { href: "/discover", label: "인물별 영상" },
+  { href: "/discover/charts", label: "인기곡 연대기" },
+];
+
+export default function DiscoverTabs() {
+  const path = usePathname();
+  return <nav className={styles.sections} aria-label="영상 탐색">
+    {links.map(({ href, label }) => <Link key={href} href={href} aria-current={path === href ? "page" : undefined}>
+      {label}
+    </Link>)}
+  </nav>;
+}
