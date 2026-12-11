@@ -48,6 +48,87 @@ function elements(tree, predicate) {
   return [...(predicate(tree) ? [tree] : []), ...elements(tree.props.children, predicate)];
 }
 
+test("음악 파일의 화면 속 화면에서 같은 창으로 이전·다음 곡을 넘긴다", async t => {
+  const hooks = componentHooks();
+  const handlers = new Map();
+  const navigations = [];
+  const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  const pipDocument = {
+    createElement: () => ({}),
+    body: {
+      replaceChildren(video) { video.ownerDocument = pipDocument; },
+      setAttribute() {},
+    },
+  };
+  const pipWindow = Object.assign(new EventTarget(), { document: pipDocument });
+  const video = Object.assign(new EventTarget(), {
+    ownerDocument: page, paused: true, duration: 60, currentTime: 17, setAttribute() {},
+    async play() { this.paused = false; },
+  });
+  const globals = {
+    document: page,
+    window: new EventTarget(),
+    navigator: { mediaSession: { setActionHandler: (action, handler) => handlers.set(action, handler) } },
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(global, name);
+    Object.defineProperty(global, name, { configurable: true, value });
+    t.after(() => { if (previous) Object.defineProperty(global, name, previous); else delete global[name]; });
+  }
+  const noop = () => null;
+  const Player = modules({
+    react: hooks.react,
+    "react-dom": { createPortal: (content, layer) => React.createElement("div", { layer }, content) },
+    "next/navigation": { useRouter: () => ({ push: href => navigations.push(href) }) },
+    "@/lib/use-ui-theme": { useUiTheme: () => ({ theme: {} }) },
+    "@/lib/count-view": { countView: noop },
+    "@/lib/doc-pip": {
+      documentPip: () => ({}),
+      openDocPipWindow: async () => pipWindow,
+      takeParkedPipWindow: () => null,
+    },
+    "@/components/useMiniPlayerAccent": { useMiniPlayerAccent: noop },
+    "@/components/useAutoSubtitles": { useAutoSubtitles: () => ({ cueCount: 0 }) },
+    "@/components/ReactionBar": { ReactionBar: noop, ReactionOverlay: noop, useMediaReactions: () => ({ floating: [], buckets: [] }) },
+    ...Object.fromEntries(["Icon", "LyricsPanel", "MiniPlayerLyrics", "SegmentMarkers", "SceneBar", "ChapterList", "OutfitPanel", "TranscriptPanel", "ShareSceneButton", "FourCutExporter"].map(name => [`@/components/${name}`, noop])),
+  })("components/VideoPlayer.tsx").default;
+  const props = {
+    mediaId: "b", src: "/songs/b.mp3", isLocalVideo: false,
+    queue: { items: ["a", "b", "c"].map(id => ({ id, title: `곡 ${id}` })), listQuery: "?list=music", total: 3 },
+  };
+  const render = () => {
+    const tree = hooks.render(Player, props);
+    elements(tree, el => el.type === "video")[0].props.ref.current = video;
+    hooks.commit();
+    return tree;
+  };
+  const skip = (tree, direction) => elements(tree, el => el.props.className === `pip-nav-btn is-${direction}`)[0].props;
+  const source = tree => elements(tree, el => el.type === "video")[0].props.src;
+
+  render();
+  handlers.get("enterpictureinpicture")();
+  await new Promise(resolve => setImmediate(resolve));
+  let tree = render();
+  assert.equal(video.ownerDocument, pipDocument);
+  assert.equal(skip(tree, "prev").disabled, false);
+  assert.equal(skip(tree, "next").disabled, false);
+  skip(tree, "next").onClick();
+  tree = render();
+  assert.equal(source(tree), "/api/stream?id=c&type=video");
+  elements(tree, el => el.type === "video")[0].props.onLoadedMetadata();
+  assert.equal(video.currentTime, 0);
+  assert.equal(video.paused, false);
+  assert.equal(skip(tree, "next").disabled, true);
+  assert.equal(handlers.get("nexttrack"), null);
+  skip(tree, "prev").onClick();
+  assert.equal(source(render()), "/api/stream?id=b&type=video");
+  handlers.get("previoustrack")();
+  assert.equal(source(render()), "/api/stream?id=a&type=video");
+  handlers.get("nexttrack")();
+  assert.equal(source(render()), "/api/stream?id=b&type=video");
+  assert.deepEqual(navigations, []);
+});
+
 test("늦게 도착한 미리보기의 제목과 길이는 새 링크 등록에 쓰이지 않는다", async t => {
   const hooks = componentHooks();
   const originalFetch = global.fetch;

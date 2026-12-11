@@ -6,7 +6,7 @@ import { fileResponseStream } from "@/lib/file-response-stream";
 import { readImportedSubtitle } from "@/lib/imported-subtitles";
 import { findSubtitleFiles, lowQualityPath, previewImagePath, resolveMediaPath } from "@/lib/media-files";
 import { getSessionUser } from "@/lib/api-auth";
-import { visibleMediaWhere } from "@/lib/media-visibility";
+import { trashMediaWhere, visibleMediaWhere } from "@/lib/media-visibility";
 
 export const dynamic = "force-dynamic";
 
@@ -96,14 +96,19 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
-    const type = searchParams.get("type") || "video"; // "video" | "thumb" | "sub" | "preview" (video는 q=720이면 720p 사본)
-    const download = searchParams.get("download") === "1";
+    const type = searchParams.get("type") || "video";
+    const trashThumb = type === "trash-thumb";
+    const isThumbnail = type === "thumb" || trashThumb;
+    const download = !trashThumb && searchParams.get("download") === "1";
 
     if (!id) return new NextResponse("ID required", { status: 400 });
 
     const user = await getSessionUser();
-    const media = await prisma.media.findFirst({ where: { id, AND: visibleMediaWhere(user) } });
+    if (trashThumb && !user) return new NextResponse("Not found", { status: 404 });
+    const visibility = trashThumb && user ? trashMediaWhere(user) : visibleMediaWhere(user);
+    const media = await prisma.media.findFirst({ where: { id, AND: visibility } });
     if (!media) return new NextResponse("Not found", { status: 404 });
+    const storedPath = isThumbnail ? media.thumbnailPath : media.filePath;
     const isHidden = Boolean(media.isHidden);
     const hasVersion = searchParams.has("v");
     const ifNoneMatch = req.headers.get("if-none-match");
@@ -141,7 +146,7 @@ export async function GET(req: Request) {
       });
     }
 
-    const targetPath = type === "thumb" ? media.thumbnailPath : media.filePath;
+    const targetPath = storedPath;
     if (!targetPath) return new NextResponse("Path not found in DB", { status: 404 });
 
     // q=720: 미리 만들어 둔 720p 사본 (lib/media-transcode.ts). 없으면 원본으로 바꿔 주지 않는다 —
@@ -160,7 +165,7 @@ export async function GET(req: Request) {
         return new NextResponse("Invalid redirect target", { status: 400 });
       }
       const response = NextResponse.redirect(targetPath);
-      response.headers.set("Cache-Control", isHidden ? PRIVATE_NO_STORE : "public, max-age=3600");
+      response.headers.set("Cache-Control", isHidden || trashThumb ? PRIVATE_NO_STORE : "public, max-age=3600");
       return response;
     }
 
@@ -176,12 +181,12 @@ export async function GET(req: Request) {
     const etag = `W/"${fileSize}-${Math.round(stat.mtimeMs)}"`;
 
     const ext = path.extname(fullPath).toLowerCase();
-    const kind = type === "thumb" ? "thumb" : "media";
-    const cacheHeaders = download
+    const kind = isThumbnail ? "thumb" : "media";
+    const cacheHeaders = download || trashThumb
       ? { "Cache-Control": PRIVATE_NO_STORE, Vary: "Cookie", "X-Content-Type-Options": "nosniff" }
       : buildAssetCacheHeaders(isHidden, kind, hasVersion, etag);
 
-    if (!download && !isHidden && !req.headers.get("range") && ifNoneMatch === etag) {
+    if (!download && !trashThumb && !isHidden && !req.headers.get("range") && ifNoneMatch === etag) {
       return new NextResponse(null, { status: 304, headers: cacheHeaders });
     }
 

@@ -26,7 +26,7 @@ async function post<T>(url: string, body: unknown, signal?: AbortSignal): Promis
 }
 
 export default function VideoDiscovery({ connection }: { connection: DiscoveryConnectionStatus }) {
-  const { personNames } = useTaxonomy();
+  const { persons } = useTaxonomy({ withImages: true });
   const { jobs } = useDownloads();
   const toast = useToast();
   const [person, setPerson] = useState("");
@@ -138,8 +138,7 @@ export default function VideoDiscovery({ connection }: { connection: DiscoveryCo
       <form className="card discovery-search" onSubmit={e => { e.preventDefault(); void search(); }}>
         <div className="card-body discovery-fields">
           <div className="field"><label className="field-label" htmlFor="discover-person">인물명</label>
-            <input id="discover-person" className="input-field" placeholder="예: 아이유" value={person} onChange={e => setPerson(e.target.value)} list="discover-person-options" maxLength={80} required disabled={searching} />
-            <PersonOptions id="discover-person-options" names={personNames} />
+            <PersonOptions id="discover-person" placeholder="예: 아이유" value={person} onChange={setPerson} persons={persons} maxLength={80} required disabled={searching} />
           </div>
           <div className="field"><label className="field-label" htmlFor="discover-keywords">보조 검색어 <span className="field-optional">선택</span></label>
             <input id="discover-keywords" className="input-field" placeholder="예: 라이브, 그룹명, 직업" value={keywords} onChange={e => setKeywords(e.target.value)} maxLength={120} disabled={searching} />

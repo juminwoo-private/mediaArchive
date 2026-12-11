@@ -174,9 +174,10 @@ test("이전 정적 파일 주소도 같은 접근 규칙을 적용하고 경로
 
 test("재생목록 개수·내보내기·다운로드 기록·분류에서 숨긴 영상 정보를 제외", async () => {
   user = owner;
-  const playlists = await (await load("app/api/playlists/route.ts").GET(new Request("http://local/api/playlists?mediaId=owner-hidden"))).json();
+  const playlists = await (await load("app/api/playlists/route.ts").GET(new Request("http://local/api/playlists?mediaId=owner-hidden&covers=1"))).json();
   assert.equal(playlists.playlists[0].count, 1);
   assert.equal(playlists.playlists[0].contains, false);
+  assert.deepEqual(playlists.playlists[0].covers, []);
   const exported = await (await load("app/api/library/export/route.ts").GET()).json();
   assert.deepEqual(exported.media.map(m => m.id), ["public"]);
   assert.deepEqual(exported.playlists[0].mediaIds, ["public"]);
@@ -185,11 +186,43 @@ test("재생목록 개수·내보내기·다운로드 기록·분류에서 숨�
   assert.deepEqual(exported.tags, []);
   assert.deepEqual((await (await load("app/api/downloads/route.ts").GET()).json()).jobs, []);
   assert.equal((await load("app/api/downloads/[id]/route.ts").POST(req({}, "POST"), params("job"))).status, 404);
-  assert.deepEqual(await (await load("app/api/taxonomy/route.ts").GET()).json(), { persons: [], tags: [] });
+  const taxonomy = () => load("app/api/taxonomy/route.ts").GET(new Request("http://local/api/taxonomy?images=1"));
+  assert.deepEqual(await (await taxonomy()).json(), { persons: [], tags: [] });
   user = { ...owner, secretMode: true };
-  assert.equal((await (await load("app/api/playlists/route.ts").GET(new Request("http://local/api/playlists"))).json()).playlists[0].count, 2);
+  const preview = (await (await load("app/api/playlists/route.ts").GET(new Request("http://local/api/playlists?mediaId=owner-hidden&covers=1"))).json()).playlists[0];
+  assert.equal(preview.count, 2);
+  assert.equal(preview.contains, true);
+  assert.match(preview.covers[0], /id=owner-hidden&type=thumb/);
+  assert.match((await (await taxonomy()).json()).persons[0].thumbnail, /id=owner-hidden&type=thumb/);
   assert.equal((await (await load("app/api/library/export/route.ts").GET()).json()).media.length, 2);
   assert.equal((await (await load("app/api/downloads/route.ts").GET()).json()).jobs.length, 1);
+});
+
+test("휴지통 썸네일은 복원 권한과 시크릿 모드를 확인하고 일반 스트림을 열지 않는다", async () => {
+  const thumbUrl = "http://local/api/stream?id=owner-hidden&type=trash-thumb";
+  const stream = load("app/api/stream/route.ts");
+  const trash = load("app/api/library/trash/route.ts");
+  await db.media.update({ where: { id: "owner-hidden" }, data: { deletedAt: new Date() } });
+  try {
+    for (const viewer of [null, owner, admin, { ...other, secretMode: true }]) {
+      user = viewer;
+      assert.equal((await stream.GET(new Request(thumbUrl))).status, 404);
+      if (viewer) assert.deepEqual((await (await trash.GET()).json()).items, []);
+    }
+    for (const viewer of [owner, admin]) {
+      user = { ...viewer, secretMode: true };
+      const { items: [item] } = await (await trash.GET()).json();
+      assert.equal(item.thumbnail, new URL(thumbUrl).pathname + new URL(thumbUrl).search);
+      assert.equal(typeof item.personName, "string");
+      const result = await stream.GET(new Request(thumbUrl));
+      assert.equal(await result.text(), "thumbnail");
+      assert.match(result.headers.get("Cache-Control"), /no-store/);
+      assert.equal((await stream.GET(new Request(thumbUrl.replace("trash-thumb", "video")))).status, 404);
+    }
+  } finally {
+    await db.media.update({ where: { id: "owner-hidden" }, data: { deletedAt: null } });
+  }
+  assert.equal((await stream.GET(new Request(thumbUrl))).status, 404);
 });
 
 test("숨긴 영상의 댓글·즐겨찾기·시청 기록·조회수·재생목록 추가도 직접 주소 접근을 거절", async () => {

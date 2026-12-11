@@ -5,7 +5,7 @@ import LoginRequired from "@/components/LoginRequired";
 import PlaylistLibrary from "@/components/PlaylistLibrary";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { smartPlaylistSummaries } from "@/lib/smart-playlists";
-import { PLAYLIST_COVER_SAMPLE_SIZE, playlistCoverImages } from "@/lib/playlist-display";
+import { playlistCoverSample, playlistCoverImages } from "@/lib/playlist-display";
 
 export const metadata: Metadata = { title: "재생목록" };
 export const dynamic = "force-dynamic";
@@ -19,12 +19,7 @@ export default async function PlaylistsPage() {
     orderBy: { updatedAt: "desc" },
     include: {
       _count: { select: { items: { where: { media: visibleMediaWhere(user) } } } },
-      items: {
-        where: { media: visibleMediaWhere(user) },
-        orderBy: { position: "asc" },
-        take: PLAYLIST_COVER_SAMPLE_SIZE,
-        select: { media: { select: { id: true, thumbnailPath: true, person: { select: { id: true } } } } },
-      },
+      items: playlistCoverSample(visibleMediaWhere(user)),
     },
   });
 

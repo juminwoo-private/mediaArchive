@@ -36,7 +36,7 @@ interface MediaItem {
 export default function EditMediaForm({ media, isAdmin = false }: { media: MediaItem; isAdmin?: boolean }) {
   const router = useRouter();
   const toast = useToast();
-  const { personNames, tagNames } = useTaxonomy();
+  const { persons, tagNames } = useTaxonomy({ withImages: true });
   const id = media.id;
 
   const [saving, setSaving] = useState(false);
@@ -370,16 +370,13 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
               <label className="field-label" htmlFor="edit-person">인물</label>
               <div className="input-group">
                 <Icon name="user" size={17} className="input-icon" />
-                <input
+                <PersonOptions
                   id="edit-person"
                   type="text"
-                  className="input-field"
                   value={personName}
-                  onChange={e => setPersonName(e.target.value)}
-                  list="edit-person-options"
-                  autoComplete="off"
+                  onChange={setPersonName}
+                  persons={persons}
                 />
-                <PersonOptions id="edit-person-options" names={personNames} />
               </div>
             </div>
             <div className="field">

@@ -891,7 +891,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (singleList) return void stepInFullList(playMode === "shuffle" ? "shuffle" : "next");
     const raw = upNext ?? (playMode === "shuffle" ? pickShuffle() ?? (mini ? sequentialTarget(true) : null) : sequentialTarget(mini));
     if (!raw) return;
-    if ((mini || fsUi) && raw.id) {
+    if (raw.id && (mini || fsUi || isAway(videoRef.current))) {
       void playInPlace({ ...raw, id: raw.id });
     } else if (raw.id?.startsWith("__beyond_")) {
       void resolveBoundaryTarget(raw).then(res => { if (res) router.push(continuationHref(res.target.href)); });
@@ -905,29 +905,27 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (previousTarget) void playInPlace(previousTarget);
   }, [singleList, stepInFullList, previousTarget, playInPlace]);
 
-  // 화면 속 화면 창·OS 미디어 조작의 "다음" 버튼 (랜덤이면 무작위, 아니면 목록의 다음)
+  // 문서 화면 속 화면 버튼과 기본 화면 속 화면·OS 미디어 조작에 같은 대기열을 사용한다.
   const hasNextTarget = playMode === "shuffle" ? shuffleItems.length > 0 || (mini && Boolean(sequentialTarget(true))) : Boolean(sequentialTarget(mini));
+  const canSkipPrevious = !pauseForShorts && (singleList || Boolean(previousTarget));
+  const canSkipNext = !pauseForShorts && (singleList || hasNextTarget);
   const miniNextLabel = singleList ? "다음 곡 재생" : !liveQueue?.hasNextBeyond && liveQueue?.items.at(-1)?.id === currentId && (playMode !== "shuffle" || liveQueue.items.length === 1) ? "처음 곡으로 돌아가기" : "다음 곡 재생";
   const miniPreviousLabel = singleList ? "이전 곡 재생" : !liveQueue?.hasPrevBeyond && liveQueue?.items[0]?.id === currentId ? "마지막 곡으로 돌아가기" : "이전 곡 재생";
   useEffect(() => {
     const session = navigator.mediaSession;
-    if (!session || !hasNextTarget) return;
-    try {
-      session.setActionHandler("nexttrack", () => {
-        if (singleList) return void stepInFullList(playMode === "shuffle" ? "shuffle" : "next");
-        const target = playMode === "shuffle" ? pickShuffle() ?? (mini ? sequentialTarget(true) : null) : sequentialTarget(mini);
-        if (!target) return;
-        if (target.id && (mini || isAway(videoRef.current))) void playInPlace({ ...target, id: target.id });
-        else if (target.id?.startsWith("__beyond_")) void resolveBoundaryTarget(target).then(res => { if (res) router.push(continuationHref(res.target.href)); });
-        else router.push(continuationHref(target.href));
-      });
-    } catch {
-      return; // 이 동작을 모르는 브라우저
+    if (!session) return;
+    const handlers = {
+      previoustrack: canSkipPrevious ? goPrevious : null,
+      nexttrack: canSkipNext ? goNext : null,
+    } as const;
+    for (const action of ["previoustrack", "nexttrack"] as const) {
+      try { session.setActionHandler(action, handlers[action]); } catch { /* 브라우저가 지원하지 않는 동작 */ }
     }
     return () => {
+      try { session.setActionHandler("previoustrack", null); } catch {}
       try { session.setActionHandler("nexttrack", null); } catch {}
     };
-  }, [hasNextTarget, singleList, stepInFullList, playMode, pickShuffle, sequentialTarget, resolveBoundaryTarget, playInPlace, router, mini]);
+  }, [canSkipPrevious, canSkipNext, goPrevious, goNext]);
 
   // 화면 밖에서 이어 튼 영상이 있으면, 화면 속 화면이 닫히고 이 탭이 보일 때 그 영상의 페이지로 옮긴다.
   // 전체 화면에서 이전·다음으로 넘긴 영상도 전체 화면을 나가면 그 페이지로 옮긴다.
@@ -1402,7 +1400,18 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       </div>
 
       {mini && !inPlace && showLyrics && parsedLyrics.cues.length > 0 && <MiniPlayerLyrics cue={parsedLyrics.cues[lyricIndex]} />}
-      {docPip && !inPlace && lyricsOverlay && createPortal(lyricsOverlay, docPip.layer)}
+      {docPip && createPortal(
+        <>
+          {!inPlace && lyricsOverlay}
+          <div className="pip-nav pip-nav-local" role="group" aria-label="재생 목록 이동">
+            <button type="button" className="pip-nav-btn is-prev" onClick={goPrevious} disabled={!canSkipPrevious}
+              aria-label={miniPreviousLabel} title={miniPreviousLabel}><Icon name="skipBackSolid" size={18} /></button>
+            <button type="button" className="pip-nav-btn is-next" onClick={goNext} disabled={!canSkipNext}
+              aria-label={canSkipNext ? miniNextLabel : "다음 곡 재생"}><Icon name="skipForwardSolid" size={18} /></button>
+          </div>
+        </>,
+        docPip.layer,
+      )}
 
       {mini && <div className="mini-player-controls" aria-label="재생 중인 영상">
         <button type="button" className="mini-player-title" onClick={() => void returnToVideo()} title="재생 화면으로 돌아가기">

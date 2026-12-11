@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getSessionUser, unauthorized } from "@/lib/api-auth";
 import { normalizePlaylistName } from "@/lib/playlists";
 import { visibleMediaWhere } from "@/lib/media-visibility";
+import { playlistCoverImages, playlistCoverSample } from "@/lib/playlist-display";
 
 export const dynamic = "force-dynamic";
 
@@ -10,25 +11,37 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
-  const mediaId = new URL(req.url).searchParams.get("mediaId");
-
-  const playlists = await prisma.playlist.findMany({
+  const { searchParams } = new URL(req.url);
+  const mediaId = searchParams.get("mediaId");
+  const withCovers = searchParams.get("covers") === "1";
+  const visible = visibleMediaWhere(user);
+  const listQuery = {
     where: { userId: user.id },
     orderBy: { updatedAt: "desc" },
-    include: {
-      _count: { select: { items: { where: { media: visibleMediaWhere(user) } } } },
-      items: mediaId ? { where: { mediaId, media: visibleMediaWhere(user) }, select: { mediaId: true } } : false,
-    },
-  });
+    include: { _count: { select: { items: { where: { media: visible } } } } },
+  } as const;
+
+  const [playlists, membership] = await Promise.all([
+    withCovers
+      ? prisma.playlist.findMany({ ...listQuery, include: { ...listQuery.include, items: playlistCoverSample(visible) } })
+        .then(rows => rows.map(({ items, ...playlist }) => ({ ...playlist, covers: playlistCoverImages(items.map(item => item.media)) })))
+      : prisma.playlist.findMany(listQuery).then(rows => rows.map(playlist => ({ ...playlist, covers: undefined }))),
+    mediaId ? prisma.playlistItem.findMany({
+      where: { mediaId, media: visible, playlist: { userId: user.id } },
+      select: { playlistId: true },
+    }) : [],
+  ]);
+  const containing = new Set(membership.map(item => item.playlistId));
   return NextResponse.json({
     playlists: playlists.map(p => ({
       id: p.id,
       name: p.name,
       count: p._count.items,
       updatedAt: p.updatedAt,
-      contains: mediaId ? p.items.length > 0 : undefined,
+      contains: mediaId ? containing.has(p.id) : undefined,
+      covers: p.covers,
     })),
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(req: Request) {

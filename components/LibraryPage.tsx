@@ -13,6 +13,7 @@ import { correspondingStageScene, prepareStageTiming, relatedStages } from "@/li
 import { scenePreviewPoints } from "@/lib/highlight";
 import { ensureMarkerSchema } from "@/lib/media-markers";
 import { libraryItemDbSelect, queryLibrary, toLibraryItem } from "@/lib/library-query";
+import { getThumbnailSrc, personImageSrc } from "@/lib/media-url";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +40,13 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
       select: {
         id: true,
         name: true,
+        profileImage: true,
         _count: { select: { medias: { where: visibleMediaWhere(user) } } },
+        medias: {
+          where: { AND: [visibleMediaWhere(user), { thumbnailPath: { not: null } }, { thumbnailPath: { not: "" } }] },
+          orderBy: [{ createdAt: "desc" }, { id: "asc" }], take: 1,
+          select: { id: true, thumbnailPath: true },
+        },
       },
       orderBy: { name: "asc" },
     }),
@@ -171,7 +178,10 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
       feedMedia={feedItems.map(enrich)}
       serverPaging={{ total: pageResult.total, libraryTotal, pageSize }}
       facets={{
-        persons: persons.map(p => ({ id: p.id, name: p.name, count: p._count.medias })),
+        persons: persons.map(p => ({
+          id: p.id, name: p.name, count: p._count.medias, photo: personImageSrc(p),
+          thumbnail: p.medias[0] ? getThumbnailSrc(p.medias[0].id, p.medias[0].thumbnailPath) : null,
+        })),
         tags: tags.map(t => ({ name: t.name, count: t._count.medias })),
       }}
       continueWatching={continueWatching}

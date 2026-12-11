@@ -10,6 +10,7 @@ import ColorMoodExplorer from "@/components/ColorMoodExplorer";
 import BinderView from "@/components/BinderView";
 import ContinueWatching, { type ContinueItem } from "@/components/ContinueWatching";
 import PersonStories, { type PersonStory } from "@/components/PersonStories";
+import PersonThumbnail from "@/components/PersonThumbnail";
 import HomeHero from "@/components/HomeHero";
 import FollowedStages from "@/components/FollowedStages";
 import type { StageOption } from "@/lib/stage-preview";
@@ -83,10 +84,11 @@ interface FilterRowProps {
   onToggleExpanded?: () => void;
   format?: (value: string) => string;
   counts?: Map<string, number>;
+  renderAvatar?: (value: string) => React.ReactNode;
 }
 
 // 인물·태그·시청 상태 필터가 같은 모양이므로 한 컴포넌트로 렌더링
-function FilterRow({ label, icon, items, selected, onSelect, expanded = false, onToggleExpanded, format = v => v, counts }: FilterRowProps) {
+function FilterRow({ label, icon, items, selected, onSelect, expanded = false, onToggleExpanded, format = v => v, counts, renderAvatar }: FilterRowProps) {
   const visible = expanded ? items : items.slice(0, VISIBLE_FILTER_CHIPS);
   return (
     <div className="filter-row" role="group" aria-label={`${label} 필터`}>
@@ -105,6 +107,7 @@ function FilterRow({ label, icon, items, selected, onSelect, expanded = false, o
               aria-pressed={selected === item}
               onClick={() => onSelect(selected === item ? "" : item)}
             >
+              {renderAvatar?.(item)}
               <span>{format(item)}</span>
               {count !== undefined && <span className="chip-count">{count.toLocaleString()}</span>}
             </button>
@@ -130,7 +133,7 @@ interface MediaGridProps {
   openComparison?: boolean;
   stageOptions?: StageOption[];
   serverPaging?: { total: number; libraryTotal: number; pageSize: number };
-  facets?: { persons: { id: string; name: string; count?: number }[]; tags: { name: string; count?: number }[] };
+  facets?: { persons: { id: string; name: string; count?: number; photo?: string | null; thumbnail?: string | null }[]; tags: { name: string; count?: number }[] };
   feedMedia?: MediaItem[];
   mode?: "discover" | "library";
   initialMedia: MediaItem[];
@@ -265,6 +268,10 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
     return [...map.values()].sort((a, b) => Number(b.hasNew) - Number(a.hasNew));
   }, [feedSource, newSince]);
   const selectedStory = stories.find(s => s.name === personFilter);
+  const personFacets = useMemo(() => new Map(facets?.persons.map(person => [person.name, person])), [facets]);
+  const personChipAvatar = (name: string) => (
+    <PersonThumbnail person={personFacets.get(name) ?? { name }} className="avatar avatar-xs" />
+  );
   const browseTags = useMemo(() => {
     const counts = new Map<string, number>();
     const people = new Set(allPersons);
@@ -637,6 +644,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
               )}
               {personFilter && (
                 <button type="button" className="chip chip-removable" onClick={() => handlePerson("")} aria-label={`인물 필터 ${personFilter} 해제`}>
+                  {personChipAvatar(personFilter)}
                   {personFilter}
                   <Icon name="x" size={13} />
                 </button>
@@ -743,6 +751,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
               expanded={showAllPersons}
               onToggleExpanded={() => setShowAllPersons(!showAllPersons)}
               counts={personCounts}
+              renderAvatar={personChipAvatar}
             />
           )}
           {allTags.length > 0 && (

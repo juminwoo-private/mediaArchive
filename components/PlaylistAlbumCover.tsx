@@ -30,8 +30,22 @@ const subscribe = (listener: () => void) => {
 };
 const serverPreset = () => "standard" as const;
 
-export default function PlaylistAlbumCover({ playlistId, href, name, smart, covers, count }: PlaylistAlbumCoverProps) {
+export function PlaylistCoverPhotos({ covers, compact = false }: { covers: string[]; compact?: boolean }) {
   const [failedImages, setFailedImages] = useState<string[]>([]);
+  const images = covers.filter(src => !failedImages.includes(src));
+  return <span className={compact ? `${styles.photos} ${styles.compact}` : styles.photos}
+    data-count={images.length} aria-hidden="true">
+    {images.length ? images.map(src => (
+      <span className={styles.photo} key={src}>
+        <Image src={src} alt="" fill unoptimized onError={() => setFailedImages(failed => [...failed, src])} />
+      </span>
+    )) : (
+      <span className={styles.placeholder}><Icon name="listVideo" size={compact ? 18 : 34} strokeWidth={1.5} /></span>
+    )}
+  </span>;
+}
+
+export default function PlaylistAlbumCover({ playlistId, href, name, smart, covers, count }: PlaylistAlbumCoverProps) {
   const [temporaryPreset, setTemporaryPreset] = useState<CoverPreset | null>(null);
   const key = `media-playlist-cover:${smart ? "smart" : "manual"}:${playlistId}`;
   const preset = useSyncExternalStore(subscribe, () => {
@@ -41,7 +55,6 @@ export default function PlaylistAlbumCover({ playlistId, href, name, smart, cove
     } catch { return "standard"; }
   }, serverPreset);
   const activePreset = temporaryPreset ?? preset;
-  const images = covers.filter(src => !failedImages.includes(src));
   const countLabel = `${count.toLocaleString("ko-KR")}개`;
 
   return (
@@ -53,17 +66,7 @@ export default function PlaylistAlbumCover({ playlistId, href, name, smart, cove
         aria-label={`${name} ${smart ? "스마트" : "일반"} 재생목록 열기, 영상 ${countLabel}`}
       >
         {(activePreset === "vinyl" || activePreset === "cd") && <span className={styles.disc} aria-hidden="true" />}
-        <span className={styles.photos} data-count={images.length} aria-hidden="true">
-          {images.length ? images.map(src => (
-            <span className={styles.photo} key={src}>
-              <Image src={src} alt="" fill unoptimized onError={() => setFailedImages(failed => [...failed, src])} />
-            </span>
-          )) : (
-            <span className={styles.placeholder}>
-              <Icon name="listVideo" size={34} strokeWidth={1.5} />
-            </span>
-          )}
-        </span>
+        <PlaylistCoverPhotos covers={covers} />
         {activePreset === "cassette" && <span className={styles.reels} aria-hidden="true" />}
         {smart && <span className={styles.tab} aria-hidden="true">스마트</span>}
         <span className={styles.count} aria-hidden="true"><Icon name="listVideo" size={14} />{countLabel}</span>

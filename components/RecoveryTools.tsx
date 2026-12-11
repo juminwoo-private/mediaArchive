@@ -2,16 +2,30 @@
 import { useEffect, useState } from "react";
 import { useSession } from "@/app/providers";
 import { useToast } from "@/components/Toast";
+import ItemThumbnail from "@/components/ItemThumbnail";
 
-type TrashItem = { id: string; title: string; deletedAt: string };
+type TrashItem = { id: string; title: string; deletedAt: string; personName: string | null; thumbnail: string | null };
 type Restore = { id: string; counts: Record<string, number>; bytes: number };
 export default function RecoveryTools() {
   const session = useSession(); const toast = useToast();
-  const [items, setItems] = useState<TrashItem[]>([]); const [busy, setBusy] = useState(false);
+  const [items, setItems] = useState<{ owner: typeof session; rows: TrashItem[] } | null>(null);
+  const [busy, setBusy] = useState(false);
   const [restore, setRestore] = useState<Restore | null>(null); const [notice, setNotice] = useState("");
-  const refresh = async () => { const res = await fetch("/api/library/trash"); if (res.ok) setItems((await res.json()).items); };
-  useEffect(() => { if (session) { let alive = true; void fetch("/api/library/trash").then(r => r.ok ? r.json() : null).then(d => { if (alive && d) setItems(d.items); }); return () => { alive = false; }; } }, [session]);
+  const refresh = async () => {
+    const res = await fetch("/api/library/trash", { cache: "no-store" });
+    if (res.ok) setItems({ owner: session, rows: (await res.json()).items });
+  };
+  useEffect(() => {
+    if (!session) return;
+    const controller = new AbortController();
+    void fetch("/api/library/trash", { signal: controller.signal, cache: "no-store" })
+      .then(res => res.ok ? res.json() : null)
+      .then(data => { if (!controller.signal.aborted && data) setItems({ owner: session, rows: data.items }); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [session]);
   if (!session) return null;
+  const rows = items?.owner === session ? items.rows : [];
   const run = async (work: () => Promise<void>) => { setBusy(true); try { await work(); } catch (error) { toast(error instanceof Error ? error.message : "작업 실패", "error"); } finally { setBusy(false); } };
   const request = async (url: string, init: RequestInit) => { const res = await fetch(url, init); const data = await res.json(); if (!res.ok) throw new Error(data.error || "작업 실패"); return data; };
   const act = (id: string, permanent: boolean) => void run(async () => {
@@ -21,7 +35,19 @@ export default function RecoveryTools() {
   });
   return <section className="card"><div className="card-header"><div><h2 className="card-title">백업·복원·휴지통</h2><p className="card-desc">일반 삭제는 파일을 보존합니다. 영구 삭제하기 전까지 복원할 수 있습니다.</p></div></div>
     <div className="card-body stack">
-      {items.length ? <ul className="stack">{items.map(item => <li key={item.id}><span>{item.title} · {new Date(item.deletedAt).toLocaleDateString()}</span><div className="btn-group"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => act(item.id, false)}>복원</button><button className="btn btn-danger-ghost btn-sm" disabled={busy} onClick={() => act(item.id, true)}>영구 삭제</button></div></li>)}</ul> : <p>휴지통이 비어 있습니다. 숨긴 영상은 시크릿 모드에서만 표시됩니다.</p>}
+      {rows.length ? <ul className="trash-list">{rows.map(item => (
+        <li key={item.id} className="trash-item">
+          <ItemThumbnail className="trash-thumb" src={item.thumbnail} />
+          <div className="trash-item-details">
+            <strong>{item.title}</strong>
+            <small>{[item.personName, new Date(item.deletedAt).toLocaleDateString("ko-KR")].filter(Boolean).join(" · ")}</small>
+          </div>
+          <div className="btn-group">
+            <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => act(item.id, false)}>복원</button>
+            <button className="btn btn-danger-ghost btn-sm" disabled={busy} onClick={() => act(item.id, true)}>영구 삭제</button>
+          </div>
+        </li>
+      ))}</ul> : <p>휴지통이 비어 있습니다. 숨긴 영상은 시크릿 모드에서만 표시됩니다.</p>}
       {session.role === "ADMIN" && <>
         <p>DB는 하루 간격으로 자동 백업합니다. DB 백업에는 계정·목록·착장 사진이 포함되며, 영상 원본·프로필 사진·자막 파일은 별도 보관해야 합니다.</p>
         <button className="btn btn-secondary" disabled={busy} onClick={() => void run(async () => { const data = await request("/api/library/backup", { method: "POST" }); setNotice(`백업 완료: ${data.backup.name}`); })}>지금 DB 백업</button>

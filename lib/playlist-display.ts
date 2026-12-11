@@ -1,7 +1,17 @@
 import { DEFAULT_SORT, parseLibraryFilter, RESOLUTION_FILTERS, SORT_OPTIONS, SOURCE_FILTERS, WATCH_STATES } from "@/lib/media-filter";
 import { getThumbnailSrc } from "@/lib/media-url";
+import type { Prisma } from "@prisma/client";
 
 export const PLAYLIST_COVER_SAMPLE_SIZE = 8;
+
+export function playlistCoverSample(visible: Prisma.MediaWhereInput) {
+  return {
+    where: { media: visible },
+    orderBy: { position: "asc" },
+    take: PLAYLIST_COVER_SAMPLE_SIZE,
+    select: { media: { select: { id: true, thumbnailPath: true, person: { select: { id: true } } } } },
+  } as const;
+}
 
 export interface PlaylistSummary {
   id: string;

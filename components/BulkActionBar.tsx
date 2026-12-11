@@ -31,7 +31,7 @@ export default function BulkActionBar({ selectedIds, onSelectAll, onClearSelecti
   const toast = useToast();
   const session = useSession();
   const clearPersistentPlayer = useClearPersistentPlayer();
-  const { personNames, tagNames } = useTaxonomy();
+  const { persons, tagNames } = useTaxonomy({ withImages: true });
   const [mode, setMode] = useState<Mode>("idle");
   const [value, setValue] = useState("");
   const [playlists, setPlaylists] = useState<{ id: string; name: string }[] | null>(null);
@@ -157,8 +157,7 @@ export default function BulkActionBar({ selectedIds, onSelectAll, onClearSelecti
       {mode === "person" && (
         <form className="bulk-bar-form" onSubmit={e => { e.preventDefault(); run("setPerson", value, n => value.trim() ? `${n}개 영상의 인물을 지정했습니다.` : `${n}개 영상의 인물 지정을 해제했습니다.`); }}>
           <div className="bulk-bar-field">
-            <input className="input-field" placeholder="인물 이름 (비우면 인물 지정 해제)" value={value} onChange={e => setValue(e.target.value)} list="bulk-person-options" autoFocus aria-label="인물 이름" />
-            <PersonOptions id="bulk-person-options" names={personNames} />
+            <PersonOptions placeholder="인물 이름 (비우면 인물 지정 해제)" value={value} onChange={setValue} persons={persons} autoFocus aria-label="인물 이름" />
           </div>
           <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>적용</button>
           <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setMode("idle")}>취소</button>

@@ -45,7 +45,7 @@ interface BatchResult {
 export default function AddMedia() {
   const session = useSession();
   const toast = useToast();
-  const { personNames, tagNames } = useTaxonomy();
+  const { persons, tagNames } = useTaxonomy({ withImages: true });
   const { jobs } = useDownloads(Boolean(session));
   const [mode, setMode] = useState<AddMode>("single");
   const [saveMode, setSaveMode] = useState<SaveMode>("link");
@@ -609,17 +609,14 @@ export default function AddMedia() {
                 </label>
                 <div className="input-group">
                   <Icon name="user" size={17} className="input-icon" />
-                  <input
+                  <PersonOptions
                     id="add-person"
                     type="text"
-                    className="input-field"
                     placeholder="예: 아이유, 손흥민..."
                     value={personName}
-                    onChange={e => setPersonName(e.target.value)}
-                    list="add-person-options"
-                    autoComplete="off"
+                    onChange={setPersonName}
+                    persons={persons}
                   />
-                  <PersonOptions id="add-person-options" names={personNames} />
                 </div>
               </div>
 

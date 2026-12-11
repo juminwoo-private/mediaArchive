@@ -2,14 +2,22 @@ import { NextResponse } from "next/server";
 import fs from "node:fs";
 import { prisma } from "@/lib/prisma";
 import { canEditMedia, forbidden, getSessionUser, notFound, unauthorized } from "@/lib/api-auth";
-import { visibleMediaWhere } from "@/lib/media-visibility";
+import { trashMediaWhere, visibleMediaWhere } from "@/lib/media-visibility";
 import { mediaDeletionPaths } from "@/lib/media-files";
 import { canonicalMediaPath, isAllowedMediaPath } from "@/lib/allowed-paths";
 
 export const dynamic = "force-dynamic";
 export async function GET() {
   const user = await getSessionUser(); if (!user) return unauthorized();
-  const items = await prisma.media.findMany({ where: { deletedAt: { not: null }, AND: [visibleMediaWhere(user, true), ...(user.role === "ADMIN" ? [] : [{ userId: user.id }])] }, select: { id: true, title: true, deletedAt: true }, orderBy: { deletedAt: "desc" }, take: 200 });
+  const items = (await prisma.media.findMany({
+    where: trashMediaWhere(user),
+    select: { id: true, title: true, deletedAt: true, thumbnailPath: true, person: { select: { name: true } } },
+    orderBy: { deletedAt: "desc" },
+    take: 200,
+  })).map(({ id, title, deletedAt, thumbnailPath, person }) => ({
+    id, title, deletedAt, personName: person?.name ?? null,
+    thumbnail: thumbnailPath ? `/api/stream?id=${encodeURIComponent(id)}&type=trash-thumb` : null,
+  }));
   return NextResponse.json({ items }, { headers: { "Cache-Control": "private, no-store" } });
 }
 async function act(req: Request, permanent: boolean) {
