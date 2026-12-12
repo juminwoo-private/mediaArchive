@@ -1,0 +1,62 @@
+.dialog {
+  width: min(34rem, calc(100vw - 1rem));
+  max-height: 90dvh;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  color: var(--foreground);
+  overflow: hidden;
+  box-shadow: var(--shadow-lg);
+}
+.dialog::backdrop { background: #09091188; }
+.dialog[open], .dialog form { display: flex; flex-direction: column; min-height: 0; }
+.dialog form { overflow: hidden; }
+.dialog header, .dialog footer, .status { display: flex; align-items: center; gap: .5rem; justify-content: space-between; }
+.dialog header, .dialog footer { flex: none; padding: .7rem 1rem; }
+.dialog header { border-bottom: 1px solid var(--border); }
+.dialog h2 { font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dialog footer {
+  border-top: 1px solid var(--border);
+  font-size: .8rem;
+  padding-bottom: max(.7rem, env(safe-area-inset-bottom));
+  background: var(--surface-1);
+}
+.dialog footer span { min-width: 0; line-height: 1.5; overflow-wrap: anywhere; word-break: keep-all; }
+.dialog footer button { flex: none; }
+.dialog button { min-height: 44px; }
+.dialog p { font-size: .82rem; color: var(--text-secondary); margin: .3rem 0; line-height: 1.55; }
+.dialog > p { padding-inline: 1rem; }
+.dialog [role="alert"] { color: var(--danger-text); }
+.scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 1rem;
+  padding: .6rem 1rem 1rem;
+}
+.scroll fieldset { min-width: 0; margin: 0; padding: 0; }
+.scroll label { display: grid; gap: .35rem; font-weight: 600; margin-top: .7rem; font-size: .85rem; min-width: 0; }
+.scroll :is(input,select) { min-width: 0; width: 100%; }
+.status { flex-wrap: wrap; font-size: .84rem; }
+.status strong { color: var(--primary-text); }
+.fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 12rem),1fr)); gap: 0 .65rem; }
+.scroll h3 { font-size: 1rem; margin: 0; }
+.scroll .status:has(h3) { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: .5rem; }
+.recovery, .reviewSearch { display: flex; align-items: center; gap: .45rem; margin-top: .6rem; }
+.recovery { flex-wrap: wrap; }
+.reviewSearch button { flex: none; }
+.candidate { padding-top: .75rem; margin-top: .65rem; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.candidate a { color: var(--primary-text); font-weight: 600; }
+.candidate .status { justify-content: flex-end; }
+.broadcast { margin-top: .7rem; border: 1px solid var(--border); border-radius: var(--radius); padding: .2rem .7rem; }
+.broadcast label:has(input[type="checkbox"]) {
+  display: flex; gap: .45rem; align-items: center; margin: 0; cursor: pointer; min-height: 44px;
+}
+.broadcast input[type="checkbox"] { flex: none; width: 1rem; height: 1rem; accent-color: var(--primary); }
+.shows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 0 .45rem; }
+.shows label { font-size: .8rem; }
+@media (max-width: 540px) {
+  .dialog { width: 100%; max-width: 100%; margin: auto auto 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+}

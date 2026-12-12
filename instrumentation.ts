@@ -13,6 +13,8 @@ export async function register() {
     startAutomaticBackups();
     const { startMusicChartUpdates } = await import("@/lib/music-charts");
     startMusicChartUpdates();
+    const { startPersonCollection } = await import("@/lib/person-collection");
+    startPersonCollection();
     const { kickQueue } = await import("@/lib/download-queue");
     kickQueue();
   }

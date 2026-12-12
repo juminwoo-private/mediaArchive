@@ -5958,6 +5958,26 @@ body.pip-doc { margin: 0; overflow: hidden; background: #000; }
   transition: background-color var(--transition);
 }
 
+.collection-create { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.collection-create .input-field { flex: 1 1 13rem; min-width: 0; }
+.taxonomy-row .collection-toggle {
+  flex: none;
+  padding-inline: .45rem;
+  font-size: .75rem;
+  color: var(--text-secondary);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.taxonomy-row .collection-toggle:is([data-enabled], :hover) {
+  color: var(--primary-text);
+  background: var(--primary-soft);
+}
+.taxonomy-row .collection-toggle span { color: var(--primary-text); font-weight: 800; }
+@media (max-width: 520px) {
+  .taxonomy-row:has(.collection-toggle) { gap: .2rem; padding-inline: 0; }
+  .taxonomy-row:has(.collection-toggle) .count-pill { display: none; }
+  .taxonomy-row .collection-toggle { min-height: 44px; }
+}
 .taxonomy-row:hover {
   background: rgba(var(--ink-rgb), 0.04);
 }

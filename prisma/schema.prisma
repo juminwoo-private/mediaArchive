@@ -23,6 +23,7 @@ model User {
   shortsWatches ShortsWatch[]
   savedViews    SavedLibraryView[]
   followedArtists ArtistFollow[]
+  collectionRules PersonCollectionRule[]
 }
 
 model Person {
@@ -32,8 +33,35 @@ model Person {
   medias       Media[]
   profile      PersonProfile?
   followers    ArtistFollow[]
+  collectionRule PersonCollectionRule?
 
   @@index([name])
+}
+
+model PersonCollectionRule {
+  personId String @id
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+  ownerId String
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  config String
+  cursor String
+  nextAt String?
+  lastAt String?
+  lease String?
+  leaseUntil String?
+  note String
+  items PersonCollectionItem[]
+}
+
+model PersonCollectionItem {
+  personId String
+  rule PersonCollectionRule @relation(fields: [personId], references: [personId], onDelete: Cascade)
+  videoId String
+  status String
+  payload String
+  actionAt String
+  @@id([personId, videoId])
+  @@index([personId, status, actionAt])
 }
 
 model ArtistFollow {
