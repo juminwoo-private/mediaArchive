@@ -7,7 +7,10 @@ import { BINDER_PAGE_SIZE, parseLibraryFilter, toLibraryQuery, type SearchParams
 import { getSessionUser } from "@/lib/api-auth";
 import { getUserMediaState, progressRatio, watchState } from "@/lib/library-data";
 import { visibleMediaWhere } from "@/lib/media-visibility";
-import { buildHomeFeed } from "@/lib/home-feed";
+import { buildHomeFeed, homeDaypart } from "@/lib/home-feed";
+import { getHomePreferences } from "@/lib/home-preferences-store";
+import { DEFAULT_HOME_PREFERENCES } from "@/lib/home-preferences";
+import { getHomeMemories } from "@/lib/home-memory";
 import { featuredMusic } from "@/lib/featured-caption";
 import { correspondingStageScene, prepareStageTiming, relatedStages } from "@/lib/stage-preview";
 import { scenePreviewPoints } from "@/lib/highlight";
@@ -28,10 +31,10 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
   const binderSize = mode === "library" && requestedSize === BINDER_PAGE_SIZE;
   const pageSize = binderSize || [24, 48, 96].includes(requestedSize) ? requestedSize : 24;
   const hasFilter = Boolean(toLibraryQuery(filter));
-  const [pageResult, userState, media, filteredLibraryTotal, persons, tags, resume] = await Promise.all([
+  const mayShowHome = mode === "discover" && !hasFilter;
+  const [pageResult, media, filteredLibraryTotal, persons, tags, resume] = await Promise.all([
     queryLibrary(filter, user, requestedPage, pageSize),
-    getUserMediaState(user?.id ?? null),
-    mode === "discover"
+    mayShowHome
       ? prisma.media.findMany({ where: visibleMediaWhere(user), orderBy: { createdAt: "desc" }, select: libraryItemDbSelect, take: 120 }).then(rows => rows.map(toLibraryItem))
       : Promise.resolve([]),
     hasFilter ? prisma.media.count({ where: visibleMediaWhere(user) }) : Promise.resolve(null),
@@ -58,24 +61,34 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
       },
       orderBy: { name: "asc" },
     }),
-    user ? prisma.watchProgress.findMany({ where: { userId: user.id, completed: false, position: { gte: 15 }, duration: { gt: 0 }, media: visibleMediaWhere(user) }, orderBy: { updatedAt: "desc" }, take: CONTINUE_WATCHING_LIMIT, include: { media: { select: libraryItemDbSelect } } }) : Promise.resolve([]),
+    user && mayShowHome ? prisma.watchProgress.findMany({ where: { userId: user.id, completed: false, position: { gte: 15 }, duration: { gt: 0 }, media: visibleMediaWhere(user) }, orderBy: { updatedAt: "desc" }, take: CONTINUE_WATCHING_LIMIT, include: { media: { select: libraryItemDbSelect } } }) : Promise.resolve([]),
   ]);
   const libraryTotal = filteredLibraryTotal ?? pageResult.total;
+  const homePage = mayShowHome && pageResult.page === 1 && media.length > 0;
+  const now = new Date();
+  const [homePreferences, homeMemories] = homePage
+    ? await Promise.all([getHomePreferences(user?.id), getHomeMemories(user, now)])
+    : [DEFAULT_HOME_PREFERENCES, []];
 
-  const enrich = (m: (typeof pageResult.items)[number]) => ({
-    ...m,
-    isFavorite: userState.favorites.has(m.id),
-    progress: progressRatio(userState.progress.get(m.id)),
-    ...(user && { watchState: watchState(userState.progress.get(m.id)) }),
-  });
-  const items = pageResult.items.map(enrich);
-  const feed = buildHomeFeed(media, userState.favorites, userState.progress, Boolean(user));
+  const pinnedArtist = homePage && !homePreferences.hidden.includes("person") && persons.find(person => person.id === homePreferences.artistId);
+  const pinnedVideos = pinnedArtist ? await prisma.media.findMany({
+    where: { AND: [visibleMediaWhere(user), { personId: pinnedArtist.id }] },
+    select: libraryItemDbSelect,
+    take: homePreferences.count + 1,
+    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+  }).then(rows => rows.map(toLibraryItem)) : [];
   const requestedStage = mode === "discover" && typeof params.stage === "string" ? params.stage : null;
   const stage = requestedStage ? media.find(item => item.id === requestedStage) ?? await prisma.media.findFirst({
     where: { AND: [visibleMediaWhere(user), { id: requestedStage }] }, select: libraryItemDbSelect,
   }).then(row => (row ? toLibraryItem(row) : null)) : null;
+  const loadedIds = new Set([
+    ...pageResult.items.map(item => item.id), ...media.map(item => item.id),
+    ...pinnedVideos.map(item => item.id), ...resume.map(item => item.mediaId), ...(stage ? [stage.id] : []),
+  ]);
+  const homeState = await getUserMediaState(user?.id ?? null, { mediaIds: [...loadedIds] });
+  const feed = buildHomeFeed(media, homeState.favorites, homeState.progress, Boolean(user), now, homePreferences.count, homePreferences.hidden);
   const selected = stage ?? media.find(item => item.id === feed.featuredId);
-  const seeds = [...(filter.q ? items : []), ...(selected ? [selected] : [])];
+  const seeds = [...(filter.q ? pageResult.items : []), ...(selected ? [selected] : [])];
   const terms = new Set<string>();
   for (const item of seeds) {
     const song = featuredMusic(item.title, item.memo).song;
@@ -91,7 +104,7 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
   }).then(rows => rows.map(toLibraryItem)) : [];
   const comparisons: { id: string; label: string }[] = [];
   const grouped = new Set<string>();
-  for (const item of filter.q ? items : []) {
+  for (const item of filter.q ? pageResult.items : []) {
     if (grouped.has(item.id)) continue;
     const matches = relatedStages(item, candidates);
     if (!matches.length) continue;
@@ -104,14 +117,35 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
     feed.featuredReason = null;
     feed.rows = feed.rows.map(row => ({ ...row, ids: row.ids.filter(id => id !== stage.id) }));
   }
-  const continueWatching = resume.map(p => ({ ...enrich(toLibraryItem(p.media)), position: p.position }));
+  if (pinnedArtist && pinnedVideos.length) {
+    feed.rows = feed.rows.filter(row => row.kind !== "person");
+    const withoutFeatured = homePreferences.hidden.includes("hero") ? pinnedVideos : pinnedVideos.filter(item => item.id !== feed.featuredId);
+    feed.rows.push({
+      kind: "person",
+      title: `${pinnedArtist.name} 모아보기`,
+      ids: (withoutFeatured.length ? withoutFeatured : pinnedVideos).slice(0, homePreferences.count).map(item => item.id),
+    });
+  }
   const comparisonPool = [...new Map((stage ? [...candidates, ...media] : [...media, ...candidates]).map(item => [item.id, item])).values()];
   const alternatives = selected ? relatedStages(selected, comparisonPool) : [];
-  const feedItems = [...new Map([...media, ...(stage ? [stage] : []), ...alternatives].map(item => [item.id, item])).values()];
-  const timings = selected && alternatives.length ? await prisma.media.findMany({
-    where: { AND: [visibleMediaWhere(user), { id: { in: [selected.id, ...alternatives.map(item => item.id)] } }] },
-    select: { id: true, lyrics: true, lyricsOffsetMs: true, markers: { select: { label: true, startSec: true, endSec: true } } },
-  }) : [];
+  const feedItems = [...new Map([...media, ...(stage ? [stage] : []), ...alternatives, ...pinnedVideos].map(item => [item.id, item])).values()];
+  const [alternativeState, timings] = await Promise.all([
+    getUserMediaState(user?.id ?? null, { mediaIds: alternatives.filter(item => !loadedIds.has(item.id)).map(item => item.id) }),
+    selected && alternatives.length ? prisma.media.findMany({
+      where: { AND: [visibleMediaWhere(user), { id: { in: [selected.id, ...alternatives.map(item => item.id)] } }] },
+      select: { id: true, lyrics: true, lyricsOffsetMs: true, markers: { select: { label: true, startSec: true, endSec: true } } },
+    }) : [],
+  ]);
+  const enrich = (m: (typeof pageResult.items)[number]) => {
+    const progress = homeState.progress.get(m.id) ?? alternativeState.progress.get(m.id);
+    return {
+      ...m,
+      isFavorite: homeState.favorites.has(m.id) || alternativeState.favorites.has(m.id),
+      progress: progressRatio(progress),
+      ...(user && { watchState: watchState(progress) }),
+    };
+  };
+  const continueWatching = resume.map(p => ({ ...enrich(toLibraryItem(p.media)), position: p.position }));
   const timingById = new Map(timings.map(item => [item.id, prepareStageTiming(item)]));
   const previewPoints = selected ? scenePreviewPoints(selected.durationSec, selected.markers, Infinity) : [];
   const stageOptions = selected ? alternatives.map(item => ({
@@ -128,7 +162,6 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
     ...(compareId !== undefined && { stageId: compareId }),
     ...(previewStart !== undefined && { start: previewStart }),
   } : undefined;
-  const homePage = mode === "discover" && pageResult.page === 1 && media.length > 0 && !toLibraryQuery(filter);
   let lookbookTeaser: { id: string; mediaId: string; title: string; personName: string | null; outfitCount: number } | null = null;
   if (homePage) {
     await ensureOutfitSchema();
@@ -168,13 +201,16 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
     : [];
   return (
     <MediaGrid
-      stageSpread={homePage && !stage ? <StageSpread media={media.filter(item => !item.isExternal)} favorites={userState.favorites} /> : null}
+      stageSpread={homePage && !stage ? <StageSpread media={media.filter(item => !item.isExternal)} favorites={homeState.favorites} /> : null}
       encoreTicket={homePage
         ? <EncoreTicket user={user} featuredId={selected?.id ?? null} /> : null}
       gachaPool={gachaPool}
       lookbookTeaser={lookbookTeaser}
+      homePreferences={homePreferences}
+      homeMemories={homeMemories}
+      featuredPeriod={stage ? null : homeDaypart(now).label}
       mode={mode}
-      initialMedia={items}
+      initialMedia={pageResult.items.map(enrich)}
       feedMedia={feedItems.map(enrich)}
       serverPaging={{ total: pageResult.total, libraryTotal, pageSize }}
       facets={{

@@ -1,3 +1,4 @@
+import { observeWork } from "@/lib/background-work";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { forbidden, getSessionUser, isAdmin } from "@/lib/api-auth";
@@ -12,5 +13,10 @@ export async function POST(req: Request) {
   if (typeof from !== "string" || typeof to !== "string" || !path.isAbsolute(from.trim()) || !path.isAbsolute(to.trim()) || from.trim().toLowerCase() === to.trim().toLowerCase()) {
     return NextResponse.json({ error: "서로 다른 두 폴더의 절대 경로가 필요합니다" }, { status: 400 });
   }
-  return NextResponse.json(await relocateMediaPaths(from, to, apply === true));
+  if (path.resolve(from.trim()).toLowerCase() === path.resolve(to.trim()).toLowerCase()) {
+    return NextResponse.json({ error: "서로 다른 두 폴더를 선택해 주세요." }, { status: 400 });
+  }
+  if (apply !== true) return NextResponse.json(await relocateMediaPaths(from, to, false));
+  return NextResponse.json(await observeWork("reconnect:" + crypto.randomUUID(), "저장 경로 변경",
+    () => relocateMediaPaths(from, to, true), result => result.skipped > 0));
 }

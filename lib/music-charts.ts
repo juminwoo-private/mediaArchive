@@ -1,3 +1,4 @@
+import { observeWork } from "./background-work";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -58,6 +59,7 @@ const circle = "https://circlechart.kr";
 const page = "/page_chart/onoff.circle";
 const terms = ["week", "month"] as const;
 const runtime = globalThis as typeof globalThis & {
+  chartChecks?: Partial<Record<ChartTerm, Promise<void>>>;
   musicChartJob?: { timer?: ReturnType<typeof setTimeout>; daily: true; delayed: Record<ChartTerm, boolean> };
 };
 
@@ -165,7 +167,14 @@ async function updateCatalogCover(row: CachedChartEntry) {
   if (artwork === null) row.catalogCoverMissing = true;
 }
 
-export async function refreshChart(term: ChartTerm) {
+export function refreshChart(term: ChartTerm) {
+  const checks = runtime.chartChecks ??= {} as Partial<Record<ChartTerm, Promise<void>>>;
+  return checks[term] ??= observeWork("chart:" + term, (term === "week" ? "주간" : "월간") + " 인기곡 확인", () => updateChart(term))
+    .then(() => { if (runtime.musicChartJob) runtime.musicChartJob.delayed[term] = false; })
+    .finally(() => { delete checks[term]; });
+}
+
+async function updateChart(term: ChartTerm) {
   const existing = await readCache(term);
   if (existing.checkedAt >= chartCheckTime(Date.now())) return;
   const source = await requestChart<{ TimeKey: string; strTimes: string }>(

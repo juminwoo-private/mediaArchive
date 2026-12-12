@@ -4,6 +4,8 @@ import { parseSearchQuery, RESOLUTION_FILTERS, type LibraryFilter } from "@/lib/
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import type { SessionUser } from "@/lib/api-auth";
 import { refreshLibrarySearch } from "@/lib/library-search";
+import { resolveMediaPath } from "@/lib/media-files";
+import { isNetworkPath } from "@/lib/media-storage";
 import { isExternalLinkPath } from "@/lib/external-media";
 
 export function libraryWhere(filter: LibraryFilter, user: SessionUser | null): Prisma.MediaWhereInput {
@@ -22,8 +24,9 @@ export function libraryWhere(filter: LibraryFilter, user: SessionUser | null): P
   if (filter.source === "link") conditions.push({ filePath: "" });
   if (filter.source === "local") conditions.push({ NOT: { filePath: "" } });
   for (const term of parseSearchQuery(filter.q).slice(0, 30)) {
-    const any: Prisma.MediaWhereInput[] = term.any.slice(0, 20).map(text => ({ searchFields: { some: { text: { contains: text } } } }));
-    conditions.push(term.exclude ? { NOT: { OR: any } } : { OR: any });
+    const any = term.any.slice(0, 20).map(text => ({ text: { contains: text } }));
+    const match: Prisma.MediaWhereInput = { searchFields: { some: { OR: any } } };
+    conditions.push(term.exclude ? { NOT: match } : match);
   }
   return { AND: conditions };
 }
@@ -42,10 +45,11 @@ export const libraryItemDbSelect = {
   filePath: true,
 } satisfies Prisma.MediaSelect;
 
-/** 서버 전용 filePath를 클라이언트로 넘기지 않고 외부 링크 여부(isExternal)만 노출한다. */
-export function toLibraryItem<T extends { filePath: string }>(row: T): Omit<T, "filePath"> & { isExternal: boolean } {
+/** 서버 전용 filePath를 클라이언트로 넘기지 않고 링크 및 NAS 여부만 노출한다. */
+export function toLibraryItem<T extends { filePath: string }>(row: T): Omit<T, "filePath"> & { isExternal: boolean; isNas: boolean } {
   const { filePath, ...rest } = row;
-  return { ...rest, isExternal: isExternalLinkPath(filePath) };
+  const isExternal = isExternalLinkPath(filePath);
+  return { ...rest, isExternal, isNas: !isExternal && isNetworkPath(resolveMediaPath(filePath)) };
 }
 
 export function libraryOrderBy(sort: string): Prisma.MediaOrderByWithRelationInput[] {
@@ -62,6 +66,7 @@ export async function queryLibrary(filter: LibraryFilter, user: SessionUser | nu
   const size = Math.min(120, Math.max(1, Math.floor(pageSize)));
   const total = await prisma.media.count({ where });
   const currentPage = Math.min(Math.max(1, Math.floor(page)), Math.max(1, Math.ceil(total / size)));
+  if (!total) return { items: [], total, page: currentPage, pageSize: size };
   const rows = await prisma.media.findMany({ where, orderBy, select: libraryItemDbSelect, skip: (currentPage - 1) * size, take: size });
   return { items: rows.map(toLibraryItem), total, page: currentPage, pageSize: size };
 }

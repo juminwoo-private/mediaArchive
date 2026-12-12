@@ -4,9 +4,10 @@ import { createContext, useContext, useState, useCallback, useRef } from "react"
 import Icon, { type IconName } from "@/components/Icon";
 
 type ToastType = "success" | "error" | "info";
-interface ToastItem { id: number; message: string; type: ToastType; }
+interface ToastAction { label: string; run: () => void; }
+interface ToastItem { id: number; message: string; type: ToastType; action?: ToastAction; }
 
-const ToastContext = createContext<(msg: string, type?: ToastType) => void>(() => {});
+const ToastContext = createContext<(msg: string, type?: ToastType, action?: ToastAction) => void>(() => {});
 
 const ICONS: Record<ToastType, IconName> = {
   success: "checkCircle",
@@ -26,11 +27,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     setToasts(prev => prev.filter(t => t.id !== id));
   }, []);
 
-  const addToast = useCallback((message: string, type: ToastType = "info") => {
+  const addToast = useCallback((message: string, type: ToastType = "info", action?: ToastAction) => {
     const id = ++counter.current;
-    setToasts(prev => [...prev, { id, message, type }]);
-    // 오류는 읽을 시간이 더 필요하므로 조금 더 오래 보여준다
-    setTimeout(() => dismiss(id), type === "error" ? 5000 : 3500);
+    setToasts(prev => [...prev, { id, message, type, action }]);
+    setTimeout(() => dismiss(id), action ? 12000 : type === "error" ? 5000 : 3500);
   }, [dismiss]);
 
   return (
@@ -41,6 +41,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           <div key={t.id} className={`toast toast-${t.type}`}>
             <Icon name={ICONS[t.type]} size={18} className="toast-icon" />
             <p className="toast-message">{t.message}</p>
+            {t.action && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
+                dismiss(t.id);
+                t.action?.run();
+              }}>{t.action.label}</button>
+            )}
             <button type="button" className="toast-close" onClick={() => dismiss(t.id)} aria-label="알림 닫기">
               <Icon name="x" size={16} />
             </button>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
+import type { DownloadStorageStatus } from "@/lib/media-storage";
 
 export interface DownloadJobView {
   id: string;
@@ -21,8 +22,9 @@ interface DownloadsState {
   active: number;
   /** 대기열 일시정지 (지금 받는 작업만 마저 받는다) */
   paused: boolean;
-  /** 저장 폴더(NAS)에 닿지 않아 대기 중인 이유 */
+  /** 저장소 때문에 기다리는 이유 */
   storageProblem: string | null;
+  storage: DownloadStorageStatus | null;
   loaded: boolean;
 }
 
@@ -34,7 +36,8 @@ const IDLE_POLL_MS = 15_000;
  * 다운로드 대기열 상태를 화면 여러 곳(메뉴 배지, 영상 추가 화면, 다운로드 화면)이 함께 쓰도록
  * 모듈 하나에서 한 번만 주기적으로 불러온다.
  */
-let state: DownloadsState = { jobs: [], active: 0, paused: false, storageProblem: null, loaded: false };
+const EMPTY_STATE: DownloadsState = { jobs: [], active: 0, paused: false, storageProblem: null, storage: null, loaded: false };
+let state = EMPTY_STATE;
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let inflight: Promise<void> | null = null;
@@ -48,21 +51,21 @@ function schedule() {
   if (timer) clearTimeout(timer);
   timer = null;
   if (listeners.size === 0) return;
-  timer = setTimeout(() => { void refreshDownloads(); }, state.active > 0 ? ACTIVE_POLL_MS : IDLE_POLL_MS);
+  timer = setTimeout(() => { void refreshDownloads(); }, state.active > 0 && !state.storageProblem ? ACTIVE_POLL_MS : IDLE_POLL_MS);
 }
 
 /** 지금 바로 대기열을 다시 불러온다 (작업 추가·취소 직후 등) */
 export function refreshDownloads(): Promise<void> {
   inflight ??= fetch("/api/downloads", { cache: "no-store" })
     .then(res => (res.ok ? res.json() : null))
-    .then((data: { jobs: DownloadJobView[]; active: number; paused: boolean; storageProblem?: string | null } | null) => {
+    .then((data: Omit<DownloadsState, "loaded"> | null) => {
       if (!data) return;
       // 방금 끝난 작업을 알려 화면이 새 영상을 반영할 수 있게 한다
       const before = new Map(state.jobs.map(j => [j.id, j.status]));
       data.jobs
         .filter(j => j.status === "DONE" && (before.get(j.id) === "RUNNING" || before.get(j.id) === "QUEUED"))
         .forEach(j => doneListeners.forEach(l => l(j)));
-      state = { jobs: data.jobs, active: data.active, paused: data.paused, storageProblem: data.storageProblem ?? null, loaded: true };
+      state = { ...data, storage: data.storage ?? null, loaded: true };
       emit();
     })
     .catch(() => {})
@@ -87,7 +90,6 @@ function subscribe(listener: () => void) {
 
 const noopSubscribe = () => () => {};
 const getSnapshot = () => state;
-const EMPTY_STATE: DownloadsState = { jobs: [], active: 0, paused: false, storageProblem: null, loaded: false };
 const getServerSnapshot = () => EMPTY_STATE;
 
 /** 로그인 사용자에게만 대기열을 불러온다 (enabled=false면 빈 상태) */

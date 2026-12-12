@@ -1,22 +1,24 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useSession } from "@/app/providers";
 import Icon from "@/components/Icon";
 import FavoriteButton from "@/components/FavoriteButton";
 import WatchedButton from "@/components/WatchedButton";
-import PreviewVideo from "@/components/PreviewVideo";
 import { getThumbnailSrc } from "@/lib/media-url";
+import { useQualityCover } from "@/lib/use-quality-cover";
+import type { UnavailableMedia } from "@/lib/use-media-availability";
 import { displayTitle, formatAddedAgo, formatDuration, formatMediaDate, formatStampDate } from "@/lib/format-media";
 import { featuredMusic } from "@/lib/featured-caption";
 import type { SceneMarker, WatchState } from "@/lib/media-filter";
-import { HOVER_PREVIEW_OK, MOTION_OK, useMediaQuery } from "@/lib/use-media-query";
+import { MOTION_OK, useMediaQuery } from "@/lib/use-media-query";
 import MediaVisibilityButton from "@/components/MediaVisibilityButton";
 import PersonAvatar from "@/components/PersonAvatar";
 import SceneMatchLink from "@/components/SceneMatchLink";
 import StickerTags from "@/components/StickerTags";
+import MediaCardDetails, { useMediaCardDetails } from "@/components/MediaCardDetails";
 import styles from "./MediaCard.module.css";
 
 // 카드 높이를 일정하게 유지하기 위해 태그는 일부만 보여주고 나머지는 +N으로 표시
@@ -25,8 +27,6 @@ const VIDEO_TYPE_TAGS = new Set([
   "직캠", "페이스캠", "fancam", "facecam", "라이브", "live", "mv", "m/v", "뮤비", "뮤직비디오", "musicvideo",
 ]);
 const WATCH_LABELS: Record<WatchState, string> = { unwatched: "안 봄", watching: "보는 중", watched: "다 봄" };
-// 마우스를 잠깐 스치기만 할 때는 영상을 불러오지 않도록 잠시 기다린 뒤 미리보기 시작
-const PREVIEW_DELAY_MS = 450;
 
 interface MediaCardProps {
   media: {
@@ -36,6 +36,9 @@ interface MediaCardProps {
     userId?: string | null;
     isHidden?: boolean;
     isExternal?: boolean;
+    fileAvailability?: UnavailableMedia;
+    isNas?: boolean;
+    backupComplete?: boolean;
     thumbnailPath?: string | null;
     sourceUrl?: string | null;
     createdAt: string | Date;
@@ -84,35 +87,49 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
   const session = useSession();
   const canEdit = session?.role === "ADMIN" || (!!media.userId && media.userId === session?.id);
   const inFeed = variant === "feed";
-  const [thumbFailed, setThumbFailed] = useState(false);
   // 썸네일 그림 자체가 세로면 잘라 내지 않고 가로 틀 안에 통째로 보여 준다 (카드 높이는 가로 카드와 같게)
   const [portrait, setPortrait] = useState(false);
   // 영상이 세로인지는 DB의 원본 크기로 판단 (유튜브 썸네일은 세로 영상도 16:9 그림이라 그림 크기로는 알 수 없음)
   const vertical = !!media.width && !!media.height && media.height > media.width;
-  const canPreview = useMediaQuery(HOVER_PREVIEW_OK);
   const motionOk = useMediaQuery(MOTION_OK);
-  const [previewing, setPreviewing] = useState(false);
-  const previewTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const detailsId = useId();
+  const {
+    anchor: detailsAnchor,
+    trigger: detailsTrigger,
+    panel: detailsPanel,
+    open: detailsOpen,
+    startHover,
+    keepHover,
+    endHover,
+    touchHandlers,
+    close: closeDetails,
+    toggle: toggleDetails,
+    suppressThumbnailClick,
+  } = useMediaCardDetails(selectMode);
 
   const isExternal = Boolean(media.isExternal);
-  const startPreview = () => {
-    if (!canPreview || selectMode || isExternal) return;
-    if (previewTimer.current) clearTimeout(previewTimer.current);
-    previewTimer.current = setTimeout(() => setPreviewing(true), PREVIEW_DELAY_MS);
-  };
-  const stopPreview = () => {
-    if (previewTimer.current) {
-      clearTimeout(previewTimer.current);
-      previewTimer.current = undefined;
-    }
-    setPreviewing(false);
-  };
+  const visibleStatuses = [
+    media.fileAvailability && "availability",
+    media.isHidden && "hidden",
+    media.watchState === "watching" && "watch",
+    isNew && "new",
+    vertical && "vertical",
+    media.watchState === "watched" && "watch",
+    Math.min(media.width ?? 0, media.height ?? 0) >= 2160 && "uhd",
+  ].filter(Boolean).slice(0, 2);
+  const showVertical = visibleStatuses.includes("vertical");
+  const storageBadge = isExternal ? { kind: "link", icon: "link", label: "링크" } as const
+    : media.fileAvailability === "offline" ? { kind: "offline", icon: "alertCircle", label: "저장소 오프라인" } as const
+    : media.fileAvailability === "missing" ? { kind: "missing", icon: "alertCircle", label: "파일 없음" } as const
+    : media.isNas ? { kind: "nas", icon: "hardDrive", label: "NAS" } as const
+    : null;
+  const showBackup = media.backupComplete && !media.fileAvailability && !isExternal;
+
 
   // 마우스 위치를 --mx/--my로 넘겨 테두리 빛·즐겨찾기 홀로그램이 커서를 따라가게 한다 (한 프레임에 한 번만 계산)
   const lightFrame = useRef(0);
   const lightPoint = useRef({ x: 0, y: 0 });
   useEffect(() => () => {
-    if (previewTimer.current) clearTimeout(previewTimer.current);
     cancelAnimationFrame(lightFrame.current);
   }, []);
   const trackLight = (event: React.PointerEvent<HTMLElement>) => {
@@ -130,7 +147,7 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
   };
 
   const playHref = `/play/${media.id}${listQuery}`;
-  const thumb = getThumbnailSrc(media.id, media.thumbnailPath);
+  const { thumb, inspectCover, failCover } = useQualityCover(media.id, getThumbnailSrc(media.id, media.thumbnailPath), isExternal);
   const tagNames = (media.tags ?? []).map(({ tag }) => tag.name);
   const typeTag = inFeed ? tagNames.find(name => VIDEO_TYPE_TAGS.has(name.toLowerCase().replace(/\s/g, ""))) : undefined;
   const comments = media._count?.comments ?? 0;
@@ -153,6 +170,10 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
   };
 
   const handleThumbClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (suppressThumbnailClick(e)) {
+      e.preventDefault();
+      return;
+    }
     if (selectMode) handleSelectClick(e);
   };
 
@@ -179,18 +200,26 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
     </>
   );
 
-  return (
+  return (<>
     <article
-      className={`media-card${inFeed ? ` ${styles.feed}` : ""}${borderless ? ` ${styles.borderless}` : ""}${rank !== undefined ? ` ${styles.ranked}` : ""}${selectMode ? " is-selectable" : ""}${selected ? " is-selected" : ""}`}
+      ref={detailsAnchor}
+      className={`media-card ${styles.card}${inFeed ? ` ${styles.feed}` : ""}${borderless ? ` ${styles.borderless}` : ""}${rank !== undefined ? ` ${styles.ranked}` : ""}${selectMode ? " is-selectable" : ""}${selected ? " is-selected" : ""}`}
       data-album-edge={albumEdge}
-      data-vertical={vertical ? "" : undefined}
-      onMouseEnter={startPreview}
-      onMouseLeave={stopPreview}
+      data-vertical={showVertical ? "" : undefined}
       onPointerMove={trackLight}
     >
       {/* 썸네일 링크는 제목 링크와 목적지가 같으므로 탭 순서에서 제외 */}
-      <Link href={playHref} className={`media-card-thumb${portrait ? " is-portrait" : ""}`} tabIndex={-1} aria-hidden="true" onClick={handleThumbClick}>
-        {thumb && !thumbFailed ? (
+      <Link
+        href={playHref}
+        className={`media-card-thumb${portrait ? " is-portrait" : ""}${selectMode ? "" : ` ${styles.detailTriggerThumb}`}`}
+        tabIndex={-1}
+        aria-hidden="true"
+        onPointerEnter={startHover}
+        onPointerLeave={endHover}
+        onClick={handleThumbClick}
+        {...touchHandlers}
+      >
+        {thumb ? (
           <>
             {portrait && <Image src={thumb} alt="" fill unoptimized sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw" decoding="async" className="media-card-img-backdrop" />}
             <Image
@@ -204,9 +233,10 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
               loading={eager ? "eager" : "lazy"}
               onLoad={e => {
                 setPortrait(e.currentTarget.naturalHeight > e.currentTarget.naturalWidth);
+                inspectCover(e.currentTarget);
                 onCoverLoad?.(thumb, e.currentTarget);
               }}
-              onError={() => setThumbFailed(true)}
+              onError={failCover}
             />
           </>
         ) : (
@@ -216,9 +246,7 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
           </span>
         )}
         {rank !== undefined && <span className={styles.rankBadge} aria-label={`인기 ${rank}위`}>{rank}</span>}
-        {vertical && <span className="media-card-orient">세로</span>}
-        {isExternal && <span className="media-card-source"><Icon name="link" size={11} />링크</span>}
-        {previewing && !isExternal && <PreviewVideo mediaId={media.id} durationSec={media.durationSec} />}
+        {showVertical && <span className="media-card-orient">세로</span>}
         <span className="media-card-play-overlay">
           <span className="media-card-play-btn">
             <Icon name="play" size={18} />
@@ -250,9 +278,26 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
       )}
 
       <div className="media-card-body">
-        <Link href={playHref} className="media-card-title-link" onClick={handleSelectClick}>
-          <h3 className="media-card-title" title={media.title}>{cardTitle}</h3>
-        </Link>
+        <div className={styles.titleRow}>
+          <Link href={playHref} className="media-card-title-link" onClick={handleSelectClick}>
+            <h3 className="media-card-title" title={media.title}>{cardTitle}</h3>
+          </Link>
+          {!selectMode && (
+            <button
+              type="button"
+              className={styles.detailToggle}
+              ref={detailsTrigger}
+              aria-label={`${cardTitle} 상세 정보`}
+              aria-haspopup="dialog"
+              aria-expanded={Boolean(detailsOpen)}
+              aria-controls={detailsOpen ? detailsId : undefined}
+              title="상세 정보"
+              onClick={toggleDetails}
+            >
+              <Icon name="info" size={16} />
+            </button>
+          )}
+        </div>
         {stageSub && <p className={styles.stageSub} title={stageSub}>{stageSub}</p>}
         <span className="media-card-person">
           {media.person?.id && !selectMode ? (
@@ -266,7 +311,7 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
               <span className="media-card-person-name">{personName}</span>
             </>
           )}
-          {isNew && <span className="new-badge">NEW</span>}
+          {visibleStatuses.includes("new") && <span className="new-badge">NEW</span>}
           {stamp && (
             <span className={styles.dateStamp} title={`${dateLabel} ${date}`}>
               <span className="sr-only">{dateLabel} {date}</span>
@@ -278,7 +323,14 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
         {matchedMarker && !selectMode && <SceneMatchLink mediaId={media.id} listQuery={listQuery} marker={matchedMarker} />}
 
         <div className="media-card-facts">
-          {media.watchState && <span className="media-card-watch-state" data-state={media.watchState}>
+          {storageBadge && <span className={styles.storageBadge} data-storage={storageBadge.kind}>
+            <Icon name={storageBadge.icon} size={11} />{storageBadge.label}
+          </span>}
+          {showBackup && <span className={styles.storageBadge} data-storage="backup">
+            <Icon name="check" size={11} />백업 완료
+          </span>}
+
+          {media.watchState && visibleStatuses.includes("watch") && <span className="media-card-watch-state" data-state={media.watchState}>
             {media.watchState === "watched" && <Icon name="check" size={12} />}
             {WATCH_LABELS[media.watchState]}
           </span>}
@@ -288,7 +340,8 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
               {added.text}
             </span>
           )}
-          {media.isHidden && <span className="badge secret-media-badge"><Icon name="lock" size={12} />시크릿 영상</span>}
+          {visibleStatuses.includes("uhd") && <span className="badge" title={media.width + " × " + media.height}>4K</span>}
+          {visibleStatuses.includes("hidden") && <span className="badge secret-media-badge"><Icon name="lock" size={12} />시크릿 영상</span>}
           <span className={`meta-item ${styles.views}`}>{viewCount}</span>
           {comments > 0 && (
             <span className="meta-item">
@@ -308,12 +361,36 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
         {inFeed && management && (
           <div className="media-card-footer">
             {management}
-            {canEdit && <MediaVisibilityButton mediaId={media.id} isHidden={media.isHidden} />}
+            {canEdit && <MediaVisibilityButton iconOnly mediaId={media.id} isHidden={media.isHidden} />}
           </div>
         )}
       </div>
     </article>
-  );
+    {detailsOpen && (
+      <MediaCardDetails
+        id={detailsId}
+        anchor={detailsAnchor}
+        trigger={detailsTrigger}
+        panel={detailsPanel}
+        open={detailsOpen}
+        close={closeDetails}
+        keepHover={keepHover}
+        endHover={endHover}
+        media={media}
+        playHref={playHref}
+        thumbnailSrc={thumb}
+        portrait={portrait}
+        vertical={vertical}
+        cardTitle={cardTitle}
+        stage={stageSub}
+        date={date}
+        dateLabel={dateLabel}
+        duration={duration}
+        tags={tagNames}
+        motionOk={motionOk && !media.fileAvailability}
+      />
+    )}
+  </>);
 }
 
 export default memo(MediaCard);

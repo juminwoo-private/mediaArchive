@@ -271,14 +271,97 @@ test("폴더 등록은 원본을 유지하고 같은 내용의 다른 파일을 
   await assert.rejects(local.importLocalFiles([video], { ...owner, role: "USER" }), /선택/);
 });
 
-test("경로 복구는 사라진 파일의 이름·크기를 확인하며 기존 이어보기를 유지한다", async () => {
+test("경로 복구는 옮긴 원본과 표지를 연결하고 재생 순서, 이어보기, 인물·태그를 유지한다", async () => {
   const local = load("lib/local-import.ts");
-  const file = path.join(folder, "moved.mp4"); fs.writeFileSync(file, "four");
-  await db.media.create({ data: { id: "moved", title: "moved", type: "VIDEO", filePath: path.join(folder, "old", "moved.mp4"), fileSize: 4, userId: owner.id, watchProgress: { create: { userId: owner.id, position: 30, duration: 60, completed: false } } } });
-  await local.reconnectLocalFile("moved", file, owner);
-  assert.equal((await db.media.findUnique({ where: { id: "moved" } })).filePath, file);
+  const old = path.join(folder, "move-old"), current = path.join(folder, "move-new");
+  fs.mkdirSync(old);
+  const previous = path.join(old, "옮긴 영상.mp4"), thumbnail = path.join(old, "옮긴 영상.jpg");
+  fs.writeFileSync(previous, "four"); fs.writeFileSync(thumbnail, "cover");
+  await db.media.create({ data: {
+    id: "moved", title: "moved", type: "VIDEO", filePath: previous, thumbnailPath: thumbnail, fileSize: 4,
+    userId: owner.id, personId: "person", tags: { create: { tagId: "tag" } },
+    watchProgress: { create: { userId: owner.id, position: 30, duration: 60, completed: false } },
+  } });
+  await db.playlist.create({ data: { id: "recovery-list", name: "recovery", userId: owner.id, items: { create: { mediaId: "moved", position: 7 } } } });
+  await db.media.create({ data: { id: "hidden-moved", title: "hidden", type: "VIDEO", filePath: path.join(old, "숨긴 영상.mp4"), fileSize: 6, isHidden: true } });
+  fs.writeFileSync(path.join(old, "숨긴 영상.mp4"), "secret");
+  fs.writeFileSync(path.join(old, "옮긴 영상.ko.vtt"), "WEBVTT");
+  fs.renameSync(old, current);
+  const file = path.join(current, "옮긴 영상.mp4");
+  const preview = await local.scanLocalFolder(current, owner);
+  assert.deepEqual(preview.missing.find(media => media.id === "moved").candidates, [{ path: file, bytes: 4 }]);
+  assert.equal(preview.items.find(item => item.path === file).status, "reconnect");
+  assert.ok(!preview.items.some(item => item.name === "숨긴 영상.mp4"));
+  assert.ok((await local.scanLocalFolder(current, { ...owner, secretMode: true })).items.some(item => item.name === "숨긴 영상.mp4"));
+  const hiddenImport = await local.importLocalFiles([path.join(current, "숨긴 영상.mp4")], owner);
+  assert.deepEqual(hiddenImport.duplicates, [path.join(current, "숨긴 영상.mp4")]);
+  assert.deepEqual(hiddenImport.imported, []);
+  const api = modules({
+    "@/lib/prisma": { prisma: db },
+    "@/lib/api-auth": { getSessionUser: async () => owner, forbidden: () => Response.json({}, { status: 403 }) },
+  })("app/api/library/import/route.ts");
+  const response = await api.POST(new Request("http://localhost", { method: "POST", body: JSON.stringify({
+    confirm: true, action: "reconnect-many", selections: [
+      { id: "moved", path: file, previousPath: previous }, { id: "moved", path: file, previousPath: previous },
+      { id: "hidden-moved", path: path.join(current, "숨긴 영상.mp4"), previousPath: path.join(old, "숨긴 영상.mp4") },
+    ],
+  }) }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result.connected, ["moved"]);
+  assert.equal(result.errors.length, 2);
+  const media = await db.media.findUnique({ where: { id: "moved" }, include: { tags: true, playlistItems: true } });
+  assert.equal(media.filePath, file);
+  assert.equal(media.thumbnailPath, path.join(current, "옮긴 영상.jpg"));
+  assert.equal(media.personId, "person");
+  assert.deepEqual(media.tags.map(tag => tag.tagId), ["tag"]);
+  assert.deepEqual(media.playlistItems.map(item => [item.playlistId, item.position]), [["recovery-list", 7]]);
   assert.equal((await db.watchProgress.findUnique({ where: { userId_mediaId: { userId: owner.id, mediaId: "moved" } } })).position, 30);
-  await assert.rejects(local.reconnectLocalFile("moved", file, owner), /既存|기존 파일/);
+  assert.equal(load("lib/media-files.ts").findSubtitleFiles(media.filePath)[0].lang, "ko");
+  await assert.rejects(local.reconnectLocalFile("moved", file, owner), /기존 파일/);
+});
+
+test("NAS 공유에 연결된 상태에서 폴더가 없으면 누락으로 표시하고, 공유에 연결할 수 없으면 확인 보류로 분리한다", async () => {
+  const online = String.raw`\\NAS\media\archived\video.mp4`;
+  const offline = String.raw`\\off-nas\media\archived\video.mp4`;
+  const rootPath = String.raw`\\NAS\media` + "\\";
+  const calls = [];
+  const { mediaFileInspector, networkShareRoot } = modules({ "node:fs/promises": { stat: async file => {
+    calls.push(file);
+    if (file === rootPath) return { isDirectory: () => true };
+    throw Object.assign(new Error("unavailable"), { code: "ENOENT" });
+  } } })("lib/media-file-state.ts");
+  assert.equal(networkShareRoot(online), rootPath);
+  assert.equal(networkShareRoot("//NAS/media/archived/video.mp4"), rootPath);
+  const inspector = mediaFileInspector();
+  assert.deepEqual(await inspector.inspect(online), { kind: "missing" });
+  assert.deepEqual(await inspector.inspect(offline), { kind: "unavailable" });
+  assert.deepEqual(await inspector.inspect(""), { kind: "link" });
+  assert.equal(calls.includes(offline), false);
+});
+
+test("후보 파일의 상태를 읽지 못하면 폴더 검사가 불완전하다고 표시한다", async () => {
+  const scanRoot = path.join(folder, "scan-fixture");
+  const old = path.join(folder, "old", "clip.mp4");
+  const locked = path.join(scanRoot, "two", "clip.mp4");
+  const entry = (name, directory) => ({ name, isDirectory: () => directory, isFile: () => !directory });
+  const mockFs = {
+    realpath: async file => file,
+    stat: async file => {
+      if (file === old || file === locked) throw Object.assign(new Error("fixture"), { code: file === old ? "ENOENT" : "EACCES" });
+      return { isFile: () => true, size: 4 };
+    },
+    readdir: async dir => dir === scanRoot ? [entry("one", true), entry("two", true)] : [entry("clip.mp4", false)],
+  };
+  const { scanLocalFolder } = modules({
+    "node:fs": { ...fs, promises: mockFs }, "node:fs/promises": mockFs,
+    "@/lib/prisma": { prisma: { media: { findMany: async () => [{ id: "scan", filePath: old, title: "clip", fileSize: 4, thumbnailPath: null, deletedAt: null, isHidden: false }] } } },
+    "@/lib/allowed-paths": { existingMediaPathResolver: async () => async file => file },
+  })("lib/local-import.ts");
+  const scan = await scanLocalFolder(scanRoot, owner);
+  assert.equal(scan.missing[0].candidates.length, 1);
+  assert.equal(scan.unreadableFiles, 1);
+  assert.equal(scan.unreadableFolders, 0);
 });
 
 test("착장 초안은 계정·영상·사진마다 구분해 복구하고 다른 사진의 초안을 보존한다", () => {

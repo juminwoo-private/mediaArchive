@@ -1,12 +1,14 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useSession } from "@/app/providers";
 import VideoPlayer, { type VideoPlayerProps } from "@/components/VideoPlayer";
 import ExternalMediaPlayer, { type ExternalMediaPlayerProps } from "@/components/ExternalMediaPlayer";
 import { getExternalPlaybackInfo } from "@/lib/external-media";
 import type { QueueWindowItem } from "@/lib/play-queue";
 import { findQueueStep, type QueueStep } from "@/lib/play-order";
+import { changeInstantQueue, instantQueueOwner, useInstantQueue } from "@/lib/use-instant-queue";
 
 /** 공통 플레이어에 올리는 영상: 내 파일·직링크(<video>) 또는 유튜브 링크 */
 type PlayerEntry =
@@ -31,9 +33,12 @@ function miniEntryFor(item: QueueWindowItem, queue: MiniQueue, trackProgress?: b
 type Slot = { anchor: HTMLDivElement; setHeight: (height: number) => void };
 type Register = (entry: PlayerEntry, slot: Slot) => () => void;
 interface PlayerContextValue {
+  minimize: () => void;
   register: Register;
   updateEntry: (entry: PlayerEntry) => void;
   clear: (mediaIds?: readonly string[]) => ((convertedIds?: readonly string[]) => void) | undefined;
+  minimizedId: string | null;
+  restoreMini: (reopen?: PlayerEntry) => boolean;
 }
 const PlayerContext = createContext<PlayerContextValue | null>(null);
 type Playback = { id: string; listQuery?: string; playing: boolean };
@@ -41,6 +46,10 @@ const PlaybackContext = createContext<Playback | null>(null);
 
 export function useCurrentPlayback() {
   return useContext(PlaybackContext);
+}
+
+export function useMinimizePlayer() {
+  return useContext(PlayerContext)?.minimize;
 }
 
 export function useClearPersistentPlayer() {
@@ -52,18 +61,35 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
   const [entry, setEntry] = useState<PlayerEntry | null>(null);
   const [slot, setSlot] = useState<Slot | null>(null);
   const [generation, setGeneration] = useState(0);
+  const [minimizedId, setMinimizedId] = useState<string | null>(null);
   const [playback, setPlayback] = useState<Playback | null>(null);
   const activeId = useRef<string | null>(null);
   const initialId = useRef<string | null>(null);
   const entryRef = useRef<PlayerEntry | null>(null);
   const restoreVersion = useRef(0);
   const slotRef = useRef<Slot | null>(null);
+  const minimizedSlotRef = useRef<Slot | null>(null);
   useLayoutEffect(() => {
     entryRef.current = entry;
     slotRef.current = slot;
   });
   const host = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
+  const router = useRouter();
+  const user = useSession();
+  const owner = instantQueueOwner(user);
+  const { items: pendingQueue } = useInstantQueue(owner);
+  const takeQueuedNext = useCallback((fromId: string) => {
+    const item = pendingQueue.find(candidate => candidate.id !== fromId && candidate.externalKind !== "external-page");
+    if (!owner || !item) return undefined;
+    let next: QueueWindowItem | undefined;
+    changeInstantQueue(owner, ids => {
+      if (!ids.includes(item.id)) return ids;
+      next = item;
+      return ids.filter(id => id !== item.id && id !== fromId);
+    });
+    return next;
+  }, [owner, pendingQueue]);
   const comparing = pathname === "/compare";
   useLayoutEffect(() => { if (comparing) restoreVersion.current++; }, [comparing]);
   const [wasComparing, setWasComparing] = useState(comparing);
@@ -87,7 +113,15 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
     initialId.current = nextId;
     setEntry(next);
     setSlot(nextSlot);
-    return () => setSlot(current => current === nextSlot ? null : current);
+    setMinimizedId(null);
+    minimizedSlotRef.current = null;
+    return () => {
+      setSlot(current => current === nextSlot ? null : current);
+      if (minimizedSlotRef.current === nextSlot) {
+        minimizedSlotRef.current = null;
+        setMinimizedId(null);
+      }
+    };
   }, []);
   const updateEntry = useCallback((next: PlayerEntry) => {
     setEntry(current => (current && current.kind === next.kind && current.props.mediaId === next.props.mediaId ? next : current));
@@ -113,7 +147,27 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
       setGeneration(value => value + 1);
     };
   }, []);
-  const contextValue = useMemo<PlayerContextValue>(() => ({ register, updateEntry, clear }), [register, updateEntry, clear]);
+  const minimize = useCallback(() => {
+    if (!slotRef.current || !entryRef.current) return;
+    minimizedSlotRef.current = slotRef.current;
+    setMinimizedId(entryRef.current.props.mediaId);
+    setSlot(null);
+  }, []);
+  const restoreMini = useCallback((reopen?: PlayerEntry) => {
+    const previous = minimizedSlotRef.current;
+    if (!previous || !document.contains(previous.anchor)) return false;
+    if (!reopen && entryRef.current?.props.mediaId !== minimizedId) return false;
+    if (reopen && entryRef.current?.props.mediaId !== reopen.props.mediaId) {
+      window.dispatchEvent(new Event("persistent-player-switch"));
+      initialId.current = reopen.props.mediaId;
+      setEntry(reopen);
+    }
+    minimizedSlotRef.current = null;
+    setMinimizedId(null);
+    setSlot(previous);
+    return true;
+  }, [minimizedId]);
+  const contextValue = useMemo<PlayerContextValue>(() => ({ register, updateEntry, clear, minimizedId, restoreMini, minimize }), [register, updateEntry, clear, minimizedId, restoreMini, minimize]);
   const updatePlayback = useCallback((id: string, playing: boolean, listQuery?: string) => {
     activeId.current = id;
     setPlayback({ id, playing, listQuery });
@@ -136,8 +190,13 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
    * 어느 영상으로 갈지는 findQueueStep (목록 끝이면 반대쪽 끝, 영상이 하나뿐인 목록이면 전체 목록, 작은 창에서 못 트는 외부 사이트는 건너뜀)
    */
   const stepLinkInMini = useCallback(async (fromId: string, step: QueueStep, listQuery: string | undefined, trackProgress?: boolean) => {
+    const item = step !== "prev" && takeQueuedNext(fromId);
+    if (item) {
+      showInMini(fromId, miniEntryFor(item, { items: [item], listQuery: "" }, trackProgress));
+      return;
+    }
     showInMini(fromId, await findQueueStep(listQuery ?? "", fromId, step, (item, queue) => miniEntryFor(item, queue, trackProgress)));
-  }, [showInMini]);
+  }, [showInMini, takeQueuedNext]);
 
   useLayoutEffect(() => {
     const element = host.current;
@@ -187,6 +246,9 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
     syncSize();
     const observer = new ResizeObserver(syncSize);
     observer.observe(slot.anchor);
+    // Compact mode can move the slot without changing its own size.
+    const topbar = slot.anchor.closest(".play-page")?.querySelector(".play-topbar");
+    if (topbar) observer.observe(topbar);
     observer.observe(element);
     window.addEventListener("resize", schedulePosition);
     window.addEventListener("scroll", schedulePosition, { passive: true });
@@ -210,14 +272,25 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
   }, []);
 
   const shown = entry && !comparing ? entry : null;
+  const hasQueuedNext = pendingQueue.some(item => item.id !== (playback?.id ?? shown?.props.mediaId) && item.externalKind !== "external-page");
   const playerKey = shown ? `${shown.kind}:${shown.props.mediaId}:${generation}` : "";
   return <PlayerContext.Provider value={contextValue}>
     <PlaybackContext.Provider value={shown ? playback : null}>{children}</PlaybackContext.Provider>
     {shown && <div ref={host} className={`persistent-player${slot ? "" : " is-mini"}`}>
       {shown.kind === "local"
         ? <VideoPlayer key={playerKey} {...shown.props} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
+            onMinimize={slot ? minimize : undefined} onRestoreMini={restoreMini}
+            hasQueuedNext={hasQueuedNext} takeQueuedNext={takeQueuedNext}
             onMiniLinkTarget={(fromId, item, queue) => playLinkInMini(fromId, item, queue, shown.props.trackProgress)} />
         : <ExternalMediaPlayer key={playerKey} {...shown.props} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
+            onMinimize={slot ? minimize : undefined} onRestoreMini={restoreMini}
+            hasQueuedNext={hasQueuedNext} onQueuedNext={() => {
+              const item = takeQueuedNext(shown.props.mediaId);
+              if (!item) return false;
+              if (!slot) showInMini(shown.props.mediaId, miniEntryFor(item, { items: [item], listQuery: "" }, shown.props.trackProgress));
+              else router.push(`/play/${encodeURIComponent(item.id)}?autoplay=1`);
+              return true;
+            }}
             onMiniStep={step => void stepLinkInMini(shown.props.mediaId, step, shown.props.listQuery, shown.props.trackProgress)} />}
     </div>}
   </PlayerContext.Provider>;
@@ -257,7 +330,12 @@ function PlayerSlot({ entry, listKey }: { entry: PlayerEntry; listKey?: string }
     if (!registeredRef.current || !updateEntry) return;
     updateEntry(entry);
   }, [updateEntry, entry]);
-  return <div ref={ref} className="persistent-player-slot" style={height ? { height } : undefined} />;
+  const minimized = ctx?.minimizedId === mediaId;
+  return <div ref={ref} className={`persistent-player-slot${minimized ? " is-manually-minimized" : ""}`} style={!minimized && height ? { height } : undefined}>
+    {minimized && <button type="button" className="btn btn-secondary" onClick={() => {
+      ctx.restoreMini(entry);
+    }}>재생 화면 다시 열기</button>}
+  </div>;
 }
 
 /** 서버 재생 페이지의 <video> 플레이어 자리 */

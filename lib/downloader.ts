@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import path from "path";
 import ffmpegStatic from "ffmpeg-static";
 import { PUBLIC_MEDIA_DIR } from "@/lib/media-files";
-import { downloadDirectory, isFolderReachable, isNetworkPath, StorageUnavailableError } from "@/lib/media-storage";
+import { assertDownloadStorage, downloadDirectory, DownloadStorageFullError, isFolderReachable, isNetworkPath, isStorageFullError, StorageUnavailableError } from "@/lib/media-storage";
 import { isMissavUrl, validateExternalMediaUrl } from "@/lib/url-safety";
 import { resolveMissavUrl } from "./missav-resolver";
 import { toLocalDateString } from "./local-date";
@@ -25,6 +25,7 @@ export interface MediaMetadata {
 }
 
 export interface DownloadOptions {
+  directory?: string;
   onProgress?: (progress: number, totalBytes?: number, estimated?: boolean) => void;
   /** 취소 신호 — 대기열에서 다운로드를 취소하면 yt-dlp 프로세스를 종료한다 */
   signal?: AbortSignal;
@@ -131,7 +132,7 @@ async function mergeStreams(
       } else {
         const msg = `ffmpeg exit ${code}: ${stderr.slice(-400)}`;
         console.error("[downloader]", msg);
-        reject(new Error(msg));
+        reject(isStorageFullError(stderr) ? new DownloadStorageFullError() : new Error(msg));
       }
     });
   });
@@ -168,11 +169,20 @@ export async function getMetadata(url: string): Promise<MediaMetadata> {
 export async function downloadMedia(
   url: string,
   quality: string = "best",
-  { onProgress, signal, subtitles = false }: DownloadOptions = {},
+  { directory, onProgress, signal, subtitles = false }: DownloadOptions = {},
 ): Promise<DownloadResult> {
   if (signal?.aborted) throw new DownloadCanceledError();
-  // ── 1. Resolve download directory ─────────────────────────────────────────
-  const mediaDir = await downloadDirectory();
+  const mediaDir = directory ?? await downloadDirectory();
+  try {
+    return await downloadInDirectory(url, quality, { onProgress, signal, subtitles }, mediaDir);
+  } catch (error) {
+    if (signal?.aborted) throw new DownloadCanceledError();
+    if (isStorageFullError(error)) throw new DownloadStorageFullError();
+    throw error;
+  }
+}
+
+async function downloadInDirectory(url: string, quality: string, { onProgress, signal, subtitles }: DownloadOptions, mediaDir: string) {
   // NAS 공유 폴더는 만들지 않는다: 끊긴 경로에서 동기 호출은 서버 전체를 멈추므로 짧게 확인하고, 대기열이 다시 시도하게 알린다
   if (isNetworkPath(mediaDir)) {
     if (!await isFolderReachable(mediaDir)) throw new StorageUnavailableError(mediaDir);
@@ -275,7 +285,8 @@ async function downloadIntoWorkspace(
         if (code === 0) {
           if (fs.existsSync(outputTemplate)) onProgress?.(100, fs.statSync(outputTemplate).size);
           resolve();
-        } else reject(new Error(`ffmpeg exit code ${code}`));
+        } else if (isStorageFullError(stderrBuffer)) reject(new DownloadStorageFullError());
+        else reject(new Error(`ffmpeg exit code ${code}`));
       });
     });
 
@@ -287,6 +298,7 @@ async function downloadIntoWorkspace(
         if (res.ok) fs.writeFileSync(/* turbopackIgnore: true */ thumbTemplate, Buffer.from(await res.arrayBuffer()));
       }
     } catch (e) {
+      if (isStorageFullError(e)) throw e;
       console.error("Failed to download MissAV thumbnail", e);
     }
 
@@ -359,6 +371,12 @@ async function downloadIntoWorkspace(
   const sizes = requested.map(f => f.filesize || f.filesize_approx || 0);
   const knownTotal = sizes.every(s => s > 0) ? sizes.reduce((a, b) => a + b, 0) : 0;
   const totalIsEstimate = requested.some(f => !f.filesize);
+  const exactBytes = requested.length ? (totalIsEstimate ? 0 : knownTotal) : Number(meta.filesize);
+  if (Number.isSafeInteger(exactBytes) && exactBytes > 0) {
+    // 병합·변환할 때는 내려받은 원본과 결과 파일이 같은 폴더에 잠시 공존한다.
+    await assertDownloadStorage(mediaDir, exactBytes * (requested.length > 1 || quality === "audio" ? 2 : 1));
+    throwIfCanceled();
+  }
   const toOverallPercent = (formatId: string, percent: number): number => {
     const index = formatIds.indexOf(formatId);
     if (formatIds.length < 2 || index < 0) return percent;
@@ -397,9 +415,11 @@ async function downloadIntoWorkspace(
 
   // 자막·썸네일 오류로 종료했어도 완성된 영상이 있는지 확인한다.
   let ytdlpCode = 0;
+  let storageFull = false;
   await new Promise<void>((resolve) => {
     const child = spawn(ytDlp, args, { windowsHide: true, signal });
     let stdoutBuffer = "";
+    let stderrTail = "";
     child.stdout.on("data", (data: Buffer) => {
       stdoutBuffer += data.toString();
       const lines = stdoutBuffer.split(/[\r\n]+/);
@@ -422,9 +442,13 @@ async function downloadIntoWorkspace(
       }
     });
     child.stderr.on("data", (data: Buffer) => {
-      console.log("[yt-dlp stderr]", data.toString().trimEnd());
+      const line = data.toString();
+      stderrTail = (stderrTail + line).slice(-4096);
+      storageFull ||= isStorageFullError(stderrTail);
+      console.log("[yt-dlp stderr]", line.trimEnd());
     });
     child.on("error", (err) => {
+      storageFull ||= isStorageFullError(err);
       console.error("[yt-dlp error]", err.message);
       ytdlpCode = 1;
     });
@@ -436,6 +460,7 @@ async function downloadIntoWorkspace(
   });
 
   throwIfCanceled();
+  if (storageFull) throw new DownloadStorageFullError();
   const allRelated = fs.readdirSync(/* turbopackIgnore: true */ workDir);
   const thumbFile = allRelated.find(f => /\.(jpg|jpeg|webp|png)$/i.test(f));
   const mediaFiles = allRelated.filter(f =>

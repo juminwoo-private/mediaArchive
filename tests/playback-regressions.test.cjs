@@ -15,6 +15,7 @@ function componentHooks() {
     useMemo: fn => fn(),
     useEffect: fn => effects.push(fn),
     useLayoutEffect: fn => layouts.push(fn),
+    useId: () => `test-${index++}`,
     useSyncExternalStore: (_subscribe, _getSnapshot, getServerSnapshot) => getServerSnapshot(),
     useRef(initial) {
       const position = index++;
@@ -78,6 +79,8 @@ test("음악 파일의 화면 속 화면에서 같은 창으로 이전·다음 �
   const noop = () => null;
   const Player = modules({
     react: hooks.react,
+    "./local-compact.css": {},
+    "@/components/PlaybackTabs": { __esModule: true, default: noop },
     "react-dom": { createPortal: (content, layer) => React.createElement("div", { layer }, content) },
     "next/navigation": { useRouter: () => ({ push: href => navigations.push(href) }) },
     "@/lib/use-ui-theme": { useUiTheme: () => ({ theme: {} }) },
@@ -129,6 +132,57 @@ test("음악 파일의 화면 속 화면에서 같은 창으로 이전·다음 �
   assert.deepEqual(navigations, []);
 });
 
+test("모바일 로컬 플레이어는 한 줄의 재생 버튼과 접히는 설정을 표시한다", () => {
+  const hooks = componentHooks();
+  let compact = true;
+  const PlaybackTabs = () => null;
+  const noop = () => null;
+  const Player = modules({
+    react: {
+      ...hooks.react,
+      useSyncExternalStore: (_subscribe, getSnapshot, getServerSnapshot) =>
+        getSnapshot.name === "isCompactPlayer" ? compact : getServerSnapshot(),
+    },
+    "./local-compact.css": {},
+    "next/navigation": { useRouter: () => ({ push() {} }) },
+    "@/components/PlaybackTabs": { __esModule: true, default: PlaybackTabs },
+    "@/components/useAutoSubtitles": { useAutoSubtitles: () => ({ cueCount: 0 }) },
+    "@/components/ReactionBar": { ReactionBar: noop, ReactionOverlay: noop, useMediaReactions: () => ({ floating: [], buckets: [] }) },
+    ...Object.fromEntries(["Icon", "LyricsPanel", "MiniPlayerLyrics", "SegmentMarkers", "SceneBar", "ChapterList", "OutfitPanel", "TranscriptPanel", "ShareSceneButton", "FourCutExporter"].map(name => [`@/components/${name}`, noop])),
+  })("components/VideoPlayer.tsx").default;
+  const header = React.createElement("h1", null, "저장한 곡");
+  const props = { mediaId: "song", src: "/song.mp3", isLocalVideo: false, header };
+  const byClass = (tree, name) => elements(tree, el => el.props.className === name)[0];
+  const scenePanels = tree => elements(tree, el => el.props["data-play-panel"] === "scenes");
+
+  let tree = hooks.render(Player, props);
+  const controls = byClass(tree, "local-player-controls");
+  const items = controls.props.children;
+  const settingsButton = items[4];
+  assert.deepEqual(items.map(item => item.props["aria-label"] ?? item.props.children[1].props["aria-label"]),
+    ["이전 영상", "재생", "다음 영상", "재생 순서", "재생 설정"]);
+  const flow = elements(tree, el => el.type === "h1" || el === controls || el.type === PlaybackTabs);
+  assert.deepEqual(flow.map(el => el.type), ["h1", "div", PlaybackTabs]);
+  assert.equal(byClass(tree, "player-toolbar").props.hidden, true);
+  assert.equal(scenePanels(tree).length, 1);
+  assert.equal(elements(scenePanels(tree), el => el.type === "h1" || el.type === PlaybackTabs).length, 0);
+  settingsButton.props.onClick();
+  tree = hooks.render(Player, props);
+  assert.equal(byClass(tree, "player-toolbar").props.hidden, false);
+  assert.equal(byClass(tree, "local-player-controls").props.children[4].props["aria-expanded"], true);
+
+  elements(tree, el => el.type === PlaybackTabs)[0].props.setSettingsOpen(false);
+  tree = hooks.render(Player, props);
+  assert.equal(byClass(tree, "player-toolbar").props.hidden, true);
+  tree = hooks.render(Player, { ...props, mini: true });
+  assert.equal(byClass(tree, "local-player-controls"), undefined);
+  assert.ok(byClass(tree, "mini-player-controls"));
+  compact = false;
+  tree = hooks.render(Player, props);
+  assert.equal(byClass(tree, "local-player-controls"), undefined);
+  assert.equal(byClass(tree, "player-toolbar").props.hidden, false);
+});
+
 test("늦게 도착한 미리보기의 제목과 길이는 새 링크 등록에 쓰이지 않는다", async t => {
   const hooks = componentHooks();
   const originalFetch = global.fetch;
@@ -177,7 +231,8 @@ test("링크 전환 실패가 그사이 열린 영상을 덮어쓰지 않는다"
   t.after(() => { global.window = oldWindow; });
   global.window = { dispatchEvent() {} };
   const { PersistentPlayerProvider } = modules({
-    react: hooks.react, "next/navigation": { usePathname: () => "/library" },
+    react: hooks.react, "next/navigation": { usePathname: () => "/library", useRouter: () => ({}) },
+    "@/app/providers": { useSession: () => null },
     "@/components/VideoPlayer": () => null, "@/components/ExternalMediaPlayer": () => null,
   })("components/PersistentPlayer.tsx");
   let tree;
@@ -257,4 +312,90 @@ test("함께 재생에서 원본으로 바꿔도 양쪽 재생 시각을 그대�
   after.reset();
   const remounted = after.render(fallbackPlayer, fallback.props);
   assert.deepEqual(attachVideos(remounted).videos.map(video => video.currentTime), [50, 60]);
+});
+
+test("로그인 및 시크릿 모드에서 작업 센터와 검색의 키가 겹치지 않는다", () => {
+  const hooks = componentHooks();
+  const session = { id: "owner", username: "owner", role: "ADMIN", secretMode: false };
+  const Nav = modules({
+    react: hooks.react,
+    "@/app/providers": { useSession: () => session },
+    "next/navigation": { usePathname: () => "/library", useRouter: () => ({}) },
+    "@/components/Toast": { useToast: () => () => {} },
+    "@/lib/use-downloads": { useDownloads: () => ({ active: 0 }) },
+    "@/components/MobileShortcuts": { useMobileShortcuts: () => ({ tabs: [] }) },
+    "@/components/Icon": () => null,
+    "@/components/SecretModeToggle": () => null,
+    "@/components/ThemeQuickSwitch": () => null,
+    "@/lib/use-new-since": {},
+    "@/components/WorkCenter": () => null,
+    "@/components/CommandPalette": () => null,
+  })("components/Nav.tsx").default;
+  function keys() {
+    const bar = elements(hooks.render(Nav), el => el.props.className === "nav-quick-tools")[0];
+    const result = bar.props.children.filter(el => el?.key != null).map(el => el.key);
+    assert.equal(result.length, 2);
+    assert.equal(new Set(result).size, 2);
+    return result;
+  }
+  const normal = keys();
+  session.secretMode = true;
+  assert.ok(keys().every(key => !normal.includes(key)));
+});
+
+test("설정의 각 도구는 고유한 키를 사용하고 계정이나 시크릿 모드가 바뀌면 초기화된다", () => {
+  const hooks = componentHooks();
+  const session = { id: "owner", role: "ADMIN", secretMode: false };
+  const components = ["Icon", "LibraryTools", "DiscoveryConnection", "SystemStatus", "RecoveryTools",
+    "MediaFileBackupTools", "LocalImportTools", "FileIntegrity", "StorageInspection", "ThemeStudio"];
+  const Settings = modules({
+    react: hooks.react,
+    "@/app/providers": { useSession: () => session },
+    "@/lib/use-downloads": {},
+    "@/app/storage-inspection.css": {},
+    ...Object.fromEntries(components.map(name => ["@/components/" + name, () => null])),
+  })("app/settings/page.tsx").default;
+  function keys() {
+    const view = hooks.render(Settings);
+    const result = view.props.children.filter(child => child?.key != null).map(child => child.key);
+    assert.equal(result.length, session.role === "ADMIN" ? 4 : 2);
+    assert.equal(new Set(result).size, result.length);
+    return result;
+  }
+  const normal = keys();
+  session.secretMode = true;
+  const secret = keys();
+  assert.ok(secret.every(key => !normal.includes(key)));
+  session.id = "another";
+  session.role = "USER";
+  assert.ok(keys().every(key => !secret.includes(key)));
+});
+
+test("재생 탭을 바꾸면 설정이 닫히고 새 영상은 다음 영상부터 표시한다", t => {
+  const hooks = componentHooks();
+  const win = Object.assign(new EventTarget(), { location: { hash: "" } });
+  const before = {window: global.window, document: global.document};
+  t.after(() => {
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete global[name]; else global[name] = value;
+    }
+  });
+  global.window = win;
+  global.document = { querySelector: () => null };
+  const { default: Tabs, openPlaybackPanel } = modules({ react: hooks.react, "@/components/Icon": () => null })("components/PlaybackTabs.tsx");
+  let settings = true;
+  const props = { mediaId: "first", hasLyrics: true, setSettingsOpen: open => { settings = open; } };
+  const render = () => hooks.render(Tabs, props);
+  const initial = render();
+  hooks.commitLayout();
+  assert.equal(initial.props["data-panel"], "next");
+  elements(initial, el => el.props.children === "가사·장면")[0].props.onClick();
+  assert.equal(settings, false);
+  assert.equal(render().props["data-panel"], "scenes");
+  openPlaybackPanel("comments");
+  assert.equal(render().props["data-panel"], "comments");
+  props.mediaId = "second";
+  props.hasScenes = false;
+  assert.equal(render().props["data-panel"], "next");
+  assert.equal(elements(render(), el => el.props.children === "가사·장면").length, 0);
 });

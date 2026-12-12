@@ -1,34 +1,59 @@
 const net = require('node:net');
-const { spawnSync } = require('child_process');
-const path = require('path');
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const path = require('node:path');
 
 const args = process.argv.slice(2);
 const command = args[0] || 'dev';
+const production = command === 'start';
 
 const root = path.resolve(__dirname, '..');
-require('@next/env').loadEnvConfig(root, command !== 'start');
-const port = Number(process.env.PORT || 3000);
+process.chdir(root);
+if (production) process.env.NODE_ENV = 'production';
+require('@next/env').loadEnvConfig(root, !production);
+const port = Number(process.env.PORT || (production ? 7788 : 3000));
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   console.error('PORT는 1~65535 사이 숫자여야 합니다.'); process.exit(1);
 }
 
-const probe = net.createServer();
-probe.once('error', error => {
+if (production && !fs.existsSync(path.join(root, '.next', 'BUILD_ID'))) {
+  console.error('운영 빌드가 없습니다. npm run build를 먼저 실행해 주세요.');
+  process.exit(1);
+}
+
+const probe = net.createServer(socket => socket.destroy());
+probe.on('error', error => {
+  if (probeHost === '::' && ['EAFNOSUPPORT', 'EADDRNOTAVAIL'].includes(error.code)) {
+    probeHost = '0.0.0.0';
+    probe.listen(port, probeHost);
+    return;
+  }
   console.error(error.code === 'EADDRINUSE'
-    ? `포트 ${port}에서 서버가 이미 실행 중입니다. http://localhost:${port} 으로 접속하거나 기존 서버를 종료해 주세요.`
+    ? `포트 ${port}가 사용 중입니다. 기존 서버를 종료한 뒤 다시 실행해 주세요.`
     : error.message);
   process.exit(1);
 });
-function start() { probe.listen(port, '0.0.0.0', () => probe.close(() => {
-  console.log(`Starting Next.js (${command}) on port ${port}...`);
-  // Keep fast development builds by default, with an explicit Webpack fallback.
-  const bundler = args.includes('--webpack') ? '--webpack' : '--turbopack';
-  const result = spawnSync(process.execPath, [require.resolve('next/dist/bin/next'), command, ...(command === 'dev' ? [bundler] : []), '-p', String(port), '-H', '0.0.0.0'], {
-    stdio: 'inherit', windowsHide: true, cwd: root,
+async function start() {
+  try {
+    await require('./restore-library.cjs').applyPendingRestore();
+  } catch (error) {
+    console.error('복원 실패: ' + error.message);
+    process.exit(1);
+  }
+
+  probe.close(() => {
+    console.log(`Next.js (${production ? '운영' : '개발'}) · http://localhost:${port}`);
+    // Keep fast development builds by default, with an explicit Webpack fallback.
+    const bundler = args.includes('--webpack') ? '--webpack' : '--turbopack';
+    const result = spawnSync(process.execPath, [require.resolve('next/dist/bin/next'), command, ...(command === 'dev' ? [bundler] : []), '-p', String(port), '-H', '0.0.0.0'], {
+      stdio: 'inherit', windowsHide: true, cwd: root, env: { ...process.env, PORT: String(port) },
+    });
+    if (result.error) console.error(result.error.message);
+    process.exit(result.status ?? 1);
   });
-  if (result.error) console.error(result.error.message);
-  process.exit(result.status ?? 1);
-})); }
-require('./restore-library.cjs').applyPendingRestore().then(start).catch(error => {
-  console.error('복원 실패: ' + error.message); process.exit(1);
-});
+}
+
+// A dual-stack probe catches old IPv6 listeners as well as IPv4 packages.
+let probeHost = '::';
+probe.once('listening', start);
+probe.listen(port, probeHost);

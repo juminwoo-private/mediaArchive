@@ -7,6 +7,7 @@ import ConvertToLinkConfirm from "@/components/ConvertToLinkConfirm";
 import PersonOptions from "@/components/PersonOptions";
 import TagSuggestions from "@/components/TagSuggestions";
 import { useToast } from "@/components/Toast";
+import { useTrashUndo } from "@/lib/use-trash-undo";
 import { useTaxonomy } from "@/lib/use-taxonomy";
 import { refreshDownloads } from "@/lib/use-downloads";
 import { QUALITY_OPTIONS } from "@/lib/media-form";
@@ -29,6 +30,7 @@ interface BulkActionBarProps {
 export default function BulkActionBar({ selectedIds, onSelectAll, onClearSelection, onExit }: BulkActionBarProps) {
   const router = useRouter();
   const toast = useToast();
+  const toastTrash = useTrashUndo();
   const session = useSession();
   const clearPersistentPlayer = useClearPersistentPlayer();
   const { persons, tagNames } = useTaxonomy({ withImages: true });
@@ -80,7 +82,9 @@ export default function BulkActionBar({ selectedIds, onSelectAll, onClearSelecti
       const cleanupNote = data.remainingFiles ? ` 로컬 파일 ${data.remainingFiles}개는 디스크에 남았습니다.` : "";
       // 링크 전환에서 원본을 확인하지 못한 영상 등 건너뛴 이유 하나를 함께 보여 준다
       const reasonNote = data.firstError ? ` 예: ${data.firstError}` : "";
-      toast(doneMessage(data.applied, data) + skippedNote + cleanupNote + reasonNote, cleanupNote || reasonNote ? "info" : "success");
+      const message = doneMessage(data.applied, data) + skippedNote + cleanupNote + reasonNote;
+      if (action === "delete" && data.trashed?.length) toastTrash(message, data.trashed);
+      else toast(message, cleanupNote || reasonNote ? "info" : "success");
       setMode("idle");
       if (["delete", "hide", "unhide", "convertToLink"].includes(action)) onClearSelection();
       if (["hide", "unhide"].includes(action) && data.applied > 0) {
@@ -214,7 +218,7 @@ export default function BulkActionBar({ selectedIds, onSelectAll, onClearSelecti
       {mode === "delete" && (
         <div className="bulk-bar-form danger-confirm" role="alert">
           <span>선택한 영상 {count}개를 휴지통으로 옮깁니다. 파일은 보존하며 설정에서 복원할 수 있습니다.</span>
-          <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => run("delete", "", n => `${n}개 영상을 삭제했습니다.`)}>
+          <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => run("delete", "", n => `${n}개 영상을 휴지통으로 이동했습니다.`)}>
             {busy ? <span className="spinner" /> : <Icon name="trash" size={15} />}삭제
           </button>
           <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setMode("idle")}>취소</button>

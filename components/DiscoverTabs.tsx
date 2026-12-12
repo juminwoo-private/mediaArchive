@@ -7,6 +7,7 @@ import styles from "./MusicChartTimeline.module.css";
 const links = [
   { href: "/discover", label: "인물별 영상" },
   { href: "/discover/charts", label: "인기곡 연대기" },
+  { href: "/discover/timeline", label: "보관함 연대기" },
 ];
 
 export default function DiscoverTabs() {

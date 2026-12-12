@@ -66,7 +66,7 @@ test.before(async () => {
   queue = modules({
     "@/lib/prisma": { prisma: db },
     "@/lib/media-db": mediaDb,
-    "@/lib/media-files": { resolveMediaPath: p => p },
+    "@/lib/media-files": { resolveMediaPath: p => p, PUBLIC_MEDIA_DIR: tempDir },
     "@/lib/media-probe": { probeMediaInfo: async () => ({}) },
     "@/lib/downloader": {
       DownloadCanceledError: class extends Error {},

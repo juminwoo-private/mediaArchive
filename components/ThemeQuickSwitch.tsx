@@ -9,13 +9,6 @@ import { useUiTheme } from "@/lib/use-ui-theme";
 import { useTactileSound } from "@/lib/tactile-sound";
 import styles from "./ThemeQuickSwitch.module.css";
 
-const SHORT_LABEL: Record<(typeof THEMES)[number]["value"], string> = {
-  cream: "크림",
-  cinema: "시네마",
-  y2k: "Y2K",
-};
-
-/** 헤더에서 테마(크림·시네마·Y2K)와 최애 컬러를 1클릭으로 바꾸는 팝오버 스위치 */
 export default function ThemeQuickSwitch() {
   const { theme, update } = useUiTheme();
   const { enabled: soundOn, toggle: toggleSound } = useTactileSound();
@@ -30,15 +23,15 @@ export default function ThemeQuickSwitch() {
       const pop = popoverRef.current;
       if (!root || !pop) return;
       const rect = root.getBoundingClientRect();
-      const popW = pop.offsetWidth || Math.min(280, window.innerWidth * 0.86);
-      const popH = pop.offsetHeight || 260;
+      const popW = pop.offsetWidth || Math.min(320, window.innerWidth - 24);
       const preferredLeft = rect.right - popW;
       const left = Math.max(12, Math.min(window.innerWidth - popW - 12, preferredLeft));
       const bottomMargin = window.innerWidth <= 640 ? 68 : 12;
       const spaceBelow = window.innerHeight - bottomMargin - rect.bottom - 8;
-      const top = spaceBelow >= Math.min(popH, 180)
-        ? rect.bottom + 8
-        : Math.max(12, rect.top - popH - 8);
+      const spaceAbove = rect.top - 20;
+      const below = spaceBelow >= Math.min(pop.scrollHeight + 2, spaceAbove);
+      pop.style.maxHeight = Math.max(0, below ? spaceBelow : spaceAbove) + "px";
+      const top = below ? rect.bottom + 8 : Math.max(12, rect.top - pop.offsetHeight - 8);
       pop.style.left = `${left}px`;
       pop.style.top = `${top}px`;
     };
@@ -80,7 +73,7 @@ export default function ThemeQuickSwitch() {
         title="테마·최애 컬러 빠른 전환"
       >
         <span className={styles.dot} style={{ background: theme.accentHex }} aria-hidden="true" />
-        <span className={styles.label}>{SHORT_LABEL[theme.themeMode]}</span>
+        <span className={styles.label}>{THEMES.find(option => option.value === theme.themeMode)?.short}</span>
       </button>
 
       {open && typeof document !== "undefined" && createPortal(
@@ -101,12 +94,14 @@ export default function ThemeQuickSwitch() {
                     key={option.value}
                     type="button"
                     role="radio"
+                    title={option.description}
+                    aria-label={option.label}
                     aria-checked={selected}
                     className={styles.themeBtn}
                     onClick={() => update({ themeMode: option.value })}
                   >
                     <span className={styles.sample} style={{ background: option.preview }} aria-hidden="true" />
-                    <span>{SHORT_LABEL[option.value]}</span>
+                    <span>{option.short}</span>
                   </button>
                 );
               })}

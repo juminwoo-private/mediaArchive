@@ -168,6 +168,7 @@ D:\Myproject\
 │   │
 │   ├── add/page.tsx            ← 영상 추가 페이지 (+ layout.tsx: 탭 제목)
 │   ├── play/[id]/page.tsx      ← 영상 재생 페이지 (+ loading.tsx). ?list=재생목록id 면 재생목록 순서로 이어 재생
+│   ├── v/[id]/page.tsx         ← 영상만 보기 공유 화면 (?t=초). 메뉴 위를 덮어 영상·제목만, 로그인 없이 열리고 비밀·유튜브 영상은 찾을 수 없음. "이 장면 공유"에서 "영상만 나오게"를 고르면 이 주소(MEDIA_PUBLIC_URL 기준)
 │   ├── shorts/page.tsx         ← 쇼츠 (영상만, 들어올 때마다 무작위 순서, ?person=인물id 면 그 인물만, 첫 구간 마커가 있으면 그 구간을 하이라이트로)
 │   ├── persons/[id]/page.tsx   ← 인물 페이지 (프로필 사진·영상 수·조회 합계·즐겨찾기 수, 모두 재생·쇼츠로 보기, 영상 전체, 관리자는 사진 올리기·지우기)
 │   ├── stats/page.tsx          ← 나의 리포트 (WatchProgress·즐겨찾기·재생목록 집계, 로그인 필요)

@@ -1,0 +1,69 @@
+.storage-inspection-header, .storage-inspection-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .65rem;
+}
+.storage-inspection-body { display: grid; gap: .8rem; }
+.storage-inspection-body p { margin-block: 0; }
+.storage-inspection-volume {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: .5rem;
+  padding: .8rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.storage-inspection-volume code, .storage-inspection-line small {
+  display: block;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.storage-inspection-state { font-size: .8rem; font-weight: 650; }
+.storage-inspection-state[data-warning="true"] { color: var(--danger, var(--primary-text)); }
+.storage-inspection-capacity { grid-column: 1 / -1; display: grid; gap: .25rem; color: var(--text-secondary); font-size: .8rem; }
+.storage-inspection-capacity meter { inline-size: 100%; block-size: .9rem; }
+.storage-inspection-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: .45rem;
+  margin: 0;
+}
+.storage-inspection-stats div { padding: .55rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
+.storage-inspection-stats dt { color: var(--text-secondary); font-size: .79rem; }
+.storage-inspection-stats dd { margin: 0; font-weight: 650; }
+.storage-inspection-stats small { color: var(--text-secondary); font-size: .7rem; }
+.storage-inspection-line { align-items: center; }
+.storage-inspection-filters { display: flex; flex-wrap: wrap; gap: .25rem; }
+.storage-inspection-filters button[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary-text); }
+.storage-inspection-results { display: grid; gap: .5rem; padding: 0; margin: 0; list-style: none; }
+.storage-inspection-results > li {
+  display: grid;
+  grid-template-columns: 4.4rem minmax(0, 1fr) auto;
+  align-items: start;
+  gap: .65rem;
+  padding: .65rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+.storage-inspection-results ul { color: var(--text-secondary); padding-inline-start: 1rem; font-size: .8rem; }
+.storage-inspection-preview {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+.storage-inspection-preview img { object-fit: cover; }
+.storage-inspection-actions { display: grid; gap: .25rem; }
+@media (max-width: 520px) {
+  .storage-inspection-results > li { grid-template-columns: 3.4rem minmax(0, 1fr); }
+  .storage-inspection-actions { display: flex; flex-wrap: wrap; grid-column: 2; }
+}

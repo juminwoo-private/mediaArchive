@@ -5,13 +5,16 @@ import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
 import { formatDuration } from "@/lib/format-media";
 
-export default function ShareSceneButton({ mediaId, title, origin, getTime }: {
+export default function ShareSceneButton({ mediaId, title, origin, getTime, videoOnlyLink = false }: {
   mediaId: string;
   title: string;
   origin?: string;
   getTime: () => number;
+  /** 내 파일 영상이면 메뉴 없이 영상·제목만 나오는 주소(/v/[id])도 고를 수 있다 */
+  videoOnlyLink?: boolean;
 }) {
-  const [scene, setScene] = useState<{ url: string; timeLabel: string; canShare: boolean } | null>(null);
+  const [scene, setScene] = useState<{ seconds: number; timeLabel: string; canShare: boolean } | null>(null);
+  const [videoOnly, setVideoOnly] = useState(false);
   const panelId = useId();
   const addressRef = useRef<HTMLTextAreaElement>(null);
   const toast = useToast();
@@ -32,9 +35,9 @@ export default function ShareSceneButton({ mediaId, title, origin, getTime }: {
     }
     const time = getTime();
     const seconds = Number.isFinite(time) ? Math.max(0, Math.floor(time)) : 0;
-    const url = new URL(`/play/${encodeURIComponent(mediaId)}?t=${seconds}`, origin ?? window.location.origin).href;
-    setScene({ url, timeLabel: formatDuration(seconds), canShare: typeof navigator.share === "function" });
+    setScene({ seconds, timeLabel: formatDuration(seconds), canShare: typeof navigator.share === "function" });
   }
+  const sceneUrl = scene && new URL(`/${videoOnly ? "v" : "play"}/${encodeURIComponent(mediaId)}?t=${scene.seconds}`, origin ?? window.location.origin).href;
 
   async function copyLink(url: string) {
     try {
@@ -68,13 +71,17 @@ export default function ShareSceneButton({ mediaId, title, origin, getTime }: {
           <Icon name="x" size={16} />
         </button>
       </div>
+      {videoOnlyLink && <label className="scene-share-option">
+        <input type="checkbox" checked={videoOnly} onChange={event => setVideoOnly(event.target.checked)} />
+        영상만 나오게 (메뉴 없이, 로그인 없이 열림)
+      </label>}
       <textarea id={`${panelId}-address`} ref={addressRef} className="input-field" rows={2}
-        value={scene.url} readOnly onFocus={event => event.currentTarget.select()} />
+        value={sceneUrl ?? ""} readOnly onFocus={event => event.currentTarget.select()} />
       <div className="scene-share-actions">
-        <button type="button" className="btn btn-primary btn-sm" onClick={() => copyLink(scene.url)}>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => copyLink(sceneUrl ?? "")}>
           <Icon name="link" size={15} />링크 복사
         </button>
-        {scene.canShare && <button type="button" className="btn btn-secondary btn-sm" onClick={() => shareLink(scene.url, scene.timeLabel)}>
+        {scene.canShare && <button type="button" className="btn btn-secondary btn-sm" onClick={() => shareLink(sceneUrl ?? "", scene.timeLabel)}>
           앱으로 공유
         </button>}
       </div>

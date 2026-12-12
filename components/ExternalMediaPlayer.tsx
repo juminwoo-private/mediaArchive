@@ -1,9 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { MobilePlayerSheet, usePlayerSwipe } from "@/components/MobilePlaybackControls";
+
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
+import PlaybackTabs from "@/components/PlaybackTabs";
+import { AmbientLevelSelect, useAmbientLevel } from "@/components/PlayerCinema";
 import SceneBar from "@/components/SceneBar";
 import ChapterList from "@/components/ChapterList";
 import SegmentMarkers, { type Marker } from "@/components/SegmentMarkers";
@@ -49,12 +53,23 @@ export interface ExternalMediaPlayerProps {
   onPlaybackChange?: (id: string, playing: boolean, listQuery?: string) => void;
   /** 작은 창에서 다른 영상으로 (끝났을 때·이전/다음 버튼): 공통 플레이어가 그 영상을 작은 창에 올린다 */
   onMiniStep?: (step: "next" | "prev" | "shuffle") => void;
+  hasQueuedNext?: boolean;
+  onQueuedNext?: () => boolean;
+  onMinimize?: () => void;
+  onRestoreMini?: () => boolean;
+  bookmarkUserId?: string;
   /** 작은 창이 재생 목록 정보만으로 만든 플레이어 (가사·구간·챕터 없음). 재생 화면에 붙어 이 값이 빠지면 받은 값으로 맞춘다 */
   queueOnly?: boolean;
 }
 
 const PROGRESS_SAVE_INTERVAL_MS = 10_000;
 const subscribeNothing = () => () => {};
+const PLAY_MODE_ICONS = {
+  off: "square",
+  sequential: "listVideo",
+  repeat: "refresh",
+  shuffle: "shuffle",
+} as const;
 
 export default function ExternalMediaPlayer({
   mediaId,
@@ -83,6 +98,11 @@ export default function ExternalMediaPlayer({
   pauseForShorts = false,
   onPlaybackChange,
   onMiniStep,
+  hasQueuedNext,
+  onQueuedNext,
+  onMinimize,
+  onRestoreMini,
+  bookmarkUserId,
   queueOnly = false,
 }: ExternalMediaPlayerProps) {
   const router = useRouter();
@@ -101,6 +121,9 @@ export default function ExternalMediaPlayer({
   const [currentTime, setCurrentTime] = useState(startAt ?? resumeFrom ?? 0);
   const [duration, setDuration] = useState(durationSec ?? 0);
   const [playing, setPlaying] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsId = useId();
+  const ambientLevel = useAmbientLevel();
   // 재생 순서는 내 파일 플레이어와 같은 설정을 쓴다 (lib/play-order.ts)
   const [playMode, setPlayMode] = useState<PlayMode>("sequential");
   const playModeRef = useRef<PlayMode>("sequential");
@@ -163,10 +186,12 @@ export default function ExternalMediaPlayer({
   // 작은 창에서는 다른 화면을 보는 중이므로 화면을 옮기지 않고 작은 창 안에서 다음 영상을 튼다 (재생 이벤트 안에서 읽음)
   const miniRef = useRef(mini);
   const onMiniStepRef = useRef(onMiniStep);
+  const onQueuedNextRef = useRef(onQueuedNext);
   useEffect(() => {
     miniRef.current = mini;
     onMiniStepRef.current = onMiniStep;
-  }, [mini, onMiniStep]);
+    onQueuedNextRef.current = onQueuedNext;
+  }, [mini, onMiniStep, onQueuedNext]);
 
   useEffect(() => {
     onPlaybackChange?.(mediaId, playing, listQuery);
@@ -335,6 +360,8 @@ export default function ExternalMediaPlayer({
               if (mode === "repeat" && !pauseForShortsRef.current) {
                 event.target.seekTo?.(0, true);
                 event.target.playVideo?.();
+              } else if (!pauseForShortsRef.current && onQueuedNextRef.current?.()) {
+                return;
               } else if ((mode === "sequential" || mode === "shuffle") && miniRef.current) {
                 onMiniStepRef.current?.(mode === "shuffle" ? "shuffle" : "next");
               } else if (mode === "sequential" && nextRef.current) {
@@ -560,10 +587,11 @@ export default function ExternalMediaPlayer({
   }, [prev, router, saveProgress]);
 
   const goNext = useCallback(() => {
+    if (onQueuedNext?.()) return;
     if (!next) return;
     saveProgress(true);
     router.push(continuationHref(next.href));
-  }, [next, router, saveProgress]);
+  }, [next, onQueuedNext, router, saveProgress]);
 
   // 화면 속 화면 창의 이전·다음: 작은 창이면 작은 창 버튼과, 재생 화면이면 버튼 줄과 같게 넘긴다 (랜덤 재생이면 다음은 무작위).
   // 화면이 바뀌어도 창은 다음 플레이어가 이어 받는다
@@ -571,7 +599,7 @@ export default function ExternalMediaPlayer({
   const pipPrev = () => (mini ? onMiniStep?.("prev") : goPrev());
   const pipNext = async () => {
     if (mini) return onMiniStep?.(pipShuffle ? "shuffle" : "next");
-    if (!pipShuffle) return goNext();
+    if (!pipShuffle || hasQueuedNext) return goNext();
     const target = await pickShuffleTarget();
     if (!target) return;
     saveProgress(true);
@@ -601,11 +629,17 @@ export default function ExternalMediaPlayer({
 
   const showFallbackCard = playback.kind === "external-page" || Boolean(embedError);
   const externalHostname = playback.kind === "external-page" ? playback.hostname : "youtube.com";
+  const hasScenes = !showFallbackCard || Boolean(parsedLyrics.text || canEditLyrics);
+  const hasMobileSettings = Boolean(poster || (!showFallbackCard && (shareScene || pipSupported || (canUpgrade && !header))));
 
   const returnToVideo = () => {
+    if (onRestoreMini?.()) return;
     saveProgress(true);
     router.push(`/play/${mediaId}${listQuery ?? ""}`);
   };
+
+  const canSwipe = !mini && !pip && !showFallbackCard;
+  const mobileSwipe = usePlayerSwipe({ enabled: canSwipe, previous: goPrev, next: goNext, minimize: onMinimize, controlInset: 0 });
 
   // 작은 창과 재생 화면을 오가도 유튜브 iframe이 다시 만들어지지 않도록 .stage는 늘 같은 자리에 두고, 그 뒤의 형제만 바꾼다
   return (
@@ -633,7 +667,11 @@ export default function ExternalMediaPlayer({
                   <Icon name="externalLink" size={16} />
                   원본 사이트에서 재생
                 </a>
-                {canUpgrade && <UpgradeToLocalButton mediaId={mediaId} />}
+                {canUpgrade && (
+                  <div className={header ? styles.desktopUpgrade : undefined}>
+                    <UpgradeToLocalButton mediaId={mediaId} />
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -661,7 +699,7 @@ export default function ExternalMediaPlayer({
               <button type="button" className="pip-nav-btn is-prev" onClick={pipPrev} disabled={mini ? pauseForShorts : !prev} aria-label="이전 영상" title={!mini && prev ? `이전 영상: ${prev.title}` : "이전 영상"}>
                 <Icon name="skipBackSolid" size={18} />
               </button>
-              <button type="button" className="pip-nav-btn is-next" onClick={() => void pipNext()} disabled={mini ? pauseForShorts : !next && !pipShuffle} aria-label="다음 영상" title={pipShuffle ? "랜덤 영상" : !mini && next ? `다음 영상: ${next.title}` : "다음 영상"}>
+              <button type="button" className="pip-nav-btn is-next" onClick={() => void pipNext()} disabled={mini ? pauseForShorts : !next && !pipShuffle && !hasQueuedNext} aria-label="다음 영상" title={pipShuffle ? "랜덤 영상" : !mini && next ? `다음 영상: ${next.title}` : "다음 영상"}>
                 <Icon name="skipForwardSolid" size={18} />
               </button>
             </div>
@@ -686,6 +724,16 @@ export default function ExternalMediaPlayer({
           </div>
         )}
       </div>
+
+      {!mini && !showFallbackCard && <div className={`external-mobile-playback ${styles.wideTouchControls}`}>
+        <div className="external-playback-grip" {...mobileSwipe} aria-hidden="true"><span /></div>
+        <MobilePlayerSheet minimize={onMinimize}>
+          <button type="button" className="btn btn-secondary" onClick={goPrev} disabled={!prev}>이전 영상</button>
+          <button type="button" className="btn btn-primary" onClick={togglePlay}>{playing ? "일시 정지" : "재생"}</button>
+          <button type="button" className="btn btn-secondary" onClick={goNext} disabled={!next && !hasQueuedNext}>다음 영상</button>
+          <button type="button" className="btn btn-ghost" onClick={togglePip}>화면 속 화면</button>
+        </MobilePlayerSheet>
+      </div>}
 
       {mini ? (
         <div className="mini-player-controls" aria-label="재생 중인 영상">
@@ -725,11 +773,16 @@ export default function ExternalMediaPlayer({
               <span>{playing ? "일시 정지" : "재생"}</span>
             </button>
           )}
+          {showFallbackCard && (
+            <a className={`btn btn-primary ${styles.mobileOnly}`} href={playback.sourceUrl} target="_blank" rel="noreferrer" aria-label="원본 사이트에서 재생">
+              <Icon name="externalLink" size={18} />
+            </a>
+          )}
           <button
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={goNext}
-            disabled={!next}
+            disabled={!next && !hasQueuedNext}
             aria-label="다음 영상"
             title={next ? `다음 영상: ${next.title} (Shift+N)` : "다음 영상 없음"}
           >
@@ -737,8 +790,11 @@ export default function ExternalMediaPlayer({
             <Icon name="skipForward" size={16} />
           </button>
           {playback.kind === "youtube" && !embedError && (
-            <label className="player-control">
+            <label className={`player-control ${styles.modeControl}`}>
               <span className="sr-only">재생 순서</span>
+              <span className={styles.modeIcon}>
+                <Icon name={PLAY_MODE_ICONS[playMode]} size={18} />
+              </span>
               <select
                 className="input-field player-select"
                 value={playMode}
@@ -756,9 +812,30 @@ export default function ExternalMediaPlayer({
               </select>
             </label>
           )}
+          {showFallbackCard && (
+            <button type="button" className={`btn btn-ghost ${styles.mobileOnly}`} aria-label="재생 순서 설정 불가" disabled>
+              <Icon name="listVideo" size={18} />
+            </button>
+          )}
+          <button
+            type="button"
+            className={`btn btn-ghost ${styles.mobileOnly}`}
+            aria-label="재생 설정"
+            aria-expanded={settingsOpen}
+            aria-controls={settingsId}
+            disabled={!hasMobileSettings}
+            onClick={() => setSettingsOpen(open => !open)}
+          >
+            <Icon name="settings" size={18} />
+          </button>
         </div>
 
-        <div className={styles.statusActions}>
+        <div id={settingsId} className={styles.statusActions} data-open={settingsOpen}>
+          {poster && (
+            <div className={styles.mobileOnly}>
+              <AmbientLevelSelect level={ambientLevel} />
+            </div>
+          )}
           {shareScene && playback.kind === "youtube" && !embedError && (
             <ShareSceneButton
               mediaId={mediaId}
@@ -773,7 +850,11 @@ export default function ExternalMediaPlayer({
               {pip ? "화면 속 화면 닫기" : "화면 속 화면"}
             </button>
           )}
-          {!showFallbackCard && canUpgrade && <UpgradeToLocalButton mediaId={mediaId} compact />}
+          {!showFallbackCard && canUpgrade && (
+            <div className={header ? styles.desktopUpgrade : undefined}>
+              <UpgradeToLocalButton mediaId={mediaId} compact />
+            </div>
+          )}
         </div>
       </div>
 
@@ -784,103 +865,108 @@ export default function ExternalMediaPlayer({
         </span>
       </div>
 
-      {playback.kind === "youtube" && !embedError && duration > 0 && (chaptersList.length > 0 || markersList.length > 0 || reactions.buckets.length > 0) && (
-        <SceneBar
-          duration={duration}
-          currentTime={currentTime}
-          chapters={chaptersList}
-          segments={markersList}
-          preview={null}
-          reactions={reactions.buckets}
-          onSeek={sec => {
-            reactions.showAt(sec);
-            seekTo(sec);
-          }}
-        />
-      )}
+      {header && <div className={styles.header} data-swipe={canSwipe || undefined} {...mobileSwipe}>{header}</div>}
+      <PlaybackTabs mediaId={mediaId} hasLyrics={Boolean(parsedLyrics.text)} hasScenes={hasScenes} setSettingsOpen={setSettingsOpen} />
 
-      {/* 서버에서 넘어온 요소라 목록 자식으로 두면 key 경고가 나므로 조각 하나로 감싼다 */}
-      <>{header}</>
+      <div className={styles.scenePanels} data-play-panel="scenes">
+        {playback.kind === "youtube" && !embedError && duration > 0 && (bookmarkUserId || chaptersList.length > 0 || markersList.length > 0 || reactions.buckets.length > 0) && (
+          <div className={styles.sceneBarSlot}>
+            <SceneBar
+              bookmarkKey={bookmarkUserId ? `${bookmarkUserId}:${mediaId}` : undefined}
+              duration={duration}
+              currentTime={currentTime}
+              chapters={chaptersList}
+              segments={markersList}
+              preview={null}
+              reactions={reactions.buckets}
+              onSeek={sec => {
+                reactions.showAt(sec);
+                seekTo(sec);
+              }}
+            />
+          </div>
+        )}
 
-      {playback.kind === "youtube" && !embedError && (chaptersList.length > 0 || canEditMarkers) && (
-        <ChapterList
-          mediaId={mediaId}
-          chapters={chaptersList}
-          currentTime={currentTime}
-          canEdit={canEditMarkers}
-          duration={duration > 0 ? duration : undefined}
-          hasSourceUrl
-          getTime={getCurrentTime}
-          onJump={c => {
-            setActiveSegment(null);
-            seekTo(c.startSec, true);
-          }}
-          onRemoved={id => setChaptersList(prev => prev.filter(c => c.id !== id))}
-          onChaptersChange={setChaptersList}
-        />
-      )}
+        {playback.kind === "youtube" && !embedError && (chaptersList.length > 0 || canEditMarkers) && (
+          <ChapterList
+            mediaId={mediaId}
+            chapters={chaptersList}
+            currentTime={currentTime}
+            canEdit={canEditMarkers}
+            duration={duration > 0 ? duration : undefined}
+            hasSourceUrl
+            getTime={getCurrentTime}
+            onJump={c => {
+              setActiveSegment(null);
+              seekTo(c.startSec, true);
+            }}
+            onRemoved={id => setChaptersList(prev => prev.filter(c => c.id !== id))}
+            onChaptersChange={setChaptersList}
+          />
+        )}
 
-      {playback.kind === "youtube" && !embedError && (markersList.length > 0 || canEditMarkers) && (
-        <SegmentMarkers
-          mediaId={mediaId}
-          markers={markersList}
-          onChange={setMarkersList}
-          currentTime={currentTime}
-          canEdit={canEditMarkers}
-          getTime={getCurrentTime}
-          onPlay={marker => {
-            setActiveSegment(marker);
-            seekTo(marker.startSec, true);
-          }}
-        />
-      )}
+        {playback.kind === "youtube" && !embedError && (markersList.length > 0 || canEditMarkers) && (
+          <SegmentMarkers
+            mediaId={mediaId}
+            markers={markersList}
+            onChange={setMarkersList}
+            currentTime={currentTime}
+            canEdit={canEditMarkers}
+            getTime={getCurrentTime}
+            onPlay={marker => {
+              setActiveSegment(marker);
+              seekTo(marker.startSec, true);
+            }}
+          />
+        )}
 
-      {playback.kind === "youtube" && !embedError && (
-        <ReactionBar
-          buckets={reactions.buckets}
-          total={reactions.total}
-          duration={duration}
-          currentTime={currentTime}
-          showOverlay={reactions.showOverlay}
-          sending={reactions.sending}
-          onToggleOverlay={() => reactions.setShowOverlay(prev => !prev)}
-          onStamp={emoji => reactions.stamp(emoji, getCurrentTime())}
-          onSeek={sec => {
-            reactions.showAt(sec);
-            seekTo(sec, true);
-          }}
-        />
-      )}
+        {playback.kind === "youtube" && !embedError && (
+          <ReactionBar
+            buckets={reactions.buckets}
+            total={reactions.total}
+            duration={duration}
+            currentTime={currentTime}
+            showOverlay={reactions.showOverlay}
+            sending={reactions.sending}
+            onToggleOverlay={() => reactions.setShowOverlay(prev => !prev)}
+            onStamp={emoji => reactions.stamp(emoji, getCurrentTime())}
+            onSeek={sec => {
+              reactions.showAt(sec);
+              seekTo(sec, true);
+            }}
+          />
+        )}
 
-      {(parsedLyrics.text || canEditLyrics) && (
-        <LyricsPanel
-          mediaId={mediaId}
-          lyrics={parsedLyrics}
-          activeIndex={activeCueIndex}
-          offsetMs={offsetMs}
-          savedOffsetMs={savedOffsetMs}
-          onOffsetSaved={setSavedOffsetMs}
-          canEdit={canEditLyrics}
-          canAutoSync={false}
-          onOffsetChange={setOffsetMs}
-          onSeek={sec => seekTo(sec, true)}
-          title={title}
-          duration={duration > 0 ? duration : undefined}
-          dirty={lyricsDraft !== null && lyricsDraft !== savedLyrics}
-          onLyricsChange={val => {
-            setLyricsDraft(val);
-            setOffsetMs(0);
-          }}
-          onLyricsSaved={val => {
-            setSavedLyrics(val);
-            setLyricsDraft(null);
-          }}
-          onRevert={() => {
-            setLyricsDraft(null);
-            setOffsetMs(savedOffsetMs);
-          }}
-        />
-      )}
+        {(parsedLyrics.text || canEditLyrics) && (
+          <LyricsPanel
+            mediaId={mediaId}
+            lyrics={parsedLyrics}
+            activeIndex={activeCueIndex}
+            offsetMs={offsetMs}
+            savedOffsetMs={savedOffsetMs}
+            onOffsetSaved={setSavedOffsetMs}
+            canEdit={canEditLyrics}
+            canAutoSync={false}
+            onOffsetChange={setOffsetMs}
+            onSeek={sec => seekTo(sec, true)}
+            title={title}
+            duration={duration > 0 ? duration : undefined}
+            dirty={lyricsDraft !== null && lyricsDraft !== savedLyrics}
+            onLyricsChange={val => {
+              setLyricsDraft(val);
+              setOffsetMs(0);
+            }}
+            onLyricsSaved={val => {
+              setSavedLyrics(val);
+              setLyricsDraft(null);
+            }}
+            onRevert={() => {
+              setLyricsDraft(null);
+              setOffsetMs(savedOffsetMs);
+            }}
+          />
+        )}
+      </div>
       </>)}
     </div>
   );

@@ -1,0 +1,27 @@
+.archive-flying-cover {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  object-fit: cover;
+  border-radius: var(--radius-lg);
+  transform-origin: top left;
+}
+@supports (color: color-mix(in srgb, red, transparent)) {
+  #main .person-hero, #main [data-art-tone], #main .playlist-cover {
+    background-image: radial-gradient(ellipse at var(--tone-origin, 12% 10%),
+      color-mix(in srgb, var(--art-tone, var(--primary)) 15%, transparent), transparent 75%);
+  }
+  #main [data-art-tone="chart"] { --tone-origin: 85% 45%; }
+  #main [data-art-tone="lookbook"] { --tone-origin: 40% 70%; }
+  #main .playlist-cover { --tone-origin: 80% 85%; }
+}
+
+.scene-replay { position:absolute; top:-5px; height:3px; background:var(--primary); pointer-events:none; }
+.mobile-shortcuts { display:none; }
+@media (max-width:640px) {
+  .mobile-shortcuts { display:block; border-bottom:1px solid var(--border); padding:.4rem 0; font-size:.87rem; }
+  .mobile-shortcuts summary { cursor:pointer; padding:.7rem; font-weight:650; }
+  .mobile-shortcuts label { display:flex; align-items:center; justify-content:space-between; margin:.3rem 0; }
+  .mobile-shortcuts .input-field { width:58%; min-height:44px; }
+  .mobile-tab span { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+}

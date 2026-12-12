@@ -9,8 +9,12 @@ export async function register() {
     await ensureServerOwnership();
     const { ensureMediaVisibilitySchema } = await import("@/lib/media-schema");
     await ensureMediaVisibilitySchema();
+    const { recoverPendingTrash } = await import("@/lib/trash-files");
+    await recoverPendingTrash().catch(() => console.warn("[trash] 파일 정리 기록을 불러오지 못했습니다."));
     const { startAutomaticBackups } = await import("@/lib/library-backups");
     startAutomaticBackups();
+    const { startAutomaticMediaBackups } = await import("@/lib/media-backup-service");
+    startAutomaticMediaBackups();
     const { startMusicChartUpdates } = await import("@/lib/music-charts");
     startMusicChartUpdates();
     const { startPersonCollection } = await import("@/lib/person-collection");

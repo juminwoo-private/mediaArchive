@@ -11,6 +11,8 @@ import { onDownloadDone, useDownloads } from "@/lib/use-downloads";
 import { startVisit } from "@/lib/use-new-since";
 import SecretModeToggle from "@/components/SecretModeToggle";
 import CommandPalette from "@/components/CommandPalette";
+import WorkCenter from "@/components/WorkCenter";
+import MobileShortcuts, { useMobileShortcuts } from "@/components/MobileShortcuts";
 import ThemeQuickSwitch from "@/components/ThemeQuickSwitch";
 
 interface NavLink {
@@ -83,7 +85,12 @@ export default function Nav() {
   const headerLinks = links.filter(link => TAB_HREFS.has(link.href) || link.href === "/discover" || link.href === "/lookbook" || link.href === "/assistant");
   const userMenuLinks = links.filter(link => link.inUserMenu);
   // 모바일 하단 탭은 탐색·시청 중심으로 두고, 추가·관리는 메뉴에서 연다.
-  const tabLinks = links.filter(link => TAB_HREFS.has(link.href));
+  const { tabs, update } = useMobileShortcuts(session?.id);
+  const choices = links.filter(link => !["/", "/library"].includes(link.href));
+  const valid = tabs.length === 2 && tabs[0] !== tabs[1] && tabs.every(tab => choices.some(link => link.href === tab));
+  const selectedTabs = valid ? tabs : ["/shorts", "/playlists"];
+  const tabLinks = session ? ["/", "/library", ...selectedTabs].map(href => links.find(link => link.href === href)!)
+    : links.filter(link => TAB_HREFS.has(link.href));
   if (!session) tabLinks.push({ href: "/login", label: "로그인", icon: "logIn" });
   // 포털은 브라우저에서만 만들 수 있다 (서버 렌더링 결과는 탭 바 없음 → 하이드레이션 뒤 표시)
   const isClient = useSyncExternalStore(subscribeNothing, () => true, () => false);
@@ -131,7 +138,7 @@ export default function Nav() {
         toggleRef.current?.focus();
       }
       if (e.key === "Tab") {
-        const controls = drawerRef.current?.querySelectorAll<HTMLElement>("a[href], button:not(:disabled)");
+        const controls = drawerRef.current?.querySelectorAll<HTMLElement>("a[href], button:not(:disabled), summary, select");
         if (!controls?.length) return;
         const first = controls[0];
         const last = controls[controls.length - 1];
@@ -268,12 +275,13 @@ export default function Nav() {
             <Icon name="plus" size={18} strokeWidth={2.4} />
           </Link>
         )}
+        {session && <WorkCenter key={JSON.stringify(["work", session.id, session.secretMode])} />}
         <ThemeQuickSwitch />
-        <CommandPalette loggedIn={Boolean(session)} />
+        <CommandPalette loggedIn={Boolean(session)} secretMode={Boolean(session?.secretMode)} key={JSON.stringify(["search", session?.id, session?.secretMode])} />
       </div>
 
       {/* 모바일: 시크릿 상태는 헤더에, 메뉴는 하단 탭 바의 "메뉴" 탭에서 연다 */}
-      {session?.secretMode && <span className="nav-secret-status"><Icon name="lock" size={14} />시크릿 켜짐</span>}
+      {session?.secretMode && <span className="nav-secret-status" title="시크릿 켜짐"><Icon name="lock" size={14} />시크릿 켜짐</span>}
 
       {/* 하단 탭 바도 헤더(backdrop-filter) 밖 body에 포털로 렌더링. 640px 이하에서만 보인다 */}
       {isClient && createPortal(
@@ -333,6 +341,8 @@ export default function Nav() {
               </div>
             )}
 
+            {session && <MobileShortcuts links={choices} tabs={selectedTabs} update={update}
+              onError={() => toast("이 기기에서 메뉴를 저장하지 못했습니다.", "error")} />}
             {links.map(link => (
               <Link
                 key={link.href}

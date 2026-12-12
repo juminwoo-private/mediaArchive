@@ -1,16 +1,18 @@
 import { NextResponse } from "next/server";
 import { forbidden, getSessionUser } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
-import { queueRestore, stageRestore } from "@/scripts/restore-library.cjs";
+import { queueRestore, stageRestoreStream } from "@/scripts/restore-library.cjs";
 
 export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const user = await getSessionUser(); if (user?.role !== "ADMIN") return forbidden("관리자만 복원할 수 있습니다");
   try {
-    if (req.headers.get("content-type")?.includes("multipart/form-data")) {
+    const contentType = req.headers.get("content-type")?.split(";")[0].trim();
+    if (contentType === "application/octet-stream") return NextResponse.json(await stageRestoreStream(req.body));
+    if (contentType === "multipart/form-data") {
       const file = (await req.formData()).get("file");
-      if (!(file instanceof File) || file.size > 256 * 1024 ** 2) return NextResponse.json({ error: "256MB 이하의 DB 백업 파일을 선택하세요" }, { status: 400 });
-      return NextResponse.json(await stageRestore(Buffer.from(await file.arrayBuffer())));
+      if (!(file instanceof File)) return NextResponse.json({ error: "SQLite DB 백업 파일을 선택하세요" }, { status: 400 });
+      return NextResponse.json(await stageRestoreStream(file.stream()));
     }
     const body = await req.json();
     if (body.confirm !== "RESTORE_ON_RESTART") return NextResponse.json({ error: "복원 확인이 필요합니다" }, { status: 400 });

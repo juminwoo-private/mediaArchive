@@ -61,7 +61,7 @@ if (!(state.failed instanceof Map)) state.failed = new Map<string, number>();
 export type PreviewStatus = "ready" | "pending" | "unavailable";
 
 /** 미리보기가 없으면 만들기를 대기열에 넣는다 */
-export function requestPreview(media: PreviewMedia): PreviewStatus {
+export function requestPreview(media: PreviewMedia, retry = false): PreviewStatus {
   if (getPreviewInfo(media)) return "ready";
   const videoPath = media.filePath ? resolveMediaPath(media.filePath) : "";
   const ffmpeg = findFfmpeg();
@@ -69,6 +69,7 @@ export function requestPreview(media: PreviewMedia): PreviewStatus {
     return "unavailable";
   }
   const failedMap = state.failed as Map<string, number>;
+  if (retry) failedMap.delete(media.id);
   const failedAt = failedMap.get(media.id);
   if (failedAt !== undefined) {
     if (Date.now() - failedAt < FAILED_TTL_MS) return "unavailable";

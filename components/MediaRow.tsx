@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useSession } from "@/app/providers";
+import { useMediaAvailability } from "@/lib/use-media-availability";
 import MediaCard from "@/components/MediaCard";
 import Icon, { type IconName } from "@/components/Icon";
 import type { HomeRowKind } from "@/lib/home-feed";
@@ -35,6 +37,11 @@ interface MediaRowProps {
 /** 홈 가로 줄 (인물 모아보기·즐겨찾기·많이 본·아직 안 본). 마우스로 끌어 좌우 이동 */
 export default function MediaRow({ kind, title, items, isNew }: MediaRowProps) {
   const headingId = `row-${kind}`;
+  const session = useSession();
+  const availability = useMediaAvailability(
+    kind === "related" ? items.filter(item => !item.isExternal).map(item => item.id) : [],
+    session ? `${session.id}:${Boolean(session.secretMode)}` : undefined,
+  );
   const { dragging, handlers } = useDragScroll();
   const railRef = useRef<HTMLUListElement>(null);
   const [edges, setEdges] = useState({ previous: false, next: false });
@@ -97,7 +104,7 @@ export default function MediaRow({ kind, title, items, isNew }: MediaRowProps) {
       >
         {items.map(media => (
           <li key={media.id}>
-            <MediaCard media={media} variant={kind === "related" ? "library" : "feed"} isNew={isNew?.(media) ?? false} showAdded={kind === "latest"} />
+            <MediaCard media={availability[media.id] ? { ...media, ...availability[media.id] } : media} variant={kind === "related" ? "library" : "feed"} isNew={isNew?.(media) ?? false} showAdded={kind === "latest"} />
           </li>
         ))}
       </ul>

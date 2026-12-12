@@ -5,8 +5,9 @@ import { createMediaWithRelations, findDuplicateMedia } from "@/lib/media-db";
 import { kickQueue, type JobOptions } from "@/lib/download-queue";
 import { canViewMedia, visibleMediaWhere } from "@/lib/media-visibility";
 import { ALLOWED_MEDIA_QUALITIES, validateExternalMediaUrl } from "@/lib/url-safety";
-import { fallbackTitleFromUrl, isExternalLinkPath } from "@/lib/external-media";
+import { fallbackTitleFromUrl } from "@/lib/external-media";
 import { fetchQuickLinkMetadata, fetchYouTubeChaptersFast, youtubeFallbackThumbnail } from "@/lib/external-metadata";
+import { toLibraryItem } from "@/lib/library-query";
 import { getYouTubeVideoId } from "@/lib/media-url";
 import { saveChaptersIfUntouched } from "@/lib/media-markers";
 
@@ -192,10 +193,7 @@ export async function GET(req?: Request) {
         tags: { select: { tagId: true, tag: { select: { id: true, name: true } } } },
       },
     });
-    const media = rows.map(({ filePath, ...rest }) => ({
-      ...rest,
-      isExternal: isExternalLinkPath(filePath),
-    }));
+    const media = rows.map(toLibraryItem);
     return NextResponse.json(media, { headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } });
   } catch (error: unknown) {
     console.error("[api/media GET]", error);

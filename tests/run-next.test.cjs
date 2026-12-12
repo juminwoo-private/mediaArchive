@@ -9,13 +9,15 @@ async function run(command, port = "7788", args = []) {
   let restored = false;
   const root = path.resolve(__dirname, "..");
   const probe = {
-    once() {},
-    listen(port, host, ready) { calls.push({ listen: [port, host] }); ready(); },
+    on() {},
+    once(event, ready) { assert.equal(event, "listening"); this.ready = ready; },
+    listen(port, host) { calls.push({ listen: [port, host] }); this.ready(); },
     close(ready) { ready(); },
   };
   const requireStub = name => {
     if (name === "node:net") return { createServer: () => probe };
-    if (name === "child_process") return { spawnSync: (file, args, options) => {
+    if (name === "node:fs") return { existsSync: () => true };
+    if (name === "node:child_process") return { spawnSync: (file, args, options) => {
       assert.equal(restored, true, "Pending restores must finish before starting Next.js");
       calls.push({ file, args, options }); return { status: 0 };
     } };
@@ -26,7 +28,7 @@ async function run(command, port = "7788", args = []) {
   requireStub.resolve = () => "/next-cli";
   vm.runInNewContext(fs.readFileSync(path.join(root, "scripts/run-next.js"), "utf8"), {
     require: requireStub, __dirname: path.join(root, "scripts"), console: { log() {}, error() {} },
-    process: { argv: ["node", "run-next.js", ...(command ? [command] : []), ...args], execPath: process.execPath, env: { PORT: port }, exit: code => exits.push(code) },
+    process: { chdir: dir => assert.equal(dir, root), argv: ["node", "run-next.js", ...(command ? [command] : []), ...args], execPath: process.execPath, env: { PORT: port }, exit: code => exits.push(code) },
   });
   await new Promise(resolve => setImmediate(resolve));
   return { calls, exits, root };
@@ -48,8 +50,8 @@ test("Webpack remains available as an explicit development fallback", async () =
   assert.deepEqual(exits, [0]);
 });
 
-test("production start keeps its existing flags and default port without development bundler options", async () => {
+test("production start uses the archive port without development bundler options", async () => {
   const { calls, exits } = await run("start", "");
-  assert.deepEqual(Array.from(calls[1].args), ["/next-cli", "start", "-p", "3000", "-H", "0.0.0.0"]);
+  assert.deepEqual(Array.from(calls[1].args), ["/next-cli", "start", "-p", "7788", "-H", "0.0.0.0"]);
   assert.deepEqual(exits, [0]);
 });

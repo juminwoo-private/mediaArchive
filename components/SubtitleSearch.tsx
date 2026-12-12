@@ -4,7 +4,7 @@ import Link from "next/link";
 import { formatDuration } from "@/lib/format-media";
 import Icon from "@/components/Icon";
 type Results = { results: { mediaId: string; title: string; startSec: number; original: string; translation: string }[]; total: number; page: number; pageSize: number };
-export default function SubtitleSearch({ compact = false }: { compact?: boolean }) {
+export default function SubtitleSearch({ compact = false, home = false, onOpen }: { compact?: boolean; home?: boolean; onOpen?: () => void }) {
   const [query, setQuery] = useState(""); const [data, setData] = useState<Results | null>(null); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
@@ -35,7 +35,10 @@ export default function SubtitleSearch({ compact = false }: { compact?: boolean 
     <details
       ref={detailsRef}
       className={compact ? "library-subtitle-search" : "card"}
-      onToggle={e => setOpen(e.currentTarget.open)}
+      onToggle={e => {
+        setOpen(e.currentTarget.open);
+        if (e.currentTarget.open) onOpen?.();
+      }}
       onKeyDown={event => {
         if (event.key === "Escape" && event.currentTarget.open) {
           event.stopPropagation();
@@ -44,13 +47,14 @@ export default function SubtitleSearch({ compact = false }: { compact?: boolean 
         }
       }}
     >
-      <summary className={compact ? "btn btn-secondary" : "card-header"} style={{ cursor: "pointer" }}>
+      <summary aria-label="대사로 장면 찾기" title="대사로 장면 찾기" className={compact ? "btn btn-secondary" : "card-header"} style={{ cursor: "pointer" }}>
         {compact && <Icon name="captions" size={16} />}
-        대사로 장면 찾기
+        <span className="subtitle-tool-label">대사로 장면 찾기</span>
+        {home && <span className="home-tool-short" aria-hidden="true">대사</span>}
       </summary>
       <div className={compact ? "card card-body stack library-subtitle-panel" : "card-body stack"}>
         <p>기존 자막과 자동 번역의 원문·한국어에서 찾습니다. 결과를 누르면 그 시각부터 재생합니다.</p>
-        <form className="btn-group" onSubmit={e => { e.preventDefault(); void search(); }}>
+        <form className="btn-group subtitle-search-form" onSubmit={e => { e.preventDefault(); void search(); }}>
           <input type="search" className="input-field" aria-label="검색할 대사" minLength={2} maxLength={120}
             required placeholder="기억나는 대사나 번역 문장" value={query} onChange={e => setQuery(e.target.value)} />
           <button className="btn btn-secondary" disabled={busy}>{busy ? "찾는 중…" : "자막 검색"}</button>

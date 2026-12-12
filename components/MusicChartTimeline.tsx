@@ -204,10 +204,11 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
       </div>
     </div>
     <div className={`card ${styles.panel}`} ref={panel} onKeyDown={keyboard}>
-      <article className={styles.stage} tabIndex={0} aria-label="선택한 시기의 인기곡"
+      <article data-art-tone="chart" className={styles.stage} tabIndex={0} aria-label="선택한 시기의 인기곡"
         onPointerDown={pointerDown} onPointerMove={pointerMove}
         onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
         onLostPointerCapture={() => { drag.current = null; }}>
+        {artwork && <img className={styles.artGlow} key={"glow-" + artwork} src={artwork} alt="" aria-hidden="true" draggable={false} />}
         <div className={styles.info}>
           <a className={styles.eyebrow} href={row.source} target="_blank" rel="noreferrer"
             aria-label={`써클차트 ${labels[term]} 디지털 1위 원문 보기 (새 창)`}>
@@ -219,6 +220,7 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
           <p className={styles.artist}>{row.artist}</p>
           {end > start && <p className={styles.streak}>{end - start + 1}{weekly ? "주" : "개월"} 연속 1위</p>}
           <div className={styles.links}>
+            <Link className="btn btn-ghost" href={"/discover/timeline?date=" + row.date.slice(0, 7)}>이달의 보관함</Link>
             {libraryId
               ? <Link className="btn btn-primary" href={`/play/${libraryId}`}><Icon name="play" size={15} />보관함에서 재생</Link>
               : <a className="btn btn-primary" href={external} target="_blank" rel="noreferrer">{official ? "YouTube에서 영상 보기" : "YouTube Music에서 찾기"}<Icon name="externalLink" size={14} /></a>}
