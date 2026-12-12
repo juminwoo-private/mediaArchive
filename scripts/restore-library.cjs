@@ -1,5 +1,6 @@
-/* eslint-disable @typescript-eslint/no-require-imports */
 const fs = require("node:fs");
+const { Readable } = require("node:stream");
+const { pipeline } = require("node:stream/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const os = require("node:os");
@@ -12,7 +13,11 @@ const databasePath = () => {
   if (!process.env.DATABASE_URL?.startsWith("file:")) throw new Error("SQLite DB 경로가 필요합니다");
   return path.resolve(process.cwd(), "prisma", process.env.DATABASE_URL.slice(5));
 };
-const digest = file => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+async function digest(file) {
+  const hash = crypto.createHash("sha256");
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
+}
 const client = file => new PrismaClient({ datasources: { db: { url: "file:" + file.replaceAll("\\", "/") } } });
 
 async function inspectDatabase(file) {
@@ -33,19 +38,41 @@ async function inspectDatabase(file) {
   } finally { await db.$disconnect(); }
 }
 
+async function stageRestoreFile(write) {
+  const id = crypto.randomUUID();
+  await fs.promises.mkdir(restoreDir(), { recursive: true });
+  const file = path.join(restoreDir(), id + ".db");
+  try {
+    await write(file);
+    const handle = await fs.promises.open(file, "r");
+    let size;
+    try {
+      size = (await handle.stat()).size;
+      const header = Buffer.alloc(16);
+      await handle.read(header, 0, header.length, 0);
+      if (size < 100 || header.toString("binary") !== "SQLite format 3\u0000") throw new Error("SQLite DB 백업 파일을 선택하세요");
+    } finally { await handle.close(); }
+    return { id, counts: await inspectDatabase(file), bytes: size };
+  } catch (error) {
+    await fs.promises.rm(file, { force: true });
+    throw error;
+  }
+}
+
 async function stageRestore(bytes) {
-  if (bytes.length < 100 || bytes.length > 256 * 1024 ** 2 || bytes.subarray(0, 16).toString("binary") !== "SQLite format 3\u0000") throw new Error("256MB 이하의 SQLite DB 백업 파일을 선택하세요");
-  const id = crypto.randomUUID(); fs.mkdirSync(restoreDir(), { recursive: true });
-  const file = path.join(restoreDir(), id + ".db"); fs.writeFileSync(file, bytes, { flag: "wx" });
-  try { const counts = await inspectDatabase(file); return { id, counts, bytes: bytes.length }; }
-  catch (error) { fs.rmSync(file, { force: true }); throw error; }
+  return stageRestoreFile(file => fs.promises.writeFile(file, bytes, { flag: "wx", mode: 0o600 }));
+}
+
+async function stageRestoreStream(body) {
+  if (!body) throw new Error("SQLite DB 백업 파일을 선택하세요");
+  return stageRestoreFile(file => pipeline(Readable.fromWeb(body), fs.createWriteStream(file, { flags: "wx", mode: 0o600 })));
 }
 
 async function queueRestore(id) {
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) throw new Error("복원 파일을 다시 검사해 주세요");
   const file = path.join(restoreDir(), id + ".db");
   const counts = await inspectDatabase(file);
-  const request = { id, hash: digest(file), requestedAt: new Date().toISOString() };
+  const request = { id, hash: await digest(file), requestedAt: new Date().toISOString() };
   fs.mkdirSync(dataDir(), { recursive: true });
   const temp = markerPath() + ".tmp"; fs.writeFileSync(temp, JSON.stringify(request)); fs.renameSync(temp, markerPath());
   return { pending: true, counts };
@@ -56,7 +83,7 @@ async function applyPendingRestore() {
   const request = JSON.parse(fs.readFileSync(markerPath(), "utf8"));
   if (!/^[0-9a-f-]{36}$/.test(request.id)) throw new Error("복원 요청이 손상되었습니다");
   const staged = path.join(restoreDir(), request.id + ".db");
-  if (digest(staged) !== request.hash) throw new Error("검사 후 복원 파일이 변경되었습니다");
+  if (await digest(staged) !== request.hash) throw new Error("검사 후 복원 파일이 변경되었습니다");
   await inspectDatabase(staged);
   const target = databasePath();
   const db = client(target);
@@ -77,7 +104,7 @@ async function applyPendingRestore() {
   fs.renameSync(target, retired);
   try {
     for (const suffix of ["-wal", "-shm", "-journal"]) fs.rmSync(target + suffix, { force: true });
-    fs.copyFileSync(staged, target, fs.constants.COPYFILE_EXCL);
+    await fs.promises.copyFile(staged, target, fs.constants.COPYFILE_EXCL);
     const restored = client(target);
     try {
       const leases = await restored.$queryRawUnsafe("SELECT name FROM sqlite_master WHERE name='RuntimeLease'");
@@ -88,4 +115,4 @@ async function applyPendingRestore() {
   console.log("라이브러리를 복원했습니다. 복원 전 백업: " + backup);
   return true;
 }
-module.exports = { inspectDatabase, stageRestore, queueRestore, applyPendingRestore, markerPath };
+module.exports = { inspectDatabase, stageRestore, stageRestoreStream, queueRestore, applyPendingRestore, markerPath };

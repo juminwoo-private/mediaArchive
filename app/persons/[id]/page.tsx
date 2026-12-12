@@ -8,7 +8,7 @@ import { getUserMediaState, progressRatio, watchState } from "@/lib/library-data
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { EMPTY_FILTER, toLibraryQuery } from "@/lib/media-filter";
 import { getThumbnailSrc } from "@/lib/media-url";
-import { isExternalLinkPath } from "@/lib/external-media";
+import { toLibraryItem } from "@/lib/library-query";
 import Icon from "@/components/Icon";
 import PersonAvatar from "@/components/PersonAvatar";
 import PersonPhotoEditor from "@/components/PersonPhotoEditor";
@@ -95,12 +95,13 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
   }
   const userState = await getUserMediaState(user?.id ?? null, { mediaIds: media.map(m => m.id) });
   const albumMedia = media.map(m => ({ id: m.id, type: m.type, title: m.title, memo: m.memo, chapters: m.markers }));
-  const items = media.map(m => ({
+  const items = media.map(toLibraryItem).map(m => ({
     id: m.id,
     title: m.title,
     memo: m.memo,
     type: m.type,
-    isExternal: isExternalLinkPath(m.filePath),
+    isExternal: m.isExternal,
+    isNas: m.isNas,
     thumbnailPath: m.thumbnailPath,
     createdAt: m.createdAt,
     recordedAt: m.recordedAt,
@@ -135,6 +136,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
     memo: m.memo ?? null,
     type: m.type,
     isExternal: m.isExternal,
+    isNas: m.isNas,
     createdAt: new Date(m.createdAt).toISOString(),
     recordedAt: m.recordedAt ? new Date(m.recordedAt).toISOString() : null,
     thumbnailPath: m.thumbnailPath ?? null,

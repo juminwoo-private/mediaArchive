@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-require-imports -- Node test runner uses CommonJS. */
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -14,7 +13,8 @@ function load(relative) {
   }).outputText, filename);
   return mod.exports;
 }
-const { buildHomeFeed } = load("lib/home-feed.ts");
+const { archiveDay, buildHomeFeed, homeDaypart } = load("lib/home-feed.ts");
+const { HOME_SECTIONS, normalizeHomePreferences } = load("lib/home-preferences.ts");
 const { formatMediaDate, formatStampDate, formatAddedAgo, displayTitle, stickerTone } = load("lib/format-media.ts");
 const media = (id, name = "인물") => ({ id, person: { name }, thumbnailPath: `/media/${id}.webp`, viewCount: 3 });
 
@@ -31,10 +31,43 @@ test("추천·신규·추가 탐색 구역은 같은 영상을 반복하지 않�
 
 test("즐겨찾기한 인물의 미시청 영상에 실제 추천 이유를 붙인다", () => {
   const list = [media("favorite", "아이유"), media("new", "아이유"), media("other", "잇지")];
-  const feed = buildHomeFeed(list, new Set(["favorite"]), new Map(), true);
+  const feed = buildHomeFeed(list, new Set(["favorite"]), new Map(), true, new Date("2026-12-12T03:00:00Z"));
   assert.equal(feed.featuredId, "new");
   assert.equal(feed.featuredReason, "즐겨찾기한 아이유의 다른 영상");
   assert.deepEqual(feed.rows.find(row => row.kind === "favorites").ids, ["favorite"]);
+});
+
+test("서울 시간에 맞춰 아침에는 최근 추가, 저녁에는 즐겨찾기, 새벽에는 라이브를 제안한다", () => {
+  const items = [
+    { ...media("recent"), createdAt: "2026-12-10T08:00:00+09:00", durationSec: 230 },
+    { ...media("favorite"), createdAt: "2020-01-01", durationSec: 700 },
+    { ...media("live"), title: "라이브 직캠", createdAt: "2020-01-01", durationSec: 290 },
+  ];
+  for (const [time, id, reason] of [
+    ["2026-12-12T08:00:00+09:00", "recent", /최근 추가/],
+    ["2026-12-12T20:00:00+09:00", "favorite", /즐겨찾기/],
+    ["2026-12-13T01:00:00+09:00", "live", /라이브/],
+  ]) {
+    const feed = buildHomeFeed(items, new Set(["favorite"]), new Map(), true, new Date(time));
+    assert.equal(feed.featuredId, id);
+    assert.match(feed.featuredReason, reason);
+  }
+  const nearMidnight = new Date("2026-12-12T15:40:00Z");
+  assert.equal(archiveDay(nearMidnight), "2026-12-13");
+  assert.equal(homeDaypart(nearMidnight).id, "night");
+});
+
+test("홈 설정은 지정한 순서를 보존하고 알려지지 않은 값은 기본값으로 보정한다", () => {
+  const saved = normalizeHomePreferences({
+    order: ["favorites", "latest", "favorites", "unknown"], hidden: ["memories", "unknown"],
+    artistId: " artist ", size: "giant", count: 1000,
+  });
+  assert.deepEqual(saved.order.slice(0, 2), ["favorites", "latest"]);
+  assert.equal(saved.order.length, HOME_SECTIONS.length);
+  assert.deepEqual(saved.hidden, ["memories"]);
+  assert.equal(saved.artistId, "artist");
+  assert.equal(saved.size, "medium");
+  assert.equal(saved.count, 12);
 });
 
 test("작은 컬렉션·빈 컬렉션·썸네일 없는 영상도 비어 있는 추천을 만들지 않는다", () => {

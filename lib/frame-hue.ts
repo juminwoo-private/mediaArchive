@@ -45,6 +45,7 @@ export function frameHueAndLuminance(source: CanvasImageSource): { hue: number |
       luminance: lumCount ? lumSum / lumCount : 0.5,
     };
   } catch {
+    sharedCanvas = null;
     // Some external artwork may load for display but deny pixel access.
     return { hue: null, luminance: 0.5 };
   }

@@ -31,7 +31,7 @@
   max-height: min(42rem, 78dvh);
   margin: min(14dvh, 7rem) auto auto;
   padding: 0;
-  overflow: auto;
+  overflow: hidden;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
   background: var(--surface-1);
@@ -39,19 +39,25 @@
   box-shadow: var(--shadow-lg);
 }
 .command-dialog::backdrop { background: rgb(15 11 18 / 53%); }
-.command-panel { padding: .65rem; }
+.command-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+  padding: .65rem;
+}
 .command-field {
   display: flex;
   align-items: center;
   gap: .65rem;
   min-height: 52px;
+  flex: none;
   padding-inline-start: .8rem;
   border-bottom: 1px solid var(--border-strong);
 }
 .command-field input { flex: 1; min-width: 0; min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; }
 .command-field input:focus-visible { outline: 2px solid var(--primary-text); outline-offset: -2px; }
 .command-field button { flex: none; min-width: 44px; min-height: 44px; }
-.command-results { display: grid; gap: .2rem; list-style: none; margin: .55rem 0 0; padding: 0; }
+.command-results { display: grid; gap: .2rem; list-style: none; margin: .55rem 0 0; padding: 0; overflow: auto; overscroll-behavior: contain; }
 .command-results li {
   display: flex;
   align-items: center;
@@ -77,3 +83,22 @@
   .header .brand-link { min-width: 0; }
   .header .nav-secret-status { margin-inline-start: auto; flex-shrink: 0; }
 }
+
+.command-status { flex: none; margin: .5rem .8rem 0; color: var(--text-secondary); font-size: .78rem; }
+.command-status:empty { display: none; }
+.command-results .command-preview {
+  flex: 0 0 3.2rem;
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 2.2rem;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+.command-preview[data-kind="person"] { border-radius: 50%; flex-basis: 2.2rem; margin-inline: .5rem; }
+.command-preview img { object-fit: cover; }
+.command-results .command-label { display: grid; gap: .12rem; }
+.command-label small, .command-kind { color: var(--text-secondary); font-size: .75rem; }
+.command-kind { flex-shrink: 0; white-space: nowrap; }

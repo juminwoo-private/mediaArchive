@@ -1,0 +1,37 @@
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.preview {
+  width: min(36rem, calc(100% - 2rem));
+  margin: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface-1);
+  color: var(--foreground);
+}
+
+.preview::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+
+.paths {
+  display: grid;
+  gap: 0.5rem;
+  max-height: 40vh;
+  overflow: auto;
+  padding-left: 1.25rem;
+}
+
+.paths small {
+  display: block;
+}
+
+.paths span,
+.path {
+  overflow-wrap: anywhere;
+}

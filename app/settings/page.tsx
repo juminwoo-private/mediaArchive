@@ -7,11 +7,16 @@ import DiscoveryConnection from "@/components/DiscoveryConnection";
 import SystemStatus from "@/components/SystemStatus";
 import { useSession } from "@/app/providers";
 import RecoveryTools from "@/components/RecoveryTools";
+import MediaFileBackupTools from "@/components/MediaFileBackupTools";
 import LocalImportTools from "@/components/LocalImportTools";
+import FileIntegrity from "@/components/FileIntegrity";
+import StorageInspection from "@/components/StorageInspection";
+import "@/app/storage-inspection.css";
 import ThemeStudio from "@/components/ThemeStudio";
+import { refreshDownloads } from "@/lib/use-downloads";
 
 type SaveMessage = { type: "success" | "error"; text: string };
-type RelocateOffer = { from: string; to: string; count: number; sampled: number; found: number };
+type RelocateOffer = { from: string; to: string; count: number; found: number; skipped: number; skippedThumbnails: number };
 
 export default function SettingsPage() {
   const session = useSession();
@@ -24,6 +29,7 @@ export default function SettingsPage() {
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<SaveMessage | null>(null);
+  const [storageRevision, setStorageRevision] = useState(0);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -50,12 +56,13 @@ export default function SettingsPage() {
         setMessage({ type: "success", text: "설정을 저장했습니다." });
         const from = savedPath.trim(), to = downloadPath.trim();
         setSavedPath(downloadPath);
+        if (from !== to) void refreshDownloads();
         setRelocate(null);
         // 저장 경로를 바꿨으면 옛 경로를 가리키는 영상이 있는지 세어 바꿀지 묻는다 (NAS 주소 변경 등)
         if (from && to && from.toLowerCase() !== to.toLowerCase()) {
           const check = await fetch("/api/library/relocate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from, to, apply: false }) });
           const found = await check.json().catch(() => null);
-          if (check.ok && found?.count) setRelocate({ from, to, count: found.count, sampled: found.sampled, found: found.found });
+          if (check.ok && found?.count) setRelocate({ from, to, count: found.count, found: found.found, skipped: found.skipped, skippedThumbnails: found.skippedThumbnails });
         }
       } else {
         const data = await res.json().catch(() => null);
@@ -75,7 +82,13 @@ export default function SettingsPage() {
       const res = await fetch("/api/library/relocate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: relocate.from, to: relocate.to, apply: true }) });
       const data = await res.json().catch(() => null);
       if (res.ok) {
-        setMessage({ type: "success", text: `영상 ${data.count}개의 경로를 새 저장 경로로 바꿨습니다. 바꾸기 전 DB는 ${data.backup}로 백업했습니다.` });
+        const text = [
+          `${data.count}개 변경 · ${data.skipped}개 보류`,
+          data.skippedThumbnails > 0 ? `확인 보류 썸네일 ${data.skippedThumbnails}개` : "",
+          data.backup ? `변경 전 DB 백업 ${data.backup}` : "",
+        ].filter(Boolean).join(" · ");
+        setMessage({ type: data.count ? "success" : "error", text });
+        setStorageRevision(revision => revision + 1);
         setRelocate(null);
       } else {
         setMessage({ type: "error", text: data?.error || "영상 경로를 바꾸지 못했습니다." });
@@ -141,25 +154,13 @@ export default function SettingsPage() {
               <Icon name="alertCircle" size={18} />
               <div className="alert-body">
                 <p>이전 저장 경로 <code>{relocate.from}</code>를 가리키는 영상이 {relocate.count}개 있습니다.</p>
-                <p>NAS 주소가 바뀌어 같은 파일을 새 경로에서 열어야 한다면 경로를 바꾸세요. 파일은 옮기지 않습니다.</p>
-                {relocate.found === 0 ? (
-                  <>
-                    <p><strong>새 경로에서 영상 {relocate.sampled}개를 확인했지만 하나도 찾지 못했습니다.</strong> 파일을 옮기지 않았다면 바꾸지 마세요. 바꾸면 이 영상들이 모두 &quot;파일 없음&quot;이 됩니다.</p>
-                    <div className="btn-group">
-                      <button type="button" className="btn btn-primary btn-sm" disabled={relocating} onClick={() => setRelocate(null)}>그대로 두기</button>
-                      <button type="button" className="btn btn-ghost btn-sm" disabled={relocating} onClick={applyRelocate}>
-                        {relocating ? "바꾸는 중..." : "그래도 바꾸기"}
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="btn-group">
-                    <button type="button" className="btn btn-primary btn-sm" disabled={relocating} onClick={applyRelocate}>
-                      {relocating ? "바꾸는 중..." : `${relocate.count}개 경로 바꾸기`}
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={relocating} onClick={() => setRelocate(null)}>그대로 두기</button>
-                  </div>
-                )}
+                <p>새 위치에서 확인 {relocate.found}개 · 확인 보류 {relocate.skipped}개{relocate.skippedThumbnails > 0 && ` · 확인 보류 썸네일 ${relocate.skippedThumbnails}개`}</p>
+                <div className="btn-group">
+                  {relocate.found > 0 && <button type="button" className="btn btn-primary btn-sm" disabled={relocating} onClick={applyRelocate}>
+                    {relocating ? "다시 확인 중…" : `확인된 ${relocate.found}개 경로 바꾸기`}
+                  </button>}
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={relocating} onClick={() => setRelocate(null)}>닫기</button>
+                </div>
               </div>
             </div>
           )}
@@ -174,11 +175,14 @@ export default function SettingsPage() {
         </div>
       </form>}
 
-      <SystemStatus />
+      {isAdmin && <StorageInspection key={JSON.stringify(["storage", session.id, session.secretMode, savedPath, storageRevision])} />}
+      {isAdmin && <FileIntegrity key={JSON.stringify(["integrity", session.id, session.secretMode])} />}
+      <SystemStatus key={JSON.stringify(["system", session?.id, session?.secretMode])} />
       <DiscoveryConnection />
-      <LibraryTools />
+      <LibraryTools key={JSON.stringify(["library", session?.id, session?.secretMode])} savedPath={savedPath} storageRevision={storageRevision} />
       <RecoveryTools />
-      <LocalImportTools />
+      {isAdmin && <MediaFileBackupTools />}
+      <LocalImportTools savedPath={savedPath} onReconnected={() => setStorageRevision(revision => revision + 1)} />
     </div>
   );
 }

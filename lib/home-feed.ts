@@ -11,6 +11,10 @@ interface FeedSource {
   viewCount: number;
   thumbnailPath: string | null;
   person: { name: string } | null;
+  durationSec?: number | null;
+  createdAt?: string | Date;
+  title?: string;
+  tags?: { tag: { name: string } }[];
 }
 
 export type HomeRowKind = "latest" | "person" | "favorites" | "popular" | "unwatched";
@@ -27,12 +31,25 @@ export interface HomeFeed {
   rows: HomeRow[];
 }
 
+export function homeDaypart(now: Date) {
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Seoul", hour: "2-digit", hourCycle: "h23" }).format(now));
+  if (hour >= 6 && hour < 11) return { id: "morning", label: "아침 추천", length: "짧은 영상", fits: (seconds: number) => seconds <= 300 };
+  if (hour >= 11 && hour < 15) return { id: "lunch", label: "점심 추천", length: "쉬는 시간에 보기 좋은 영상", fits: (seconds: number) => seconds <= 600 };
+  if (hour >= 15 && hour < 19) return { id: "afternoon", label: "오후 추천", length: "잠깐 보기 좋은 영상", fits: (seconds: number) => seconds <= 900 };
+  if (hour >= 19 && hour < 24) return { id: "evening", label: "저녁 추천", length: "길게 즐길 영상", fits: (seconds: number) => seconds >= 480 };
+  return { id: "night", label: "새벽 추천", length: "짧게 보고 마무리할 영상", fits: (seconds: number) => seconds <= 300 };
+}
+
+export function archiveDay(now: Date): string {
+  return new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
+}
+
 // 날짜별로 정해지는 섞인 순서
 function dailyShuffle<T extends { id: string }>(list: T[], day: string): T[] {
   const rank = (id: string) => {
-    let hash = 0;
-    for (const ch of day + id) hash = (hash * 31 + ch.charCodeAt(0)) | 0;
-    return hash;
+    let hash = 2166136261;
+    for (const ch of id + day) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
+    return hash >>> 0;
   };
   return [...list].sort((a, b) => rank(a.id) - rank(b.id));
 }
@@ -43,28 +60,52 @@ export function buildHomeFeed(
   favorites: Set<string>,
   progress: Map<string, ProgressInfo>,
   loggedIn: boolean,
+  now = new Date(),
+  rowSize = ROW_SIZE,
+  hiddenSections: readonly string[] = [],
 ): HomeFeed {
-  const day = new Date().toISOString().slice(0, 10);
+  const day = archiveDay(now);
+  const period = homeDaypart(now);
+  const recommendationSeed = `${day}:${period.id}`;
   const unwatched = media.filter(m => !progress.has(m.id));
   const withThumb = (list: FeedSource[]) => list.filter(m => m.thumbnailPath);
   const favoritePeople = new Set(media.filter(m => favorites.has(m.id) && m.person).map(m => m.person!.name));
   const fromFavoritePerson = loggedIn
     ? withThumb(unwatched.filter(m => m.person && favoritePeople.has(m.person.name) && !favorites.has(m.id)))
     : [];
-  const featured = dailyShuffle(fromFavoritePerson, day)[0]
-    ?? dailyShuffle(withThumb(loggedIn ? unwatched : media), day)[0]
-    ?? dailyShuffle(withThumb(media), day)[0];
-  const featuredReason = !featured ? null : fromFavoritePerson.some(m => m.id === featured.id)
+  const fresh = withThumb(loggedIn ? unwatched : media);
+  const timeSuitable = (item: FeedSource) => !!item.durationSec && period.fits(item.durationSec);
+  const recent = (item: FeedSource) => item.createdAt && new Date(item.createdAt).getTime() >= now.getTime() - 14 * 86_400_000;
+  const music = (item: FeedSource) => [item.title ?? "", ...(item.tags?.map(({ tag }) => tag.name) ?? [])]
+    .some(text => /라이브|뮤직비디오|뮤비|무대|직캠|공연|\blive\b|\bm\/?v\b|\bfancam\b|\bconcert\b/i.test(text));
+  const context = period.id === "morning"
+    ? { reason: "최근 추가된 영상", items: fresh.filter(recent) }
+    : period.id === "evening" && loggedIn
+      ? { reason: "즐겨찾기에 담아 둔 영상", items: withThumb(media.filter(item => favorites.has(item.id))) }
+      : period.id === "night"
+        ? { reason: "음악과 라이브 무대", items: withThumb(media.filter(music)) }
+        : null;
+  const contextualPick = context ? dailyShuffle(context.items.filter(timeSuitable), recommendationSeed)[0]
+    ?? dailyShuffle(context.items, recommendationSeed)[0] : undefined;
+  const featured = contextualPick
+    ?? dailyShuffle(fromFavoritePerson.filter(timeSuitable), recommendationSeed)[0]
+    ?? dailyShuffle(fresh.filter(timeSuitable), recommendationSeed)[0]
+    ?? dailyShuffle(fromFavoritePerson, recommendationSeed)[0]
+    ?? dailyShuffle(fresh, recommendationSeed)[0]
+    ?? dailyShuffle(withThumb(media), recommendationSeed)[0];
+  const reason = !featured ? null : contextualPick ? context?.reason : fromFavoritePerson.some(m => m.id === featured.id)
     ? `즐겨찾기한 ${featured.person!.name}의 다른 영상`
     : loggedIn && !progress.has(featured.id) ? "아직 보지 않은 영상에서 골랐어요"
     : "라이브러리에서 고른 오늘의 영상";
+  const featuredReason = featured && timeSuitable(featured) ? `${period.length} · ${reason}` : reason ?? null;
 
   const rows: HomeRow[] = [];
-  const discovered = new Set(featured ? [featured.id] : []);
+  const discovered = new Set(featured && !hiddenSections.includes("hero") ? [featured.id] : []);
   const addRow = (kind: HomeRowKind, title: string, list: FeedSource[], minItems = MIN_ROW_ITEMS, distinct = false) => {
+    if (hiddenSections.includes(kind)) return;
     const candidates = distinct ? list.filter(m => !discovered.has(m.id)) : list;
     if (candidates.length < minItems) return;
-    const ids = candidates.slice(0, ROW_SIZE).map(m => m.id);
+    const ids = candidates.slice(0, rowSize).map(m => m.id);
     rows.push({ kind, title, ids });
     if (distinct) ids.forEach(id => discovered.add(id));
   };

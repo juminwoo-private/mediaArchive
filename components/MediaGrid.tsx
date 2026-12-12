@@ -29,6 +29,12 @@ import { BINDER_PAGE_SIZE, DEFAULT_SORT, SORT_OPTIONS, RESOLUTION_FILTERS, SOURC
 import { useSavedFilters } from "@/lib/saved-filters";
 import { GRID_SIZES, PAGE_SIZES, VIEW_MODES, useLibraryView, type LibraryView } from "@/lib/library-view";
 import { getThumbnailSrc, personImageSrc } from "@/lib/media-url";
+import HomePreferencesControl from "@/components/HomePreferencesControl";
+import HomeMemories from "@/components/HomeMemories";
+import type { HomeMemory } from "@/lib/home-memory";
+import { DEFAULT_HOME_PREFERENCES, type HomePreferences, type HomeSection } from "@/lib/home-preferences";
+import { useMediaAvailability, type UnavailableMedia } from "@/lib/use-media-availability";
+import homeStyles from "./HomeArchive.module.css";
 
 const VISIBLE_FILTER_CHIPS = 8;
 // 첫 줄(데스크톱 4열) 썸네일은 LCP 후보라 지연 로딩하지 않음
@@ -40,6 +46,12 @@ const isAddedSince = (m: { createdAt: string | Date }, since: number | null) =>
 
 // 인덱스 탭 "새로 추가"가 보여 주는 기간(일)
 const NEW_TAB_DAYS = 30;
+const DENSITY_PRESETS = [
+  { id: "roomy", label: "넓은 카드", view: { mode: "grid", size: "large", pageSize: 24 } },
+  { id: "standard", label: "일반 카드", view: { mode: "grid", size: "medium", pageSize: 24 } },
+  { id: "compact", label: "촘촘한 카드", view: { mode: "grid", size: "small", pageSize: 48 } },
+  { id: "details", label: "정보 중심", view: { mode: "table", pageSize: 96 } },
+] as const satisfies { id: string; label: string; view: Partial<LibraryView> & Pick<LibraryView, "pageSize"> }[];
 
 function sameCoverPixels(first?: Uint8ClampedArray | null, second?: Uint8ClampedArray | null) {
   if (!first || !second) return false;
@@ -149,6 +161,9 @@ interface MediaItem {
   userId?: string | null;
   isHidden?: boolean;
   isExternal?: boolean;
+  fileAvailability?: UnavailableMedia;
+  isNas?: boolean;
+  backupComplete?: boolean;
   _count?: { comments: number };
   markers?: SceneMarker[];
 }
@@ -204,6 +219,9 @@ function FilterRow({ label, icon, items, selected, onSelect, expanded = false, o
 }
 
 interface MediaGridProps {
+  homePreferences?: HomePreferences;
+  homeMemories?: HomeMemory[];
+  featuredPeriod?: string | null;
   encoreTicket?: React.ReactNode;
   stageSpread?: React.ReactNode;
   gachaPool?: GachaItem[];
@@ -226,12 +244,13 @@ interface MediaGridProps {
   initialPage: number;
 }
 
-export default function MediaGrid({ initialMedia, continueWatching, feed, initialFilter, initialPage, mode = "discover", serverPaging, facets, feedMedia, stageOptions = [], comparisons = [], openComparison = false, initialComparison, encoreTicket, stageSpread, gachaPool = [], lookbookTeaser = null }: MediaGridProps) {
+export default function MediaGrid({ initialMedia, continueWatching, feed, initialFilter, initialPage, mode = "discover", serverPaging, facets, feedMedia, stageOptions = [], comparisons = [], openComparison = false, initialComparison, encoreTicket, stageSpread, gachaPool = [], lookbookTeaser = null, homePreferences = DEFAULT_HOME_PREFERENCES, homeMemories = [], featuredPeriod }: MediaGridProps) {
   const router = useRouter();
   const [navigating, startTransition] = useTransition();
   const feedSource = feedMedia ?? initialMedia;
   const session = useSession();
   const [search, setSearch] = useState(initialFilter.q);
+  const [showCollection, setShowCollection] = useState(false);
   const [showAlbums, setShowAlbums] = useState(false);
   const [artistSearch, setArtistSearch] = useState("");
   const albumButtonRef = useRef<HTMLButtonElement>(null);
@@ -266,6 +285,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [savingName, setSavingName] = useState<string | null>(null);
+  const [removingName, setRemovingName] = useState<string | null>(null);
   const savedFilters = useSavedFilters();
   const { view, update: updateView } = useLibraryView();
   const viewMode = mode === "discover" && view.mode === "binder" ? "grid" : view.mode;
@@ -274,6 +294,8 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
     serverPaging && serverPaging.pageSize !== BINDER_PAGE_SIZE ? serverPaging.pageSize as LibraryView["pageSize"] : null,
   );
   const pageSize = binder ? BINDER_PAGE_SIZE : serverPageSize ?? view.pageSize;
+  const activeDensity = DENSITY_PRESETS.find(preset => preset.view.mode === viewMode && preset.view.pageSize === pageSize &&
+    (!("size" in preset.view) || preset.view.size === view.size))?.id ?? "";
   const serverQuery = toLibraryQuery(initialFilter, { ...(initialPage > 1 ? { page: String(initialPage) } : {}), ...(serverPaging && serverPaging.pageSize !== 24 ? { size: String(serverPaging.pageSize) } : {}) });
   const [lastServerQuery, setLastServerQuery] = useState(serverQuery);
   const [requestedQueries, setRequestedQueries] = useState<string[]>([]);
@@ -544,7 +566,12 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
   const sourceLabel = SOURCE_FILTERS.find(s => s.value === sourceFilter)?.label;
   // 정렬을 바꾼 것도 "전체 목록을 보겠다"는 뜻이라 피드를 접고 결과를 위로 올린다
   const showFeed = mode === "discover" && !isEmptyLibrary && !isFiltered && sortBy === DEFAULT_SORT && currentPage === 1 && !selectMode;
-  const latestRow = rows.find(row => row.kind === "latest");
+  const sectionIsVisible = (id: HomeSection) => (id === "hero" && Boolean(initialComparison)) || !homePreferences.hidden.includes(id);
+  const mediaToCheck = showFeed
+    ? rows.filter(row => sectionIsVisible(row.kind)).flatMap(row => row.items.slice(0, homePreferences.count))
+    : viewMode === "table" || mindmapMode ? [] : paged;
+  const availability = useMediaAvailability(mediaToCheck.filter(item => !item.isExternal).map(item => item.id), session ? `${session.id}:${Boolean(session.secretMode)}` : undefined);
+  const withAvailability = (media: MediaItem) => availability[media.id] ? { ...media, ...availability[media.id] } : media;
 
   // 인덱스 탭은 즐겨찾기·시청 상태·최근 추가 조건을 하나씩 고른다 (인물·태그·검색어는 그대로 둔다)
   type IndexTab = "all" | "fav" | "unwatched" | "new";
@@ -585,7 +612,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
     const albumEdge = joinsPrevious ? (joinsNext ? "middle" : "end") : joinsNext ? "start" : undefined;
     return <MediaCard
       key={media.id}
-      media={media}
+      media={withAvailability(media)}
       eager={index < EAGER_CARD_COUNT}
       isNew={isAddedSince(media, newSince)}
       listQuery={listQuery}
@@ -598,26 +625,122 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
     />;
   });
 
+  const homeSections: Partial<Record<HomeSection, React.ReactNode>> = showFeed ? {
+    hero: featured && (
+      <div className="mz-hero-stage" id="today-pick">
+        <HomeHero
+          key={`${featured.id}:${openComparison}:${initialComparison?.stageId ?? ""}:${initialComparison?.start ?? ""}`}
+          initialComparison={initialComparison}
+          initiallyOpen={openComparison}
+          media={featured}
+          reason={feed.featuredReason}
+          period={featuredPeriod}
+          stages={stageOptions.flatMap(option => {
+            const media = feedSource.find(item => item.id === option.id);
+            return media ? [{ media, scenes: option.scenes }] : [];
+          })}
+        />
+      </div>
+    ),
+    continue: continueWatching.length > 0 && (
+      <div id="continue-watching">
+        <ContinueWatching items={continueWatching.slice(0, homePreferences.count)} />
+      </div>
+    ),
+    memories: homeMemories.length > 0 && <HomeMemories items={homeMemories.slice(0, homePreferences.count)} />,
+    curation: (
+      <section className="mz-curation-section" id="archive-curation" aria-labelledby="archive-curation-title">
+        <div className="collection-section-head">
+          <div className="section-head-stack">
+            <span className="section-kicker">CURATION &amp; PLAY</span>
+            <h2 className="section-title" id="archive-curation-title">
+              <Icon name="sparkles" size={18} />
+              오늘의 아카이브 큐레이션
+            </h2>
+          </div>
+        </div>
+        <div className="mz-curation-grid">
+          {gachaPool.length > 0 && <BlindPackGacha items={gachaPool} />}
+          {encoreTicket}
+          <Link href="/lookbook" className="mz-feature-tile">
+            <span className="mz-feature-thumb" aria-hidden="true">
+              {lookbookTeaser ? (
+                <Image src={`/api/media/${lookbookTeaser.mediaId}/outfits/${lookbookTeaser.id}`} alt="" fill unoptimized sizes="72px" />
+              ) : (
+                <Icon name="image" size={24} />
+              )}
+              <span className="mz-feature-dot">1</span>
+            </span>
+            <span className="mz-feature-body">
+              <span className="mz-kicker">STAGE LOOKBOOK</span>
+              <strong>{lookbookTeaser ? `${lookbookTeaser.personName ? `${lookbookTeaser.personName} · ` : ""}무대 착장 ${lookbookTeaser.outfitCount}컷` : "무대 착장 룩북 둘러보기"}</strong>
+              <p>영상 속 의상·브랜드·장면 포인트를 한 번에 확인</p>
+            </span>
+            <Icon name="chevronRight" size={18} className="mz-feature-arrow" />
+          </Link>
+          <Link href="/versus" className="mz-feature-tile">
+            <span className="mz-feature-thumb is-versus" aria-hidden="true">
+              <Icon name="zap" size={22} />
+              <span className="mz-versus-pill">VS</span>
+            </span>
+            <span className="mz-feature-body">
+              <span className="mz-kicker">15s STAGE VERSUS</span>
+              <strong>15초 무대 밸런스 게임</strong>
+              <p>같은 곡·레전드 직캠 4강/8강으로 오늘의 원픽 뽑기</p>
+            </span>
+            <Icon name="chevronRight" size={18} className="mz-feature-arrow" />
+          </Link>
+        </div>
+      </section>
+    ),
+    topics: browseTags.length > 0 && (
+      <section className="discovery-topics" aria-labelledby="browse-topics-title">
+        <div>
+          <h2 id="browse-topics-title">어떤 영상이 끌리나요?</h2>
+          <p>관심 있는 주제로 바로 찾아보세요.</p>
+        </div>
+        <div className="discovery-topic-links">
+          {browseTags.map(([name, count]) => (
+            <button key={name} type="button" onClick={() => handleTag(name)}>
+              <span>#{name}</span><span className="discovery-topic-count">{count}</span><Icon name="chevronRight" size={15} />
+            </button>
+          ))}
+        </div>
+      </section>
+    ),
+    stages: stageSpread,
+    following: session && !openComparison && <FollowedStages key={session.id} userId={session.id} />,
+    mood: <ColorMoodExplorer items={feedSource} />,
+    people: stories.length > 0 && (
+      <div id="browse-people">
+        <PersonStories stories={stories} selected={personFilter} onSelect={handlePerson} media={feedMindmapItems} listQuery={listQuery} />
+      </div>
+    ),
+    ...Object.fromEntries(rows.filter(row => row.items.length > 0).map(row => [
+      row.kind,
+      <MediaRow key={row.kind} kind={row.kind} title={row.title} items={row.items.slice(0, homePreferences.count).map(withAvailability)} isNew={m => isAddedSince(m, newSince)} />,
+    ])),
+  } : {};
+
   return (
-    <div className={`library-page${mode === "discover" ? " discovery-home" : ""}`}>
+    <div className={`library-page${mode === "discover" ? " discovery-home" : ""}`} data-home-feed={showFeed || undefined}>
       {mode === "discover" ? <h1 className="sr-only">영상 둘러보기</h1> : <div className="page-header library-page-header">
         <h1 className="page-title">전체 영상 <span className="library-title-count" aria-label={`총 ${libraryTotal.toLocaleString()}개`}>{libraryTotal.toLocaleString()}</span></h1>
-        {mode === "library" && (
-          <details className="library-collection-info">
-            <summary>컬렉션 현황 <Icon name="chevronDown" size={14} /></summary>
-            <dl className="library-summary" aria-label="라이브러리 현황">
-              <div><dt>영상</dt><dd>{(serverPaging?.libraryTotal ?? initialMedia.length).toLocaleString()}<span>개</span></dd></div>
-              <div><dt>인물</dt><dd>{allPersons.length.toLocaleString()}<span>명</span></dd></div>
-              <div><dt>태그</dt><dd>{allTags.length.toLocaleString()}<span>개</span></dd></div>
-            </dl>
-          </details>
-        )}
+        <button type="button" className="library-collection-info" aria-expanded={showCollection}
+          aria-controls="library-collection-summary" onClick={() => setShowCollection(value => !value)}>
+          컬렉션 현황 <Icon name={showCollection ? "chevronUp" : "chevronDown"} size={14} />
+        </button>
         {session && mode === "library" && (
           <Link href="/add" className="btn btn-primary hide-desktop">
             <Icon name="plus" size={17} strokeWidth={2.5} />
             추가
           </Link>
         )}
+        <dl id="library-collection-summary" className="library-summary" hidden={!showCollection} aria-label="라이브러리 현황">
+          <div><dt>영상</dt><dd>{(serverPaging?.libraryTotal ?? initialMedia.length).toLocaleString()}<span>개</span></dd></div>
+          <div><dt>인물</dt><dd>{allPersons.length.toLocaleString()}<span>명</span></dd></div>
+          <div><dt>태그</dt><dd>{allTags.length.toLocaleString()}<span>개</span></dd></div>
+        </dl>
       </div>}
 
       {/* 검색 + 정렬 — 홈 맨 위에 두고, 검색·필터·정렬을 바꾸면 아래 피드 대신 결과 목록이 바로 올라온다 */}
@@ -627,7 +750,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
           <input
             type="search"
             className="input-field"
-            placeholder="제목, 인물, 태그, 메모 검색"
+            placeholder={showFeed ? "영상·인물 검색" : "제목, 인물, 태그, 메모 검색"}
             aria-label="미디어 검색"
             aria-describedby={search.trim() ? "library-search-hint" : undefined}
             value={search}
@@ -646,27 +769,40 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
             className="btn btn-secondary"
             aria-expanded={showFilters}
             aria-controls={hasFilterOptions && showFilters ? "library-filters" : mode === "discover" && showFeed && showFilters ? "library-index-tabs" : undefined}
-            onClick={() => setShowFilters(v => !v)}
+            onClick={() => {
+              if (showFeed) setShowAlbums(false);
+              setShowFilters(v => !v);
+            }}
           >
             <Icon name="slidersHorizontal" size={16} />
             필터
             {activeFilterCount > 0 && <span className="nav-badge" aria-label={`${activeFilterCount}개 적용됨`}>{activeFilterCount}</span>}
           </button>
         )}
-        <SubtitleSearch compact />
+        {!showFeed && <SubtitleSearch compact />}
         {!!facets?.persons.length && (
           <button
             ref={albumButtonRef}
+            aria-label="가수별 앨범"
+            title="가수별 앨범"
             type="button"
             className="btn btn-secondary"
             aria-expanded={showAlbums}
             aria-controls={showAlbums ? "artist-album-panel" : undefined}
-            onClick={() => setShowAlbums(v => !v)}
+            onClick={() => {
+              if (showFeed) setShowFilters(false);
+              setShowAlbums(v => !v);
+            }}
           >
             <Icon name="disc" size={16} />
-            가수별 앨범
+            <span className="album-tool-label">가수별 앨범</span>
+            {showFeed && <span className="home-tool-short" aria-hidden="true">앨범</span>}
           </button>
         )}
+        {showFeed && <SubtitleSearch compact home onOpen={() => {
+          setShowFilters(false);
+          setShowAlbums(false);
+        }} />}
       </div>
 
       {showAlbums && !!facets?.persons.length && (
@@ -770,17 +906,14 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
         </p>
       )}
 
-      {session && savedFilters.hasLocal && (!showFeed || showFilters) && <button className="btn btn-ghost btn-sm" onClick={savedFilters.importLocal}>이 기기에 저장한 조건을 계정으로 가져오기</button>}
       {/* 로그인 시 검색 조건을 계정에 저장해 기기 간 동기화한다. */}
-      {!showFeed && sortedMedia.length > 0 && (savedFilters.list.length > 0 || canSaveFilter || savingName !== null) && (
+      {(!showFeed || showFilters) && (savedFilters.list.length > 0 || canSaveFilter || savingName !== null || Boolean(session && savedFilters.hasLocal)) && (
         <div className="saved-filters" role="group" aria-label="저장한 조건">
-          {savedFilters.list.map(saved => (
+          <strong className={homeStyles.savedLabel}>저장한 조건</strong>
+          {savedFilters.list.slice(0, 6).map(saved => (
             <span key={saved.name} className="saved-filter">
               <button type="button" className="chip" aria-pressed={toLibraryQuery(parseLibraryFilter(Object.fromEntries(new URLSearchParams(saved.query)))) === filterQuery} onClick={() => applySavedFilter(saved.query)}>
                 {saved.name}
-              </button>
-              <button type="button" className="saved-filter-remove" onClick={() => savedFilters.remove(saved.name)} aria-label={`저장한 조건 ${saved.name} 지우기`} title="지우기">
-                <Icon name="x" size={12} />
               </button>
             </span>
           ))}
@@ -796,15 +929,40 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
                 value={savingName}
                 onChange={e => setSavingName(e.target.value)}
                 onKeyDown={e => { if (e.key === "Escape") setSavingName(null); }}
-                maxLength={30}
+                maxLength={session ? 60 : 30}
                 placeholder="조건 이름"
                 aria-label="저장할 조건 이름"
                 autoFocus
               />
-              <button type="submit" className="btn btn-primary btn-sm" disabled={!savingName.trim()}>저장</button>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={!savingName.trim()}>
+                {savedFilters.list.some(saved => saved.name === savingName.trim()) ? "덮어쓰기" : "저장"}
+              </button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSavingName(null)}>취소</button>
             </form>
           ))}
+          {savedFilters.list.length > 0 && (
+            <details className={homeStyles.savedDetails}>
+              <summary>저장한 조건 관리 ({savedFilters.list.length})</summary>
+              <ul className={homeStyles.savedList}>
+                {savedFilters.list.map(saved => (
+                  <li key={saved.name}>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => applySavedFilter(saved.query)}>
+                      <Icon name="listVideo" size={14} />{saved.name}
+                    </button>
+                    {removingName === saved.name ? <>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => { savedFilters.remove(saved.name); setRemovingName(null); }}>삭제</button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRemovingName(null)}>취소</button>
+                    </> : (
+                      <button type="button" className="icon-btn icon-btn-sm" aria-label={`${saved.name} 삭제`} onClick={() => setRemovingName(saved.name)}>
+                        <Icon name="trash" size={15} />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {session && savedFilters.hasLocal && <button type="button" className="btn btn-ghost btn-sm" onClick={savedFilters.importLocal}>이 기기의 조건 가져오기</button>}
         </div>
       )}
 
@@ -883,105 +1041,23 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
         </div>
       )}
 
-      {/* 추천·이어서 보기·새 영상·큐레이션 벤토·인물·가로 줄 */}
       {showFeed && (
         <>
-          {featured && (
-            <div className="mz-hero-stage" id="today-pick">
-              <HomeHero
-                key={`${featured.id}:${openComparison}:${initialComparison?.stageId ?? ""}:${initialComparison?.start ?? ""}`}
-                initialComparison={initialComparison}
-                initiallyOpen={openComparison}
-                media={featured}
-                reason={feed.featuredReason}
-                stages={stageOptions.flatMap(option => {
-                  const media = feedSource.find(item => item.id === option.id);
-                  return media ? [{ media, scenes: option.scenes }] : [];
-                })}
-              />
+          <div className="home-shortcuts">
+            <nav className="discovery-jump-links" aria-label="영상 둘러보기">
+              {sectionIsVisible("continue") && homeSections.continue && <a href="#continue-watching">이어서 보기</a>}
+              {sectionIsVisible("latest") && homeSections.latest && <a href="#new-videos">새 영상</a>}
+              {sectionIsVisible("memories") && homeSections.memories && <a href="#archive-memories">그날의 아카이브</a>}
+              {sectionIsVisible("curation") && <a href="#archive-curation">큐레이션</a>}
+              {sectionIsVisible("people") && homeSections.people && <a href="#browse-people">인물별 보기</a>}
+            </nav>
+            <Link className="home-library-total" href="/library">전체 {libraryTotal.toLocaleString()}개 <Icon name="chevronRight" size={14} /></Link>
+            {session && <HomePreferencesControl preferences={homePreferences} artists={facets?.persons ?? []} onSave={() => router.refresh()} />}
+          </div>
+          {homePreferences.order.filter(id => sectionIsVisible(id) && homeSections[id]).map(id => (
+            <div key={id} className={homeStyles.section} data-home-section={id} data-rail-size={homePreferences.size}>
+              {homeSections[id]}
             </div>
-          )}
-          <nav className="discovery-jump-links" aria-label="영상 둘러보기">
-            {continueWatching.length > 0 && <a href="#continue-watching">이어서 보기</a>}
-            {latestRow && <a href="#new-videos">새 영상</a>}
-            <a href="#archive-curation">큐레이션</a>
-            {stories.length > 0 && <a href="#browse-people">인물별 보기</a>}
-            <Link href="/library">전체 {libraryTotal.toLocaleString()}개 <Icon name="chevronRight" size={14} /></Link>
-          </nav>
-          {continueWatching.length > 0 && (
-            <div id="continue-watching">
-              <ContinueWatching items={continueWatching} />
-            </div>
-          )}
-          {latestRow && <MediaRow kind={latestRow.kind} title={latestRow.title} items={latestRow.items} isNew={m => isAddedSince(m, newSince)} />}
-          <section className="mz-curation-section" id="archive-curation" aria-labelledby="archive-curation-title">
-            <div className="collection-section-head">
-              <div className="section-head-stack">
-                <span className="section-kicker">CURATION &amp; PLAY</span>
-                <h2 className="section-title" id="archive-curation-title">
-                  <Icon name="sparkles" size={18} />
-                  오늘의 아카이브 큐레이션
-                </h2>
-              </div>
-            </div>
-            <div className="mz-curation-grid">
-              {gachaPool.length > 0 && <BlindPackGacha items={gachaPool} />}
-              {encoreTicket}
-              <Link href="/lookbook" className="mz-feature-tile">
-                <span className="mz-feature-thumb" aria-hidden="true">
-                  {lookbookTeaser ? (
-                    <Image src={`/api/media/${lookbookTeaser.mediaId}/outfits/${lookbookTeaser.id}`} alt="" fill unoptimized sizes="72px" />
-                  ) : (
-                    <Icon name="image" size={24} />
-                  )}
-                  <span className="mz-feature-dot">1</span>
-                </span>
-                <span className="mz-feature-body">
-                  <span className="mz-kicker">STAGE LOOKBOOK</span>
-                  <strong>{lookbookTeaser ? `${lookbookTeaser.personName ? `${lookbookTeaser.personName} · ` : ""}무대 착장 ${lookbookTeaser.outfitCount}컷` : "무대 착장 룩북 둘러보기"}</strong>
-                  <p>영상 속 의상·브랜드·장면 포인트를 한 번에 확인</p>
-                </span>
-                <Icon name="chevronRight" size={18} className="mz-feature-arrow" />
-              </Link>
-              <Link href="/versus" className="mz-feature-tile">
-                <span className="mz-feature-thumb is-versus" aria-hidden="true">
-                  <Icon name="zap" size={22} />
-                  <span className="mz-versus-pill">VS</span>
-                </span>
-                <span className="mz-feature-body">
-                  <span className="mz-kicker">15s STAGE VERSUS</span>
-                  <strong>15초 무대 밸런스 게임</strong>
-                  <p>같은 곡·레전드 직캠 4강/8강으로 오늘의 원픽 뽑기</p>
-                </span>
-                <Icon name="chevronRight" size={18} className="mz-feature-arrow" />
-              </Link>
-            </div>
-          </section>
-          {stories.length > 0 && (
-            <div id="browse-people">
-              <PersonStories stories={stories} selected={personFilter} onSelect={handlePerson} media={feedMindmapItems} listQuery={listQuery} />
-            </div>
-          )}
-          {stageSpread}
-          {session && !openComparison && <FollowedStages key={session.id} userId={session.id} />}
-          <ColorMoodExplorer items={feedSource} />
-          {browseTags.length > 0 && (
-            <section className="discovery-topics" aria-labelledby="browse-topics-title">
-              <div>
-                <h2 id="browse-topics-title">어떤 영상이 끌리나요?</h2>
-                <p>관심 있는 주제로 바로 찾아보세요.</p>
-              </div>
-              <div className="discovery-topic-links">
-                {browseTags.map(([name, count]) => (
-                  <button key={name} type="button" onClick={() => handleTag(name)}>
-                    <span>#{name}</span><span className="discovery-topic-count">{count}</span><Icon name="chevronRight" size={15} />
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-          {rows.filter(row => row.kind !== "latest").map(row => (
-            <MediaRow key={row.kind} kind={row.kind} title={row.title} items={row.items} isNew={m => isAddedSince(m, newSince)} />
           ))}
           <div className="discovery-library-link">
             <div><h2>마음에 드는 영상을 더 찾아보세요.</h2><p>{libraryTotal.toLocaleString()}개의 영상을 인물과 태그로 둘러볼 수 있어요.</p></div>
@@ -1018,6 +1094,16 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
           {/* 보기 방식·격자 크기·한 페이지 개수 (이 브라우저에 기억) */}
           {sortedMedia.length > 0 && (
             <div className="view-controls">
+              <select className="input-field view-select" aria-label="보기 밀도 프리셋" value={activeDensity} onChange={event => {
+                const preset = DENSITY_PRESETS.find(item => item.id === event.target.value);
+                if (!preset) return;
+                updateView(preset.view);
+                setServerPageSize(preset.view.pageSize);
+                setPage(1);
+              }}>
+                <option value="" disabled>사용자 지정 보기</option>
+                {DENSITY_PRESETS.map(preset => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
+              </select>
               <div className="view-switch" role="group" aria-label="보기 방식">
                 {VIEW_MODES.filter(option => mode === "library" || option.value !== "binder").map(option => (
                   <button

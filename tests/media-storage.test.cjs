@@ -6,6 +6,7 @@ const path = require("node:path");
 const os = require("node:os");
 const Module = require("node:module");
 const { execFileSync } = require("node:child_process");
+const { setTimeout: realSetTimeout } = require("node:timers");
 const ts = require("typescript");
 const { PrismaClient } = require("@prisma/client");
 const root = path.resolve(__dirname, "..");
@@ -49,7 +50,10 @@ test.after(async () => {
 const relocate = () => modules({
   "@/lib/prisma": { prisma: db },
   "@/lib/library-backups": { createLibraryBackup: async () => { backups.push(Date.now()); return { name: "backup-test.db" }; } },
-  "@/lib/media-storage": { fileExistsSoon: async file => existingFiles.has(file) },
+  "@/lib/media-file-state": {
+    inspectInBatches: (files, inspect) => Promise.all(files.map(inspect)),
+    mediaFileInspector: () => ({ inspect: async file => existingFiles.has(file) ? { kind: "present", bytes: 4 } : { kind: "missing" } }),
+  },
 })("lib/media-relocate.ts");
 
 const storage = (stubs = {}) => modules({
@@ -71,35 +75,39 @@ test("경로 바꾸기: 폴더 경계·대소문자·슬래시를 맞추고, 다
   assert.equal(relocatePath(old, old, "\\\\NAS\\media"), null); // 폴더 자체는 영상 경로가 아니다
 });
 
-test("경로 바꾸기: 미리 세기만 하면 바꾸지 않고, 적용하면 백업 후 숨김·휴지통 영상까지 영상·썸네일을 함께 바꾼다", async () => {
+test("경로 바꾸기: 재검사에서 확인한 파일만 백업 후 바꾸며 불일치한 파일은 보류한다", async () => {
   const { relocateMediaPaths } = relocate();
   const old = "\\\\192.168.0.10\\media";
   const rows = [
     { id: "plain", filePath: `${old}\\plain.mp4`, thumbnailPath: "/media/plain.jpg" },
     { id: "hidden", filePath: `${old}\\hidden.mp4`, thumbnailPath: `${old}\\hidden.jpg`, isHidden: true },
-    { id: "trashed", filePath: `${old}\\trashed.mp4`, thumbnailPath: null, deletedAt: new Date() },
+    { id: "trashed", filePath: `${old}\\trashed.mp4`, fileSize: 12, thumbnailPath: null, deletedAt: new Date() },
     { id: "local", filePath: "D:\\Local\\local.mp4", thumbnailPath: null },
     { id: "default", filePath: "/media/default.mp4", thumbnailPath: "/media/default.jpg" },
   ];
   for (const row of rows) await db.media.create({ data: { title: row.id, type: "VIDEO", ...row } });
 
-  // 새 경로에서 파일을 하나도 못 찾으면 화면이 "그대로 두기"를 권한다 (파일을 옮기지 않고 로컬→NAS로 바꾼 경우)
-  assert.deepEqual(await relocateMediaPaths(old, "\\\\NAS\\media", false), { count: 3, sampled: 3, found: 0 });
+  assert.deepEqual(await relocateMediaPaths(old, "\\\\NAS\\media", false), { count: 3, found: 0, skipped: 3, skippedThumbnails: 0 });
   existingFiles.add(path.join("\\\\NAS\\media", "plain.mp4"));
-  assert.deepEqual(await relocateMediaPaths(old, "\\\\NAS\\media", false), { count: 3, sampled: 3, found: 1 });
+  existingFiles.add(path.join("\\\\NAS\\media", "hidden.mp4"));
+  existingFiles.add(path.join("\\\\NAS\\media", "hidden.jpg"));
+  existingFiles.add(path.join("\\\\NAS\\media", "trashed.mp4"));
+  assert.deepEqual(await relocateMediaPaths(old, "\\\\NAS\\media", false), { count: 3, found: 2, skipped: 1, skippedThumbnails: 0 });
   assert.equal((await db.media.findUnique({ where: { id: "plain" } })).filePath, `${old}\\plain.mp4`);
   assert.equal(backups.length, 0);
 
-  assert.deepEqual(await relocateMediaPaths(old, "\\\\NAS\\media", true), { count: 3, backup: "backup-test.db" });
+  existingFiles.delete(path.join("\\\\NAS\\media", "plain.mp4"));
+  existingFiles.delete(path.join("\\\\NAS\\media", "hidden.jpg"));
+  assert.deepEqual(await relocateMediaPaths(old, "\\\\NAS\\media", true), { count: 1, skipped: 2, skippedThumbnails: 1, backup: "backup-test.db" });
   assert.equal(backups.length, 1);
   const after = Object.fromEntries((await db.media.findMany()).map(m => [m.id, [m.filePath, m.thumbnailPath]]));
-  assert.deepEqual(after.plain, [path.join("\\\\NAS\\media", "plain.mp4"), "/media/plain.jpg"]);
-  assert.deepEqual(after.hidden, [path.join("\\\\NAS\\media", "hidden.mp4"), path.join("\\\\NAS\\media", "hidden.jpg")]);
-  assert.deepEqual(after.trashed, [path.join("\\\\NAS\\media", "trashed.mp4"), null]);
+  assert.deepEqual(after.plain, [`${old}\\plain.mp4`, "/media/plain.jpg"]);
+  assert.deepEqual(after.hidden, [path.join("\\\\NAS\\media", "hidden.mp4"), `${old}\\hidden.jpg`]);
+  assert.deepEqual(after.trashed, [`${old}\\trashed.mp4`, null]);
   assert.deepEqual(after.local, ["D:\\Local\\local.mp4", null]);
   assert.deepEqual(after.default, ["/media/default.mp4", "/media/default.jpg"]);
 
-  assert.deepEqual(await relocateMediaPaths(old, "\\\\NAS\\media", true), { count: 0, backup: null }); // 바꿀 것이 없으면 백업도 하지 않는다
+  assert.deepEqual(await relocateMediaPaths(old, "\\\\NAS\\media", true), { count: 0, skipped: 3, skippedThumbnails: 0, backup: null });
   assert.equal(backups.length, 1);
 });
 
@@ -154,7 +162,7 @@ test("대기열: 저장 폴더에 닿지 않으면 작업을 실패시키지 않
   // 받던 중에 끊겨도(다운로더가 알림) 실패가 아니라 대기로 돌린다
   const queueAfterCheck = modules({
     "@/lib/prisma": { prisma: db },
-    "@/lib/media-storage": { ...storageModule, downloadStorageProblem: async () => null },
+    "@/lib/media-storage": { ...storageModule, assertDownloadStorage: async () => {} },
     "@/lib/media-db": { findDuplicateMedia: async () => null },
     "@/lib/media-files": { resolveMediaPath: p => p, deleteMediaFiles: () => {} },
     "@/lib/media-probe": { probeMediaInfo: async () => ({}) },
@@ -175,17 +183,96 @@ test("대기열: 저장 폴더에 닿지 않으면 작업을 실패시키지 않
   assert.equal(downloads, 1); // 한 번 시도하고 멈춘다 (헛돌지 않음)
   clearTimeout(shared.storageRetry);
   shared.storageRetry = undefined;
+  shared.storageProblem = null;
 });
 
-test("네트워크 경로 구분: NAS 공유 폴더만 짧게 확인하고, 로컬 폴더는 없어도 기다리지 않는다(다운로드가 만든다)", async () => {
-  const { isNetworkPath } = storage();
+test("로컬 폴더가 아직 없으면 상위 폴더의 디스크 용량을 확인한다", async () => {
+  const { isNetworkPath, getDownloadStorageStatus } = storage();
   assert.equal(isNetworkPath("\\\\NAS\\media"), true);
   assert.equal(isNetworkPath("//100.1.2.3/media"), true);
   assert.equal(isNetworkPath("D:\\Videos\\Archive"), false);
   assert.equal(isNetworkPath("/media/a.mp4"), false);
   const missingLocal = path.join(tempDir, "아직-없는-폴더");
-  await db.settings.upsert({ where: { key: "DOWNLOAD_PATH" }, update: { value: missingLocal }, create: { key: "DOWNLOAD_PATH", value: missingLocal } });
-  assert.equal(await storage().downloadStorageProblem(), null);
+  const result = await getDownloadStorageStatus(missingLocal);
+  assert.equal(result.network, false);
+  assert.ok(result.disk?.totalBytes > 0);
+});
+
+test("연결이 끊긴 NAS의 용량은 로컬 디스크 용량으로 대체하지 않는다", async () => {
+  const fakeFs = { promises: { stat: async () => { throw new Error("offline"); }, statfs: async () => assert.fail("offline share") } };
+  const { getDownloadStorageStatus } = storage({ fs: fakeFs });
+  const result = await getDownloadStorageStatus("\\\\offline-nas\\media");
+  assert.deepEqual(result, { network: true, reachable: false, disk: null, lowSpace: false });
+});
+
+test("대기열: 저장 공간이 부족하면 새 작업을 대기시키고 공간 확보 뒤 자동으로 시작한다", async (t) => {
+  const local = path.join(tempDir, "capacity-test");
+  await db.settings.update({ where: { key: "DOWNLOAD_PATH" }, data: { value: local } });
+  await db.downloadJob.update({ where: { id: "wait" }, data: { status: "CANCELED" } });
+  await db.downloadJob.create({ data: { id: "space", url: "https://example.com/space", quality: "best", options: "{}", status: "QUEUED" } });
+  let freeBytes = 0;
+  let downloads = 0;
+  let interrupted = false;
+  const fakeFs = { promises: { statfs: async () => ({ bsize: 1, bavail: freeBytes, blocks: 10 * 1024 ** 3 }) } };
+  const storageModule = storage({ fs: fakeFs });
+  const queue = modules({
+    "@/lib/prisma": { prisma: db },
+    "@/lib/media-storage": storageModule,
+    "@/lib/media-db": { findDuplicateMedia: async () => null, createMediaWithRelations: async data => db.media.create({ data: { title: data.title, type: "VIDEO", filePath: data.filePath } }) },
+    "@/lib/media-files": { resolveMediaPath: p => p },
+    "@/lib/media-probe": { probeMediaInfo: async () => ({}) },
+    "@/lib/downloader": {
+      DownloadCanceledError: class extends Error {},
+      downloadMedia: async (url, _quality, { directory }) => {
+        downloads++;
+        await storageModule.assertDownloadStorage(directory, 4 * 1024 ** 3);
+        if (url.endsWith("/interrupted") && !interrupted) {
+          interrupted = true;
+          throw new storageModule.DownloadStorageFullError();
+        }
+        return { filePath: "/media/space.mp4", title: "공간 확보" };
+      },
+    },
+  })("lib/download-queue.ts");
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const waitFor = async check => {
+    for (let i = 0; i < 300; i++) {
+      if (await check()) return;
+      await new Promise(resolve => realSetTimeout(resolve, 10));
+    }
+    assert.fail("다운로드 대기열 상태를 확인하지 못했습니다.");
+  };
+  queue.kickQueue();
+  await waitFor(() => queue.queueStorageProblem() && !globalThis.__downloadQueue.running);
+  assert.match(queue.queueStorageProblem(), /저장 공간이 부족합니다/);
+  assert.equal((await db.downloadJob.findUnique({ where: { id: "space" } })).status, "QUEUED");
+  assert.equal(downloads, 0);
+  freeBytes = 2 * 1024 ** 3;
+  t.mock.timers.tick(60_000);
+  await waitFor(() => queue.queueStorageProblem()?.includes("4 GiB 필요") && !globalThis.__downloadQueue.running);
+  assert.equal((await db.downloadJob.findUnique({ where: { id: "space" } })).status, "QUEUED");
+  t.mock.timers.tick(60_000);
+  await waitFor(() => globalThis.__downloadQueue.storageRetry && !globalThis.__downloadQueue.running);
+  assert.equal(downloads, 1);
+  freeBytes = 5 * 1024 ** 3;
+  t.mock.timers.tick(60_000);
+  await waitFor(async () => (await db.downloadJob.findUnique({ where: { id: "space" } })).status === "DONE");
+  assert.equal(downloads, 2);
+  assert.equal(queue.queueStorageProblem(), null);
+
+  await waitFor(() => !globalThis.__downloadQueue.running);
+  await db.downloadJob.create({ data: { id: "interrupted", url: "https://example.com/interrupted", quality: "best", options: "{}", status: "QUEUED" } });
+  queue.kickQueue();
+  await waitFor(() => queue.queueStorageProblem()?.includes("다운로드 중") && !globalThis.__downloadQueue.running);
+  assert.equal((await db.downloadJob.findUnique({ where: { id: "interrupted" } })).status, "QUEUED");
+  t.mock.timers.tick(60_000);
+  await waitFor(() => globalThis.__downloadQueue.storageRetry && !globalThis.__downloadQueue.running);
+  assert.equal(downloads, 3);
+  freeBytes += 1024 ** 2;
+  t.mock.timers.tick(60_000);
+  await waitFor(async () => (await db.downloadJob.findUnique({ where: { id: "interrupted" } })).status === "DONE");
+  assert.equal(downloads, 4);
 });
 
 test("설정: NAS 공유 폴더 자체(끝에 \\ 포함)는 드라이브 전체로 보지 않고, D:\\ 같은 드라이브 전체는 막는다", async () => {

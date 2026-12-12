@@ -61,14 +61,14 @@ function trimCache<T extends { expires: number }>(cache: Map<string, T>) {
   while (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
 }
 
-interface YouTubeVideo {
+export interface YouTubeVideo {
   id: string;
-  snippet: { title: string; description: string; channelTitle: string; publishedAt: string; liveBroadcastContent?: string; thumbnails?: Record<string, { url: string }> };
+  snippet: { title: string; description: string; channelId?: string; channelTitle: string; publishedAt: string; liveBroadcastContent?: string; thumbnails?: Record<string, { url: string }> };
   statistics?: { viewCount?: string };
   contentDetails?: { duration?: string };
 }
 
-function durationSeconds(value: string) {
+export function durationSeconds(value: string) {
   const match = value.match(/^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/);
   return match ? Number(match[1] ?? 0) * 86400 + Number(match[2] ?? 0) * 3600 + Number(match[3] ?? 0) * 60 + Number(match[4] ?? 0) : 0;
 }
@@ -122,7 +122,8 @@ function youtubeErrorMessage(error: { errors?: { reason?: string }[]; details?: 
   return `YouTube 검색에 실패했습니다. 서버의 API 키와 API 사용 설정을 확인해 주세요. (HTTP ${status})`;
 }
 
-async function youtubeRequest<T>(resource: string, params: Record<string, string>): Promise<T> {
+export async function youtubeRequest<T>(resource: string, params: Record<string, string>): Promise<T> {
+  if (!process.env.YOUTUBE_API_KEY?.trim()) throw new DiscoveryError("YouTube API 키를 설정해 주세요.");
   if (resource === "search") await reserveDiscoveryQuota("youtube");
   const url = new URL(`https://www.googleapis.com/youtube/v3/${resource}`);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
@@ -133,6 +134,7 @@ async function youtubeRequest<T>(resource: string, params: Record<string, string
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     const reason = data?.error?.errors?.[0]?.reason;
+    if (reason === "invalidPageToken") throw new DiscoveryError("검색 페이지가 만료되어 다시 확인합니다.", 410);
     if (reason === "quotaExceeded" || reason === "dailyLimitExceeded") await blockDiscoveryQuota("youtube");
     throw new DiscoveryError(reason === "quotaExceeded" || reason === "dailyLimitExceeded"
       ? "YouTube 검색 할당량을 모두 사용했습니다. 할당량 초기화 후 다시 시도해 주세요."

@@ -50,7 +50,7 @@ function LookbookCard({ photo }: { photo: LookbookPhoto }) {
   }, [selected, hovered]);
 
   return (
-    <article className={styles.card}>
+    <article className={styles.card} data-art-tone="lookbook">
       <div
         ref={photoRef}
         className={styles.photo}

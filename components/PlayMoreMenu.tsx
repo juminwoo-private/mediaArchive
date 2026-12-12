@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Icon from "@/components/Icon";
 import MediaVisibilityButton from "@/components/MediaVisibilityButton";
+import UpgradeToLocalButton from "@/components/UpgradeToLocalButton";
 import { requestConvertToLink } from "@/components/ConvertToLinkButton";
 
 interface PlayMoreMenuProps {
@@ -14,6 +15,7 @@ interface PlayMoreMenuProps {
   sourceUrl?: string | null;
   /** 링크로 전환 항목 표시. 확인 창은 페이지의 ConvertToLinkButton(trigger="menu")이 띄운다 */
   canConvertToLink?: boolean;
+  canUpgrade?: boolean;
 }
 
 /** 재생 화면의 보조 관리 액션(가사 등록·수정·원본 보기·링크로 전환·숨기기)을 묶는 더보기 드롭다운 */
@@ -24,6 +26,7 @@ export default function PlayMoreMenu({
   isHidden,
   sourceUrl,
   canConvertToLink = false,
+  canUpgrade = false,
 }: PlayMoreMenuProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -47,17 +50,21 @@ export default function PlayMoreMenu({
       menu.style.right = "auto";
 
       // 모바일 하단 탭바(약 64px) 또는 화면 아래로 잘리지 않도록 위쪽 공간이 더 크면 위로 펼친다
-      const menuHeight = menu.offsetHeight || 180;
-      const bottomMargin = window.innerWidth <= 640 ? 68 : 12;
+      const menuHeight = menu.scrollHeight || 180;
+      const bottomMargin = window.innerWidth <= 768 ? 68 : 12;
       const spaceBelow = window.innerHeight - bottomMargin - btnRect.bottom;
       const spaceAbove = btnRect.top - 68;
-      if (spaceBelow < menuHeight + 8 && spaceAbove > spaceBelow) {
+      const openAbove = spaceBelow < menuHeight + 8 && spaceAbove > spaceBelow;
+      if (openAbove) {
         menu.style.top = "auto";
         menu.style.bottom = "calc(100% + 0.4rem)";
       } else {
         menu.style.top = "calc(100% + 0.4rem)";
         menu.style.bottom = "auto";
       }
+      menu.style.maxHeight = window.innerWidth <= 768
+        ? `${Math.max(0, Math.floor((openAbove ? spaceAbove : spaceBelow) - 8))}px`
+        : "";
     };
     alignMenu();
     window.addEventListener("resize", alignMenu);
@@ -96,8 +103,8 @@ export default function PlayMoreMenu({
         <span>더보기</span>
       </button>
 
-      {open && (
-        <div className="play-more-menu" ref={menuRef} role="menu">
+      {(open || (canEdit && canUpgrade)) && (
+        <div className="play-more-menu" ref={menuRef} role="menu" hidden={!open}>
           {canEdit && !hasLyrics && (
             <Link
               href={`/edit/${mediaId}#edit-lyrics-title`}
@@ -132,6 +139,11 @@ export default function PlayMoreMenu({
               <Icon name="externalLink" size={16} />
               원본 보기
             </a>
+          )}
+          {canEdit && canUpgrade && (
+            <div className="play-more-upgrade">
+              <UpgradeToLocalButton mediaId={mediaId} compact />
+            </div>
           )}
           {canEdit && (
             <div className="play-more-divider">

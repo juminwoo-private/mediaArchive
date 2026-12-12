@@ -1,0 +1,50 @@
+.local-player-controls {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .player.local-player-compact {
+    gap: 4px;
+  }
+
+  .local-player-compact > .local-player-controls {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(44px, 1fr));
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .local-player-controls > .btn {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .local-player-mode {
+    position: relative;
+  }
+
+  .local-player-mode:focus-within {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+  }
+
+  .local-player-mode select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .local-player-compact > :is(.player-seek-row, .player-toolbar)[hidden] {
+    display: none;
+  }
+
+  .local-player-compact.is-cinema[data-cinema-idle] > :is(.player-seek-row, .player-toolbar) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

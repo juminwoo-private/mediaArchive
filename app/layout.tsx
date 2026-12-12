@@ -1,10 +1,15 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
+import "./archive-experience.css";
+import "../components/cinema.css";
+import ArchiveExperience from "@/components/ArchiveExperience";
 import "./photocard-motion.css";
 import "./ui-theme.css";
 import "./command-palette.css";
 import "./mz-experience.css";
+import "./compact-playback.css";
+import "./compact-home.css";
 import Link from "next/link";
 import Providers from "./providers";
 import Nav from "@/components/Nav";
@@ -40,7 +45,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="ko" className={pretendard.variable} suppressHydrationWarning>
+    <html lang="ko" data-scroll-behavior="smooth" className={pretendard.variable} suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: themeBootScript() }} /></head>
       <body>
         <Providers>
@@ -64,6 +69,7 @@ export default function RootLayout({
             </header>
             <main id="main">{children}</main>
           </div>
+          <ArchiveExperience />
           <ScrollToTopButton />
         </Providers>
       </body>

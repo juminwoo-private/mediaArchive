@@ -1,0 +1,342 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const { execFileSync } = require("node:child_process");
+const { PrismaClient } = require("@prisma/client");
+const { modules, root } = require("./helpers.cjs");
+const shared = modules()("lib/person-collection-shared.ts");
+const config = { enabled:true, query:"오마이걸 아린", since:"2024-01-01", exclude:"리액션, AI 커버", limit:10, interval:6, reviewOnly:false };
+const start = "2023-12-31T15:00:00.000Z";
+const video = (id, title="오마이걸 아린 직캠", publishedAt=start) => ({
+  id, snippet:{title, publishedAt, description:"", channelTitle:"test"}, contentDetails:{duration:"PT3M42S"},
+});
+
+test("기준일은 한국 자정부터 포함하며 잘못된 날짜와 설정을 거부한다", () => {
+  assert.equal(new Date(shared.startOfDay(config.since)).toISOString(), start);
+  for (const change of [{since:""},{since:"2024-02-30"},{since:"2999-01-01"},{limit:0},{interval:1},{query:" "}]) {
+    assert.throws(() => shared.parseCollectionConfig({...config,...change}));
+  }
+  assert.equal(shared.classify(config, "오마이걸 아린", "", "아린"), "auto");
+  assert.equal(shared.classify(config, "아린", "", "아린"), "review");
+  assert.equal(shared.classify(config, "오마이걸 아린 AI커버", "", "아린"), "skip");
+});
+
+test("영상 유형은 기존 규칙에서 전체이며 짧은 일반 영상과 쇼츠를 분리한다", async t => {
+  assert.equal(shared.parseCollectionConfig(config).format, "all");
+  assert.throws(() => shared.parseCollectionConfig({...config, format:"other"}));
+  const { filterCollectionFormat } = modules()("lib/person-collection.ts");
+  const original = global.fetch;
+  t.after(() => { global.fetch = original; });
+  const calls = [];
+  global.fetch = async (url, options) => {
+    calls.push({url, options});
+    if (url.endsWith("aaaaaaaaaaa")) return new Response(null, {headers:{"content-type":"text/html; charset=utf-8"}});
+    if (url.endsWith("bbbbbbbbbbb")) return new Response(null, {status:303, headers:{location:"/watch?v=bbbbbbbbbbb"}});
+    return new Response(null, {status:429});
+  };
+  const items = ["aaaaaaaaaaa","bbbbbbbbbbb","ccccccccccc","ddddddddddd"].map((id,i) => ({
+    id, duration:[180,25,181,50][i], reason:""
+  }));
+  assert.deepEqual(await filterCollectionFormat(items,"all"),items);
+  assert.equal(calls.length,0);
+  const shorts = await filterCollectionFormat(items,"shorts");
+  assert.deepEqual(shorts.map(item=>item.id),["aaaaaaaaaaa"]);
+  const regular = await filterCollectionFormat(items,"video");
+  assert.deepEqual(regular.map(item=>item.id),["bbbbbbbbbbb","ccccccccccc"]);
+  assert.equal(calls.length,6);
+  assert.ok(calls.every(call => call.options.method === "HEAD" && call.options.redirect === "manual"));
+});
+
+test("음악방송 필터는 지정한 채널과 곡의 본무대만 허용한다", async () => {
+  const stage = { tracks: "Magnetic, Tick-Tack, I AM", shows: shared.showIds };
+  assert.equal(shared.searchChanged(config, {...config, stage}), true);
+  assert.equal(shared.searchChanged({...config,stage}, {...config,stage:{...stage,shows:["kbs"]}}), true);
+  const long = Array(26).fill("12345678");
+  for (const tracks of [long.join(","),long.join(", ")]) {
+    const saved=shared.parseCollectionConfig({...config,stage:{tracks,shows:["kbs"]}});
+    assert.equal(saved.stage.tracks,long.join(","));
+    assert.deepEqual(shared.parseCollectionConfig(saved),saved);
+  }
+  assert.throws(()=>shared.parseCollectionConfig({...config,stage:{tracks:"x".repeat(241),shows:["kbs"]}}));
+  const allSongs = { tracks:"", shows:["sbs"] };
+  for (const tracks of ["", "  ", undefined]) {
+    assert.deepEqual(shared.parseCollectionConfig({...config,stage:{tracks,shows:["sbs"]}}).stage, allSongs);
+  }
+  assert.throws(() => shared.parseCollectionConfig({...config,stage:{tracks:",",shows:["sbs"]}}));
+  assert.throws(() => shared.parseCollectionConfig({...config,stage:{tracks:"",shows:[]}}));
+  assert.throws(() => shared.parseCollectionConfig({...config,stage:{tracks:"Magnetic",shows:["x"]}}));
+  assert.throws(() => shared.parseCollectionConfig({...config,stage:{tracks:"Magnetic",shows:[]}}));
+  const handles = ["@KBSKpop","@MBCkpop","@SBSKPOP","@Mnet","@ALLTHEKPOP","@fake"];
+  const { matchBroadcasts } = modules({"./discovery": {youtubeRequest:async(resource,params)=>{
+    assert.equal(resource,"channels");
+    return {items:params.id.split(",").map(id=>({id,snippet:{customUrl:handles[Number(id)]}}))};
+  }}})("lib/broadcast-stages.ts");
+  const input = [
+    ["아일릿 - Magnetic [Music Bank]",0],["아일릿 - Tick Tack | Show! MusicCore",1],
+    ["아일릿 - Magnetic #인기가요",2],["아일릿 - Magnetic #엠카운트다운",3],
+    ["아일릿 - Magnetic | 쇼! 챔피언",4],["아일릿 - Magnetic [Music Bank]",5],
+    ["아일릿 - Magnetic [Music Bank] 직캠",0],["아일릿 - Magnetic [Music Bank] interview",0],
+    ["아일릿 - Magnetic [Music Bank] 티저",0],["아일릿 - Magnetic 뮤직뱅크",1],
+    ["아일릿 - 다른 곡 인기가요",2],["아일릿 IAMX 엠카운트다운",3],
+    ["아일릿 1위 후보 발표 [뮤직뱅크]",0],["아일릿 1위 수상소감 [뮤직뱅크]",0],
+    ["아일릿 - Magnetic KPOP Dance Cover [Music Bank]",0],
+    ["체포하겠어 - 아일릿 (ILLIT) | SBS 261206 방송",2],["체포하겠어 - 아일릿 (ILLIT) | SBS 261206 방송",5],
+    ["아일릿 체포하겠어 #인기가요끝나면매점가요2 EP.24 #ILLIT",2],
+  ].map(([title,id],i)=>({id:i+"",snippet:{title,channelId:String(id),channelTitle:"KBS Kpop"}}));
+  assert.deepEqual([...(await matchBroadcasts(allSongs,input))],[["2",shared.musicShows.sbs],["10",shared.musicShows.sbs],["15",shared.musicShows.sbs]]);
+  assert.deepEqual([...(await matchBroadcasts({...allSongs,shows:["kbs"]},input)).keys()],["0"]);
+  assert.deepEqual([...(await matchBroadcasts(stage,input)).keys()],["0","1","2","3","4"]);
+  assert.deepEqual([...(await matchBroadcasts({...stage,shows:["mbc"]},input)).keys()],["1"]);
+});
+
+test("개발 서버의 이전 수집 타이머를 교체하고 최신 작업만 유지한다", t => {
+  const old=setTimeout(()=>{},60000);
+  global.personCollectionTimer=old;
+  t.after(()=>{
+    clearTimeout(old);
+    clearTimeout(global.personCollectionTimer);
+    delete global.personCollectionTimer;
+    delete global.collectionWorker;
+  });
+  const first=modules()("lib/person-collection.ts");
+  first.startPersonCollection();
+  const active=global.personCollectionTimer;
+  assert.notEqual(active,old);
+  const updated=modules()("lib/person-collection.ts");
+  updated.startPersonCollection();
+  assert.equal(global.personCollectionTimer,active);
+  assert.equal(global.collectionWorker,updated.runCollection);
+});
+
+test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),"person-collection-"));
+  const db = new PrismaClient({datasources:{db:{url:"file:"+path.join(dir,"test.db").replaceAll("\\","/")}}});
+  const oldFetch = global.fetch;
+  const previous = {...process.env};
+  t.after(async () => {
+    global.fetch = oldFetch;
+    for (const key of ["YOUTUBE_API_KEY","YOUTUBE_FREE_DAILY_LIMIT"]) {
+      if (previous[key] === undefined) delete process.env[key]; else process.env[key]=previous[key];
+    }
+    await db.$disconnect(); fs.rmSync(dir,{recursive:true,force:true});
+  });
+  process.env.YOUTUBE_API_KEY="mock-only";
+  process.env.YOUTUBE_FREE_DAILY_LIMIT="100";
+  const sql = execFileSync(process.execPath,[path.join(root,"node_modules/prisma/build/index.js"),"migrate","diff","--from-empty","--to-schema-datamodel",path.join(root,"prisma/schema.prisma"),"--script"],{encoding:"utf8"});
+  for(const statement of sql.split(";").map(s=>s.trim()).filter(Boolean)) await db.$executeRawUnsafe(statement);
+  const owner = await db.user.create({data:{username:"test",role:"ADMIN",password:"test"}});
+  const person = await db.person.create({data:{name:"아린"}});
+  const id = person.id;
+  const videos = [video("aaaaaaaaaaa"),video("bbbbbbbbbbb","오마이걸 아린","2023-12-31T14:59:59.999Z"),
+    video("ccccccccccc","오마이걸 아린 리액션"),video("ddddddddddd","아린"),video("eeeeeeeeeee"),video("fffffffffff")];
+  await db.media.create({data:{filePath:"",type:"VIDEO",title:"old",sourceUrl:"https://youtu.be/eeeeeeeeeee?t=123",deletedAt:new Date()}});
+  const calls=[];
+  let rechecks=0;
+  let token="page2", fail=false;
+  global.fetch=async input=>{
+    const url=new URL(input);
+    assert.equal(url.hostname,"www.googleapis.com");
+    if(url.pathname.endsWith("/search")){
+      calls.push(url.searchParams);
+      if(fail) throw new Error("offline");
+      return Response.json({items:videos.map(v=>({id:{videoId:v.id}})),nextPageToken:token});
+    }
+    if(url.pathname.endsWith("/channels")) return Response.json({items:[{id:"channel",snippet:{customUrl:"@KBSKpop"}}]});
+    assert.ok(url.pathname.endsWith("/videos"));
+    if (url.searchParams.get("part").includes("status")) {
+      rechecks++;
+      const items=["kkkkkkkkkkk","lllllllllll"].map((id,index)=>({
+        ...video(id),snippet:{...video(id,"오마이걸 아린 - 추가 무대 [Music Bank]").snippet,channelId:"channel"},
+        status:{privacyStatus:"public",embeddable:index===0},
+      }));
+      return Response.json({items});
+    }
+    return Response.json({items:videos});
+  };
+  let user = null;
+  const load=modules({"@/lib/prisma":{prisma:db},"@/lib/api-auth":{
+    getSessionUser:async()=>user,isAdmin:u=>u?.role==="ADMIN",unauthorized:()=>new Response(null,{status:401}),forbidden:()=>new Response(null,{status:403}),
+  }});
+  t.after(() => { clearTimeout(global.personCollectionTimer); delete global.personCollectionTimer; delete global.collectionWorker; });
+  const api=load("app/api/manage/person-collection/route.ts");
+  const post=(action,values={})=>api.POST(new Request("http://localhost/api/manage/person-collection",{method:"POST",body:JSON.stringify({personId:id,action,...values})}));
+  assert.equal((await post("run")).status,401);
+  user={role:"USER"};
+  assert.equal((await post("save",{config})).status,403);
+  user=owner;
+  assert.equal((await post("create",{name:" 아린 "})).status,409);
+  const created = await post("create",{name:"테스트 인물"}).then(r=>r.json());
+  assert.equal(created.count,0);
+  assert.ok(created.id);
+  assert.equal((await post("save",{config:{...config,since:""}})).status,400);
+  assert.equal((await post("save",{config:{...config,limit:1}})).status,200);
+  const collect=load("lib/person-collection.ts");
+  await collect.runCollection(id);
+  assert.equal(calls[0].get("order"),"date");
+  assert.equal(calls[0].get("publishedAfter"),"2023-12-31T14:59:59.000Z");
+  const status=await collect.collectionStatus(id);
+  assert.equal(status.registered,1,status.note);
+  assert.equal(status.waiting,2);
+  assert.equal((await post("overview").then(r=>r.json()))[0].waiting,2);
+  const media=await db.media.findFirst({where:{personId:id}});
+  assert.equal(media.durationSec,222);
+  assert.equal(media.recordedAt.toISOString(),start);
+  assert.equal(media.filePath,"");
+  assert.equal(media.userId,owner.id);
+  await db.media.delete({where:{id:media.id}});
+  await post("ignore",{videoId:"ddddddddddd"});
+  await post("approve",{videoId:"fffffffffff"});
+  await post("approve",{videoId:"fffffffffff"});
+  token=undefined;
+  fail=true;
+  await post("run");
+  fail=false;
+  await post("run");
+  assert.equal(calls[1].get("pageToken"),"page2");
+  assert.equal(calls[2].get("pageToken"),"page2");
+  assert.equal(calls[2].get("publishedBefore"),calls[0].get("publishedBefore"));
+  assert.equal((await collect.collectionStatus(id)).waiting,0);
+  assert.equal(await db.media.count({where:{personId:id}}),1);
+  await post("run");
+  assert.equal(calls[3].has("pageToken"),false);
+  assert.ok(calls[3].get("publishedAfter")>start);
+  const pause = await post("pause",{config:{...config,query:"stale"}}).then(r=>r.json());
+  assert.equal(pause.config.enabled,false);
+  assert.equal(pause.config.query,config.query);
+  const edited = {...pause.config, format:"video", limit:20, since:"2023-12-20", stage:{tracks:"Dun Dun Dance",shows:["kbs","mbc"]}};
+  const receipt = await post("save",{config:edited}).then(r=>r.json());
+  assert.match(receipt.notice,/설정 저장 완료.*일시 정지 유지/);
+  assert.equal(receipt.nextAt,null);
+  assert.deepEqual((await post("status").then(r=>r.json())).config,edited);
+  assert.equal(await collect.runCollection(id,true),false);
+  const resumed = await post("resume",{config}).then(r=>r.json());
+  assert.deepEqual(resumed.config,{...edited,enabled:true});
+  assert.ok(resumed.nextAt);
+  assert.equal(calls.length,4);
+  await post("save",{config:{...config,since:"2023-12-01"}});
+  await post("run");
+  assert.equal(calls[4].get("publishedAfter"),"2023-11-30T14:59:59.000Z");
+  assert.equal(await db.media.count({where:{personId:id}}),2);
+  await post("save",{config:{...config,since:"2023-12-01",format:"shorts"}});
+  await post("run");
+  assert.equal(calls[5].get("videoDuration"), "short");
+  assert.equal(calls[5].get("publishedAfter"), "2023-11-30T14:59:59.000Z");
+  assert.equal((await collect.collectionStatus(id)).config.format,"shorts");
+  videos.push({...video("ggggggggggg"),snippet:{...video("ggggggggggg","오마이걸 아린 - Dun Dun Dance [Music Bank]").snippet,channelId:"channel"}});
+  await post("save",{config:{...config,stage:{tracks:"Dun Dun Dance",shows:["kbs"]}}});
+  await post("run");
+  assert.equal(calls[6].get("q"),"오마이걸 아린 Dun Dun Dance");
+  const savedStage=await db.media.findFirst({where:{sourceUrl:{contains:"ggggggggggg"}}});
+  assert.equal(savedStage.memo,"음악방송 · KBS 뮤직뱅크 · Dun Dun Dance");
+  videos.push({...video("hhhhhhhhhhh"),snippet:{...video("hhhhhhhhhhh","오마이걸 아린 - 다른 곡 [Music Bank]").snippet,channelId:"channel"}});
+  await post("save",{config:{...config,stage:{tracks:"",shows:["kbs"]}}});
+  assert.equal((await collect.collectionStatus(id)).config.stage.tracks,"");
+  await post("run");
+  assert.equal(calls[7].get("q"),"오마이걸 아린");
+  const otherStage=await db.media.findFirst({where:{sourceUrl:{contains:"hhhhhhhhhhh"}}});
+  assert.equal(otherStage.memo,"음악방송 · KBS 뮤직뱅크");
+  await post("save",{config:{...config,format:"video",stage:{tracks:"",shows:["kbs"]}}});
+  for(const key of ["kkkkkkkkkkk","lllllllllll"]) {
+    const cached=JSON.stringify({title:"오마이걸 아린 - 추가 무대 [Music Bank]",publishedAt:start});
+    await db.$executeRaw`INSERT INTO PersonCollectionItem(personId,videoId,status,payload,actionAt)
+      VALUES(${id},${key},'cleared',${cached},'2026-01-01')`;
+  }
+  const stalePayload = JSON.stringify({title:"ILLIT 아일릿 KPOP Dance Cover",duration:24,reason:"일일 자동 등록 수 초과"});
+  await db.$executeRaw`INSERT INTO PersonCollectionItem(personId,videoId,status,payload,actionAt)
+    VALUES(${id},'iiiiiiiiiii','review',${stalePayload},'2026-01-01'),(${id},'jjjjjjjjjjj','cleared',${stalePayload},'2026-01-01')`;
+  assert.equal((await collect.collectionStatus(id)).waiting,0);
+  assert.equal((await collect.collectionOverview()).find(row=>row.id===id).waiting,0);
+  assert.equal(await collect.restoreCleared(id),0);
+  assert.equal(await collect.decideCandidate(id,"iiiiiiiiiii",true,owner.id),"missing");
+  videos.push({...video("iiiiiiiiiii"),snippet:{...video("iiiiiiiiiii","오마이걸 아린 [Music Bank]").snippet,channelId:"channel"}});
+  await post("run");
+  const checked=await collect.collectionStatus(id);
+  assert.equal(rechecks,1);
+  assert.equal(await db.media.count({where:{sourceUrl:{contains:"kkkkkkkkkkk"}}}),1);
+  assert.equal(await db.media.count({where:{sourceUrl:{contains:"lllllllllll"}}}),0);
+  await post("run");
+  assert.equal(rechecks,1);
+  assert.equal(checked.waiting,1,checked.note);
+  assert.equal(checked.pending[0].reason,"무대 여부 확인 필요");
+  assert.equal(checked.pending[0].format,"video");
+  assert.equal(checked.pending[0].stage,"KBS 뮤직뱅크");
+  await post("ignore",{videoId:"iiiiiiiiiii"});
+  await db.$executeRaw`DELETE FROM PersonCollectionItem WHERE videoId IN ('iiiiiiiiiii','jjjjjjjjjjj','lllllllllll')`;
+  await post("save",{config});
+  // Manual and scheduled searches share the entire budget, including the last request.
+  const quota = load("lib/discovery-quota.ts");
+  await db.$executeRaw`UPDATE ApiQuotaUsage SET used=98 WHERE provider='youtube'`;
+  await quota.reserveDiscoveryQuota("youtube");
+  const before = calls.length;
+  await post("run");
+  assert.equal(calls.length, before + 1);
+  assert.equal((await quota.discoveryQuota()).youtube.used, 100);
+  await post("run");
+  assert.equal(calls.length, before + 1);
+  assert.match((await collect.collectionStatus(id)).note, /일일 한도/);
+  await assert.rejects(quota.reserveDiscoveryQuota("youtube"), /일일 한도/);
+  // Bulk dismissal covers all 426 reviews, not just the first 30 rendered.
+  await collect.saveCollection(created.id,owner.id,{...config,enabled:false});
+  await db.$executeRaw`INSERT INTO PersonCollectionItem(personId,videoId,status,payload,actionAt)
+    VALUES(${created.id},'otherperson','review','{}','2026-01-01')`;
+  await db.$executeRaw`WITH RECURSIVE candidates(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM candidates WHERE n<426)
+    INSERT INTO PersonCollectionItem(personId,videoId,status,payload,actionAt)
+    SELECT ${id},printf('%011d',n),'review','{}','2026-01-01' FROM candidates`;
+  await db.$executeRaw`UPDATE PersonCollectionItem SET payload='{"title":"원하는 무대","channel":"MBC"}'
+    WHERE personId=${id} AND videoId='00000000426'`;
+  const queue=await collect.collectionStatus(id);
+  assert.equal(queue.pending.length,30);
+  assert.equal(queue.waiting,426);
+  assert.equal((await post("clearReviews")).status,400);
+  user={role:"USER"};
+  assert.equal((await post("clearReviews",{reviewVersion:queue.reviewVersion})).status,403);
+  user=owner;
+  await db.$executeRaw`UPDATE PersonCollectionItem SET videoId='replacement' WHERE personId=${id} AND videoId='00000000001'`;
+  const stale=await post("clearReviews",{reviewVersion:queue.reviewVersion}).then(r=>r.json());
+  assert.equal(stale.waiting,426);
+  assert.match(stale.notice,/삭제하지 않았습니다/);
+  const cleared=await post("clearReviews",{reviewVersion:stale.reviewVersion}).then(r=>r.json());
+  assert.equal(cleared.waiting,0);
+  assert.match(cleared.notice,/426개/);
+  assert.equal(cleared.registered,queue.registered);
+  assert.equal((await collect.collectionStatus(created.id)).waiting,1);
+  assert.ok(await db.media.findUnique({where:{id:savedStage.id}}));
+  const [excluded]=await db.$queryRaw`SELECT COUNT(*) AS n FROM PersonCollectionItem WHERE personId=${id} AND status='ignored' AND payload=''`;
+  assert.equal(Number(excluded.n),1);
+  assert.equal(cleared.cleared,426);
+  const restored=await post("restoreCleared").then(r=>r.json());
+  assert.equal(restored.waiting,426);
+  assert.equal(restored.cleared,0);
+  assert.equal(restored.ignored,1);
+  const filtered=await post("status",{reviewQuery:"원하는"}).then(r=>r.json());
+  assert.equal(filtered.pending.length,1);
+  assert.equal(filtered.pending[0].channel,"MBC");
+  assert.equal((await post("clearReviews",{reviewVersion:restored.reviewVersion,reviewQuery:"원하는"})).status,400);
+  await post("clearReviews",{reviewVersion:restored.reviewVersion});
+  await post("save",{config:{...config,enabled:false}});
+  const conflict=await post("releaseExclusions",{expected:2}).then(r=>r.json());
+  assert.equal(conflict.ignored,1);
+  const released=await post("releaseExclusions",{expected:1}).then(r=>r.json());
+  assert.equal(released.ignored,0);
+  assert.equal(released.nextAt,null);
+  assert.equal(released.config.enabled,false);
+  assert.equal(calls.length,before+1);
+  await db.$executeRaw`UPDATE ApiQuotaUsage SET used=0 WHERE provider='youtube'`;
+  await post("save",{config});
+  videos[3] = video("ddddddddddd");
+  videos.push(video("00000000426","오마이걸 아린"));
+  await post("run");
+  const rescanned=await collect.collectionStatus(id);
+  assert.equal(calls.at(-1).get("publishedAfter"),"2023-12-31T14:59:59.000Z");
+  assert.ok(rescanned.pending.some(v=>v.id==="ddddddddddd" && v.reason.includes("재검토")));
+  assert.equal(rescanned.cleared,425);
+  assert.ok(await db.media.findFirst({where:{sourceUrl:{contains:"00000000426"}}}));
+  await db.person.delete({where:{id:created.id}});
+  await db.user.update({where:{id:owner.id},data:{role:"USER"}});
+  assert.equal(await collect.runCollection(id,true),false);
+  assert.equal((await collect.collectionStatus(id)).config.enabled,false);
+  await db.person.delete({where:{id}});
+  assert.deepEqual(await collect.collectionOverview(),[]);
+});

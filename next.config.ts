@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
 const nextConfig: NextConfig = {
-  output: "standalone",
   devIndicators: false,
   images: {
     remotePatterns: [1, 2, 3, 4, 5].map(server => ({
@@ -54,4 +54,7 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default function config(phase: string): NextConfig {
+  if (phase === PHASE_PRODUCTION_BUILD) return { ...nextConfig, output: "standalone" };
+  return nextConfig;
+}

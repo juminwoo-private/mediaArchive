@@ -4,16 +4,51 @@ import { prisma } from "@/lib/prisma";
 import { PUBLIC_MEDIA_DIR, resolveMediaPath, SUBTITLE_FILE } from "@/lib/media-files";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import type { SessionUser } from "@/lib/api-auth";
+import { probeFileSystem } from "@/lib/media-storage";
 
 const within = (root: string, value: string) => {
   const rel = path.relative(root, value);
   return rel === "" || (!rel.startsWith(".." + path.sep) && rel !== ".." && !path.isAbsolute(rel));
 };
 const canonical = (value: string) => fs.realpathSync(value);
-export async function allowedMediaRoots() {
+async function configuredMediaRoots() {
   const setting = await prisma.settings.findUnique({ where: { key: "DOWNLOAD_PATH" } });
   return [...new Set([PUBLIC_MEDIA_DIR, setting?.value?.trim(), ...(process.env.MEDIA_ARCHIVE_ALLOWED_MEDIA_ROOTS || "").split(";")]
-    .filter((v): v is string => Boolean(v?.trim())).map(v => path.resolve(v)).filter(v => fs.existsSync(v)).map(canonical))];
+    .filter((v): v is string => Boolean(v?.trim())).map(v => path.resolve(v.trim())))];
+}
+
+async function resolveRoots(configured: string[]) {
+  const resolved = await Promise.all(configured.map(root => probeFileSystem(fs.promises.realpath(root).catch(() => null))));
+  return [...new Set(resolved.filter((root): root is string => root !== null))];
+}
+
+export async function allowedMediaRoots() {
+  return resolveRoots(await configuredMediaRoots());
+}
+
+/** 파일을 읽기 전에 설정한 폴더 경계와 심볼릭 링크가 해석된 경계를 모두 확인한다. */
+export async function existingMediaPathResolver() {
+  const resolve = await inspectAllowedMediaPath();
+  return async (value: string) => {
+    const result = await resolve(value);
+    return result.kind === "available" ? result.path : null;
+  };
+}
+
+type AllowedPathResult = { kind: "available"; path: string } | { kind: "missing" | "unavailable" };
+
+export async function inspectAllowedMediaPath() {
+  const configured = await configuredMediaRoots();
+  const roots = await resolveRoots(configured);
+  const allowed = [...configured, ...roots];
+  return async (value: string): Promise<AllowedPathResult> => {
+    const full = resolveMediaPath(value);
+    if (!path.isAbsolute(full) || !allowed.some(root => within(root, full))) return { kind: "unavailable" };
+    const resolved = await probeFileSystem(fs.promises.realpath(full).then(path => ({ path }), (error: NodeJS.ErrnoException) => ({ reason: error.code })));
+    if (resolved && "path" in resolved && roots.some(root => within(root, resolved.path))) return { kind: "available", path: resolved.path };
+    return resolved && "reason" in resolved && (resolved.reason === "ENOENT" || resolved.reason === "ENOTDIR")
+      ? { kind: "missing" } : { kind: "unavailable" };
+  };
 }
 export function canonicalMediaPath(value: string, allowMissing = false): string {
   const full = path.resolve(resolveMediaPath(value));

@@ -22,13 +22,13 @@ export default function ThemeStudio() {
         </div>
       </div>
       <div className="card-body">
-        <fieldset className="theme-options">
+        <fieldset className="theme-options theme-gallery">
           <legend className="field-label">테마</legend>
           {THEMES.map(option => (
             <label className="theme-option" key={option.value}>
               <input type="radio" name="theme-mode" checked={theme.themeMode === option.value} onChange={() => update({ themeMode: option.value })} />
               <span className="theme-sample" style={{ background: option.preview }} />
-              {option.label}
+              <span>{option.label}<small>{option.description}</small></span>
             </label>
           ))}
         </fieldset>

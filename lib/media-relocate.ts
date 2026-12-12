@@ -3,12 +3,9 @@
 import path from "path";
 import { prisma } from "@/lib/prisma";
 import { createLibraryBackup } from "@/lib/library-backups";
-import { fileExistsSoon } from "@/lib/media-storage";
+import { inspectInBatches, mediaFileInspector } from "@/lib/media-file-state";
 
-// 미리 세기 때 새 경로에 실제 파일이 있는지 몇 개만 확인한다 (파일을 옮기지 않고 바꾸면 모두 "파일 없음"이 되므로)
-const SAMPLE_SIZE = 5;
-
-const normalize = (value: string) => value.trim().replace(/[\\/]/g, path.sep).replace(/[\\/]+$/, "");
+const normalize = (value: string) => path.normalize(value.trim().replace(/[\\/]/g, path.sep)).replace(/[\\/]+$/, "");
 
 /** stored가 from 폴더 안이면 to 폴더 기준 경로, 아니면 null. 대소문자는 무시하고 폴더 경계에서만 맞춘다(media ≠ media2) */
 export function relocatePath(stored: string | null, from: string, to: string): string | null {
@@ -21,24 +18,38 @@ export function relocatePath(stored: string | null, from: string, to: string): s
 }
 
 /**
- * apply=false면 바꿀 영상 수와, 새 경로에서 몇 개를 확인해 찾은 수를 알려 준다 `{count, sampled, found}`.
- * apply=true면 DB를 먼저 백업하고 한 번에 바꾼다 `{count, backup}`. 숨김·휴지통 영상도 포함
+ * 미리보기와 적용에서 각각 새 파일을 검증한다. 적용 시 DB를 백업하고 기존 경로가 그대로인 행만 갱신한다.
  */
 export async function relocateMediaPaths(from: string, to: string, apply: boolean) {
-  const medias = await prisma.media.findMany({ select: { id: true, filePath: true, thumbnailPath: true } });
-  const changes = medias.flatMap(media => {
-    const filePath = relocatePath(media.filePath, from, to);
-    const thumbnailPath = relocatePath(media.thumbnailPath, from, to);
-    if (!filePath && !thumbnailPath) return [];
-    return [{ id: media.id, data: { ...(filePath ? { filePath } : {}), ...(thumbnailPath ? { thumbnailPath } : {}) } }];
+  if (!from.trim() || !to.trim()) throw new Error("이전 경로와 새 경로를 입력해 주세요.");
+  const nested = Boolean(relocatePath(to, from, from));
+  const target = (stored: string | null) => nested && relocatePath(stored, to, to) ? null : relocatePath(stored, from, to);
+  const medias = await prisma.media.findMany({ select: { id: true, filePath: true, thumbnailPath: true, fileSize: true } });
+  const candidates = medias.flatMap(media => {
+    const filePath = target(media.filePath);
+    const thumbnailPath = target(media.thumbnailPath);
+    return filePath || thumbnailPath ? [{ media, filePath, thumbnailPath }] : [];
   });
-  if (!apply) {
-    const sample = changes.flatMap(change => change.data.filePath ? [change.data.filePath] : []).slice(0, SAMPLE_SIZE);
-    const found = (await Promise.all(sample.map(fileExistsSoon))).filter(Boolean).length;
-    return { count: changes.length, sampled: sample.length, found };
-  }
-  if (!changes.length) return { count: 0, backup: null };
+  const inspector = mediaFileInspector();
+  const checked = await inspectInBatches(candidates, async ({ media, filePath, thumbnailPath }) => {
+    if (filePath) {
+      const file = await inspector.inspect(filePath);
+      if (file.kind !== "present" || (media.fileSize !== null && file.bytes !== media.fileSize)) return null;
+    }
+    const thumbnailFound = thumbnailPath && (await inspector.inspect(thumbnailPath)).kind === "present";
+    if (!filePath && !thumbnailFound) return null;
+    return { media, filePath, thumbnailPath: thumbnailFound ? thumbnailPath : null, skippedThumbnail: Boolean(thumbnailPath && !thumbnailFound) };
+  });
+  const changes = checked.filter(change => change !== null);
+  const skipped = candidates.length - changes.length;
+  const skippedThumbnails = changes.filter(change => change.skippedThumbnail).length;
+  if (!apply) return { count: candidates.length, found: changes.length, skipped, skippedThumbnails };
+  if (!changes.length) return { count: 0, skipped, skippedThumbnails, backup: null };
   const backup = await createLibraryBackup();
-  await prisma.$transaction(changes.map(({ id, data }) => prisma.media.update({ where: { id }, data })));
-  return { count: changes.length, backup: backup.name };
+  const updated = await prisma.$transaction(changes.map(({ media, filePath, thumbnailPath }) => prisma.media.updateMany({
+    where: { id: media.id, filePath: media.filePath, thumbnailPath: media.thumbnailPath, fileSize: media.fileSize },
+    data: { ...(filePath ? { filePath } : {}), ...(thumbnailPath ? { thumbnailPath } : {}) },
+  })));
+  const count = updated.reduce((sum, result) => sum + result.count, 0);
+  return { count, skipped: candidates.length - count, skippedThumbnails, backup: backup.name };
 }

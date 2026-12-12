@@ -1,3 +1,4 @@
+import { moveToTrash } from "@/lib/trash-files";
 import { archiveImportedSubtitles } from "@/lib/imported-subtitles";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -29,9 +30,9 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     }
 
     // 파일·댓글·재생목록·이어보기는 보존하고 목록에서만 숨긴다.
-    await prisma.media.update({ where: { id }, data: { deletedAt: new Date() } });
+    const deletedAt = await moveToTrash([media]);
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, trashed: [{ id, deletedAt }] });
   } catch (error: unknown) {
     return NextResponse.json({ error: (error as Error).message }, { status: 500 });
   }

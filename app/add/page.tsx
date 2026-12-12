@@ -46,7 +46,7 @@ export default function AddMedia() {
   const session = useSession();
   const toast = useToast();
   const { persons, tagNames } = useTaxonomy({ withImages: true });
-  const { jobs } = useDownloads(Boolean(session));
+  const { jobs, storage } = useDownloads(Boolean(session));
   const [mode, setMode] = useState<AddMode>("single");
   const [saveMode, setSaveMode] = useState<SaveMode>("link");
   const [lastSavedLink, setLastSavedLink] = useState<{ id: string; title: string } | null>(null);
@@ -428,7 +428,7 @@ export default function AddMedia() {
                   />
                   <label htmlFor="add-savemode-download">
                     <strong><Icon name="download" size={15} /> 파일 다운로드 (소장용)</strong>
-                    <span>로컬 PC에 보관 · 4컷·착장·자동자막·오프라인 지원</span>
+                    <span>{storage ? (storage.network ? "NAS에 보관" : "서버 PC에 보관") : "설정된 저장소에 보관"} · 4컷·착장·자동자막{storage && !storage.network ? " · 오프라인 지원" : ""}</span>
                   </label>
                 </div>
               </div>

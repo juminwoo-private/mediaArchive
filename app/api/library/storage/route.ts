@@ -1,11 +1,10 @@
-import fs from "fs";
-import path from "path";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser, unauthorized } from "@/lib/api-auth";
-import { PUBLIC_MEDIA_DIR, lowQualityPath, resolveMediaPath } from "@/lib/media-files";
+import { PUBLIC_MEDIA_DIR, lowQualityPath } from "@/lib/media-files";
 import { visibleMediaWhere } from "@/lib/media-visibility";
-import { isFolderReachable, isNetworkPath } from "@/lib/media-storage";
+import { getDownloadStorageStatus } from "@/lib/media-storage";
+import { inspectInBatches, mediaFileInspector } from "@/lib/media-file-state";
 
 export const dynamic = "force-dynamic";
 
@@ -18,33 +17,26 @@ export async function GET() {
     prisma.media.findMany({ where: visibleMediaWhere(user), select: { filePath: true } }),
     prisma.settings.findUnique({ where: { key: "DOWNLOAD_PATH" } }),
   ]);
+  const downloadDir = setting?.value?.trim() || PUBLIC_MEDIA_DIR;
+  const statusCheck = getDownloadStorageStatus(downloadDir);
 
   let libraryBytes = 0;
   let missingFiles = 0;
   let offlineFiles = 0;
-  for (const m of medias) {
-    // 끊긴 NAS 폴더에 동기 확인을 하면 서버 전체가 멈추므로 건너뛰고 따로 센다
-    if (isNetworkPath(m.filePath) && !await isFolderReachable(path.dirname(m.filePath))) {
-      offlineFiles++;
-      continue;
-    }
-    const fullPath = resolveMediaPath(m.filePath);
-    if (fs.existsSync(fullPath)) libraryBytes += fs.statSync(fullPath).size;
-    else missingFiles++;
-    // 밖에서 볼 때 쓰는 720p 사본도 같은 디스크를 쓴다
-    const lowPath = lowQualityPath(m.filePath);
-    if (fs.existsSync(lowPath)) libraryBytes += fs.statSync(lowPath).size;
+  const inspector = mediaFileInspector();
+  const files = await inspectInBatches(medias, async ({ filePath }) => {
+    const original = await inspector.inspect(filePath);
+    const preview = original.kind === "present" || original.kind === "missing"
+      ? await inspector.inspect(lowQualityPath(filePath)) : null;
+    return { original, preview };
+  });
+  for (const { original, preview } of files) {
+    if (original.kind === "unavailable") offlineFiles++;
+    if (original.kind === "missing") missingFiles++;
+    if (original.kind === "present") libraryBytes += original.bytes;
+    if (preview?.kind === "present") libraryBytes += preview.bytes;
   }
 
-  const downloadDir = setting?.value?.trim() || PUBLIC_MEDIA_DIR;
-  let disk: { freeBytes: number; totalBytes: number } | null = null;
-  try {
-    const reachable = isNetworkPath(downloadDir) ? await isFolderReachable(downloadDir) : fs.existsSync(downloadDir);
-    const stats = await fs.promises.statfs(reachable ? downloadDir : process.cwd());
-    disk = { freeBytes: stats.bavail * stats.bsize, totalBytes: stats.blocks * stats.bsize };
-  } catch {
-    disk = null;
-  }
-
-  return NextResponse.json({ mediaCount: medias.length, libraryBytes, missingFiles, offlineFiles, downloadDir, disk });
+  const status = await statusCheck;
+  return NextResponse.json({ mediaCount: medias.length, libraryBytes, missingFiles, offlineFiles, downloadDir, disk: status.disk, status });
 }

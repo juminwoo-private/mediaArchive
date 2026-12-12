@@ -144,6 +144,33 @@ test("분리 다운로드에서 영상 조각만 남으면 결과를 게시하�
   assert.deepEqual(fs.readdirSync(root), []);
 });
 
+test("yt-dlp가 저장 공간 부족을 보고하면 부분 파일을 정리하고 대기열에 원인을 전달한다", async t => {
+  const { EventEmitter } = require("node:events");
+  const { promisify } = require("node:util");
+  const temp = fs.realpathSync(os.tmpdir());
+  const folder = fs.mkdtempSync(path.join(temp, "download-full-"));
+  t.after(() => { assert.equal(path.dirname(folder), temp); fs.rmSync(folder, { recursive: true, force: true }); });
+  const execFile = () => {};
+  execFile[promisify.custom] = async () => ({ stdout: JSON.stringify({ id: "disk-full" }) });
+  const spawn = (_exe, args) => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
+    fs.writeFileSync(path.join(path.dirname(args[args.indexOf("-o") + 1]), "partial.mp4.part"), "partial");
+    setImmediate(() => {
+      child.stderr.emit("data", Buffer.from("ERROR: No space left"));
+      child.stderr.emit("data", Buffer.from(" on device"));
+      child.emit("close", 1);
+    });
+    return child;
+  };
+  const load = modules({ child_process: { execFile, spawn }, "@/lib/prisma": { prisma: {} },
+    "@/lib/media-files": { PUBLIC_MEDIA_DIR: folder }, "./missav-resolver": {}, "./media-markers": {} });
+  const { downloadMedia } = load("lib/downloader.ts");
+  const { DownloadStorageFullError } = load("lib/media-storage.ts");
+  await assert.rejects(downloadMedia("https://example.com/video", "best", { directory: folder }), DownloadStorageFullError);
+  assert.deepEqual(fs.readdirSync(folder), []);
+});
+
 test("ffmpeg가 실제 트랙을 검사하고 자막 오류가 나도 영상·음성이 있으면 저장한다", async t => {
   const { EventEmitter } = require("node:events");
   const { execFile: run, execFileSync } = require("node:child_process");

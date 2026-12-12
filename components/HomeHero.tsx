@@ -21,6 +21,7 @@ interface HomeHeroProps {
   initialComparison?: { stageId?: string; start?: number };
   stages?: { media: HomeHeroProps["media"]; scenes: StageOption["scenes"] }[];
   reason?: string | null;
+  period?: string | null;
   media: {
     id: string;
     title: string;
@@ -69,7 +70,7 @@ function SceneLinkCopy({ href, label = "장면 링크 복사" }: { href: string;
 }
 
 /** 홈 맨 위 "오늘의 한 장" — 살짝 기운 큰 포토카드 위로 소리 없는 미리보기가 흐른다 */
-export default function HomeHero({ media: original, reason, stages = [], initiallyOpen = false, initialComparison }: HomeHeroProps) {
+export default function HomeHero({ media: original, reason, period, stages = [], initiallyOpen = false, initialComparison }: HomeHeroProps) {
   const toast = useToast();
   const [stageIndex, setStageIndex] = useState(() => stages.findIndex(option => option.media.id === initialComparison?.stageId) + 1);
   const [stageChanged, setStageChanged] = useState(false);
@@ -355,10 +356,10 @@ export default function HomeHero({ media: original, reason, stages = [], initial
           </Link>
           <FavoriteButton key={media.id} mediaId={media.id} initialFavorite={Boolean(media.isFavorite)} />
           {previewBlocked && autoplayPreview && !scenePickerOpen && (
-            <button type="button" className="btn btn-secondary btn-lg" onClick={() => {
+            <button type="button" className="btn btn-secondary btn-lg home-preview-retry" onClick={() => {
               const video = sleeveRef.current?.querySelector("video");
               if (video) void video.play().catch(() => toast("미리보기를 시작할 수 없습니다. ‘지금 보기’에서 재생해 주세요.", "error"));
-            }}>미리보기 재생</button>
+            }} aria-label="미리보기 재생" title="미리보기 재생"><Icon name="play" size={16} /><span>미리보기 재생</span></button>
           )}
           {!media.isExternal && compactPoints.length > 0 && (
             <button
@@ -373,7 +374,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
               }}
             >
               <Icon name={scenePickerOpen ? "chevronUp" : "film"} size={16} />
-              장면 미리보기
+              <span>장면 미리보기</span>
             </button>
           )}
         </div>
@@ -383,7 +384,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
             <StickerTags names={tags} max={HERO_TAGS} />
           </div>
         )}
-        {reason && !stage && <p className="home-hero-reason">{reason}</p>}
+        {reason && !stage && <p className="home-hero-reason">{period && <strong>{period} · </strong>}{reason}</p>}
 
       </div>
       <Link ref={sleeveRef} href={sceneHref ?? `/play/${media.id}`} prefetch={false} className="home-hero-sleeve" tabIndex={-1} aria-hidden="true"
@@ -417,6 +418,7 @@ export default function HomeHero({ media: original, reason, stages = [], initial
         <span className="home-hero-card">
           <span className="home-hero-favorite-stamp" aria-hidden="true"><Icon name="heart" size={17} fill="currentColor" /></span>
           <span className="home-hero-media">
+            {duration && sceneStart === null && <span className="home-mobile-duration">{duration}</span>}
             {thumb && <Image key={`photo-${media.id}`} src={thumb} alt="" fill unoptimized priority className="home-hero-img"
               onLoad={event => {
                 if (stageChanged) event.currentTarget.dataset.stageTransition = "true";

@@ -1,3 +1,4 @@
+import { moveToTrash } from "@/lib/trash-files";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { canEditMedia, getSessionUser, notFound, unauthorized } from "@/lib/api-auth";
@@ -59,9 +60,14 @@ export async function POST(req: Request) {
         await tx.media.updateMany({ where: { id: { in: editableIds } }, data: { personId } });
       });
       break;
-    case "delete":
-      await prisma.media.updateMany({ where: { id: { in: editableIds } }, data: { deletedAt: new Date() } });
-      break;
+    case "delete": {
+      const deletedAt = await moveToTrash(editable);
+      return NextResponse.json({
+        applied: editable.length,
+        skipped,
+        trashed: editableIds.map(id => ({ id, deletedAt })),
+      });
+    }
     case "redownload": {
       // 원본 주소가 있고 아직 대기열에 없는 영상만 "다시 받기" 작업으로 넣는다
       const quality = QUALITY_OPTIONS.some(o => o.value === text) ? text : "best";

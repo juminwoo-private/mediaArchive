@@ -38,11 +38,12 @@ export async function hasLowQualityAsync(filePath: string | null | undefined): P
 }
 
 /** 720p 사본이 없으면 만들기를 대기열에 넣는다 */
-export function requestLowQuality(media: TranscodeMedia): LowQualityStatus {
+export function requestLowQuality(media: TranscodeMedia, retry = false): LowQualityStatus {
   if (hasLowQuality(media.filePath)) return "ready";
   const videoPath = media.filePath ? resolveMediaPath(media.filePath) : "";
   const ffmpeg = findFfmpeg();
   if (!videoPath || AUDIO_EXTENSIONS.has(path.extname(videoPath).toLowerCase()) || !fs.existsSync(videoPath) || !ffmpeg) return "unavailable";
+  if (retry) state.skipped.delete(media.id);
   if (state.skipped.has(media.id)) return "unavailable";
   if (state.pending.has(media.id)) return "pending";
 

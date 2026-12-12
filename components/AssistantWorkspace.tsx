@@ -394,7 +394,7 @@ export default function AssistantWorkspace({ examples, geminiConfigured, isLogge
             maxLength={400}
             value={prompt}
             onChange={e => setPrompt(e.target.value)}
-            placeholder="예: 아직 안 본 4K 직캠 인기순으로 모아주고 플레이리스트 만들어줘"
+            placeholder="예: 안 본 4K 직캠을 인기순으로"
             className={styles.promptInput}
             disabled={loading || mutating}
           />

@@ -23,7 +23,21 @@
 .modes button { min-width: 3.8rem; cursor: pointer; }
 .panel { box-shadow: var(--card-shadow); }
 
+.artGlow {
+  position: absolute;
+  inset: 12% 6% 12% auto;
+  width: 61%;
+  height: 76%;
+  opacity: .16;
+  filter: blur(48px) saturate(1.35);
+  object-fit: cover;
+  pointer-events: none;
+  z-index: -1;
+}
 .stage {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
   display: grid;
   grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
   align-items: center;

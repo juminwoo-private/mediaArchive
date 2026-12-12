@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
+import { useTrashUndo } from "@/lib/use-trash-undo";
 import Image from "next/image";
 import Link from "next/link";
 import Icon from "@/components/Icon";
@@ -36,6 +37,7 @@ interface MediaItem {
 export default function EditMediaForm({ media, isAdmin = false }: { media: MediaItem; isAdmin?: boolean }) {
   const router = useRouter();
   const toast = useToast();
+  const toastTrash = useTrashUndo();
   const { persons, tagNames } = useTaxonomy({ withImages: true });
   const id = media.id;
 
@@ -184,7 +186,10 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
         headers: { "ngrok-skip-browser-warning": "true" }
       });
       if (res.ok) {
-        window.location.replace("/");
+        const data = await res.json();
+        toastTrash("영상을 휴지통으로 이동했습니다.", data.trashed);
+        router.replace("/");
+        router.refresh();
       } else {
         const data = await res.json().catch(() => ({}));
         setDeleteError(data.error || `삭제에 실패했습니다. (${res.status})`);

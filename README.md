@@ -1,5 +1,11 @@
 # Media Archive
 
+## 평소에 서버 열기
+
+이 PC의 `D:\mediaArchive`에서 처음 실행하거나 코드를 업데이트한 뒤에는 `npm run build`를 실행합니다. 빌드가 끝나면 탐색기에서 `start-production.bat`을 두 번 누르거나 터미널에서 `npm start`를 실행하고 [Media Archive](http://localhost:7788)를 엽니다. 실행 창에서 `Ctrl+C`를 누르면 서버가 종료됩니다.
+
+운영 서버는 프로젝트의 환경 설정과 기존 라이브러리를 사용합니다. 접속 포트는 기본 7788이며 `PORT` 설정이 있으면 그 값을 사용합니다. 해당 포트가 사용 중이면 기존 서버를 종료한 뒤 다시 실행하세요. 코드 수정과 자동 반영이 필요할 때는 아래 개발 서버를 사용하세요.
+
 ## 개발·데이터 설정
 
 현재 PC의 개발 폴더는 `D:\mediaArchive`, 실제 DB·사진·번역 도구는 `D:\MediaArchiveData`를 사용합니다. `.env`의 데이터 경로를 확인한 후 `npm run dev`로 실행합니다. 접속 주소는 `http://localhost:7788`입니다. 같은 DB를 쓰는 중복 서버는 시작을 거부합니다. 새 PC에서는 의존성 설치·환경 변수 설정·DB 초기화가 필요하므로 [새 설치·데이터 이전·복구 안내](docs/data-and-runtime.md)를 먼저 확인하세요.
@@ -29,26 +35,6 @@
 ## 자동 번역 자막
 
 영어·일본어·중국어 영상은 재생 화면 툴바의 **번역 자막 만들기**로 이 PC 그래픽카드(whisper.cpp)가 받아쓰고 Gemini가 한국어로 번역한 자막을 볼 수 있습니다. 지금 보는 위치부터 만들어 번역되는 대로 자막이 나타납니다. 실행 폴더 `.env`에 `WHISPER_DIR`와 Gemini 설정이 필요합니다. [동작 방식 및 설정](docs/auto-subtitles.md)
-
-## Getting Started
-
-First, run the development server:
-
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
-
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
 ## Learn More
 

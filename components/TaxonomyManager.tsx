@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import PersonCollection from "@/components/PersonCollection";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Icon, { type IconName } from "@/components/Icon";
@@ -16,7 +17,7 @@ const KIND_INFO: Record<Kind, { title: string; icon: IconName; api: string; filt
     title: "인물", icon: "user", api: "/api/persons", filterParam: "person",
     mergeHint: "다른 인물과 같은 이름으로 바꾸면 두 항목이 하나로 합쳐집니다.",
     emptyText: "등록된 인물이 없습니다.",
-    deleteNote: "영상은 남고 인물 지정만 해제됩니다.",
+    deleteNote: "영상은 남고 인물 지정 및 자동 수집 설정이 해제됩니다.",
   },
   tag: {
     title: "태그", icon: "tag", api: "/api/tags", filterParam: "tag",
@@ -56,6 +57,22 @@ function TaxonomySection({ kind, items, onChanged }: { kind: Kind; items: Taxono
   const [editName, setEditName] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const [newPerson, setNewPerson] = useState<string | null>(null);
+  const [selected, setSelected] = useState<TaxonomyItem | null>(null);
+  const [overview, setOverview] = useState<Record<string, { enabled: boolean; waiting: number }>>({});
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (kind !== "person") return;
+    const controller = new AbortController();
+    fetch("/api/manage/person-collection", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "overview" }), signal: controller.signal,
+    }).then(res => res.ok ? res.json() : []).then(rows => {
+      if (!controller.signal.aborted) setOverview(Object.fromEntries(rows.map((row: { id: string }) => [row.id, row])));
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [kind, revision]);
 
   const keyword = query.trim().toLowerCase();
   const visible = [...items]
@@ -112,9 +129,31 @@ function TaxonomySection({ kind, items, onChanged }: { kind: Kind; items: Taxono
             <span className="count-pill">{items.length}</span>
           </h2>
           <p className="card-desc">{info.mergeHint}</p>
+          {kind === "person" && <p className="card-desc">자동 수집을 눌러 기준일 이후의 YouTube 영상을 등록할 수 있습니다.</p>}
         </div>
+        {kind === "person" && (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setNewPerson("")}>
+            <Icon name="plus" size={16} />인물 추가
+          </button>
+        )}
       </div>
       <div className="card-body">
+        {newPerson !== null && (
+          <form className="collection-create" onSubmit={async event => {
+            event.preventDefault();
+            if (busy || !newPerson.trim()) return;
+            const person = await send("/api/manage/person-collection", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "create", name: newPerson }),
+            });
+            if (person) { setQuery(""); setNewPerson(null); setSelected(person); }
+          }}>
+            <input className="input-field" required maxLength={100} aria-label="추가할 인물 이름" placeholder="인물 이름"
+              value={newPerson} onChange={e => setNewPerson(e.target.value)} />
+            <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>추가 후 수집 설정</button>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setNewPerson(null)}>취소</button>
+          </form>
+        )}
         {items.length > 8 && (
           <div className="input-group">
             <Icon name="search" size={16} className="input-icon" />
@@ -166,6 +205,15 @@ function TaxonomySection({ kind, items, onChanged }: { kind: Kind; items: Taxono
                     </Link>
                     <span className="count-pill" aria-label={`영상 ${item.count}개`}>{item.count}</span>
                     <span className="bulk-spacer" />
+                    {kind === "person" && (
+                      <button type="button" className="btn btn-sm collection-toggle"
+                        data-enabled={overview[item.id]?.enabled || undefined}
+                        aria-label={item.name + " YouTube 자동 수집 설정"}
+                        title="YouTube 자동 수집 설정 및 후보 검토" onClick={() => setSelected(item)}>
+                        {overview[item.id]?.enabled ? "수집 중" : overview[item.id] ? "정지됨" : "자동 수집"}
+                        {!!overview[item.id]?.waiting && <span>{overview[item.id].waiting}</span>}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="icon-btn icon-btn-sm"
@@ -191,6 +239,9 @@ function TaxonomySection({ kind, items, onChanged }: { kind: Kind; items: Taxono
           </ul>
         )}
       </div>
+      {selected && <PersonCollection key={selected.id} person={selected}
+        close={() => { setSelected(null); setRevision(n => n + 1); }}
+        changed={() => { setRevision(n => n + 1); void onChanged(); router.refresh(); }} />}
     </section>
   );
 }

@@ -12,8 +12,9 @@ const isDriveRoot = (value: string) => !isNetworkPath(value) && path.parse(value
 export async function GET() {
   if ((await getSessionUser())?.role !== "ADMIN") return forbidden("관리자만 설정을 확인할 수 있습니다");
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const settings = await (prisma as any).settings.findMany();
+    const settings = await prisma.settings.findMany({
+      where: { NOT: [{ key: { startsWith: "TRASH_" } }, { key: { startsWith: "INTEGRITY:" } }] },
+    });
     const config: Record<string, string> = {};
     for (const s of settings) {
       config[s.key] = s.value;

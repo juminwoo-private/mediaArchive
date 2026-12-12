@@ -111,8 +111,9 @@
 }
 
 .feed :global(.media-card-footer) {
-  justify-content: flex-start;
-  gap: 0.3rem;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 0;
   padding-top: 0.25rem;
   border-top: 1px solid var(--border);
 }
@@ -141,7 +142,23 @@
 }
 
 .feed :global(.media-card-footer) :global(.media-visibility-button) {
-  margin-inline-start: auto;
+  position: relative;
+}
+
+.feed :global(.visibility-hint) {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  right: 0;
+  width: 128px;
+  padding: .45rem;
+  background: #20212a;
+  color: white;
+  border-radius: 6px;
+  font-size: .75rem;
+  line-height: 1.45;
+  white-space: normal;
+  word-break: keep-all;
+  pointer-events: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -158,19 +175,274 @@
     transition: transform 0.35s var(--ease-out);
   }
 
-  .feed:hover :global(.media-card-img) {
+  .feed :global(.media-card-thumb:hover) :global(.media-card-img) {
     transform: scale(1.04);
   }
 }
 
-@media (pointer: coarse) {
-  .feed :global(.media-card-footer) {
-    gap: 0.5rem;
-  }
-
-  .feed :global(.glass-icon-btn),
-  .feed :global(.media-visibility-button) {
+@media (pointer: coarse), (max-width: 640px) {
+  .feed :global(.glass-icon-btn) {
     min-width: 44px;
     min-height: 44px;
+  }
+  .feed :global(.media-card-footer) :global(.glass-icon-btn) {
+    min-width: 0;
+    width: 44px;
+    flex-shrink: 1;
+  }
+}
+@media (max-width: 640px) {
+  .feed:not(.borderless) :global(.media-card-footer) { margin-inline: -.6rem; }
+}
+
+.titleRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.3rem;
+}
+
+.titleRow :global(.media-card-title-link) {
+  flex: 1;
+  min-width: 0;
+}
+
+.detailToggle,
+.detailClose {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.detailToggle {
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.detailToggle:hover,
+.detailToggle:focus-visible {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--foreground);
+}
+
+.detailTriggerThumb {
+  -webkit-touch-callout: none;
+}
+
+.storageBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.12rem 0.35rem;
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.storageBadge[data-storage="backup"] {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
+.storageBadge:is([data-storage="missing"], [data-storage="offline"]) {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.detailPanel {
+  position: fixed;
+  z-index: 210;
+  width: min(420px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  color: var(--foreground);
+  box-shadow: var(--shadow-lg), 0 10px 38px rgb(0 0 0 / 24%);
+}
+
+@media (max-width: 640px) {
+  .detailPanel {
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    box-shadow: 0 -10px 50px rgb(0 0 0 / 20%);
+  }
+}
+
+.detailPlayArea {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+.detailMedia {
+  position: relative;
+  isolation: isolate;
+  aspect-ratio: 16 / 9;
+  max-height: 46dvh;
+  overflow: hidden;
+  background: var(--media-bg);
+}
+
+.detailImage,
+.detailMedia .detailPreview {
+  object-fit: cover;
+}
+
+.detailMedia[data-portrait] :is(.detailImage, .detailPreview) {
+  object-fit: contain;
+}
+
+.detailFallback {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  color: var(--text-secondary);
+}
+
+.detailClose {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 3;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-color: rgb(255 255 255 / 28%);
+  background: rgb(10 14 26 / 80%);
+  color: white;
+}
+
+.detailClose:hover {
+  background: rgb(10 14 26 / 96%);
+}
+
+.detailDuration,
+.detailSource {
+  position: absolute;
+  bottom: 0.55rem;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.45rem;
+  border-radius: 0.35rem;
+  background: rgb(10 14 26 / 80%);
+  color: white;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.detailDuration {
+  right: 0.55rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.detailSource {
+  left: 0.55rem;
+}
+
+.detailBody {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.85rem;
+}
+
+.detailActions,
+.detailFacts,
+.detailPerson,
+.detailDate {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.detailActions,
+.detailFacts {
+  flex-wrap: wrap;
+}
+
+.detailTitle,
+.detailStage {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.detailTitle {
+  font-size: 1.04rem;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+.detailStage,
+.detailDate {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+.detailPerson {
+  max-width: 100%;
+  color: var(--foreground);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.detailPerson span:last-child {
+  overflow-wrap: anywhere;
+}
+
+.detailAvatar:global(.avatar) {
+  flex: 0 0 auto;
+  width: 2.2rem;
+  height: 2.2rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .detailPanel {
+    animation: detail-in 160ms var(--ease-out);
+  }
+
+  @keyframes detail-in {
+    from {
+      opacity: 0;
+      transform: scale(0.98);
+    }
+
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+}
+
+@media (pointer: coarse) {
+  .detailToggle,
+  .detailClose,
+  .detailActions :global(.btn) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .detailToggle {
+    margin-block-start: -0.35rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global(.media-card).card,
+  :global(.media-card).card:hover,
+  .card:hover :is(:global(.media-card-thumb), :global(.media-card-img)) {
+    transform: none;
+    transition: none;
   }
 }

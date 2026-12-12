@@ -6,11 +6,20 @@
 
 .hero {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 0.8rem;
   padding: 1.35rem 1.4rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   background: radial-gradient(120% 140% at 0% 0%, rgba(var(--primary-rgb), 0.12), transparent 60%), var(--surface-1);
+}
+
+.hero > *,
+.heroTop > *,
+.promptActions {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .heroTop {
@@ -87,7 +96,9 @@
 }
 
 .promptInput {
-  flex: 1 1 280px;
+  flex: 1 1 17.5rem;
+  box-sizing: border-box;
+  max-width: 100%;
   min-width: 0;
   min-height: 44px;
   padding: 0.55rem 0.95rem;
@@ -390,7 +401,14 @@
     padding: 1rem;
   }
 
+  .promptForm {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+
   .promptInput {
+    width: 100%;
     font-size: 16px;
   }
 
@@ -398,8 +416,9 @@
     width: 100%;
   }
 
-  .promptActions .btn {
-    flex: 1;
+  .promptActions > button {
+    flex: 1 1 7rem;
+    min-height: 44px;
     justify-content: center;
   }
 

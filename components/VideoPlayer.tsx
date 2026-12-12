@@ -8,7 +8,10 @@ import { formatDuration } from "@/lib/format-media";
 import LyricsPanel from "@/components/LyricsPanel";
 import MiniPlayerLyrics from "@/components/MiniPlayerLyrics";
 import { useMiniPlayerAccent } from "@/components/useMiniPlayerAccent";
-import { useUiTheme } from "@/lib/use-ui-theme";
+import { AmbientLevelSelect, AmbientLight, useAmbientLevel } from "@/components/PlayerCinema";
+import { usePlayerSwipe } from "@/components/MobilePlaybackControls";
+import PlaybackTabs, { openPlaybackPanel } from "@/components/PlaybackTabs";
+import "./local-compact.css";
 import SegmentMarkers, { type Marker } from "@/components/SegmentMarkers";
 import SceneBar from "@/components/SceneBar";
 import ChapterList from "@/components/ChapterList";
@@ -62,6 +65,7 @@ export interface VideoPlayerProps {
   hasSourceUrl?: boolean;
   /** 탐색 막대 썸네일 미리보기. 없으면 처음 재생할 때 서버에 만들어 달라고 한다 */
   preview?: PreviewInfo | null;
+  bookmarkUserId?: string;
   /** 이 시각(초)부터 재생 (검색 결과의 장면 링크 ?t=). 있으면 이어보기 위치보다 먼저 */
   startAt?: number;
   shareScene?: { title: string; origin?: string };
@@ -81,6 +85,10 @@ export interface VideoPlayerProps {
   onPlaybackChange?: (id: string, playing: boolean, listQuery?: string) => void;
   /** 작은 창에서 다음 영상이 유튜브일 때 부름: 재생 화면으로 옮기지 않고 공통 플레이어가 작은 창에서 바로 튼다 (fromId = 이 플레이어의 mediaId) */
   onMiniLinkTarget?: (fromId: string, item: QueueWindowItem, queue: NonNullable<VideoPlayerProps["queue"]>) => void;
+  hasQueuedNext?: boolean;
+  takeQueuedNext?: (fromId: string) => QueueWindowItem | undefined;
+  onMinimize?: () => void;
+  onRestoreMini?: () => boolean;
   /** 작은 창이 재생 목록 정보만으로 만든 플레이어 (가사·구간·챕터 없음). 재생 화면에 붙어 이 값이 빠지면 받은 값으로 맞춘다 */
   queueOnly?: boolean;
   /** 영상·장면 막대 바로 아래에 둘 제목·정보·버튼 묶음 (재생 페이지가 만들어 넘김, 작은 창에선 숨김) */
@@ -164,6 +172,14 @@ const subscribeCoarse = (onChange: () => void) => {
   return () => query.removeEventListener("change", onChange);
 };
 const isCoarsePointer = () => matchMedia(COARSE_QUERY).matches;
+const COMPACT_QUERY = "(max-width: 768px)";
+const subscribeCompactPlayer = (onChange: () => void) => {
+  const query = matchMedia(COMPACT_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+};
+const isCompactPlayer = () => matchMedia(COMPACT_QUERY).matches;
+const PLAY_MODE_ICONS = { off: "square", sequential: "listVideo", repeat: "rotateCw", shuffle: "shuffle" } as const;
 
 // 재생 속도·음량·자동 다음 재생 설정은 브라우저에 기억한다 (저장소를 쓸 수 없으면 기본값)
 function loadPrefs(): PlayerPrefs {
@@ -210,7 +226,7 @@ const SHORTCUTS: [string, string][] = [
 // TypeScript 기본 타입에 아직 없는 Media Session 동작 (크롬 계열 자동 화면 속 화면)
 const ENTER_PIP_ACTION = "enterpictureinpicture" as string as MediaSessionAction;
 
-export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], hasSourceUrl = false, preview = null, startAt, shareScene, lowQualityReady = false, originalQuality = "", outfits = NO_OUTFITS, isLocalVideo = true, outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, pauseForShorts = false, onPlaybackChange, onMiniLinkTarget, queueOnly = false, header }: VideoPlayerProps) {
+export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], hasSourceUrl = false, preview = null, bookmarkUserId, startAt, shareScene, lowQualityReady = false, originalQuality = "", outfits = NO_OUTFITS, isLocalVideo = true, outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, pauseForShorts = false, onPlaybackChange, onMiniLinkTarget, hasQueuedNext, takeQueuedNext, onMinimize, onRestoreMini, queueOnly = false, header }: VideoPlayerProps) {
   const router = useRouter();
   const frameRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<HTMLDivElement>(null);
@@ -245,7 +261,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const [segments, setSegments] = useState(markers);
   const [chapterList, setChapterList] = useState(chapters);
   const showSegments = canEditMarkers || segments.length > 0;
-  const showSceneBar = segments.length > 0 || chapterList.length > 0 || Boolean(preview);
+  const showSceneBar = segments.length > 0 || chapterList.length > 0 || Boolean(preview) || (!mini && Boolean(bookmarkUserId));
 
   const [isMuted, setIsMuted] = useState(true);
   const [playing, setPlaying] = useState(false);
@@ -292,6 +308,10 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   // 화면 속 화면은 지원하는 브라우저에서만 버튼을 보인다 (서버 렌더링 때는 없음)
   const pipSupported = useSyncExternalStore(subscribeNothing, () => document.pictureInPictureEnabled === true || documentPip() !== undefined, () => false);
   const touchDevice = useSyncExternalStore(subscribeCoarse, isCoarsePointer, () => false);
+  const compactViewport = useSyncExternalStore(subscribeCompactPlayer, isCompactPlayer, () => false);
+  const compactPlayer = compactViewport && !mini;
+  const [compactSettingsOpen, setCompactSettingsOpen] = useState(false);
+  const compactSettingsId = `local-player-settings-${mediaId}`;
   // 휴대폰 일반 화면에서 영상을 누르면 잠깐 보이는 전용 전체 화면 버튼
   const [touchUi, setTouchUi] = useState(false);
   const touchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -311,8 +331,22 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     ? (inPlace.directUrl ?? `/api/stream?id=${encodeURIComponent(inPlace.id)}&type=video${inPlace.low ? "&q=720" : ""}`)
     : quality === null ? undefined : useLow ? `${src}&q=720` : src;
   const currentPoster = inPlace ? liveQueue?.items.find(item => item.id === currentId)?.poster : poster;
-  const { theme } = useUiTheme();
-  useMiniPlayerAccent(playerRef, videoRef, mini || theme.themeMode === "cinema", currentId, videoSrc, currentPoster);
+  useMiniPlayerAccent(playerRef, videoRef, mini, currentId, videoSrc, currentPoster);
+  const ambientLevel = useAmbientLevel();
+  const [artworkSource, setArtworkSource] = useState<string>();
+  const showArtwork = Boolean(videoSrc && artworkSource === videoSrc && currentPoster);
+  const cinema = theater && !mini && !pipActive && !fsUi && !nativeFullscreen;
+  const cinemaTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const revealCinemaControls = useCallback(() => {
+    const player = playerRef.current;
+    player?.removeAttribute("data-cinema-idle");
+    clearTimeout(cinemaTimer.current);
+    if (cinema && playing && player) cinemaTimer.current = setTimeout(() => player.setAttribute("data-cinema-idle", ""), 3200);
+  }, [cinema, playing]);
+  useEffect(() => {
+    revealCinemaControls();
+    return () => clearTimeout(cinemaTimer.current);
+  }, [revealCinemaControls]);
   // 화질을 바꿔 다시 불러올 때 보던 위치·재생 상태를 이어 가기 위해 기억한다
   const positionRef = useRef({ time: 0, playing: false, loaded: false });
   const stallsRef = useRef<number[]>([]);
@@ -360,7 +394,18 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     const panel = document.getElementById("outfit-panel") as HTMLDetailsElement | null;
     if (panel) {
       panel.open = true;
-      panel.scrollIntoView({ behavior: "smooth", block: "start" });
+      const scrollToPanel = () => {
+        const container = panel.closest<HTMLElement>('[data-play-panel="scenes"]');
+        if (container && container.scrollHeight > container.clientHeight) {
+          container.scrollBy({ top: panel.getBoundingClientRect().top - container.getBoundingClientRect().top, behavior: "smooth" });
+        } else panel.scrollIntoView({ behavior: "smooth", block: "start" });
+      };
+      if (compactPlayer) {
+        openPlaybackPanel("scenes");
+        requestAnimationFrame(scrollToPanel);
+      } else {
+        scrollToPanel();
+      }
     }
   };
 
@@ -887,7 +932,28 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (found) await playInPlace({ id: found.item.id, href: `/play/${found.item.id}${found.queue.listQuery}`, title: found.item.title }, found.queue);
   }, [playInPlace]);
 
+  const goQueuedNext = useCallback(() => {
+    if (pauseForShorts) return false;
+    const item = takeQueuedNext?.(currentIdRef.current);
+    if (!item) return false;
+    const target = { id: item.id, href: `/play/${encodeURIComponent(item.id)}`, title: item.title };
+    if (mini || fsUi || isAway(videoRef.current)) {
+      const items = [item, ...(liveQueue?.items.filter(entry => entry.id !== item.id) ?? [])];
+      void playInPlace(target, {
+        items,
+        listQuery: listQuery ?? "",
+        total: Math.max(items.length, liveQueue?.total ?? 0),
+        hasPrevBeyond: liveQueue?.hasPrevBeyond ?? false,
+        hasNextBeyond: liveQueue?.hasNextBeyond ?? false,
+      });
+    } else {
+      router.push(continuationHref(target.href));
+    }
+    return true;
+  }, [pauseForShorts, takeQueuedNext, mini, fsUi, liveQueue, listQuery, playInPlace, router]);
+
   const goNext = useCallback(() => {
+    if (goQueuedNext()) return;
     if (singleList) return void stepInFullList(playMode === "shuffle" ? "shuffle" : "next");
     const raw = upNext ?? (playMode === "shuffle" ? pickShuffle() ?? (mini ? sequentialTarget(true) : null) : sequentialTarget(mini));
     if (!raw) return;
@@ -898,7 +964,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     } else {
       router.push(continuationHref(raw.href));
     }
-  }, [singleList, stepInFullList, upNext, playMode, pickShuffle, sequentialTarget, resolveBoundaryTarget, router, mini, fsUi, playInPlace]);
+  }, [goQueuedNext, singleList, stepInFullList, upNext, playMode, pickShuffle, sequentialTarget, resolveBoundaryTarget, router, mini, fsUi, playInPlace]);
 
   const goPrevious = useCallback(() => {
     if (singleList) return void stepInFullList("prev");
@@ -906,7 +972,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   }, [singleList, stepInFullList, previousTarget, playInPlace]);
 
   // 문서 화면 속 화면 버튼과 기본 화면 속 화면·OS 미디어 조작에 같은 대기열을 사용한다.
-  const hasNextTarget = playMode === "shuffle" ? shuffleItems.length > 0 || (mini && Boolean(sequentialTarget(true))) : Boolean(sequentialTarget(mini));
+  const hasNextTarget = hasQueuedNext || (playMode === "shuffle" ? shuffleItems.length > 0 || (mini && Boolean(sequentialTarget(true))) : Boolean(sequentialTarget(mini)));
   const canSkipPrevious = !pauseForShorts && (singleList || Boolean(previousTarget));
   const canSkipNext = !pauseForShorts && (singleList || hasNextTarget);
   const miniNextLabel = singleList ? "다음 곡 재생" : !liveQueue?.hasNextBeyond && liveQueue?.items.at(-1)?.id === currentId && (playMode !== "shuffle" || liveQueue.items.length === 1) ? "처음 곡으로 돌아가기" : "다음 곡 재생";
@@ -1066,6 +1132,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const handleLoadedMetadata = () => {
     const video = videoRef.current;
     if (!video) return;
+    setArtworkSource(video.videoWidth === 0 ? videoSrc : undefined);
     setDuration(Number.isFinite(video.duration) ? video.duration : undefined);
     // 새 영상을 불러오면 재생 속도가 기본값으로 돌아가므로 다시 맞춘다
     video.playbackRate = speed;
@@ -1185,6 +1252,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       }
       return;
     }
+    if (goQueuedNext()) return;
     if (singleList && (playMode === "sequential" || playMode === "shuffle")) {
       void stepInFullList(playMode === "shuffle" ? "shuffle" : "next");
       return;
@@ -1265,6 +1333,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   ) : null;
 
   const returnToVideo = async () => {
+    if (!inPlace && onRestoreMini?.()) return;
     const video = videoRef.current;
     if (inPlace && trackProgress && video && Number.isFinite(video.duration) && video.duration > 0) {
       await fetch(`/api/progress/${inPlace.id}`, { method: "POST", body: JSON.stringify({ position: video.currentTime, duration: video.duration }) }).catch(() => {});
@@ -1272,13 +1341,110 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     router.push(inPlace?.href ?? `/play/${mediaId}${listQuery ?? ""}`);
   };
 
+  const swipeEnabled = touchDevice && !mini && !pipActive && !fsUi && !nativeFullscreen;
+  const playerSwipe = usePlayerSwipe({
+    enabled: swipeEnabled,
+    previous: () => { if (canSkipPrevious) goPrevious(); },
+    next: () => { if (canSkipNext) goNext(); },
+    minimize: onMinimize,
+  });
+  const playModeOptions = (Object.keys(PLAY_MODES) as PlayMode[]).map(mode => {
+    const unavailable = (mode === "sequential" && !sequentialTarget(mini)) || (mode === "shuffle" && !shuffleItems.length);
+    return <option key={mode} value={mode} disabled={unavailable}>{PLAY_MODES[mode]}{unavailable ? (mode === "sequential" ? " (다음 영상 없음)" : " (목록 없음)") : ""}</option>;
+  });
+
+  const sceneOverview = (<>
+      <TranscriptPanel mediaId={mediaId} currentTime={currentTime} onSeek={seekTo} onChanged={() => void auto.refresh()} />
+
+      {(showSceneBar || reactions.buckets.length > 0 || outfitList.length > 0) && duration ? (
+        <SceneBar
+          bookmarkKey={bookmarkUserId ? `${bookmarkUserId}:${currentId}` : undefined}
+          duration={duration}
+          currentTime={currentTime}
+          chapters={chapterList}
+          segments={segments}
+          preview={preview}
+          reactions={reactions.buckets}
+          outfits={outfitList}
+          onSeek={sec => {
+            reactions.showAt(sec);
+            seekTo(sec);
+          }}
+        />
+      ) : null}
+  </>);
+  const sceneExtras = (<>
+      {!mini && !inPlace && (
+        <ReactionBar
+          buckets={reactions.buckets}
+          total={reactions.total}
+          duration={duration ?? 0}
+          currentTime={currentTime}
+          showOverlay={reactions.showOverlay}
+          sending={reactions.sending}
+          onToggleOverlay={() => reactions.setShowOverlay(v => !v)}
+          onStamp={emoji => void reactions.stamp(emoji, videoRef.current?.currentTime ?? currentTime)}
+          onSeek={sec => {
+            reactions.showAt(sec);
+            seekTo(sec);
+          }}
+        />
+      )}
+
+      <ChapterList
+        mediaId={mediaId}
+        chapters={chapterList}
+        currentTime={currentTime}
+        canEdit={canEditMarkers}
+        duration={duration}
+        hasSourceUrl={hasSourceUrl}
+        getTime={() => videoRef.current?.currentTime ?? 0}
+        onJump={chapter => {
+          seekTo(chapter.startSec);
+          videoRef.current?.play().catch(() => {});
+        }}
+        onRemoved={id => setChapterList(list => list.filter(c => c.id !== id))}
+        onChaptersChange={setChapterList}
+      />
+
+      {showSegments && (
+        <SegmentMarkers
+          mediaId={mediaId}
+          markers={segments}
+          onChange={setSegments}
+          currentTime={currentTime}
+          canEdit={canEditMarkers}
+          getTime={() => videoRef.current?.currentTime ?? 0}
+          onPlay={playSegment}
+        />
+      )}
+
+      {!inPlace && parsedLyrics.text && showLyrics && <LyricsPanel mediaId={mediaId} lyrics={parsedLyrics} activeIndex={lyricIndex} offsetMs={offsetMs} savedOffsetMs={savedOffsetMs} canEdit={canEditLyrics} canAutoSync={isLocalVideo} onOffsetSaved={setSavedOffsetMs}
+        onOffsetChange={setOffsetMs} onSeek={seekTo} title={title} duration={duration} dirty={parsedLyrics.text !== savedLyrics}
+        onLyricsChange={value => { setLyricsDraft(value); setOffsetMs(0); }} onLyricsSaved={setSavedLyrics} onRevert={() => { setLyricsDraft(savedLyrics); setOffsetMs(savedOffsetMs); }} />}
+
+      {isLocalVideo && (
+        <OutfitPanel mediaId={mediaId} initialOutfits={outfitList} artist={outfitArtist} canEdit={canEditMarkers} aiConfigured={outfitAiConfigured} webConfigured={outfitWebConfigured} sourceConfigured={outfitSourceConfigured}
+          getTime={() => videoRef.current?.currentTime ?? 0} onSeek={time => { seekTo(time); videoRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }); }} onChange={setOutfitList} />
+      )}
+  </>);
+
   return (
-    <div ref={playerRef} className={`player${theater ? " is-theater" : ""}`}>
-      <div className={`video-frame${pseudoFullscreen ? " is-pseudo-fullscreen" : ""}`} ref={frameRef} data-caption-bg={captionBg} onPointerDown={fsUi ? handleFsPointerDown : touchDevice ? revealTouchUi : undefined} onPointerMove={fsUi ? handleFsPointerMove : undefined}>
+    <div ref={playerRef} className={`player${compactPlayer ? " local-player-compact" : ""}${theater ? " is-theater" : ""}${cinema ? " is-cinema" : ""}`}
+      onPointerMove={cinema ? revealCinemaControls : undefined} onPointerDown={cinema ? revealCinemaControls : undefined}>
+      <div className="cinema-video-stage">
+      {!mini && !pipActive && !fsUi && !nativeFullscreen && <AmbientLight level={ambientLevel} videoRef={videoRef} src={videoSrc} poster={currentPoster} />}
+      <div className={`video-frame${pseudoFullscreen ? " is-pseudo-fullscreen" : ""}${swipeEnabled ? " has-playback-swipe" : ""}`} ref={frameRef} data-caption-bg={captionBg}
+        onPointerDown={event => {
+          playerSwipe.onPointerDown(event);
+          if (fsUi) handleFsPointerDown(event);
+          else if (touchDevice) revealTouchUi();
+        }}
+        onPointerUp={playerSwipe.onPointerUp} onPointerCancel={playerSwipe.onPointerCancel} onPointerMove={fsUi ? handleFsPointerMove : undefined}>
         {/* 기본 재생 막대의 전체 화면 버튼(음량 오른쪽)은 <video>만 키운다. 그때 넘기기·가사는 아래 .player-fs-layer를 맨 위 층으로 띄워 보인다(fullscreenchange 처리).
             틀이 전체 화면(창 크기 포함)일 때는 그 버튼이 다시 <video>만 키우므로 숨기고 오른쪽 위 끝내기 버튼을 쓴다 */}
         {/* 문서 화면 속 화면 창으로 <video>만 옮겼다 돌려놓는 자리 (React가 그리는 다른 요소와 섞이지 않게 따로 둔다) */}
-        <div className="video-host" ref={videoHostRef}>
+        <div className={`video-host${showArtwork ? " has-cinema-artwork" : ""}`} ref={videoHostRef}>
         <video
           ref={videoRef}
           className="video-el"
@@ -1290,6 +1456,11 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           src={videoSrc}
           poster={currentPoster}
           onLoadedMetadata={handleLoadedMetadata}
+          onResize={event => {
+            if (event.currentTarget.readyState >= HTMLMediaElement.HAVE_METADATA) {
+              setArtworkSource(event.currentTarget.videoWidth === 0 ? videoSrc : undefined);
+            }
+          }}
           onTimeUpdate={handleTimeUpdate}
           onSeeking={handleSeeking}
           onSeeked={() => setCurrentTime(videoRef.current?.currentTime ?? 0)}
@@ -1320,6 +1491,10 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           {!inPlace && parsedLyrics.cues.length > 0 && <track ref={lyricTrackRef} kind="captions" label="가사" />}
         </video>
         </div>
+        {showArtwork && !docPip && (
+          // eslint-disable-next-line @next/next/no-img-element -- Artwork follows the currently playing file.
+          <img className="cinema-artwork" src={currentPoster} alt="" />
+        )}
 
         {isMuted && (
           <button type="button" onClick={toggleMute} className="unmute-btn" title="소리 켜기 (M)">
@@ -1411,6 +1586,33 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           </div>
         )}
       </div>
+      </div>
+
+      {compactPlayer && <>
+        {header}
+        <div className="local-player-controls" role="group" aria-label="재생">
+          <button type="button" className="btn btn-ghost" onClick={goPrevious} disabled={!canSkipPrevious} aria-label="이전 영상">
+            <Icon name="skipBack" size={20} />
+          </button>
+          <button type="button" className="btn btn-primary" onClick={togglePlay} aria-label={playing ? "일시 정지" : "재생"}>
+            <Icon name={playing ? "pause" : "play"} size={20} />
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={goNext} disabled={!canSkipNext} aria-label={playMode === "shuffle" ? "랜덤 영상" : "다음 영상"}>
+            <Icon name="skipForward" size={20} />
+          </button>
+          <label className="btn btn-ghost local-player-mode">
+            <Icon name={PLAY_MODE_ICONS[playMode]} size={20} />
+            <select aria-label="재생 순서" value={playMode} onChange={event => changePlayMode(event.target.value as PlayMode)}>
+              {playModeOptions}
+            </select>
+          </label>
+          <button type="button" className="btn btn-ghost" onClick={() => setCompactSettingsOpen(open => !open)}
+            aria-label="재생 설정" aria-expanded={compactSettingsOpen} aria-controls={`${compactSettingsId} ${compactSettingsId}-seek`}>
+            <Icon name="settings" size={20} />
+          </button>
+        </div>
+        <PlaybackTabs mediaId={mediaId} hasLyrics={!!parsedLyrics.text && showLyrics} setSettingsOpen={setCompactSettingsOpen} />
+      </>}
 
       {mini && !inPlace && showLyrics && parsedLyrics.cues.length > 0 && <MiniPlayerLyrics cue={parsedLyrics.cues[lyricIndex]} />}
       {docPip && createPortal(
@@ -1438,25 +1640,28 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         <button type="button" className="icon-btn" onClick={() => { closingRef.current = true; saveProgress(true); onCloseMini?.(); }} aria-label="재생 종료"><Icon name="x" size={18} /></button>
       </div>}
 
-      <div className="player-seek-row" role="group" aria-label="앞뒤로 넘기기">
+      <div className="player-seek-row" role="group" aria-label="앞뒤로 넘기기"
+        id={compactPlayer ? `${compactSettingsId}-seek` : undefined} hidden={compactPlayer && !compactSettingsOpen}>
         {seekButtons}
       </div>
 
-      <div className="player-toolbar">
+      <div className="player-toolbar" id={compactPlayer ? compactSettingsId : undefined} hidden={compactPlayer && !compactSettingsOpen}>
         <div className="player-toolbar-row" role="group" aria-label="재생">
-          <span className="player-toolbar-label">재생</span>
+          <span className="player-toolbar-label">{compactPlayer ? "재생 설정" : "재생"}</span>
           <div className="player-toolbar-actions">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={goPrevious} disabled={!previousTarget}>
-              <Icon name="skipBack" size={15} />이전
-            </button>
-            <button type="button" className="btn btn-primary btn-sm player-play-action" onClick={togglePlay}>
-              <Icon name={playing ? "pause" : "play"} size={15} />{playing ? "일시 정지" : "재생"}
-            </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={goNext} disabled={!hasNextTarget}
-              title="다음 영상 (Shift+N)">
-              <Icon name="skipForward" size={15} />{playMode === "shuffle" ? "랜덤" : "다음"}
-            </button>
-            {shareScene && !inPlace && <ShareSceneButton mediaId={mediaId} {...shareScene} getTime={() => videoRef.current?.currentTime ?? 0} />}
+            {!compactPlayer && <>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={goPrevious} disabled={!previousTarget}>
+                <Icon name="skipBack" size={15} />이전
+              </button>
+              <button type="button" className="btn btn-primary btn-sm player-play-action" onClick={togglePlay}>
+                <Icon name={playing ? "pause" : "play"} size={15} />{playing ? "일시 정지" : "재생"}
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={goNext} disabled={!hasNextTarget}
+                title="다음 영상 (Shift+N)">
+                <Icon name="skipForward" size={15} />{playMode === "shuffle" ? "랜덤" : "다음"}
+              </button>
+            </>}
+            {shareScene && !inPlace && <ShareSceneButton mediaId={mediaId} {...shareScene} videoOnlyLink={isLocalVideo} getTime={() => videoRef.current?.currentTime ?? 0} />}
             {!mini && !inPlace && isLocalVideo && <FourCutExporter key={currentId} mediaId={mediaId} videoRef={videoRef} title={title ?? ""} artist={outfitArtist} />}
             <label className="player-control">
               <span className="sr-only">재생 속도</span>
@@ -1464,15 +1669,12 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
                 {SPEEDS.map(s => <option key={s} value={s}>{s === 1 ? "보통 속도" : `${s}x`}</option>)}
               </select>
             </label>
-            <label className="player-control">
+            {!compactPlayer && <label className="player-control">
               <span className="sr-only">재생 순서</span>
               <select className="input-field player-select" value={playMode} onChange={e => changePlayMode(e.target.value as PlayMode)} title="영상이 끝난 뒤: 멈춤 · 순차 · 반복 · 랜덤">
-                {(Object.keys(PLAY_MODES) as PlayMode[]).map(mode => {
-                  const unavailable = (mode === "sequential" && !sequentialTarget(mini)) || (mode === "shuffle" && !shuffleItems.length);
-                  return <option key={mode} value={mode} disabled={unavailable}>{PLAY_MODES[mode]}{unavailable ? (mode === "sequential" ? " (다음 영상 없음)" : " (목록 없음)") : ""}</option>;
-                })}
+                {playModeOptions}
               </select>
-            </label>
+            </label>}
           </div>
         </div>
         <div className="player-toolbar-row" role="group" aria-label="자막 및 화면">
@@ -1500,7 +1702,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
               </label>
             )}
             <button type="button" className="btn btn-ghost btn-sm" onClick={toggleFullscreen} title="전체 화면 (F)"><Icon name="square" size={16} />전체 화면</button>
-            <button type="button" className="btn btn-ghost btn-sm hide-mobile" aria-pressed={theater} onClick={toggleTheater} title="극장 모드 (T)"><Icon name="theater" size={16} />극장 모드</button>
+            <button type="button" className="btn btn-ghost btn-sm" aria-pressed={theater} onClick={toggleTheater} title="극장 모드 (T)"><Icon name="theater" size={16} />극장 모드</button>
+            <AmbientLevelSelect level={ambientLevel} />
             {pipSupported && <button type="button" className="btn btn-ghost btn-sm" onClick={togglePip} title="화면 속 화면 (I)"><Icon name="pictureInPicture" size={16} />화면 속 화면</button>}
             <button type="button" className="btn btn-ghost btn-sm hide-mobile" aria-expanded={showHelp} onClick={() => setShowHelp(v => !v)} title="단축키 (?)">
               <Icon name="keyboard" size={16} />
@@ -1563,80 +1766,16 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       {auto.notice && <p className="player-auto-notice" role="status">{auto.notice}</p>}
       {auto.active && <p className="player-auto-notice" role="status">{auto.summary}</p>}
       {auto.ranges && <details className="player-auto-notice"><summary>받아쓰기 완료 구간</summary><p>{auto.ranges}</p></details>}
-      <TranscriptPanel mediaId={mediaId} currentTime={currentTime} onSeek={seekTo} onChanged={() => void auto.refresh()} />
-
-      {(showSceneBar || reactions.buckets.length > 0 || outfitList.length > 0) && duration ? (
-        <SceneBar
-          duration={duration}
-          currentTime={currentTime}
-          chapters={chapterList}
-          segments={segments}
-          preview={preview}
-          reactions={reactions.buckets}
-          outfits={outfitList}
-          onSeek={sec => {
-            reactions.showAt(sec);
-            seekTo(sec);
-          }}
-        />
-      ) : null}
-
-      {/* 서버에서 넘어온 요소라 목록 자식으로 두면 key 경고가 나므로 조각 하나로 감싼다 */}
-      {!mini && <>{header}</>}
-
-      {!mini && !inPlace && (
-        <ReactionBar
-          buckets={reactions.buckets}
-          total={reactions.total}
-          duration={duration ?? 0}
-          currentTime={currentTime}
-          showOverlay={reactions.showOverlay}
-          sending={reactions.sending}
-          onToggleOverlay={() => reactions.setShowOverlay(v => !v)}
-          onStamp={emoji => void reactions.stamp(emoji, videoRef.current?.currentTime ?? currentTime)}
-          onSeek={sec => {
-            reactions.showAt(sec);
-            seekTo(sec);
-          }}
-        />
-      )}
-
-      <ChapterList
-        mediaId={mediaId}
-        chapters={chapterList}
-        currentTime={currentTime}
-        canEdit={canEditMarkers}
-        duration={duration}
-        hasSourceUrl={hasSourceUrl}
-        getTime={() => videoRef.current?.currentTime ?? 0}
-        onJump={chapter => {
-          seekTo(chapter.startSec);
-          videoRef.current?.play().catch(() => {});
-        }}
-        onRemoved={id => setChapterList(list => list.filter(c => c.id !== id))}
-        onChaptersChange={setChapterList}
-      />
-
-      {showSegments && (
-        <SegmentMarkers
-          mediaId={mediaId}
-          markers={segments}
-          onChange={setSegments}
-          currentTime={currentTime}
-          canEdit={canEditMarkers}
-          getTime={() => videoRef.current?.currentTime ?? 0}
-          onPlay={playSegment}
-        />
-      )}
-
-      {!inPlace && parsedLyrics.text && showLyrics && <LyricsPanel mediaId={mediaId} lyrics={parsedLyrics} activeIndex={lyricIndex} offsetMs={offsetMs} savedOffsetMs={savedOffsetMs} canEdit={canEditLyrics} canAutoSync={isLocalVideo} onOffsetSaved={setSavedOffsetMs}
-        onOffsetChange={setOffsetMs} onSeek={seekTo} title={title} duration={duration} dirty={parsedLyrics.text !== savedLyrics}
-        onLyricsChange={value => { setLyricsDraft(value); setOffsetMs(0); }} onLyricsSaved={setSavedLyrics} onRevert={() => { setLyricsDraft(savedLyrics); setOffsetMs(savedOffsetMs); }} />}
-
-      {isLocalVideo && (
-        <OutfitPanel mediaId={mediaId} initialOutfits={outfitList} artist={outfitArtist} canEdit={canEditMarkers} aiConfigured={outfitAiConfigured} webConfigured={outfitWebConfigured} sourceConfigured={outfitSourceConfigured}
-          getTime={() => videoRef.current?.currentTime ?? 0} onSeek={time => { seekTo(time); videoRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }); }} onChange={setOutfitList} />
-      )}
+      {compactPlayer ? (
+        <div data-play-panel="scenes" className="local-player-scenes">
+          {sceneOverview}
+          {sceneExtras}
+        </div>
+      ) : <>
+        {sceneOverview}
+        {!mini && <>{header}</>}
+        {sceneExtras}
+      </>}
 
       {showHelp && (
         <dl className="shortcut-help">

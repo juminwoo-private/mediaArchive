@@ -5,6 +5,7 @@ import { resolveDatabasePath } from "@/lib/media-files";
 import { toLocalDateString } from "@/lib/local-date";
 import { prisma } from "@/lib/prisma";
 import { createLibraryBackup, listLibraryBackups } from "@/lib/library-backups";
+import { fileResponseStream } from "@/lib/file-response-stream";
 
 export const dynamic = "force-dynamic";
 
@@ -20,14 +21,13 @@ export async function GET() {
   if (!dbPath || !fs.existsSync(dbPath)) {
     return NextResponse.json({ error: "DB 파일을 찾을 수 없습니다" }, { status: 404 });
   }
-  // 읽는 동안 쓰기가 섞이지 않도록 전체를 한 번에 읽어 보낸다 (개인용 DB라 크기가 작음)
   const snapshot = await createLibraryBackup();
-  const data = fs.readFileSync(snapshot.file);
-  return new NextResponse(data, {
+  return new NextResponse(fileResponseStream(snapshot.file, 0, snapshot.bytes - 1), {
     headers: {
       "Content-Type": "application/octet-stream",
       "Content-Disposition": `attachment; filename="media-archive-${toLocalDateString()}.db"`,
-      "Content-Length": String(data.length),
+      "Content-Length": String(snapshot.bytes),
+      "Cache-Control": "private, no-store",
     },
   });
 }

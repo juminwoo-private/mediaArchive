@@ -21,6 +21,7 @@ export interface PersonShowcaseMedia extends CalendarMediaItem, CollectionGridIt
   memo?: string | null;
   type: string;
   isExternal: boolean;
+  isNas?: boolean;
   createdAt: string;
   viewCount: number;
   width?: number | null;

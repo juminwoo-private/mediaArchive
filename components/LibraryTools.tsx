@@ -2,10 +2,13 @@
 
 import { useEffect, useState } from "react";
 import Icon from "@/components/Icon";
+import DownloadStorageStatus from "@/components/DownloadStorageStatus";
 import { useSession } from "@/app/providers";
 import { useToast } from "@/components/Toast";
 import { formatFileSize } from "@/lib/format-file-size";
 import type { ChapterBackfillStatus } from "@/lib/chapter-backfill";
+import type { DownloadStorageStatus as StorageStatus } from "@/lib/media-storage";
+import { useDownloads } from "@/lib/use-downloads";
 
 interface StorageInfo {
   mediaCount: number;
@@ -14,7 +17,7 @@ interface StorageInfo {
   /** 저장 폴더(NAS)에 연결되지 않아 확인하지 못한 영상 수 */
   offlineFiles: number;
   downloadDir: string;
-  disk: { freeBytes: number; totalBytes: number } | null;
+  status: StorageStatus;
 }
 
 const fetchStorage = (): Promise<StorageInfo | null> =>
@@ -31,17 +34,26 @@ const fetchChapterStatus = (init?: RequestInit): Promise<ChapterBackfillStatus |
     .catch(() => null);
 
 /** 설정 화면의 저장 공간·라이브러리 도구 (로그인 사용자) */
-export default function LibraryTools() {
+export default function LibraryTools({ savedPath, storageRevision }: { savedPath: string; storageRevision: number }) {
   const session = useSession();
+  const { storage: liveStatus, storageProblem, paused } = useDownloads(Boolean(session));
   const toast = useToast();
+  const [showDetailedStorage, setShowDetailedStorage] = useState(false);
+  const shouldLoadStorage = Boolean(session && (session.role !== "ADMIN" || showDetailedStorage));
   const [storage, setStorage] = useState<StorageInfo | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [chapters, setChapters] = useState<ChapterBackfillStatus | null>(null);
 
   useEffect(() => {
-    if (!session) return;
+    if (!shouldLoadStorage) return;
     let alive = true;
     fetchStorage().then(data => { if (alive && data) setStorage(data); });
+    return () => { alive = false; };
+  }, [session, savedPath, storageRevision, shouldLoadStorage]);
+
+  useEffect(() => {
+    if (!session) return;
+    let alive = true;
     fetchChapterStatus().then(data => { if (alive) setChapters(data); });
     return () => { alive = false; };
   }, [session]);
@@ -84,17 +96,25 @@ export default function LibraryTools() {
         : `${updated}개 영상의 정보를 채웠습니다.${failed > 0 ? ` (파일이 없는 영상 ${failed}개)` : ""}`,
       failed > 0 && updated === 0 ? "error" : "success"
     );
-    const data = await fetchStorage();
-    if (data) setStorage(data);
+    if (shouldLoadStorage) {
+      const data = await fetchStorage();
+      if (data) setStorage(data);
+    }
   };
 
-  const disk = storage?.disk;
+  const status = liveStatus ?? storage?.status ?? null;
+  const disk = status?.disk;
   const usedRatio = disk && disk.totalBytes > 0 ? (disk.totalBytes - disk.freeBytes) / disk.totalBytes : 0;
-  const lowSpace = disk ? disk.freeBytes < 10 * 1024 ** 3 : false;
+  const lowSpace = disk && disk.freeBytes < 10 * 1024 ** 3;
 
   return (
     <div className="stack settings-tools">
-      <section className="card" aria-labelledby="settings-storage-title">
+      {session.role === "ADMIN" && !showDetailedStorage && (
+        <button type="button" className="btn btn-secondary" onClick={() => setShowDetailedStorage(true)}>
+          <Icon name="hardDrive" size={16} /> 전체 파일·미리보기 실제 용량 확인
+        </button>
+      )}
+      {shouldLoadStorage && <section className="card" aria-labelledby="settings-storage-title">
         <div className="card-header">
           <div>
             <h2 className="card-title" id="settings-storage-title">
@@ -105,6 +125,7 @@ export default function LibraryTools() {
           </div>
         </div>
         <div className="card-body">
+          <DownloadStorageStatus storage={status} waiting={storageProblem} paused={paused} />
           {!storage ? (
             <div className="skeleton" style={{ height: 96, borderRadius: 12 }} aria-label="불러오는 중" />
           ) : (
@@ -117,10 +138,6 @@ export default function LibraryTools() {
                 <div>
                   <dt>라이브러리 용량</dt>
                   <dd>{formatFileSize(storage.libraryBytes)}</dd>
-                </div>
-                <div>
-                  <dt>디스크 남은 공간</dt>
-                  <dd className={lowSpace ? "text-danger" : undefined}>{disk ? formatFileSize(disk.freeBytes) : "확인 불가"}</dd>
                 </div>
               </dl>
               {disk && (
@@ -142,7 +159,7 @@ export default function LibraryTools() {
               {storage.missingFiles > 0 && (
                 <div className="alert alert-warning" role="status">
                   <Icon name="alertTriangle" size={18} />
-                  <div className="alert-body">파일을 찾을 수 없는 영상이 {storage.missingFiles}개 있습니다. 수정 화면에서 파일 경로를 확인해 주세요.</div>
+                  <div className="alert-body">파일을 찾을 수 없는 영상이 {storage.missingFiles}개 있습니다. {session.role === "ADMIN" && <a href="#media-reconnect">옮긴 영상 다시 연결</a>}</div>
                 </div>
               )}
               {storage.offlineFiles > 0 && (
@@ -154,7 +171,7 @@ export default function LibraryTools() {
             </>
           )}
         </div>
-      </section>
+      </section>}
 
       <section className="card" aria-labelledby="settings-tools-title">
         <div className="card-header">

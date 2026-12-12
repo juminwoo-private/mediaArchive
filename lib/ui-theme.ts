@@ -1,8 +1,11 @@
 export const THEME_STORAGE_KEY = "media-archive-ui-theme";
 export const THEMES = [
-  { value: "cream", label: "크림", preview: "#f7f3ec" },
-  { value: "cinema", label: "시네마", preview: "#161820" },
-  { value: "y2k", label: "Y2K 실버", preview: "#eceff4" },
+  { value: "cream", label: "크림", short: "크림", description: "따뜻한 도트 종이와 포토카드", preview: "radial-gradient(circle at 70% 35%, #dba29b 16%, transparent 17%), #f7f3ec" },
+  { value: "cinema", label: "시네마", short: "시네마", description: "어두운 상영관과 은은한 조명", preview: "radial-gradient(ellipse at top, #8065bf, #161820 75%)" },
+  { value: "y2k", label: "Y2K 실버", short: "Y2K", description: "디지털 카메라와 실버 크롬", preview: "linear-gradient(145deg, #9daac2, white 42%, #b1bed6 55%, #edf4ff)" },
+  { value: "press", label: "팝 프레스", short: "팝 프레스", description: "옐로 포스터와 굵은 잉크 테두리", preview: "linear-gradient(130deg, #ffda45 50%, #1d1c26 50% 65%, #ff785f 65%)" },
+  { value: "blueprint", label: "블루프린트", short: "블루프린트", description: "청록색 눈금과 정밀한 설계 도면", preview: "repeating-linear-gradient(90deg, #74d9fa77 0 1px, transparent 1px 8px), repeating-linear-gradient(#74d9fa77 0 1px, #102e56 1px 8px)" },
+  { value: "jazz", label: "재즈 라운지", short: "재즈 라운지", description: "녹색 벨벳과 금빛 레코드 홈", preview: "repeating-radial-gradient(circle at 35% 95%, #e5c183 0 1px, #10352f 2px 6px)" },
 ] as const;
 export const ACCENTS = [
   ["체리", "#e03a62"], ["라벤더", "#7c5cff"], ["일렉트릭 블루", "#2563eb"],
@@ -16,10 +19,10 @@ export interface ThemePreferences {
 }
 export const DEFAULT_THEME: ThemePreferences = { themeMode: "cream", accentHex: "#e03a62", customBrandTitle: "" };
 
-export function sanitize(value: Partial<ThemePreferences> | null): ThemePreferences {
+export function sanitize(value: Partial<ThemePreferences> | null, modes: readonly string[] = THEMES.map(theme => theme.value)): ThemePreferences {
   const mode = value?.themeMode;
   return {
-    themeMode: mode === "cinema" || mode === "y2k" ? mode : "cream",
+    themeMode: mode && modes.includes(mode) ? mode : "cream",
     accentHex: typeof value?.accentHex === "string" && /^#[0-9a-f]{6}$/i.test(value.accentHex) ? value.accentHex.toLowerCase() : "#e03a62",
     customBrandTitle: typeof value?.customBrandTitle === "string" ? value.customBrandTitle.slice(0, 28) : "",
   };
@@ -47,8 +50,11 @@ export function applyTheme(value: ThemePreferences) {
     }
     return `rgb(${css(result)})`;
   };
-  const dark = value.themeMode === "cinema";
-  const surface = dark ? [40, 44, 58] : [230, 226, 223];
+  const darkSurfaces: Partial<Record<ThemePreferences["themeMode"], number[]>> = {
+    cinema: [40, 44, 58], blueprint: [30, 60, 91], jazz: [38, 66, 59],
+  };
+  const dark = darkSurfaces[value.themeMode];
+  const surface = dark ?? (value.themeMode === "press" ? [255, 218, 69] : [230, 226, 223]);
   root.style.setProperty("--primary-rgb", css(rgb));
   root.style.setProperty("--primary", accessible([255, 255, 255], 0, 4.6));
   root.style.setProperty("--primary-strong", accessible([255, 255, 255], 0, 5.2));
@@ -57,5 +63,6 @@ export function applyTheme(value: ThemePreferences) {
 }
 
 export function themeBootScript() {
-  return `try{(${applyTheme.toString()})( (${sanitize.toString()})(JSON.parse(localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)})||"null")) );}catch{}`;
+  const modes = JSON.stringify(THEMES.map(theme => theme.value));
+  return `try{(${applyTheme.toString()})( (${sanitize.toString()})(JSON.parse(localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)})||"null"), ${modes}) );}catch{}`;
 }

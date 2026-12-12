@@ -3,6 +3,7 @@
 import Link from "next/link";
 import Icon from "@/components/Icon";
 import DownloadList from "@/components/DownloadList";
+import DownloadStorageStatus from "@/components/DownloadStorageStatus";
 import { useSession } from "@/app/providers";
 import { useToast } from "@/components/Toast";
 import { refreshDownloads, useDownloads } from "@/lib/use-downloads";
@@ -10,7 +11,7 @@ import { refreshDownloads, useDownloads } from "@/lib/use-downloads";
 export default function DownloadsPage() {
   const session = useSession();
   const toast = useToast();
-  const { jobs, active, paused, storageProblem, loaded } = useDownloads(Boolean(session));
+  const { jobs, active, paused, storage, storageProblem, loaded } = useDownloads(Boolean(session));
   const finished = jobs.length - active;
   const running = jobs.some(j => j.status === "RUNNING");
 
@@ -57,7 +58,7 @@ export default function DownloadsPage() {
         <div>
           <h1 className="page-title">다운로드</h1>
           <p className="page-subtitle">
-            {active > 0 ? `${active}개 ${paused && !running ? "남음" : "진행 중"} · ` : ""}
+            {active > 0 ? `${active}개 ${!running && (paused || storageProblem) ? "대기 중" : "진행 중"} · ` : ""}
             {paused ? (running ? "지금 받는 영상까지만 받고 멈춥니다." : "대기열이 멈춰 있습니다.") : "창을 닫아도 서버에서 계속 받습니다."}
           </p>
         </div>
@@ -81,12 +82,7 @@ export default function DownloadsPage() {
         </div>
       </div>
 
-      {storageProblem && (
-        <div className="alert alert-warning" role="status">
-          <Icon name="alertCircle" size={18} />
-          <div className="alert-body">{storageProblem}. 연결되면 대기 중인 영상을 자동으로 이어서 받습니다.</div>
-        </div>
-      )}
+      <DownloadStorageStatus storage={storage} waiting={storageProblem} paused={paused} />
 
       {!loaded ? (
         <div className="stack" aria-busy="true" aria-label="불러오는 중">
