@@ -55,6 +55,7 @@ export interface ExternalMediaPlayerProps {
   onMiniStep?: (step: "next" | "prev" | "shuffle") => void;
   hasQueuedNext?: boolean;
   onQueuedNext?: () => boolean;
+  registerPip?: (action: (() => void) | null) => void;
   onMinimize?: () => void;
   onRestoreMini?: () => boolean;
   bookmarkUserId?: string;
@@ -100,6 +101,7 @@ export default function ExternalMediaPlayer({
   onMiniStep,
   hasQueuedNext,
   onQueuedNext,
+  registerPip,
   onMinimize,
   onRestoreMini,
   bookmarkUserId,
@@ -454,7 +456,7 @@ export default function ExternalMediaPlayer({
         created = createPlayer(YT, frameWin.document, frameWin.document.body, startSeconds, autoPlayOnce, () => !detached, () => win.close());
         pipPlayerRef.current = created.player;
       })
-      .catch(() => win.close());
+      .catch(() => { if (!detached) win.close(); });
     pipRef.current = { win, detach };
     setPip({ win, layer });
   }, [createPlayer]);
@@ -469,8 +471,14 @@ export default function ExternalMediaPlayer({
     const resume = playingRef.current;
     openDocPipWindow({ width: 480, height: 270 })
       .then(win => attachPip(win, startSeconds, resume))
-      .catch(() => {});
-  }, [attachPip, embedError, playback.kind]);
+      .catch(() => onMinimize?.());
+  }, [attachPip, embedError, playback.kind, onMinimize]);
+
+  useEffect(() => {
+    if (!registerPip || mini || !pipSupported || playback.kind !== "youtube" || embedError) return;
+    registerPip(togglePip);
+    return () => registerPip(null);
+  }, [registerPip, mini, pipSupported, playback.kind, embedError, togglePip]);
 
   // 이전 영상을 화면 속 화면으로 보던 중이면 그 창을 받아 이어 튼다 (본 화면 플레이어보다 먼저 받아야 본 화면이 자동 재생하지 않음)
   useEffect(() => {
@@ -615,9 +623,9 @@ export default function ExternalMediaPlayer({
       if (!target) return;
       if (target.closest('dialog, [role="dialog"][aria-modal="true"]')) return;
       if (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
-      if (e.key === "N") {
+      if (e.shiftKey && (e.key === "N" || e.key === "n")) {
         goNext();
-      } else if (e.key === "P") {
+      } else if (e.shiftKey && (e.key === "P" || e.key === "p")) {
         goPrev();
       } else if (e.key === "i" || e.key === "I") {
         togglePip(); // 내 파일 영상과 같은 화면 속 화면 단축키
@@ -731,7 +739,7 @@ export default function ExternalMediaPlayer({
           <button type="button" className="btn btn-secondary" onClick={goPrev} disabled={!prev}>이전 영상</button>
           <button type="button" className="btn btn-primary" onClick={togglePlay}>{playing ? "일시 정지" : "재생"}</button>
           <button type="button" className="btn btn-secondary" onClick={goNext} disabled={!next && !hasQueuedNext}>다음 영상</button>
-          <button type="button" className="btn btn-ghost" onClick={togglePip}>화면 속 화면</button>
+          {pipSupported && <button type="button" className="btn btn-ghost" onClick={togglePip}>화면 속 화면</button>}
         </MobilePlayerSheet>
       </div>}
 

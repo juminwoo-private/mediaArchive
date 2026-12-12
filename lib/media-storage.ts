@@ -12,9 +12,29 @@ const PROBE_TIMEOUT_MS = 3000;
 // 폴더에 처음 쓸 때는 네트워크 연결을 새로 맺느라 느릴 수 있다 (설정 저장 때만 씀)
 const WRITE_TIMEOUT_MS = 10_000;
 const CACHE_MS = 20_000;
-const reachableCache = new Map<string, { ok: boolean; at: number }>();
-const statusCache = new Map<string, { value: DownloadStorageStatus; at: number }>();
-const statusPending = new Map<string, Promise<DownloadStorageStatus>>();
+const CACHE_MAX_ENTRIES = 128;
+const globalStorage = globalThis as typeof globalThis & {
+  __mediaStorageCaches?: {
+    reachableCache: Map<string, { ok: boolean; at: number }>;
+    statusCache: Map<string, { value: DownloadStorageStatus; at: number }>;
+    statusPending: Map<string, Promise<DownloadStorageStatus>>;
+  };
+};
+const storageCaches = globalStorage.__mediaStorageCaches ??= {
+  reachableCache: new Map(),
+  statusCache: new Map(),
+  statusPending: new Map(),
+};
+const { reachableCache, statusCache, statusPending } = storageCaches;
+function setBoundedCache<K, V>(map: Map<K, V>, key: K, value: V) {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > CACHE_MAX_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 const execFileAsync = promisify(execFile);
 const MIN_DOWNLOAD_FREE_BYTES = 1024 ** 3;
 
@@ -64,12 +84,12 @@ export function probeFileSystem<T>(work: Promise<T>) {
  * 폴더에 닿는지 확인한다. 끊긴 네트워크 경로에 동기 fs 호출(existsSync 등)을 하면 수십 초 동안 서버 전체가 멈추므로,
  * 비동기로 짧게 확인하고 결과를 잠시 기억해 여러 요청이 매번 기다리지 않게 한다.
  */
-export async function isFolderReachable(dir: string): Promise<boolean> {
+export async function isFolderReachable(dir: string, fresh = false): Promise<boolean> {
   const key = path.resolve(dir).toLowerCase();
-  const hit = reachableCache.get(key);
+  const hit = !fresh ? reachableCache.get(key) : undefined;
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.ok;
   const ok = await withTimeout(fs.promises.stat(dir).then(stat => stat.isDirectory(), () => false), PROBE_TIMEOUT_MS, false);
-  reachableCache.set(key, { ok, at: Date.now() });
+  setBoundedCache(reachableCache, key, { ok, at: Date.now() });
   return ok;
 }
 
@@ -121,13 +141,13 @@ export async function getDownloadStorageStatus(dir: string, fresh = false): Prom
   const check = (async (): Promise<DownloadStorageStatus> => {
     const network = isNetworkPath(dir);
     const started = Date.now();
-    if (network && !await isFolderReachable(dir)) return { network, reachable: false, disk: null, lowSpace: false };
+    if (network && !await isFolderReachable(dir, fresh)) return { network, reachable: false, disk: null, lowSpace: false };
     const measured = await withTimeout(diskSpace(dir, network).catch(() => null), PROBE_TIMEOUT_MS, null);
     const disk = measured && Number.isSafeInteger(measured.freeBytes) && Number.isSafeInteger(measured.totalBytes)
       && measured.freeBytes >= 0 && measured.totalBytes > 0 && measured.freeBytes <= measured.totalBytes ? measured : null;
     return { ...(Date.now() - started >= 1500 && { slow: true }), network, reachable: network || disk ? true : null, disk, lowSpace: disk !== null && disk.freeBytes < MIN_DOWNLOAD_FREE_BYTES };
   })().then(value => {
-    statusCache.set(key, { value, at: Date.now() });
+    setBoundedCache(statusCache, key, { value, at: Date.now() });
     return value;
   }).finally(() => statusPending.delete(key));
   statusPending.set(key, check);

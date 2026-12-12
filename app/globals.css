@@ -78,6 +78,7 @@
   --radius-xs: 6px;
   --radius-sm: 8px;
   --radius: 10px;
+  --radius-md: var(--radius);
   --radius-lg: 14px;
   --radius-xl: 18px;
   --radius-pill: 9999px;
@@ -6760,7 +6761,7 @@ body.pip-doc { margin: 0; overflow: hidden; background: #000; }
   padding: 0.15rem 0.5rem;
   border-radius: var(--radius-pill);
   background: var(--primary-soft);
-  color: var(--primary);
+  color: var(--primary-text);
   font-size: 0.75rem;
   font-weight: 600;
 }
@@ -8464,4 +8465,8 @@ body:has(.action-bar) .persistent-player.is-mini {
     min-width: 38px;
     min-height: 38px;
   }
+}
+
+body:has([data-shared-view="true"]) :is(.header, .skip-link, .mobile-tabbar, .scroll-top-btn, .toast-stack, .persistent-player) {
+  display: none !important;
 }

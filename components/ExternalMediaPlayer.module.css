@@ -22,6 +22,10 @@
   gap: 0.35rem;
 }
 
+:global([data-theme="arcade"]) .wrap:not(.mini) .stage {
+  box-shadow: var(--arcade-frame);
+}
+
 .mini .stage {
   border-radius: var(--radius);
   box-shadow: none;

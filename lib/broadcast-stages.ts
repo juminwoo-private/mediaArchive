@@ -24,8 +24,9 @@ const nonStage = /인기\s*가요\s*끝나면\s*매점\s*가요|후보|수상\s*
 
 // Program and channel alone are insufficient evidence of a performance.
 export function hasPerformanceTitle(title: string) {
-  if (programs.simply.pattern.test(title) && /[‘'“"][^‘’“”"']+[’'”"]/u.test(title)) return true;
-  return /[\p{L}\p{N})\]]\s+[-–—]\s*[\p{L}\p{N}("'‘“]|본무대|컴백\s*무대|\bperformance\b/iu.test(title);
+  const normalized = title.normalize("NFKC");
+  if (programs.simply.pattern.test(normalized) && /[‘'“"][^‘’“”"']+[’'”"]/u.test(normalized)) return true;
+  return /[\p{L}\p{N})\]]\s+[-–—]\s*[\p{L}\p{N}("'‘“]|본무대|컴백\s*무대|\bperformance\b/iu.test(normalized);
 }
 
 function tokens(text: string) {
@@ -33,13 +34,14 @@ function tokens(text: string) {
 }
 
 export function possibleShows(filter: StageFilter, title: string) {
-  if (nonStage.test(title) || extraClips.test(title)) return [];
+  const normalized = title.normalize("NFKC");
+  if (nonStage.test(normalized) || extraClips.test(normalized)) return [];
   return filter.shows.filter(show => {
-    if (!programs[show].pattern.test(title)) return false;
+    if (!programs[show].pattern.test(normalized)) return false;
     if (show !== "seasons") return true;
     // Strip the host subtitle so "[더 시즌즈 - …]" alone cannot pass as artist - song.
-    const performance = title.replace(/\[[^\]]*(?:더\s*시즌즈|the\s*seasons)[^\]]*\]/giu, "");
-    return !/토크|\btalk\b|\bcam\b/iu.test(title) && hasPerformanceTitle(performance);
+    const performance = normalized.replace(/\[[^\]]*(?:더\s*시즌즈|the\s*seasons)[^\]]*\]/giu, "");
+    return !/토크|\btalk\b|\bcam\b/iu.test(normalized) && hasPerformanceTitle(performance);
   });
 }
 
@@ -65,10 +67,10 @@ export async function matchBroadcasts(filter: StageFilter, videos: YouTubeVideo[
   const ids = new Set(possible.filter(row => row.shows.some(show => "handle" in programs[show])).map(row => row.channelId));
   const handles = new Map<string, string>();
   if (ids.size) {
-    const channels = await youtubeRequest<{ items: { id: string; snippet: { customUrl?: string } }[] }>("channels", {
+    const channels = await youtubeRequest<{ items?: { id: string; snippet: { customUrl?: string } }[] }>("channels", {
       part: "snippet", id: [...ids].join(","), maxResults: "50",
     });
-    for (const channel of channels.items) {
+    for (const channel of channels.items ?? []) {
       const handle = channel.snippet.customUrl;
       if (handle) handles.set(channel.id, handle.replace(/^@/, "").toLowerCase());
     }

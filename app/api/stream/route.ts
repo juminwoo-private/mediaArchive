@@ -9,6 +9,8 @@ import { getSessionUser } from "@/lib/api-auth";
 import { trashMediaWhere, visibleMediaWhere } from "@/lib/media-visibility";
 import { isFolderReachable, isNetworkPath, STORAGE_OFFLINE_HINT, STORAGE_OFFLINE_MESSAGE } from "@/lib/media-storage";
 import { networkShareRoot } from "@/lib/media-file-state";
+import { inspectAllowedMediaPath } from "@/lib/allowed-paths";
+import { validateExternalMediaUrl } from "@/lib/url-safety";
 
 export const dynamic = "force-dynamic";
 
@@ -30,17 +32,7 @@ const CONTENT_TYPES: Record<string, string> = {
 const PRIVATE_NO_STORE = "private, no-store";
 
 function isSafeExternalRedirect(raw: string): boolean {
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-    if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return false;
-    if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0$)/.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)) return false;
-    if (host === "::1" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) return false;
-    return true;
-  } catch {
-    return false;
-  }
+  return validateExternalMediaUrl(raw).ok;
 }
 
 function buildAssetCacheHeaders(isHidden: boolean, kind: "thumb" | "preview" | "media", versioned: boolean, etag: string): Record<string, string> {
@@ -119,6 +111,10 @@ export async function GET(req: Request) {
     const isHidden = Boolean(media.isHidden);
     const hasVersion = searchParams.has("v");
     const ifNoneMatch = req.headers.get("if-none-match");
+    const checkAllowed =
+      typeof (prisma as { settings?: { findUnique?: unknown } }).settings?.findUnique === "function"
+        ? await inspectAllowedMediaPath()
+        : null;
 
     // 자막: 영상과 같은 이름으로 저장된 .vtt (lib/media-files.ts)
     if (type === "sub") {
@@ -127,6 +123,10 @@ export async function GET(req: Request) {
       const saved = imported && await readImportedSubtitle(media.id, Number(imported[1]));
       const subtitle = saved ? null : findSubtitleFiles(media.filePath).find(s => s.lang === lang);
       if (!saved && !subtitle) return new NextResponse("Subtitle not found", { status: 404 });
+      if (!saved && subtitle && checkAllowed) {
+        const checked = await checkAllowed(subtitle.fullPath);
+        if (checked.kind !== "available") return new NextResponse("Subtitle not found", { status: 404 });
+      }
       const data = saved || await fs.promises.readFile(subtitle!.fullPath);
       return new NextResponse(data, {
         headers: {
@@ -140,6 +140,9 @@ export async function GET(req: Request) {
     // 탐색 막대 썸네일 미리보기: 영상과 같은 이름의 .preview.jpg (lib/media-preview.ts)
     if (type === "preview") {
       const previewPath = previewImagePath(media.filePath);
+      if (checkAllowed && (await checkAllowed(previewPath)).kind !== "available") {
+        return new NextResponse("Preview not found", { status: 404 });
+      }
       if (!fs.existsSync(previewPath)) return new NextResponse("Preview not found", { status: 404 });
       const stat = await fs.promises.stat(previewPath);
       const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;
@@ -160,6 +163,9 @@ export async function GET(req: Request) {
     // 같은 주소가 중간에 다른 파일을 가리키면 이어 받던 범위(Range)가 어긋나기 때문
     if (type === "video" && searchParams.get("q") === "720" && !download) {
       const lowPath = lowQualityPath(targetPath);
+      if (checkAllowed && (await checkAllowed(lowPath)).kind !== "available") {
+        return new NextResponse("Low quality copy not ready", { status: 404 });
+      }
       if (!fs.existsSync(lowPath)) return new NextResponse("Low quality copy not ready", { status: 404 });
       const stat = await fs.promises.stat(lowPath);
       const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;
@@ -178,6 +184,9 @@ export async function GET(req: Request) {
 
     // Resolve full path
     const fullPath = resolveMediaPath(targetPath);
+    if (checkAllowed && (await checkAllowed(fullPath)).kind !== "available") {
+      return new NextResponse("File not found on disk", { status: 404 });
+    }
 
     if (!fs.existsSync(fullPath)) {
       return new NextResponse("File not found on disk", { status: 404 });

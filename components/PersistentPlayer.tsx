@@ -34,6 +34,7 @@ type Slot = { anchor: HTMLDivElement; setHeight: (height: number) => void };
 type Register = (entry: PlayerEntry, slot: Slot) => () => void;
 interface PlayerContextValue {
   minimize: () => void;
+  togglePip: () => boolean;
   register: Register;
   updateEntry: (entry: PlayerEntry) => void;
   clear: (mediaIds?: readonly string[]) => ((convertedIds?: readonly string[]) => void) | undefined;
@@ -46,6 +47,10 @@ const PlaybackContext = createContext<Playback | null>(null);
 
 export function useCurrentPlayback() {
   return useContext(PlaybackContext);
+}
+
+export function usePlayerPip() {
+  return useContext(PlayerContext)?.togglePip;
 }
 
 export function useMinimizePlayer() {
@@ -167,7 +172,16 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
     setSlot(previous);
     return true;
   }, [minimizedId]);
-  const contextValue = useMemo<PlayerContextValue>(() => ({ register, updateEntry, clear, minimizedId, restoreMini, minimize }), [register, updateEntry, clear, minimizedId, restoreMini, minimize]);
+  const pipAction = useRef<(() => void) | null>(null);
+  const registerPip = useCallback((action: (() => void) | null) => {
+    pipAction.current = action;
+  }, []);
+  const togglePip = useCallback(() => {
+    if (!slotRef.current || !pipAction.current) return false;
+    pipAction.current();
+    return true;
+  }, []);
+  const contextValue = useMemo<PlayerContextValue>(() => ({ register, updateEntry, clear, minimizedId, restoreMini, minimize, togglePip }), [register, updateEntry, clear, minimizedId, restoreMini, minimize, togglePip]);
   const updatePlayback = useCallback((id: string, playing: boolean, listQuery?: string) => {
     activeId.current = id;
     setPlayback({ id, playing, listQuery });
@@ -192,7 +206,7 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
   const stepLinkInMini = useCallback(async (fromId: string, step: QueueStep, listQuery: string | undefined, trackProgress?: boolean) => {
     const item = step !== "prev" && takeQueuedNext(fromId);
     if (item) {
-      showInMini(fromId, miniEntryFor(item, { items: [item], listQuery: "" }, trackProgress));
+      showInMini(fromId, miniEntryFor(item, { items: [item], listQuery: listQuery ?? "", hasPrevBeyond: true, hasNextBeyond: true }, trackProgress));
       return;
     }
     showInMini(fromId, await findQueueStep(listQuery ?? "", fromId, step, (item, queue) => miniEntryFor(item, queue, trackProgress)));
@@ -278,16 +292,16 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
     <PlaybackContext.Provider value={shown ? playback : null}>{children}</PlaybackContext.Provider>
     {shown && <div ref={host} className={`persistent-player${slot ? "" : " is-mini"}`}>
       {shown.kind === "local"
-        ? <VideoPlayer key={playerKey} {...shown.props} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
+        ? <VideoPlayer key={playerKey} {...shown.props} registerPip={registerPip} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
             onMinimize={slot ? minimize : undefined} onRestoreMini={restoreMini}
             hasQueuedNext={hasQueuedNext} takeQueuedNext={takeQueuedNext}
             onMiniLinkTarget={(fromId, item, queue) => playLinkInMini(fromId, item, queue, shown.props.trackProgress)} />
-        : <ExternalMediaPlayer key={playerKey} {...shown.props} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
+        : <ExternalMediaPlayer key={playerKey} {...shown.props} registerPip={registerPip} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
             onMinimize={slot ? minimize : undefined} onRestoreMini={restoreMini}
             hasQueuedNext={hasQueuedNext} onQueuedNext={() => {
               const item = takeQueuedNext(shown.props.mediaId);
               if (!item) return false;
-              if (!slot) showInMini(shown.props.mediaId, miniEntryFor(item, { items: [item], listQuery: "" }, shown.props.trackProgress));
+              if (!slot) showInMini(shown.props.mediaId, miniEntryFor(item, { items: [item], listQuery: shown.props.listQuery ?? "", hasPrevBeyond: true, hasNextBeyond: true }, shown.props.trackProgress));
               else router.push(`/play/${encodeURIComponent(item.id)}?autoplay=1`);
               return true;
             }}

@@ -62,6 +62,7 @@ model PersonCollectionItem {
   actionAt String
   @@id([personId, videoId])
   @@index([personId, status, actionAt])
+  @@index([videoId, status])
 }
 
 model ArtistFollow {
@@ -121,6 +122,9 @@ model Media {
 
   @@index([deletedAt, isHidden, createdAt])
   @@index([deletedAt, isHidden, type, createdAt])
+  @@index([deletedAt, isHidden, recordedAt])
+  @@index([filePath])
+  @@index([sourceUrl])
   @@index([personId])
   @@index([userId])
 }
@@ -358,6 +362,9 @@ model DownloadJob {
   userId       String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([mediaId, status])
 }
 
 model RuntimeLease {

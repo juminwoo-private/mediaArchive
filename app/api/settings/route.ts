@@ -6,6 +6,9 @@ import { isNetworkPath, writableFolderProblem } from "@/lib/media-storage";
 
 export const dynamic = "force-dynamic";
 
+const ALLOWED_SETTINGS_KEYS = ["DOWNLOAD_PATH", "REGISTRATION_OPEN"] as const;
+const ALLOWED_SETTINGS_SET = new Set<string>(ALLOWED_SETTINGS_KEYS);
+
 // 드라이브 전체(D:\)는 막는다. NAS 공유 폴더(\\NAS\media\)는 path.parse가 그 자체를 root로 보므로 뺀다
 const isDriveRoot = (value: string) => !isNetworkPath(value) && path.parse(value).root === path.resolve(value);
 
@@ -13,24 +16,26 @@ export async function GET() {
   if ((await getSessionUser())?.role !== "ADMIN") return forbidden("관리자만 설정을 확인할 수 있습니다");
   try {
     const settings = await prisma.settings.findMany({
-      where: { NOT: [{ key: { startsWith: "TRASH_" } }, { key: { startsWith: "INTEGRITY:" } }] },
+      where: { key: { in: [...ALLOWED_SETTINGS_KEYS] } },
     });
     const config: Record<string, string> = {};
     for (const s of settings) {
-      config[s.key] = s.value;
+      if (ALLOWED_SETTINGS_SET.has(s.key)) config[s.key] = s.value;
     }
-    return NextResponse.json(config);
+    return NextResponse.json(config, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error: unknown) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+    console.error("[settings GET]", error);
+    return NextResponse.json({ error: "설정을 불러오지 못했습니다" }, { status: 500 });
   }
 }
 
 export async function POST(req: Request) {
   if ((await getSessionUser())?.role !== "ADMIN") return forbidden("관리자만 설정을 변경할 수 있습니다");
   try {
-    const body = await req.json();
-    const allowed = new Set(["DOWNLOAD_PATH", "REGISTRATION_OPEN"]);
-    if (!body || typeof body !== "object" || Object.keys(body).some(key => !allowed.has(key) || typeof body[key] !== "string")) return NextResponse.json({ error: "허용되지 않은 설정입니다" }, { status: 400 });
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key => !ALLOWED_SETTINGS_SET.has(key) || typeof body[key] !== "string")) {
+      return NextResponse.json({ error: "허용되지 않은 설정입니다" }, { status: 400 });
+    }
     const downloadPath = body.DOWNLOAD_PATH?.trim();
     if (downloadPath && (!path.isAbsolute(downloadPath) || isDriveRoot(downloadPath))) return NextResponse.json({ error: "미디어 폴더의 절대 경로를 입력하세요. 드라이브 전체는 지정할 수 없습니다." }, { status: 400 });
     // 바뀐 경로만 실제로 써 본다 (NAS가 잠시 꺼져 있어도 다른 설정은 저장할 수 있게)
@@ -50,6 +55,7 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ success: true });
   } catch (error: unknown) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+    console.error("[settings POST]", error);
+    return NextResponse.json({ error: "설정을 저장하지 못했습니다" }, { status: 500 });
   }
 }

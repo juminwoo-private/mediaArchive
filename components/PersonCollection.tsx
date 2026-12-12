@@ -22,6 +22,11 @@ export default function PersonCollection({ person, close, changed }: {
   person: { id: string; name: string }; close: () => void; changed: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [state, setState] = useState<Result>();
   const [reviewQuery, setReviewQuery] = useState("");
   const [busy, setBusy] = useState(false);
@@ -43,7 +48,9 @@ export default function PersonCollection({ person, close, changed }: {
   }
 
   useEffect(() => {
-    dialog.current?.showModal();
+    if (dialog.current && !dialog.current.open) {
+      dialog.current.showModal();
+    }
     let active = true;
     request(person.id, "status").then(result => {
       if (!active) return;
@@ -82,6 +89,7 @@ export default function PersonCollection({ person, close, changed }: {
       const result = await request(person.id, action, {
         reviewQuery: action === "approve" || action === "ignore" ? state?.reviewQuery : "", ...params,
       });
+      if (!mountedRef.current) return;
       setReviewQuery(result.reviewQuery ?? "");
       setState(result);
       if (result.config && (action === "save" || !dirty)) setDraft(result.config);
@@ -90,8 +98,10 @@ export default function PersonCollection({ person, close, changed }: {
       }
       if (action !== "status") changed();
     } catch (e) {
-      setError((e as Error).message);
-    } finally { setBusy(false); }
+      if (mountedRef.current) setError((e as Error).message);
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
   }
   return (
     <dialog ref={dialog} className={styles.dialog} onClose={close} aria-labelledby="collection-heading"

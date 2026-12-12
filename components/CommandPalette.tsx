@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import Icon, { type IconName } from "@/components/Icon";
 import { COMMAND_QUERY_LIMIT, type CommandResult, type CommandResultKind } from "@/lib/command-search-shared";
 
@@ -42,7 +42,9 @@ const RESULT_TYPES: Record<CommandResultKind, { icon: IconName; label: string }>
 };
 
 export default function CommandPalette({ loggedIn, secretMode }: { loggedIn: boolean; secretMode: boolean }) {
+  const pathname = usePathname();
   const router = useRouter();
+  const onSharedVideo = pathname?.startsWith("/v/") ?? false;
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -94,7 +96,7 @@ export default function CommandPalette({ loggedIn, secretMode }: { loggedIn: boo
 
 
   const open = useCallback(() => {
-    if (document.querySelector(OPEN_MODAL)) return;
+    if (onSharedVideo || document.querySelector(OPEN_MODAL)) return;
     const focused = document.activeElement;
     previousFocus.current = focused instanceof HTMLElement && focused !== document.body ? focused : trigger.current;
     setQuery("");
@@ -102,11 +104,11 @@ export default function CommandPalette({ loggedIn, secretMode }: { loggedIn: boo
     setComposing(false);
     setSelected(0);
     setVisible(true);
-  }, []);
+  }, [onSharedVideo]);
 
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
-      if (event.isComposing || event.defaultPrevented || event.repeat || event.altKey) return;
+      if (onSharedVideo || event.isComposing || event.defaultPrevented || event.repeat || event.altKey) return;
       const target = event.target;
       const typing = target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select"));
       const commandKey = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
@@ -118,7 +120,7 @@ export default function CommandPalette({ loggedIn, secretMode }: { loggedIn: boo
     };
     document.addEventListener("keydown", onShortcut);
     return () => document.removeEventListener("keydown", onShortcut);
-  }, [open]);
+  }, [onSharedVideo, open]);
 
   useEffect(() => {
     const panel = dialog.current;

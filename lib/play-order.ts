@@ -85,7 +85,9 @@ export type QueueStep = "next" | "prev" | "shuffle";
  */
 export async function findQueueStep<T>(listQuery: string, fromId: string, step: QueueStep, accept: (item: QueueWindowItem, queue: QueueWindow) => T | null): Promise<T | null> {
   let queue = await fetchPlayQueue({ listQuery, id: fromId });
-  if (isSingleItemList(queue)) queue = await fetchPlayQueue({ listQuery: "", id: fromId });
+  if (isSingleItemList(queue) || (listQuery !== "" && (!queue || !queue.items.some(item => item.id === fromId)))) {
+    queue = await fetchPlayQueue({ listQuery: "", id: fromId });
+  }
   const index = queue?.items.findIndex(item => item.id === fromId) ?? -1;
   if (!queue || index < 0) return null;
   const firstAccepted = (items: QueueWindowItem[], from: QueueWindow) => {

@@ -87,6 +87,7 @@ export interface VideoPlayerProps {
   onMiniLinkTarget?: (fromId: string, item: QueueWindowItem, queue: NonNullable<VideoPlayerProps["queue"]>) => void;
   hasQueuedNext?: boolean;
   takeQueuedNext?: (fromId: string) => QueueWindowItem | undefined;
+  registerPip?: (action: (() => void) | null) => void;
   onMinimize?: () => void;
   onRestoreMini?: () => boolean;
   /** 작은 창이 재생 목록 정보만으로 만든 플레이어 (가사·구간·챕터 없음). 재생 화면에 붙어 이 값이 빠지면 받은 값으로 맞춘다 */
@@ -158,7 +159,12 @@ type InPlaceVideo = { id: string; href: string; title: string; low: boolean; dir
 
 // 크롬·엣지 PC의 문서 화면 속 화면(lib/doc-pip.ts)은 영상만 띄우는 기본 PiP와 달리 가사를 함께 그릴 수 있다
 /** 기본 화면 속 화면 또는 문서 화면 속 화면 창(영상이 그 창 문서로 옮겨 감)에 이 영상이 떠 있는지 */
-const inPip = (video: HTMLVideoElement | null) => video !== null && (document.pictureInPictureElement === video || video.ownerDocument !== document);
+type SafariVideo = HTMLVideoElement & {
+  webkitPresentationMode?: string;
+  webkitSupportsPresentationMode?: (mode: string) => boolean;
+  webkitSetPresentationMode?: (mode: string) => void;
+};
+const inPip = (video: HTMLVideoElement | null) => video !== null && (document.pictureInPictureElement === video || (video as SafariVideo).webkitPresentationMode === "picture-in-picture" || video.ownerDocument !== document);
 
 /** 화면 속 화면으로 보거나 다른 창을 보는 중이면, 페이지를 바꾸지 않고(바꾸면 PiP 창이 닫힘) 같은 플레이어에서 다음 영상을 튼다 */
 const isAway = (video: HTMLVideoElement | null) =>
@@ -226,7 +232,7 @@ const SHORTCUTS: [string, string][] = [
 // TypeScript 기본 타입에 아직 없는 Media Session 동작 (크롬 계열 자동 화면 속 화면)
 const ENTER_PIP_ACTION = "enterpictureinpicture" as string as MediaSessionAction;
 
-export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], hasSourceUrl = false, preview = null, bookmarkUserId, startAt, shareScene, lowQualityReady = false, originalQuality = "", outfits = NO_OUTFITS, isLocalVideo = true, outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, pauseForShorts = false, onPlaybackChange, onMiniLinkTarget, hasQueuedNext, takeQueuedNext, onMinimize, onRestoreMini, queueOnly = false, header }: VideoPlayerProps) {
+export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], hasSourceUrl = false, preview = null, bookmarkUserId, startAt, shareScene, lowQualityReady = false, originalQuality = "", outfits = NO_OUTFITS, isLocalVideo = true, outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, pauseForShorts = false, onPlaybackChange, onMiniLinkTarget, hasQueuedNext, takeQueuedNext, registerPip, onMinimize, onRestoreMini, queueOnly = false, header }: VideoPlayerProps) {
   const router = useRouter();
   const frameRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<HTMLDivElement>(null);
@@ -306,7 +312,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const canExportSubtitle = !inPlace && auto.cueCount > 0;
   const [theater, setTheater] = useState(false);
   // 화면 속 화면은 지원하는 브라우저에서만 버튼을 보인다 (서버 렌더링 때는 없음)
-  const pipSupported = useSyncExternalStore(subscribeNothing, () => document.pictureInPictureEnabled === true || documentPip() !== undefined, () => false);
+  const pipSupported = useSyncExternalStore(subscribeNothing, () => document.pictureInPictureEnabled === true || documentPip() !== undefined || "webkitSetPresentationMode" in HTMLVideoElement.prototype, () => false);
   const touchDevice = useSyncExternalStore(subscribeCoarse, isCoarsePointer, () => false);
   const compactViewport = useSyncExternalStore(subscribeCompactPlayer, isCompactPlayer, () => false);
   const compactPlayer = compactViewport && !mini;
@@ -492,11 +498,13 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     const changed = () => setPipActive(inPip(video));
     const enterFullscreen = () => setNativeFullscreen(true);
     const leaveFullscreen = () => setNativeFullscreen(false);
+    video.addEventListener("webkitpresentationmodechanged", changed);
     video.addEventListener("enterpictureinpicture", changed);
     video.addEventListener("leavepictureinpicture", changed);
     video.addEventListener("webkitbeginfullscreen", enterFullscreen);
     video.addEventListener("webkitendfullscreen", leaveFullscreen);
     return () => {
+      video.removeEventListener("webkitpresentationmodechanged", changed);
       video.removeEventListener("enterpictureinpicture", changed);
       video.removeEventListener("leavepictureinpicture", changed);
       video.removeEventListener("webkitbeginfullscreen", enterFullscreen);
@@ -735,12 +743,28 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (docPipRef.current) { docPipRef.current.win.close(); return; }
     if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(() => {}); return; }
     const fallback = () => {
-      if (document.pictureInPictureEnabled) video.requestPictureInPicture().catch(() => showOsd("화면 속 화면을 열 수 없습니다"));
-      else showOsd("화면 속 화면을 열 수 없습니다");
+      const safari = video as SafariVideo;
+      const failed = () => {
+        showOsd(onMinimize ? "보관함 안의 작은 창으로 재생합니다" : "화면 속 화면을 열 수 없습니다");
+        onMinimize?.();
+      };
+      try {
+        if (document.pictureInPictureEnabled && video.requestPictureInPicture) {
+          void video.requestPictureInPicture().catch(failed);
+        } else if (safari.webkitSetPresentationMode && safari.webkitSupportsPresentationMode?.("picture-in-picture") !== false) {
+          safari.webkitSetPresentationMode(inPip(video) ? "inline" : "picture-in-picture");
+        } else failed();
+      } catch { failed(); }
     };
     if (documentPip()) openDocPip().catch(fallback);
     else fallback();
-  }, [showOsd, openDocPip]);
+  }, [showOsd, openDocPip, onMinimize]);
+
+  useEffect(() => {
+    if (!registerPip || !pipSupported || mini) return;
+    registerPip(togglePip);
+    return () => registerPip(null);
+  }, [registerPip, pipSupported, mini, togglePip]);
 
   // ── 화면을 벗어나면 자동으로 화면 속 화면 ──────────────────────
   // 브라우저는 클릭 없이 부른 requestPictureInPicture()를 막으므로 visibilitychange에서는 열 수 없다.
@@ -828,28 +852,39 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     else params.set("id", currentIdRef.current);
 
     const res = await fetch(`/api/play-queue?${params}`, { cache: "no-store" }).catch(() => null);
-    if (!res?.ok) return null;
-    const fresh: QueueWindow = await res.json().catch(() => null);
-    if (!fresh?.items?.length) return null;
-    setLiveQueue(fresh);
-
-    let chosen: QueueWindowItem | undefined;
-    if (rawTarget.id === "__beyond_next__") {
-      const idx = fresh.items.findIndex(i => i.id === currentIdRef.current);
-      chosen = idx >= 0 ? fresh.items[idx + 1] : undefined;
-    } else if (rawTarget.id === "__beyond_prev__") {
-      const idx = fresh.items.findIndex(i => i.id === currentIdRef.current);
-      chosen = idx > 0 ? fresh.items[idx - 1] : undefined;
-    } else if (rawTarget.id === "__beyond_start__") {
-      chosen = fresh.items[0];
-    } else if (rawTarget.id === "__beyond_end__") {
-      chosen = fresh.items.at(-1);
+    const fresh: QueueWindow | null = res?.ok ? await res.json().catch(() => null) : null;
+    if (fresh?.items?.length) {
+      setLiveQueue(fresh);
+      let chosen: QueueWindowItem | undefined;
+      if (rawTarget.id === "__beyond_next__") {
+        const idx = fresh.items.findIndex(i => i.id === currentIdRef.current);
+        chosen = idx >= 0 ? fresh.items[idx + 1] : undefined;
+      } else if (rawTarget.id === "__beyond_prev__") {
+        const idx = fresh.items.findIndex(i => i.id === currentIdRef.current);
+        chosen = idx > 0 ? fresh.items[idx - 1] : undefined;
+      } else if (rawTarget.id === "__beyond_start__") {
+        chosen = fresh.items[0];
+      } else if (rawTarget.id === "__beyond_end__") {
+        chosen = fresh.items.at(-1);
+      }
+      if (chosen) {
+        return {
+          target: { id: chosen.id, href: `/play/${chosen.id}${fresh.listQuery}`, title: chosen.title },
+          items: fresh.items,
+        };
+      }
     }
-    if (!chosen) return null;
-    return {
-      target: { id: chosen.id, href: `/play/${chosen.id}${fresh.listQuery}`, title: chosen.title },
-      items: fresh.items,
-    };
+    if (rawTarget.id === "__beyond_next__" || rawTarget.id === "__beyond_prev__") {
+      const found = await findQueueStep(listQuery, currentIdRef.current, rawTarget.id === "__beyond_prev__" ? "prev" : "next", (item, queue) => ({ item, queue }));
+      if (found) {
+        setLiveQueue(found.queue);
+        return {
+          target: { id: found.item.id, href: `/play/${found.item.id}${found.queue.listQuery}`, title: found.item.title },
+          items: found.queue.items,
+        };
+      }
+    }
+    return null;
   }, [listQuery, liveQueue?.items]);
 
   /** 같은 <video>에서 선택한 영상으로 바꿔 튼다 (YouTube·외부 페이지는 전용 재생 페이지로 전환) */
@@ -1081,6 +1116,17 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       const video = videoRef.current;
       if (!video) return;
 
+      if (e.shiftKey && (e.key === "N" || e.key === "n")) {
+        e.preventDefault();
+        goNext();
+        return;
+      }
+      if (e.shiftKey && (e.key === "P" || e.key === "p")) {
+        e.preventDefault();
+        goPrevious();
+        return;
+      }
+
       const speedIndex = SPEEDS.indexOf(speed);
       const handlers: Record<string, () => void> = {
         " ": togglePlay,
@@ -1098,10 +1144,9 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         c: toggleCaptions,
         ">": () => changeSpeed(SPEEDS[Math.min(SPEEDS.length - 1, speedIndex + 1)] ?? 1),
         "<": () => changeSpeed(SPEEDS[Math.max(0, speedIndex - 1)] ?? 1),
-        N: goNext,
         "?": () => setShowHelp(v => !v),
       };
-      const key = e.key.length === 1 && e.key !== "N" ? e.key.toLowerCase() : e.key;
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if (/^[0-9]$/.test(key) && video.duration) {
         e.preventDefault();
         video.currentTime = (video.duration * Number(key)) / 10;
@@ -1116,7 +1161,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [speed, togglePlay, seekBy, toggleMute, toggleFullscreen, toggleTheater, togglePip, toggleCaptions, changeSpeed, goNext, showOsd, mini]);
+  }, [speed, togglePlay, seekBy, toggleMute, toggleFullscreen, toggleTheater, togglePip, toggleCaptions, changeSpeed, goNext, goPrevious, showOsd, mini]);
 
   // ── 끝난 뒤 자동으로 다음 영상 ─────────────────────────────────
   useEffect(() => {
@@ -1421,7 +1466,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
 
       {!inPlace && parsedLyrics.text && showLyrics && <LyricsPanel mediaId={mediaId} lyrics={parsedLyrics} activeIndex={lyricIndex} offsetMs={offsetMs} savedOffsetMs={savedOffsetMs} canEdit={canEditLyrics} canAutoSync={isLocalVideo} onOffsetSaved={setSavedOffsetMs}
         onOffsetChange={setOffsetMs} onSeek={seekTo} title={title} duration={duration} dirty={parsedLyrics.text !== savedLyrics}
-        onLyricsChange={value => { setLyricsDraft(value); setOffsetMs(0); }} onLyricsSaved={setSavedLyrics} onRevert={() => { setLyricsDraft(savedLyrics); setOffsetMs(savedOffsetMs); }} />}
+        onLyricsChange={value => { setLyricsDraft(value); setOffsetMs(0); }} onLyricsSaved={value => { setSavedLyrics(value); setLyricsDraft(null); }} onRevert={() => { setLyricsDraft(savedLyrics); setOffsetMs(savedOffsetMs); }} />}
 
       {isLocalVideo && (
         <OutfitPanel mediaId={mediaId} initialOutfits={outfitList} artist={outfitArtist} canEdit={canEditMarkers} aiConfigured={outfitAiConfigured} webConfigured={outfitWebConfigured} sourceConfigured={outfitSourceConfigured}

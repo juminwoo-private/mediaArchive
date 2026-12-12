@@ -50,14 +50,26 @@ function emit() {
 function schedule() {
   if (timer) clearTimeout(timer);
   timer = null;
-  if (listeners.size === 0) return;
+  if (listeners.size === 0 || (typeof document !== "undefined" && document.hidden)) return;
   timer = setTimeout(() => { void refreshDownloads(); }, state.active > 0 && !state.storageProblem ? ACTIVE_POLL_MS : IDLE_POLL_MS);
+}
+
+function handleVisibilityChange() {
+  if (typeof document === "undefined") return;
+  if (document.hidden) {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  } else if (listeners.size > 0) {
+    void refreshDownloads();
+  }
 }
 
 /** 지금 바로 대기열을 다시 불러온다 (작업 추가·취소 직후 등) */
 export function refreshDownloads(): Promise<void> {
   inflight ??= fetch("/api/downloads", { cache: "no-store" })
-    .then(res => (res.ok ? res.json() : null))
+    .then(res => (res.ok ? res.json().catch(() => null) : null))
     .then((data: Omit<DownloadsState, "loaded"> | null) => {
       if (!data) return;
       // 방금 끝난 작업을 알려 화면이 새 영상을 반영할 수 있게 한다
@@ -78,12 +90,24 @@ export function refreshDownloads(): Promise<void> {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  if (listeners.size === 1) void refreshDownloads();
+  if (listeners.size === 1) {
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+    if (typeof document === "undefined" || !document.hidden) {
+      void refreshDownloads();
+    }
+  }
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0 && timer) {
-      clearTimeout(timer);
-      timer = null;
+    if (listeners.size === 0) {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
     }
   };
 }

@@ -21,6 +21,8 @@ if (production && !fs.existsSync(path.join(root, '.next', 'BUILD_ID'))) {
   process.exit(1);
 }
 
+// JWT 서명 키는 lib/session.ts가 데이터 폴더의 jwt-secret.key에 영구 난수로 만들고 재사용한다 (단일 관리 지점)
+
 const probe = net.createServer(socket => socket.destroy());
 probe.on('error', error => {
   if (probeHost === '::' && ['EAFNOSUPPORT', 'EADDRNOTAVAIL'].includes(error.code)) {

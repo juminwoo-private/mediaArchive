@@ -18,7 +18,11 @@ const isInside = (root: string, candidate: string) => {
   const relative = path.relative(root, candidate);
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 };
-const networkHost = (value: string) => isNetworkPath(value) ? value.slice(2).split(/[\\/]/)[0].toLowerCase() : null;
+const networkHost = (value: string) => {
+  if (!isNetworkPath(value)) return null;
+  const match = value.match(/^(?:\\\\\?\\UNC\\|[\\/]{2})([^\\/]+)/i);
+  return match?.[1]?.toLowerCase() ?? null;
+};
 
 export function sharesSourceLocation(target: string, source: string) {
   const host = networkHost(target);

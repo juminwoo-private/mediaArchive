@@ -2,11 +2,14 @@
 .play-top-tools, .playback-tabs { display: none; }
 .play-extras, [data-play-panel] { display: contents; }
 
+@media (max-width: 640px) {
+  body:has(.play-page .play-top-tools) .container > .header { display: none; }
+}
+
 @media (max-width: 768px) {
   body:has(.play-page .play-top-tools) > .container {
     padding: env(safe-area-inset-top) max(.65rem, env(safe-area-inset-right)) 0 max(.65rem, env(safe-area-inset-left));
   }
-  body:has(.play-page .play-top-tools) .container > .header,
   .play-page .play-stepper,
   .play-page .cinema-external-controls,
   .play-page .play-minimize { display: none; }
@@ -48,6 +51,13 @@
     gap: 2px;
   }
   .play-top-tools > span { color: var(--primary-text); }
+  .play-top-tools .play-pip {
+    min-height: 44px;
+    padding-inline: 6px;
+    gap: 4px;
+    white-space: nowrap;
+    font-size: .78rem;
+  }
   .play-top-tools .icon-btn { width: 44px; height: 44px; }
   .play-page:has(.persistent-player-slot:not(.is-manually-minimized)) .play-minimize { display: inline-flex; }
 
@@ -115,4 +125,10 @@
   .local-player-compact .player-toolbar:not([hidden]) { max-height: 35dvh; overflow-y: auto; }
   .play-page .play-info, .persistent-player .play-info { overflow: visible; }
   .play-extras .play-stage-compare { margin: 0; }
+  .play-page:has(.persistent-player-slot.is-manually-minimized) .play-extras {
+    display: flex;
+    flex-direction: column;
+    gap: .6rem;
+    padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  }
 }

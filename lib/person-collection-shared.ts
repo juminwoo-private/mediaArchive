@@ -174,14 +174,20 @@ export function collectionQuery(config: CollectionConfig, name: string) {
   return [alternatives.join("|"), ...extra].join(" ");
 }
 
+const HANGUL_PARTICLE_RE = /^(?:은|는|이|가|을|를|의|와|과|도|로|으로|에서|부터|까지|에게|한테|랑|이랑|야|아)$/;
+
 function mentions(value: string, item: string) {
-  // A word boundary prevents IVE matching LIVE and 있지 matching 맛있지.
-  const words = value.replace(/[ㅣ｜│]/g, " ").normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  // 공백·구분 기호뿐 아니라 한글↔영문/숫자 경계에서도 토큰을 분리해 조사·밀착 표기를 함께 처리한다.
+  const words = value.replace(/[ㅣ｜│]/g, " ").normalize("NFKC").toLowerCase().match(/[가-힣]+|[a-z0-9]+|[\p{L}\p{N}]+/gu) ?? [];
   const key = normalize(item);
-  return words.some((_, i) => {
+  if (!key) return false;
+  const allowParticle = /^[가-힣]{3,}$/.test(key);
+  return words.some((_, start) => {
     let part = "";
+    let i = start;
     while (i < words.length && part.length < key.length) part += words[i++];
-    return part === key;
+    if (part === key) return true;
+    return allowParticle && i === start + 1 && words[start].startsWith(key) && HANGUL_PARTICLE_RE.test(words[start].slice(key.length));
   });
 }
 

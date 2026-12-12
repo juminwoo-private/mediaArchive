@@ -78,6 +78,11 @@ async function queueRestore(id) {
   return { pending: true, counts };
 }
 
+const SIDECARS = ["-wal", "-shm", "-journal"];
+function removeSidecars(basePath) {
+  for (const suffix of SIDECARS) fs.rmSync(basePath + suffix, { force: true });
+}
+
 async function applyPendingRestore() {
   if (!fs.existsSync(markerPath())) return false;
   const request = JSON.parse(fs.readFileSync(markerPath(), "utf8"));
@@ -86,8 +91,10 @@ async function applyPendingRestore() {
   if (await digest(staged) !== request.hash) throw new Error("검사 후 복원 파일이 변경되었습니다");
   await inspectDatabase(staged);
   const target = databasePath();
-  const db = client(target);
   const backup = path.join(dataDir(), "backups", "library-before-restore-" + Date.now() + ".db");
+  fs.mkdirSync(path.dirname(backup), { recursive: true });
+  const db = client(target);
+  let liveBackedUp = false;
   try {
     const tables = await db.$queryRawUnsafe("SELECT name FROM sqlite_master WHERE name='RuntimeLease'");
     if (tables.length) {
@@ -98,20 +105,52 @@ async function applyPendingRestore() {
     }
     await db.$executeRawUnsafe("VACUUM INTO '" + backup.replaceAll("\\", "/").replaceAll("'", "''") + "'");
     await db.$queryRawUnsafe("PRAGMA wal_checkpoint(TRUNCATE)");
-  } finally { await db.$disconnect(); }
-  // 완전히 종료된 DB만 교체한다. 교체 실패 시 원래 파일을 되돌린다.
+    liveBackedUp = true;
+  } catch (error) {
+    if (error && error.message === "기존 서버를 완전히 종료한 뒤 복원해 주세요") throw error;
+    console.warn("[restore] VACUUM INTO 실패로 원본 DB 파일 복사로 대체합니다:", error?.message || error);
+  } finally {
+    await db.$disconnect();
+  }
+  if (!liveBackedUp && fs.existsSync(target)) {
+    fs.copyFileSync(target, backup);
+    for (const suffix of ["-wal", "-shm"]) {
+      if (fs.existsSync(target + suffix)) fs.copyFileSync(target + suffix, backup + suffix);
+    }
+  }
+
+  // 스테이징 사본에서 RuntimeLease 제거 및 체크포인트를 완료한 뒤 원자적 rename으로 교체한다.
+  const incoming = target + ".incoming-" + Date.now();
   const retired = target + ".before-restore-" + Date.now();
-  fs.renameSync(target, retired);
+  let retiredMoved = false;
   try {
-    for (const suffix of ["-wal", "-shm", "-journal"]) fs.rmSync(target + suffix, { force: true });
-    await fs.promises.copyFile(staged, target, fs.constants.COPYFILE_EXCL);
-    const restored = client(target);
+    await fs.promises.copyFile(staged, incoming, fs.constants.COPYFILE_EXCL);
+    const restored = client(incoming);
     try {
       const leases = await restored.$queryRawUnsafe("SELECT name FROM sqlite_master WHERE name='RuntimeLease'");
       if (leases.length) await restored.$executeRawUnsafe("DELETE FROM RuntimeLease");
-    } finally { await restored.$disconnect(); }
+      await restored.$queryRawUnsafe("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      await restored.$disconnect();
+    }
+    removeSidecars(incoming);
+
+    if (fs.existsSync(target)) {
+      fs.renameSync(target, retired);
+      retiredMoved = true;
+    }
+    removeSidecars(target);
+    fs.renameSync(incoming, target);
     fs.renameSync(markerPath(), markerPath() + ".applied-" + Date.now());
-  } catch (error) { if (fs.existsSync(target)) fs.rmSync(target, { force: true }); fs.renameSync(retired, target); throw error; }
+    fs.rmSync(staged, { force: true });
+  } catch (error) {
+    removeSidecars(incoming);
+    if (fs.existsSync(incoming)) fs.rmSync(incoming, { force: true });
+    removeSidecars(target);
+    if (fs.existsSync(target)) fs.rmSync(target, { force: true });
+    if (retiredMoved && fs.existsSync(retired)) fs.renameSync(retired, target);
+    throw error;
+  }
   console.log("라이브러리를 복원했습니다. 복원 전 백업: " + backup);
   return true;
 }

@@ -1,5 +1,6 @@
 // 영상 추가(POST /api/media)와 수정(PATCH /api/media/[id])이 함께 쓰는 DB 헬퍼
 import fs from "node:fs";
+import path from "node:path";
 import type { Media, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { parseTagInput } from "@/lib/media-form";
@@ -140,6 +141,7 @@ export async function replaceMediaFile(
       const current = await tx.media.findUnique({ where, select: { title: true } });
       if (!current) throw new Error("다운로드 중 영상 정보가 변경되었습니다. 현재 원본 주소를 확인한 뒤 다시 시도해 주세요.");
       await archiveImportedSubtitles(media, tx);
+      await tx.settings.deleteMany({ where: { key: "INTEGRITY:" + media.id } });
       if (signal?.aborted) throw new DownloadCanceledError();
       return tx.media.update({
         where,
@@ -175,27 +177,41 @@ export async function replaceMediaFile(
 
 async function removeUnreferencedMediaFiles(previous: { filePath: string | null; thumbnailPath: string | null }) {
   const directoryEntries = new Map<string, string[]>();
-  const previousFiles = mediaDeletionPaths(previous, directoryEntries).filter(file => fs.existsSync(file));
+  const rawPrevious = mediaDeletionPaths(previous, directoryEntries);
+  const existsChecks = await Promise.all(rawPrevious.map(async file => {
+    try {
+      await fs.promises.access(file);
+      return file;
+    } catch {
+      return null;
+    }
+  }));
+  const previousFiles = existsChecks.filter((file): file is string => file !== null);
   if (!previousFiles.length) return;
 
   // 새 파일 경로가 커밋된 뒤 참조를 다시 확인한다. 휴지통 항목과 경로 별칭도 포함한다.
+  const prevNames = new Set(previousFiles.map(file => path.basename(file).toLowerCase()));
   const rows = await prisma.media.findMany({ select: { filePath: true, thumbnailPath: true } });
-  const canonicalKey = (file: string) => {
+  const canonicalKey = async (file: string) => {
     try {
-      const canonical = fs.realpathSync.native(file);
+      const canonical = await fs.promises.realpath(file);
       return process.platform === "win32" ? canonical.toLowerCase() : canonical;
     } catch (error) {
       if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
       throw error;
     }
   };
-  const referencePaths = new Set(rows.flatMap(row => mediaDeletionPaths(row, directoryEntries)));
-  const referenced = new Set([...referencePaths].map(canonicalKey));
+  const referencePaths = new Set(
+    rows
+      .flatMap(row => mediaDeletionPaths(row, directoryEntries))
+      .filter(ref => prevNames.has(path.basename(ref).toLowerCase())),
+  );
+  const referenced = new Set((await Promise.all([...referencePaths].map(canonicalKey))).filter((k): k is string => k !== null));
   for (const file of previousFiles) {
-    const key = canonicalKey(file);
+    const key = await canonicalKey(file);
     if (!key || referenced.has(key)) continue;
     try {
-      fs.unlinkSync(file);
+      await fs.promises.unlink(file);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn("[redownload] 이전 파일 정리 보류", file, error);
     }

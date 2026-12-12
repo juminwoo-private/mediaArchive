@@ -22,7 +22,7 @@ export default async function SharedVideoPage({ params, searchParams }: Props) {
   const start = Math.max(0, Math.floor(Number(t) || 0));
   const query = `id=${encodeURIComponent(media.id)}`;
   return (
-    <div className={styles.page}>
+    <div className={styles.page} data-shared-view="true">
       <video className={styles.video} src={`/api/stream?${query}&type=video${start ? `#t=${start}` : ""}`}
         poster={`/api/stream?${query}&type=thumb`} controls playsInline preload="metadata" />
       <h1 className={styles.title}>{media.title}</h1>

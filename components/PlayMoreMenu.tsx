@@ -87,7 +87,10 @@ export default function PlayMoreMenu({
     };
   }, [open]);
 
-  if (!canEdit && !sourceUrl) return null;
+  const trimmedSourceUrl = sourceUrl?.trim() ?? "";
+  const hasSafeSourceUrl = Boolean(trimmedSourceUrl && /^https?:\/\//i.test(trimmedSourceUrl));
+
+  if (!canEdit && !hasSafeSourceUrl) return null;
 
   return (
     <div className="play-more-wrap" ref={wrapRef}>
@@ -127,9 +130,9 @@ export default function PlayMoreMenu({
               수정
             </Link>
           )}
-          {sourceUrl && (
+          {hasSafeSourceUrl && (
             <a
-              href={sourceUrl}
+              href={trimmedSourceUrl}
               target="_blank"
               rel="noreferrer"
               className="nav-drawer-item"

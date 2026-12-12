@@ -49,6 +49,7 @@ const subscribeNothing = () => () => {};
 export default function Nav() {
   const session = useSession();
   const pathname = usePathname();
+  const onSharedVideo = pathname?.startsWith("/v/") ?? false;
   const router = useRouter();
   const toast = useToast();
   const { active: activeDownloads } = useDownloads(Boolean(session));
@@ -82,7 +83,9 @@ export default function Nav() {
   const links = LINKS.filter(link =>
     !link.access || (link.access === "user" ? Boolean(session) : session?.role === "ADMIN")
   );
-  const headerLinks = links.filter(link => TAB_HREFS.has(link.href) || link.href === "/discover" || link.href === "/lookbook" || link.href === "/assistant");
+  const headerLinks = session === null
+    ? links
+    : links.filter(link => TAB_HREFS.has(link.href) || link.href === "/discover" || link.href === "/lookbook" || link.href === "/assistant");
   const userMenuLinks = links.filter(link => link.inUserMenu);
   // 모바일 하단 탭은 탐색·시청 중심으로 두고, 추가·관리는 메뉴에서 연다.
   const { tabs, update } = useMobileShortcuts(session?.id);
@@ -115,13 +118,14 @@ export default function Nav() {
   // 백그라운드 다운로드가 끝나면 어느 화면에 있든 알리고, 목록 화면이 새 영상을 보여주도록 새로고침
   // 다른 탭·창을 보고 있으면 허용된 경우 시스템 알림으로도 알린다
   useEffect(() => onDownloadDone(job => {
+    if (onSharedVideo) return;
     const title = job.title ?? "새 영상";
     toast(`저장 완료: ${title}`, "success");
     if (document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
       new Notification("저장 완료", { body: title, icon: "/icon-192.png" });
     }
     router.refresh();
-  }), [toast, router]);
+  }), [onSharedVideo, toast, router]);
 
   // 방문 기록 + NEW 기준 정하기 (로그인 상태를 알게 된 뒤 한 번, 계정이 바뀌면 다시)
   const visitorId = session === undefined ? undefined : session?.id ?? null;
@@ -284,7 +288,7 @@ export default function Nav() {
       {session?.secretMode && <span className="nav-secret-status" title="시크릿 켜짐"><Icon name="lock" size={14} />시크릿 켜짐</span>}
 
       {/* 하단 탭 바도 헤더(backdrop-filter) 밖 body에 포털로 렌더링. 640px 이하에서만 보인다 */}
-      {isClient && createPortal(
+      {isClient && !onSharedVideo && createPortal(
         <nav className="mobile-tabbar" aria-label="하단 메뉴">
           {tabLinks.map(link => (
             <Link

@@ -4,6 +4,8 @@ import path from "path";
 import { prisma } from "@/lib/prisma";
 import { createLibraryBackup } from "@/lib/library-backups";
 import { inspectInBatches, mediaFileInspector } from "@/lib/media-file-state";
+import { visibleMediaWhere } from "@/lib/media-visibility";
+import type { SessionUser } from "@/lib/api-auth";
 
 const normalize = (value: string) => path.normalize(value.trim().replace(/[\\/]/g, path.sep)).replace(/[\\/]+$/, "");
 
@@ -20,11 +22,14 @@ export function relocatePath(stored: string | null, from: string, to: string): s
 /**
  * 미리보기와 적용에서 각각 새 파일을 검증한다. 적용 시 DB를 백업하고 기존 경로가 그대로인 행만 갱신한다.
  */
-export async function relocateMediaPaths(from: string, to: string, apply: boolean) {
+export async function relocateMediaPaths(from: string, to: string, apply: boolean, user?: SessionUser | null) {
   if (!from.trim() || !to.trim()) throw new Error("이전 경로와 새 경로를 입력해 주세요.");
   const nested = Boolean(relocatePath(to, from, from));
   const target = (stored: string | null) => nested && relocatePath(stored, to, to) ? null : relocatePath(stored, from, to);
-  const medias = await prisma.media.findMany({ select: { id: true, filePath: true, thumbnailPath: true, fileSize: true } });
+  const medias = await prisma.media.findMany({
+    ...(user ? { where: { deletedAt: null, AND: visibleMediaWhere(user) } } : {}),
+    select: { id: true, filePath: true, thumbnailPath: true, fileSize: true },
+  });
   const candidates = medias.flatMap(media => {
     const filePath = target(media.filePath);
     const thumbnailPath = target(media.thumbnailPath);

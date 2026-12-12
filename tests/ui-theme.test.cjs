@@ -29,7 +29,7 @@ function light(rgb) {
     .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
 }
 test("accent text remains readable across the new palettes", () => {
-  for (const [themeMode, surface] of Object.entries({ press: [255,218,69], blueprint: [30,60,91], jazz: [38,66,59] })) {
+  for (const [themeMode, surface] of Object.entries({ press: [255,218,69], blueprint: [30,60,91], jazz: [38,66,59], pixel: [255,171,191], arcade: [46,48,88] })) {
     for (const accentHex of [...ACCENTS.map(pair => pair[1]), "#000000", "#ffffff"]) {
       const { vars } = boot({ themeMode, accentHex });
       const a = light(surface);

@@ -13,9 +13,20 @@ async function editableJob(id: string) {
   if (!user) return unauthorized();
   const job = await prisma.downloadJob.findUnique({ where: { id } });
   if (!job) return notFound("작업을 찾을 수 없습니다");
-  const mediaId = JSON.parse(job.options || "{}").replaceMediaId;
-  if (typeof mediaId === "string") {
-    const media = await prisma.media.findFirst({ where: { id: mediaId, AND: visibleMediaWhere(user) } });
+  let replaceMediaId: unknown;
+  try {
+    replaceMediaId = (JSON.parse(job.options || "{}") as { replaceMediaId?: unknown }).replaceMediaId;
+  } catch {
+    replaceMediaId = undefined;
+  }
+  const linkedMedia = await prisma.media.findMany({
+    where: { OR: [...(job.mediaId ? [{ id: job.mediaId }] : []), { sourceUrl: job.url }] },
+    select: { isHidden: true, userId: true },
+  });
+  if (linkedMedia.some(item => !canViewMedia(user, item))) return notFound("작업을 찾을 수 없습니다");
+  if (user.role !== "ADMIN" && job.userId !== user.id) return forbidden();
+  if (typeof replaceMediaId === "string") {
+    const media = await prisma.media.findFirst({ where: { id: replaceMediaId, AND: visibleMediaWhere(user) } });
     if (!media) return notFound("작업을 찾을 수 없습니다");
     if (!canEditMedia(user, media)) return forbidden();
   }
@@ -27,9 +38,7 @@ export async function POST(_req: Request, { params }: Params) {
   const { id } = await params;
   const target = await editableJob(id);
   if (target instanceof Response) return target;
-  const { user, job } = target;
-  const media = await prisma.media.findMany({ where: { OR: [{ id: job.mediaId ?? "" }, { sourceUrl: job.url }] }, select: { isHidden: true, userId: true } });
-  if (media.some(item => !canViewMedia(user, item))) return notFound("작업을 찾을 수 없습니다");
+  const { job } = target;
   if (job.status !== "FAILED" && job.status !== "CANCELED") {
     return NextResponse.json({ error: "실패하거나 취소된 작업만 다시 시도할 수 있습니다" }, { status: 400 });
   }

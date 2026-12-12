@@ -656,7 +656,7 @@ body:has(.play-page) .header {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  color: var(--primary);
+  color: var(--primary-text);
   background: var(--primary-soft);
   border-color: rgba(var(--primary-rgb), 0.28);
 }

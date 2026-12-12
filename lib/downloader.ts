@@ -192,15 +192,41 @@ async function downloadInDirectory(url: string, quality: string, { onProgress, s
   const workDir = fs.mkdtempSync(path.join(/* turbopackIgnore: true */ mediaDir, ".download-"));
   const suffix = randomUUID().slice(0, 12);
   const published: string[] = [];
-  const publish = (name: string, destination: string) => {
+  const publish = async (name: string, destination: string) => {
     const source = path.join(workDir, name);
     const target = path.join(destination, name);
-    // 같은 디스크에서는 파일 내용을 복사하지 않고, 기존 파일이 있으면 덮어쓰지 않는다.
+    // 같은 디스크에서는 하드링크 → rename(무복사 이동) 순으로 시도해 이벤트 루프와 2배 공간 소모를 막는다.
     try {
-      fs.linkSync(source, target);
+      await fs.promises.link(source, target);
     } catch (error) {
       if (!["EXDEV", "ENOTSUP", "EOPNOTSUPP", "EPERM", "ENOSYS"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-      fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+      let moved = false;
+      if (path.resolve(destination).toLowerCase() === path.resolve(mediaDir).toLowerCase()) {
+        try {
+          await fs.promises.access(target);
+          const existsErr = new Error("Target already exists") as NodeJS.ErrnoException;
+          existsErr.code = "EEXIST";
+          throw existsErr;
+        } catch (accessErr) {
+          if ((accessErr as NodeJS.ErrnoException)?.code !== "ENOENT") throw accessErr;
+        }
+        try {
+          await fs.promises.rename(source, target);
+          moved = true;
+        } catch (renameErr) {
+          if ((renameErr as NodeJS.ErrnoException)?.code !== "EXDEV") throw renameErr;
+        }
+      }
+      if (!moved) {
+        const tmpTarget = path.join(destination, `.${name}.tmp-${randomUUID().slice(0, 8)}`);
+        try {
+          await fs.promises.copyFile(source, tmpTarget, fs.constants.COPYFILE_EXCL);
+          await fs.promises.rename(tmpTarget, target);
+        } catch (copyErr) {
+          await fs.promises.rm(tmpTarget, { force: true }).catch(() => {});
+          throw copyErr;
+        }
+      }
     }
     published.push(target);
     return destination === PUBLIC_MEDIA_DIR ? `/media/${name}` : target;
@@ -209,12 +235,12 @@ async function downloadInDirectory(url: string, quality: string, { onProgress, s
     return await downloadIntoWorkspace(url, quality, { onProgress, signal, subtitles }, mediaDir, workDir, suffix, publish);
   } catch (error) {
     for (const file of published) {
-      try { fs.unlinkSync(file); } catch (cleanupError) { console.warn("[downloader] 파일 정리 실패", cleanupError); }
+      try { await fs.promises.unlink(file); } catch (cleanupError) { console.warn("[downloader] 파일 정리 실패", cleanupError); }
     }
     if (signal?.aborted) throw new DownloadCanceledError();
     throw error;
   } finally {
-    try { fs.rmSync(workDir, { recursive: true, force: true }); }
+    try { await fs.promises.rm(workDir, { recursive: true, force: true }); }
     catch (error) { console.warn("[downloader] 임시 폴더 정리 실패", error); }
   }
 }
@@ -226,7 +252,7 @@ async function downloadIntoWorkspace(
   mediaDir: string,
   workDir: string,
   suffix: string,
-  publish: (name: string, destination: string) => string,
+  publish: (name: string, destination: string) => Promise<string>,
 ): Promise<DownloadResult> {
   const throwIfCanceled = () => {
     if (signal?.aborted) throw new DownloadCanceledError();
@@ -303,8 +329,8 @@ async function downloadIntoWorkspace(
     }
 
     throwIfCanceled();
-    const thumbPath = fs.existsSync(thumbTemplate) ? publish(path.basename(thumbTemplate), mediaDir) : missavData.thumbnail;
-    const videoPath = publish(path.basename(outputTemplate), mediaDir);
+    const thumbPath = fs.existsSync(thumbTemplate) ? await publish(path.basename(thumbTemplate), mediaDir) : missavData.thumbnail;
+    const videoPath = await publish(path.basename(outputTemplate), mediaDir);
 
     return {
       filePath: videoPath,
@@ -522,21 +548,21 @@ async function downloadIntoWorkspace(
   throwIfCanceled();
   const videoStem = path.parse(videoFile).name;
   for (const file of allRelated) {
-    if (file.startsWith(`${videoStem}.`) && /\.vtt$/i.test(file)) publish(file, mediaDir);
+    if (file.startsWith(`${videoStem}.`) && /\.vtt$/i.test(file)) await publish(file, mediaDir);
   }
   let webThumbPath = meta.thumbnail ?? "";
   if (thumbnail) {
     try {
-      fs.mkdirSync(PUBLIC_MEDIA_DIR, { recursive: true });
-      webThumbPath = publish(thumbnail, PUBLIC_MEDIA_DIR);
+      await fs.promises.mkdir(PUBLIC_MEDIA_DIR, { recursive: true });
+      webThumbPath = await publish(thumbnail, PUBLIC_MEDIA_DIR);
     } catch (error) {
       if (mediaDir === PUBLIC_MEDIA_DIR) throw error;
-      webThumbPath = publish(thumbnail, mediaDir);
+      webThumbPath = await publish(thumbnail, mediaDir);
     }
   }
 
   return {
-    filePath: publish(videoFile, mediaDir),
+    filePath: await publish(videoFile, mediaDir),
     thumbnailPath: webThumbPath,
     title: meta.title ?? "Unknown",
     durationSec: typeof meta.duration === "number" ? meta.duration : null,
@@ -548,7 +574,7 @@ async function downloadIntoWorkspace(
 
 /** 이미 받은 영상의 챕터만 원본 주소에서 다시 읽는다 (영상은 받지 않음) */
 export async function fetchChapters(url: string): Promise<ChapterInput[]> {
-  if (isMissavUrl(url)) return [];
+  if (!validateExternalMediaUrl(url).ok || isMissavUrl(url)) return [];
   const data = await dumpJson(findYtDlp(), url);
   const parsed = parseChapters(data.chapters);
   if (parsed.length > 0) return parsed;

@@ -25,7 +25,7 @@ function dailyLimit(provider: Provider): number {
   const raw = provider === "vision" ? process.env.OUTFIT_VISION_DAILY_LIMIT : provider === "gemini" ? process.env.GEMINI_FREE_DAILY_LIMIT : process.env.YOUTUBE_FREE_DAILY_LIMIT;
   // 확인되지 않은 Google 한도를 추정하지 않는다. Gemini는 명시적으로 한도를 설정해야 호출한다.
   if (provider !== "youtube" && !raw?.trim()) return 0;
-  const value = Number(raw?.trim() ?? "100");
+  const value = Number(raw?.trim() || "100");
   return Number.isSafeInteger(value) && value >= 0 && value <= 100_000 ? value : 0;
 }
 

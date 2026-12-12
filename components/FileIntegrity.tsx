@@ -43,8 +43,8 @@ export default function FileIntegrity() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id }), signal: controller.signal,
       });
-      const data = await response.json() as IntegrityResult & { error?: string };
-      if (!response.ok) throw new Error(data.error || "파일을 검사하지 못했습니다.");
+      const data = await response.json().catch(() => null) as (IntegrityResult & { error?: string }) | null;
+      if (!response.ok || !data) throw new Error(data?.error || "파일을 검사하지 못했습니다.");
       setResult(data);
     } catch (failure) {
       if (!controller.signal.aborted) setError((failure as Error).message || "파일을 검사하지 못했습니다.");

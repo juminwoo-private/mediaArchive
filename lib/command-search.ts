@@ -10,7 +10,9 @@ import { prisma } from "@/lib/prisma";
 const GROUP_LIMIT = 4;
 const FALLBACK_LIMIT = 250;
 const previewFields = { id: true, thumbnailPath: true, type: true } as const;
-const withPreview: Prisma.MediaWhereInput = { OR: [{ thumbnailPath: { not: null } }, { type: "IMAGE" }] };
+const withPreview: Prisma.MediaWhereInput = {
+  OR: [{ AND: [{ thumbnailPath: { not: null } }, { thumbnailPath: { not: "" } }] }, { type: "IMAGE" }],
+};
 const newest = [{ createdAt: "desc" }, { id: "asc" }] satisfies Prisma.MediaOrderByWithRelationInput[];
 
 function preview(media?: { id: string; thumbnailPath: string | null; type: string }) {
@@ -34,10 +36,13 @@ function mergeMatches<T extends { id: string }>(direct: T[], fallback: T[], matc
 export async function searchCommands(query: string, user: SessionUser | null): Promise<CommandResult[]> {
   const visible = visibleMediaWhere(user);
   const tagOnly = query.startsWith("#");
-  const term = query.replace(/^#\s*/, "").normalize("NFC").toLowerCase();
+  const rawTerm = query.replace(/^#\s*/, "").normalize("NFC").trim();
+  const term = rawTerm.toLowerCase();
   if (!term) return [];
-  const contains = { contains: term };
-  const useFallback = /^[ㄱ-ㅎ\u1100-\u1112\s]+$/u.test(term) || /^[a-z][a-z0-9 .'-]*$/i.test(term);
+  const upperTerm = rawTerm.toUpperCase();
+  const nonAsciiCase = /[^\u0000-\u007f]/.test(rawTerm) && upperTerm !== term;
+  const nameFilter = { contains: term } satisfies Prisma.StringFilter;
+  const useFallback = nonAsciiCase || /^[ㄱ-ㅎ\u1100-\u1112\s]+$/u.test(term) || /^[a-z][a-z0-9 .'-]*$/i.test(term);
 
   async function people(): Promise<CommandResult[]> {
     const visiblePeople = { medias: { some: visible } };
@@ -47,10 +52,28 @@ export async function searchCommands(query: string, user: SessionUser | null): P
       } },
       orderBy: [{ name: "asc" }, { id: "asc" }],
     } satisfies Prisma.PersonFindManyArgs;
-    const direct = await prisma.person.findMany({ ...options, where: { ...visiblePeople, name: contains }, take: GROUP_LIMIT });
-    const fallback = useFallback && direct.length < GROUP_LIMIT ?
-      await prisma.person.findMany({ ...options, where: visiblePeople, take: FALLBACK_LIMIT }) : [];
-    return mergeMatches(direct, fallback, row => matches(row.name, term)).map(row => ({
+    const whereDirect = nonAsciiCase
+      ? { ...visiblePeople, OR: [{ name: { contains: term } }, { name: { contains: rawTerm } }, { name: { contains: upperTerm } }] }
+      : { ...visiblePeople, name: nameFilter };
+    const direct = await prisma.person.findMany({ ...options, where: whereDirect, take: GROUP_LIMIT });
+    let extra: typeof direct = [];
+    if (useFallback && direct.length < GROUP_LIMIT) {
+      const directIds = new Set(direct.map(row => row.id));
+      const candidates = await prisma.person.findMany({
+        select: { id: true, name: true },
+        where: visiblePeople,
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+        take: FALLBACK_LIMIT,
+      });
+      const hitIds = candidates
+        .filter(row => !directIds.has(row.id) && matches(row.name, term))
+        .slice(0, GROUP_LIMIT - direct.length)
+        .map(row => row.id);
+      if (hitIds.length) {
+        extra = await prisma.person.findMany({ ...options, where: { id: { in: hitIds } } });
+      }
+    }
+    return [...direct, ...extra].slice(0, GROUP_LIMIT).map(row => ({
       kind: "person", label: row.name, href: `/persons/${row.id}`, image: personImageSrc(row) ?? preview(row.medias[0]),
     }));
   }
@@ -60,9 +83,24 @@ export async function searchCommands(query: string, user: SessionUser | null): P
       select: { ...previewFields, title: true, person: { select: { name: true } } },
       orderBy: newest,
     } satisfies Prisma.MediaFindManyArgs;
-    const direct = await prisma.media.findMany({
-      ...options, where: { AND: [visible, { OR: [{ title: contains }, { person: { name: contains } }] }] }, take: GROUP_LIMIT,
-    });
+    const whereDirect = nonAsciiCase
+      ? {
+          AND: [
+            visible,
+            {
+              OR: [
+                { title: { contains: term } },
+                { title: { contains: rawTerm } },
+                { title: { contains: upperTerm } },
+                { person: { name: { contains: term } } },
+                { person: { name: { contains: rawTerm } } },
+                { person: { name: { contains: upperTerm } } },
+              ],
+            },
+          ],
+        }
+      : { AND: [visible, { OR: [{ title: nameFilter }, { person: { name: nameFilter } }] }] };
+    const direct = await prisma.media.findMany({ ...options, where: whereDirect, take: GROUP_LIMIT });
     const fallback = useFallback && direct.length < GROUP_LIMIT ?
       await prisma.media.findMany({ ...options, where: visible, take: FALLBACK_LIMIT }) : [];
     return mergeMatches(direct, fallback, row => matches(row.title, term) || matches(row.person?.name ?? "", term)).map(row => ({
@@ -78,10 +116,28 @@ export async function searchCommands(query: string, user: SessionUser | null): P
       } },
       orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
     } satisfies Prisma.PlaylistFindManyArgs;
-    const direct = await prisma.playlist.findMany({ ...options, where: { userId, name: contains }, take: GROUP_LIMIT });
-    const fallback = useFallback && direct.length < GROUP_LIMIT ?
-      await prisma.playlist.findMany({ ...options, where: { userId }, take: FALLBACK_LIMIT }) : [];
-    return mergeMatches(direct, fallback, row => matches(row.name, term)).map(row => ({
+    const whereDirect = nonAsciiCase
+      ? { userId, OR: [{ name: { contains: term } }, { name: { contains: rawTerm } }] }
+      : { userId, name: nameFilter };
+    const direct = await prisma.playlist.findMany({ ...options, where: whereDirect, take: GROUP_LIMIT });
+    let extra: typeof direct = [];
+    if (useFallback && direct.length < GROUP_LIMIT) {
+      const directIds = new Set(direct.map(row => row.id));
+      const candidates = await prisma.playlist.findMany({
+        select: { id: true, name: true },
+        where: { userId },
+        orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+        take: FALLBACK_LIMIT,
+      });
+      const hitIds = candidates
+        .filter(row => !directIds.has(row.id) && matches(row.name, term))
+        .slice(0, GROUP_LIMIT - direct.length)
+        .map(row => row.id);
+      if (hitIds.length) {
+        extra = await prisma.playlist.findMany({ ...options, where: { id: { in: hitIds } } });
+      }
+    }
+    return [...direct, ...extra].slice(0, GROUP_LIMIT).map(row => ({
       kind: "playlist", label: row.name, href: `/playlists/${row.id}`, image: preview(row.items[0]?.media),
     }));
   }
@@ -95,10 +151,28 @@ export async function searchCommands(query: string, user: SessionUser | null): P
       } },
       orderBy: { name: "asc" },
     } satisfies Prisma.TagFindManyArgs;
-    const direct = await prisma.tag.findMany({ ...options, where: { ...visibleTags, name: contains }, take: GROUP_LIMIT });
-    const fallback = useFallback && direct.length < GROUP_LIMIT ?
-      await prisma.tag.findMany({ ...options, where: visibleTags, take: FALLBACK_LIMIT }) : [];
-    return mergeMatches(direct, fallback, row => matches(row.name, term)).map(row => ({
+    const whereDirect = nonAsciiCase
+      ? { ...visibleTags, OR: [{ name: { contains: term } }, { name: { contains: rawTerm } }] }
+      : { ...visibleTags, name: nameFilter };
+    const direct = await prisma.tag.findMany({ ...options, where: whereDirect, take: GROUP_LIMIT });
+    let extra: typeof direct = [];
+    if (useFallback && direct.length < GROUP_LIMIT) {
+      const directIds = new Set(direct.map(row => row.id));
+      const candidates = await prisma.tag.findMany({
+        select: { id: true, name: true },
+        where: visibleTags,
+        orderBy: { name: "asc" },
+        take: FALLBACK_LIMIT,
+      });
+      const hitIds = candidates
+        .filter(row => !directIds.has(row.id) && matches(row.name, term))
+        .slice(0, GROUP_LIMIT - direct.length)
+        .map(row => row.id);
+      if (hitIds.length) {
+        extra = await prisma.tag.findMany({ ...options, where: { id: { in: hitIds } } });
+      }
+    }
+    return [...direct, ...extra].slice(0, GROUP_LIMIT).map(row => ({
       kind: "tag", label: `#${row.name}`, href: `/library?${new URLSearchParams({ tag: row.name })}`, image: preview(row.medias[0]?.media),
     }));
   }

@@ -10,6 +10,7 @@ import { AUDIO_EXTENSIONS, lowQualityPath, resolveMediaPath } from "@/lib/media-
 import { scheduleWork } from "@/lib/background-work";
 
 export const LOW_QUALITY_HEIGHT = 720;
+const MAX_PENDING_TRANSCODES = 10;
 
 export type LowQualityStatus = "ready" | "pending" | "unavailable";
 
@@ -46,6 +47,7 @@ export function requestLowQuality(media: TranscodeMedia, retry = false): LowQual
   if (retry) state.skipped.delete(media.id);
   if (state.skipped.has(media.id)) return "unavailable";
   if (state.pending.has(media.id)) return "pending";
+  if (state.pending.size >= MAX_PENDING_TRANSCODES) return "unavailable";
 
   state.pending.add(media.id);
   const outPath = lowQualityPath(media.filePath);

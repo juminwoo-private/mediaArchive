@@ -32,8 +32,8 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
 
   const request = async (url: string, init?: RequestInit) => {
     const response = await fetch(url, { cache: "no-store", ...init });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "작업을 완료하지 못했습니다.");
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error(data?.error || "작업을 완료하지 못했습니다.");
     return data;
   };
   const run = async (work: () => Promise<void>) => {

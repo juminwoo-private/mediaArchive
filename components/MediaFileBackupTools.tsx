@@ -18,26 +18,45 @@ export default function MediaFileBackupTools() {
 
   useEffect(() => {
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleNext = (delay: number) => {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      if (controller.signal.aborted || document.hidden) return;
+      timer = setTimeout(() => { void refresh(); }, delay);
+    };
     const refresh = async () => {
+      if (controller.signal.aborted || document.hidden) return;
       try {
         const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
-        if (!response.ok) throw new Error();
-        const next: MediaBackupStatus = await response.json();
+        const next = await response.json().catch(() => null) as MediaBackupStatus | null;
+        if (!response.ok || !next) throw new Error();
         if (controller.signal.aborted) return;
         setStatus(next);
         setLoadError(false);
-        timer = setTimeout(refresh, next.running ? 2500 : 30_000);
+        scheduleNext(next.running ? 2500 : 30_000);
       } catch {
         if (!controller.signal.aborted) {
           setLoadError(true);
-          timer = setTimeout(refresh, 30_000);
+          scheduleNext(30_000);
         }
       }
     };
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (timer) { clearTimeout(timer); timer = undefined; }
+      } else {
+        void refresh();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     void refresh();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [busy]);
+    return () => {
+      controller.abort();
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   const request = async (method: "PUT" | "POST", folder?: string) => {
     setBusy(true);
@@ -48,8 +67,8 @@ export default function MediaFileBackupTools() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ destination: folder }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "파일 백업 요청에 실패했습니다.");
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) throw new Error(data?.error || "파일 백업 요청에 실패했습니다.");
       setStatus(data);
       if (method === "PUT") setDraft(null);
     } catch (cause) {

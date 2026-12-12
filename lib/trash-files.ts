@@ -178,8 +178,15 @@ async function checkReferences(tx: Prisma.TransactionClient, media: Entry, files
   }
   const listings = new Map<string, Promise<{ names: Set<string>; links: Set<string> }>>();
   await inspectInBatches([...byParent], async ([parent, siblings]) => {
-    // Resolve directory aliases once. A read failure leaves deletion blocked.
-    const canonical = await probe(fs.realpath(parent));
+    // 존재하지 않는 무관한 오프라인·삭제 폴더(ENOENT/ENOTDIR)는 삭제 대상 파일의 별칭일 수 없으므로 건너뛴다.
+    const resolvedParent = await probe(
+      fs.realpath(parent).catch((error: NodeJS.ErrnoException) => {
+        if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return { missing: true as const };
+        throw error;
+      }),
+    );
+    if (typeof resolvedParent !== "string") return;
+    const canonical = resolvedParent;
     let listing = listings.get(normalize(canonical));
     if (!listing) {
       listing = probe(fs.readdir(canonical, { withFileTypes: true }))
@@ -235,9 +242,23 @@ async function settle(id: string, journal: Journal) {
       if (original && original.signature !== move.signature) throw new TrashError(changed);
       // An exclusive hard link leaves any new occupant untouched. A restart between
       // link and unlink can safely finish by recognizing the same file at both paths.
-      if (!original) await fs.link(move.staged, move.file);
-      if ((await info(move.file))?.signature !== move.signature) throw new TrashError(changed);
-      await fs.unlink(move.staged);
+      if (!original) {
+        let movedByRename = false;
+        try {
+          await fs.link(move.staged, move.file);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException)?.code;
+          if (!["ENOTSUP", "EOPNOTSUPP", "EPERM", "ENOSYS", "EXDEV"].includes(code ?? "")) throw error;
+          if (await info(move.file)) throw new TrashError(changed);
+          await fs.rename(move.staged, move.file);
+          movedByRename = true;
+        }
+        if ((await info(move.file))?.signature !== move.signature) throw new TrashError(changed);
+        if (!movedByRename) await fs.unlink(move.staged);
+      } else {
+        if ((await info(move.file))?.signature !== move.signature) throw new TrashError(changed);
+        await fs.unlink(move.staged);
+      }
     }
   }));
   const failed = results.find(result => result.status === "rejected");

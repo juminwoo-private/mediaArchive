@@ -6,6 +6,8 @@ export const THEMES = [
   { value: "press", label: "팝 프레스", short: "팝 프레스", description: "옐로 포스터와 굵은 잉크 테두리", preview: "linear-gradient(130deg, #ffda45 50%, #1d1c26 50% 65%, #ff785f 65%)" },
   { value: "blueprint", label: "블루프린트", short: "블루프린트", description: "청록색 눈금과 정밀한 설계 도면", preview: "repeating-linear-gradient(90deg, #74d9fa77 0 1px, transparent 1px 8px), repeating-linear-gradient(#74d9fa77 0 1px, #102e56 1px 8px)" },
   { value: "jazz", label: "재즈 라운지", short: "재즈 라운지", description: "녹색 벨벳과 금빛 레코드 홈", preview: "repeating-radial-gradient(circle at 35% 95%, #e5c183 0 1px, #10352f 2px 6px)" },
+  { value: "pixel", label: "픽셀 팝", short: "픽셀 팝", description: "분홍 구름과 라임색 8비트 아케이드", preview: "url(/themes/pixel-bunny.svg) center / contain no-repeat, linear-gradient(#ef8bc9 44%, #ffafbf 44% 76%, #fff9ec 76%)" },
+  { value: "arcade", label: "레트로 오락실", short: "오락실", description: "금빛 타이틀과 조이스틱이 있는 밤의 오락실", preview: "url(/themes/arcade-stick.svg) center / contain no-repeat, linear-gradient(#10152c 65%, #efad49 65% 82%, #90522a 82%)" },
 ] as const;
 export const ACCENTS = [
   ["체리", "#e03a62"], ["라벤더", "#7c5cff"], ["일렉트릭 블루", "#2563eb"],
@@ -51,15 +53,31 @@ export function applyTheme(value: ThemePreferences) {
     return `rgb(${css(result)})`;
   };
   const darkSurfaces: Partial<Record<ThemePreferences["themeMode"], number[]>> = {
-    cinema: [40, 44, 58], blueprint: [30, 60, 91], jazz: [38, 66, 59],
+    cinema: [40, 44, 58], blueprint: [30, 60, 91], jazz: [38, 66, 59], arcade: [46, 48, 88],
   };
   const dark = darkSurfaces[value.themeMode];
-  const surface = dark ?? (value.themeMode === "press" ? [255, 218, 69] : [230, 226, 223]);
+  const lightSurfaces: Partial<Record<ThemePreferences["themeMode"], number[]>> = {
+    press: [255, 218, 69], pixel: [255, 171, 191],
+  };
+  const surface = dark ?? lightSurfaces[value.themeMode] ?? [230, 226, 223];
+  const primaryText = accessible(surface, dark ? 255 : 0, 4.7);
+  const themeColors: Record<string, string> = {
+    cream: "#f7f3ec",
+    cinema: "#0d0e12",
+    y2k: "#eceff4",
+    press: "#fff4d6",
+    blueprint: "#081a34",
+    jazz: "#0b201c",
+    pixel: "#ffabbf",
+    arcade: "#0f1326",
+  };
   root.style.setProperty("--primary-rgb", css(rgb));
   root.style.setProperty("--primary", accessible([255, 255, 255], 0, 4.6));
   root.style.setProperty("--primary-strong", accessible([255, 255, 255], 0, 5.2));
   root.style.setProperty("--primary-hover", accessible([255, 255, 255], 0, 5));
-  root.style.setProperty("--primary-text", accessible(surface, dark ? 255 : 0, 4.7));
+  root.style.setProperty("--primary-text", primaryText);
+  root.style.setProperty("--accent", primaryText);
+  document.querySelector?.('meta[name="theme-color"]')?.setAttribute("content", themeColors[value.themeMode] ?? "#f7f3ec");
 }
 
 export function themeBootScript() {

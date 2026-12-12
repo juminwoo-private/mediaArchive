@@ -17,13 +17,17 @@ export async function usableFrame(jpeg: Buffer) {
 
 export async function extractCover(bin: string, file: string, duration: number | null) {
   for (const seconds of duration && duration > 0 ? [duration * .28, duration * .62] : [3, 0]) {
-    const { stdout } = await run(bin, [
-      "-nostdin", "-loglevel", "error", "-threads", "2", "-ss", seconds.toFixed(3),
-      "-protocol_whitelist", "file", "-i", file, "-map", "0:v:0", "-frames:v", "1",
-      "-vf", "scale=w=min(960\\,iw):h=min(960\\,ih):force_original_aspect_ratio=decrease",
-      "-q:v", "3", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1",
-    ], { encoding: "buffer", windowsHide: true, timeout: 8000, maxBuffer: 2 * 1024 * 1024 });
-    if (stdout.length && await usableFrame(stdout)) return stdout;
+    try {
+      const { stdout } = await run(bin, [
+        "-nostdin", "-loglevel", "error", "-threads", "2", "-ss", seconds.toFixed(3),
+        "-protocol_whitelist", "file", "-i", file, "-map", "0:v:0", "-frames:v", "1",
+        "-vf", "scale=w=min(960\\,iw):h=min(960\\,ih):force_original_aspect_ratio=decrease",
+        "-q:v", "3", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1",
+      ], { encoding: "buffer", windowsHide: true, timeout: 8000, maxBuffer: 2 * 1024 * 1024 });
+      if (stdout.length && await usableFrame(stdout)) return stdout;
+    } catch {
+      continue;
+    }
   }
   return null;
 }

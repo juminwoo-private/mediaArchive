@@ -119,6 +119,7 @@ export default function HomePreferencesControl({ preferences, artists, onSave }:
       </button>
       <dialog ref={dialog} className={styles.settingsDialog} aria-labelledby="home-settings-title"
         onClose={() => setTip(null)}
+        onClick={event => { if (event.target === event.currentTarget && !busy) dialog.current?.close(); }}
         onPointerDown={e => { if (!(e.target as Element).closest("button[aria-describedby]")) setTip(null); }}
         onCancel={event => {
           if (busy || tip) event.preventDefault();

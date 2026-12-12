@@ -38,6 +38,8 @@ async function createTables() {
 )`;
   await prisma.$executeRaw`CREATE INDEX IF NOT EXISTS "PersonCollectionItem_personId_status_actionAt_idx"
 ON "PersonCollectionItem"("personId", "status", "actionAt")`;
+  await prisma.$executeRaw`CREATE INDEX IF NOT EXISTS "PersonCollectionItem_videoId_status_idx"
+ON "PersonCollectionItem"("videoId", "status")`;
 }
 function ensureTables() {
   return ready ??= createTables().catch(error => { ready = undefined; throw error; });
@@ -84,8 +86,39 @@ export async function clearReviewQueue(personId: string, version: string) {
 
 export async function restoreCleared(personId: string) {
   await ensureTables();
-  return prisma.$executeRaw`UPDATE PersonCollectionItem SET status='review',actionAt=${iso()}
-    WHERE personId=${personId} AND status='cleared' AND ${matchesRule}`;
+  return prisma.$transaction(async tx => {
+    const [rule] = await tx.$queryRaw<Rule[]>`SELECT * FROM PersonCollectionRule WHERE personId=${personId}`;
+    if (!rule) return 0;
+    let sinceIso = "";
+    let excludes: string[] = [];
+    try {
+      const parsed = JSON.parse(rule.config) as CollectionConfig;
+      sinceIso = iso(startOfDay(parsed.since));
+      excludes = parsed.exclude.split(",").map(s => s.normalize("NFC").toLowerCase().trim()).filter(Boolean);
+    } catch {
+      // 설정 파싱이 불가능하면 기존 규칙 조건만으로 복원
+    }
+    const rows = await tx.$queryRaw<{ videoId: string; payload: string }[]>`
+      SELECT videoId, payload FROM PersonCollectionItem WHERE personId=${personId} AND status='cleared' AND ${matchesRule}`;
+    const validIds = rows
+      .filter(row => {
+        try {
+          const data = JSON.parse(row.payload) as { publishedAt?: string; title?: string };
+          if (sinceIso && typeof data.publishedAt === "string" && data.publishedAt < sinceIso) return false;
+          if (excludes.length && typeof data.title === "string") {
+            const lowerTitle = data.title.normalize("NFC").toLowerCase();
+            if (excludes.some(word => lowerTitle.includes(word))) return false;
+          }
+          return true;
+        } catch {
+          return false;
+        }
+      })
+      .map(row => row.videoId);
+    if (!validIds.length) return 0;
+    return tx.$executeRaw`UPDATE PersonCollectionItem SET status='review',actionAt=${iso()}
+      WHERE personId=${personId} AND status='cleared' AND videoId IN (${Prisma.join(validIds)})`;
+  });
 }
 
 // Older dismissals kept only the video ID, so recovery requires a fresh search.
@@ -213,8 +246,9 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
   }
   if (config.format === "shorts") params.videoDuration = "short";
   if (cursor.token) params.pageToken = cursor.token;
-  const page = await youtubeRequest<{ items: {id: {videoId?: string}}[]; nextPageToken?: string }>("search", params);
-  const ids = [...new Set(page.items.map(item => item.id.videoId).filter((id): id is string => !!id && /^[\w-]{11}$/.test(id)))];
+  const page = await youtubeRequest<{ items?: {id: {videoId?: string}}[]; nextPageToken?: string }>("search", params);
+  const pageItems = page.items ?? [];
+  const ids = [...new Set(pageItems.map(item => item.id?.videoId).filter((id): id is string => !!id && /^[\w-]{11}$/.test(id)))];
   // Recheck a bounded batch of earlier hits once per new stage rule. Only use
   // cached titles for preselection; fetch fresh public status and verify uploader.
   const batches = [ids];
@@ -232,7 +266,7 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
   for (const batch of batches) {
     if (!batch.length) continue;
     const cached = batch !== ids;
-    const { items } = await youtubeRequest<{ items: (YouTubeVideo & {status?: {privacyStatus:string; embeddable:boolean}})[] }>("videos", {
+    const { items = [] } = await youtubeRequest<{ items?: (YouTubeVideo & {status?: {privacyStatus:string; embeddable:boolean}})[] }>("videos", {
       part: cached ? "snippet,contentDetails,status" : "snippet,contentDetails", id: batch.join(","),
     });
     const videos = items.filter(video => batch.includes(video.id) &&
@@ -246,7 +280,7 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
   next.pages = continuing ? (cursor.pages ?? 0) + 1 : 1;
   // For searches started before counters existed, label exactly which pages are counted.
   if (continuing) next.countFrom = cursor.scanned == null ? next.pages : cursor.countFrom;
-  next.scanned = (continuing ? cursor.scanned ?? 0 : 0) + page.items.length;
+  next.scanned = (continuing ? cursor.scanned ?? 0 : 0) + pageItems.length;
   next.added = continuing ? cursor.added ?? 0 : 0;
   next.rechecked = !!config.stage;
   return { next, candidates };
@@ -274,16 +308,36 @@ async function classifyVideos(config: CollectionConfig, videos: YouTubeVideo[], 
   return candidates;
 }
 
-async function exists(tx: Tx, id: string) {
-  const media = await tx.media.findMany({ where: { sourceUrl: { contains: id } }, select: { sourceUrl: true } });
-  if (media.some(row => getYouTubeVideoId(row.sourceUrl!) === id)) return true;
-  const jobs = await tx.downloadJob.findMany({
-    where: { url: { contains: id }, status: { in: ["QUEUED", "RUNNING"] } }, select: { url: true },
-  });
-  if (jobs.some(row => getYouTubeVideoId(row.url) === id)) return true;
-  const previous = await tx.$queryRaw<{ found: number }[]>`SELECT 1 AS found FROM PersonCollectionItem WHERE videoId=${id} AND status='saved' LIMIT 1`;
-  return previous.length > 0;
+async function loadExistingStates(tx: Tx, ids: string[]) {
+  const alreadySaved = new Set<string>();
+  const activeDownload = new Set<string>();
+  if (!ids.length) return { alreadySaved, activeDownload };
+
+  const idFilters = ids.map(id => ({ sourceUrl: { contains: id } }));
+  const jobFilters = ids.map(id => ({ url: { contains: id } }));
+  const [medias, jobs, prevSaved] = await Promise.all([
+    tx.media.findMany({ where: { OR: idFilters }, select: { sourceUrl: true } }),
+    tx.downloadJob.findMany({ where: { status: { in: ["QUEUED", "RUNNING"] }, OR: jobFilters }, select: { url: true } }),
+    tx.$queryRaw<{ videoId: string }[]>`SELECT DISTINCT videoId FROM PersonCollectionItem WHERE status='saved' AND videoId IN (${Prisma.join(ids)})`,
+  ]);
+  for (const row of medias) {
+    const vid = row.sourceUrl ? getYouTubeVideoId(row.sourceUrl) : null;
+    if (vid) alreadySaved.add(vid);
+  }
+  for (const row of jobs) {
+    const vid = getYouTubeVideoId(row.url);
+    if (vid) activeDownload.add(vid);
+  }
+  for (const row of prevSaved) alreadySaved.add(row.videoId);
+  return { alreadySaved, activeDownload };
 }
+
+async function exists(tx: Tx, id: string) {
+  const { alreadySaved, activeDownload } = await loadExistingStates(tx, [id]);
+  return alreadySaved.has(id) || activeDownload.has(id);
+}
+
+class RoleRevokedError extends Error {}
 
 async function addLink(tx: Tx, video: Candidate, personId: string, userId: string) {
   await tx.media.create({ data: {
@@ -320,11 +374,12 @@ export async function runCollection(personId: string, force = false) {
   if (!claimed) return false;
   const [rule] = await prisma.$queryRaw<Rule[]>`SELECT * FROM PersonCollectionRule WHERE personId=${personId} AND lease=${lease}`;
   if (!rule) return false;
-  const config: CollectionConfig = JSON.parse(rule.config);
-  const previous: Cursor = JSON.parse(rule.cursor);
-  // A pre-filter worker may have advanced past valid stages using a broad search.
-  let cursor: Cursor = previous;
+  let config: CollectionConfig | null = null;
+  let cursor: Cursor = { from: 0 };
   try {
+    config = JSON.parse(rule.config) as CollectionConfig;
+    const previous: Cursor = JSON.parse(rule.cursor);
+    cursor = previous;
     const owner = await prisma.user.findUnique({ where: { id: rule.ownerId }, select: { role: true } });
     if (owner?.role !== "ADMIN") {
       await prisma.$executeRaw`UPDATE PersonCollectionRule SET nextAt=NULL,lease=NULL,leaseUntil=NULL,
@@ -350,40 +405,48 @@ export async function runCollection(personId: string, force = false) {
       : [];
     const exhausted = !!next.token && !(await discoveryQuota()).youtube.available;
     const candidates = await filterCollectionFormat(found.filter(item => !seen.some(row => row.videoId === item.id)), config.format);
+    const currentConfig = config;
     await prisma.$transaction(async tx => {
       // A pause or edit while fetching invalidates this lease before any link is saved.
       if (!await tx.$executeRaw`UPDATE PersonCollectionRule SET leaseUntil=NULL WHERE personId=${personId} AND lease=${lease}`) return;
       const admin = await tx.user.findUnique({ where: { id: rule.ownerId }, select: { role: true } });
-      if (admin?.role !== "ADMIN") throw new Error("role changed");
+      if (admin?.role !== "ADMIN") throw new RoleRevokedError();
       const [today] = await tx.$queryRaw<{n: bigint}[]>`SELECT COUNT(*) AS n FROM PersonCollectionItem
         WHERE personId=${personId} AND status='saved' AND actionAt>=${iso(startOfDay(koreanDay()))}`;
       let added = 0, waiting = 0;
       const released = await tx.$queryRaw<{videoId: string}[]>`SELECT videoId FROM PersonCollectionItem
         WHERE personId=${personId} AND status='released'`;
       const reviewAgain = new Set(released.map(row => row.videoId));
+      const { alreadySaved, activeDownload } = await loadExistingStates(tx, candidates.map(item => item.id));
       for (const video of candidates) {
+        if (activeDownload.has(video.id)) continue;
         if (reviewAgain.has(video.id)) video.reason = "제외 해제 · 재검토";
-        if (Number(today.n) + added >= config.limit && !video.reason) video.reason = "일일 자동 등록 수 초과";
+        if (Number(today.n) + added >= currentConfig.limit && !video.reason) video.reason = "일일 자동 등록 수 초과";
         const inserted = await tx.$executeRaw`INSERT INTO PersonCollectionItem(personId,videoId,status,payload,actionAt)
           VALUES(${personId},${video.id},'review',${JSON.stringify(video)},${iso()})
           ON CONFLICT(personId,videoId) DO UPDATE SET status='review',payload=excluded.payload,actionAt=excluded.actionAt
           WHERE PersonCollectionItem.status IN ('cleared','released')
              OR (PersonCollectionItem.status='review' AND NOT ${matchesRule})`;
         if (!inserted) continue;
-        const duplicate = await exists(tx, video.id);
+        const duplicate = alreadySaved.has(video.id);
         if (!duplicate && video.reason) { waiting++; continue; }
-        if (!duplicate) { await addLink(tx, video, personId, rule.ownerId); added++; }
+        if (!duplicate) { await addLink(tx, video, personId, rule.ownerId); added++; alreadySaved.add(video.id); }
         await tx.$executeRaw`UPDATE PersonCollectionItem SET status=${duplicate ? "duplicate" : "saved"},payload=''
           WHERE personId=${personId} AND videoId=${video.id}`;
       }
       if (next.added != null) next.added += added;
       const note = "최근 페이지 등록 " + added + "개 · 검토 " + waiting + "개" +
         (exhausted ? " · 일일 한도 초기화 후 자동 재개" : next.token ? " · 다음 페이지 대기 중" : " · 확인 완료");
-      const nextAt = exhausted ? nextQuotaReset() : Date.now() + (next.token ? pageDelay : config.interval * hour);
+      const nextAt = exhausted ? nextQuotaReset() : Date.now() + (next.token ? pageDelay : currentConfig.interval * hour);
       await tx.$executeRaw`UPDATE PersonCollectionRule SET cursor=${JSON.stringify({ ...next, filterVersion: 2 })},note=${note},lastAt=${iso()},
         nextAt=${iso(nextAt)},lease=NULL,leaseUntil=NULL WHERE lease=${lease}`;
     }, { timeout: 20000 });
   } catch (error) {
+    if (error instanceof RoleRevokedError && config) {
+      await prisma.$executeRaw`UPDATE PersonCollectionRule SET nextAt=NULL,lease=NULL,leaseUntil=NULL,
+        config=${JSON.stringify({ ...config, enabled: false })},note='관리자 권한 변경으로 중지됨' WHERE lease=${lease}`.catch(() => {});
+      return false;
+    }
     // Do not advance the time window on a failed request.
     const expired = error instanceof DiscoveryError && error.status === 410;
     const quota = error instanceof DiscoveryQuotaError || error instanceof DiscoveryError ? (await discoveryQuota()).youtube : null;
@@ -392,7 +455,7 @@ export async function runCollection(personId: string, force = false) {
       error instanceof DiscoveryError || error instanceof DiscoveryQuotaError ? error.message : "수집 실패 · 다음 확인 때 재시도합니다.";
     await prisma.$executeRaw`UPDATE PersonCollectionRule SET note=${note},lease=NULL,leaseUntil=NULL,
       cursor=${expired ? JSON.stringify({from:cursor.from, until:cursor.until, filterVersion: 2, aliasQuery:cursor.aliasQuery, rechecked:cursor.rechecked}) : rule.cursor},
-      nextAt=${iso(exhausted ? nextQuotaReset() : Date.now() + (expired ? 60_000 : hour))} WHERE lease=${lease}`;
+      nextAt=${iso(exhausted ? nextQuotaReset() : Date.now() + (expired ? 60_000 : hour))} WHERE lease=${lease}`.catch(() => {});
   }
   return true;
 }
@@ -425,7 +488,13 @@ export function startPersonCollection(wake = false) {
       const now = iso();
       const due = await prisma.$queryRaw<{personId:string}[]>`SELECT personId FROM PersonCollectionRule
         WHERE nextAt<=${now} AND (leaseUntil IS NULL OR leaseUntil<=${now}) ORDER BY nextAt LIMIT 10`;
-      for (const row of due) await runtime.collectionWorker!(row.personId);
+      for (const row of due) {
+        try {
+          await runtime.collectionWorker!(row.personId);
+        } catch (err) {
+          console.error("[person-collection] worker error:", row.personId, err);
+        }
+      }
       const [first] = await prisma.$queryRaw<{at: string | null}[]>`SELECT MIN(
         CASE WHEN leaseUntil>nextAt THEN leaseUntil ELSE nextAt END
       ) AS at FROM PersonCollectionRule WHERE nextAt IS NOT NULL`;

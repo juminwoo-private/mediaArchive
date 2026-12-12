@@ -1,9 +1,58 @@
 import { jwtVerify, SignJWT, type JWTPayload } from "jose";
 import { cookies } from "next/headers";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { dataDirectory } from "@/lib/runtime-paths";
 
-const secretKey = process.env.JWT_SECRET || "super_secret_key_for_local_dev";
-const key = new TextEncoder().encode(secretKey);
+const LEGACY_DEV_SECRET = "super_secret_key_for_local_dev";
+const globalSecret = globalThis as unknown as { __mediaArchiveJwtSecret?: string };
+
+export function resolveJwtSecret(): string {
+  const envSecret = process.env.JWT_SECRET?.trim();
+  if (envSecret && envSecret !== LEGACY_DEV_SECRET) {
+    globalSecret.__mediaArchiveJwtSecret = envSecret;
+    return envSecret;
+  }
+  if (globalSecret.__mediaArchiveJwtSecret) {
+    return globalSecret.__mediaArchiveJwtSecret;
+  }
+
+  const secretFile = path.join(dataDirectory(), "jwt-secret.key");
+  try {
+    const existing = fs.readFileSync(secretFile, "utf8").trim();
+    if (existing.length >= 32 && existing !== LEGACY_DEV_SECRET) {
+      globalSecret.__mediaArchiveJwtSecret = existing;
+      return existing;
+    }
+  } catch {
+    // 비밀키 파일이 없으면 아래에서 새로 생성
+  }
+
+  const generated = randomBytes(32).toString("hex");
+  try {
+    fs.mkdirSync(path.dirname(secretFile), { recursive: true });
+    try {
+      fs.writeFileSync(secretFile, generated, { flag: "wx", mode: 0o600 });
+      globalSecret.__mediaArchiveJwtSecret = generated;
+      return generated;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "EEXIST") {
+        const raced = fs.readFileSync(secretFile, "utf8").trim();
+        if (raced.length >= 32 && raced !== LEGACY_DEV_SECRET) {
+          globalSecret.__mediaArchiveJwtSecret = raced;
+          return raced;
+        }
+      }
+    }
+  } catch {
+    // 읽기 전용 환경 등에서는 프로세스 메모리 난수 키로 폴백
+  }
+  globalSecret.__mediaArchiveJwtSecret = generated;
+  return generated;
+}
+
+const getKey = () => new TextEncoder().encode(resolveJwtSecret());
 export const SECRET_MODE_COOKIE = "secret-mode";
 
 const sessionHash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -31,11 +80,11 @@ export async function encrypt(payload: JWTPayload) {
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime("7d")
-    .sign(key);
+    .sign(getKey());
 }
 
 export async function decrypt(input: string): Promise<JWTPayload> {
-  const { payload } = await jwtVerify(input, key, {
+  const { payload } = await jwtVerify(input, getKey(), {
     algorithms: ["HS256"],
   });
   return payload;

@@ -34,6 +34,7 @@ export const activeRedownloadWhere = (id: string) => ({
 
 interface QueueState {
   running: boolean;
+  rerun?: boolean;
   recovered: boolean;
   /** 일시정지: 지금 받는 작업은 끝까지 받고 다음 작업을 시작하지 않는다 (메모리에만 두어 서버 재시작 시 풀림) */
   paused: boolean;
@@ -88,15 +89,26 @@ export async function moveJobToFront(jobId: string): Promise<boolean> {
   return true;
 }
 
-/** 대기열 처리를 시작한다 (이미 처리 중이거나 일시정지면 아무것도 하지 않음) */
+/** 대기열 처리를 시작한다 (이미 처리 중이면 현재 주기 종료 직후 다시 확인하도록 표시) */
 export function kickQueue(checkStorageNow = false): void {
-  if (state.running || state.paused || (state.storageRetry && !checkStorageNow)) return;
+  if (state.paused || (state.storageRetry && !checkStorageNow)) return;
+  if (state.running) {
+    state.rerun = true;
+    return;
+  }
   clearTimeout(state.storageRetry);
   state.storageRetry = undefined;
+  state.rerun = false;
   state.running = true;
   processQueue()
     .catch(err => console.error("[queue] stopped by error:", err))
-    .finally(() => { state.running = false; });
+    .finally(() => {
+      state.running = false;
+      if (state.rerun && !state.paused) {
+        state.rerun = false;
+        kickQueue();
+      }
+    });
 }
 
 async function processQueue() {
@@ -152,6 +164,7 @@ async function runJob(jobId: string, directory: string) {
       .catch(() => {});
   };
 
+  let publishedCleanup: { filePath: string | null; thumbnailPath: string | null } | null = null;
   try {
     if ((await prisma.downloadJob.findUnique({ where: { id: jobId }, select: { status: true } }))?.status !== "RUNNING") return;
     if (options.replaceMediaId) {
@@ -180,6 +193,7 @@ async function runJob(jobId: string, directory: string) {
       subtitles: options.subtitles,
     });
     if (!result.filePath) throw new Error("다운로드한 파일을 찾을 수 없습니다.");
+    publishedCleanup = { filePath: result.filePath, thumbnailPath: result.thumbnailPath || null };
 
     // 길이·해상도를 모르는 경우(일부 사이트)와 파일 크기는 저장된 파일에서 확인
     const probed = await probeMediaInfo(resolveMediaPath(result.filePath));
@@ -188,7 +202,8 @@ async function runJob(jobId: string, directory: string) {
       : null;
 
     if (controller.signal.aborted) {
-      deleteMediaFiles(result);
+      deleteMediaFiles(publishedCleanup);
+      publishedCleanup = null;
       throw new DownloadCanceledError();
     }
     const media = await createMediaWithRelations({
@@ -206,6 +221,7 @@ async function runJob(jobId: string, directory: string) {
       height: result.height ?? probed.height,
       fileSize: probed.fileSize,
     });
+    publishedCleanup = null;
     if (result.chapters?.length) await saveChapters(media.id, result.chapters);
 
     await prisma.downloadJob.update({
@@ -213,6 +229,9 @@ async function runJob(jobId: string, directory: string) {
       data: { status: "DONE", progress: 100, mediaId: media.id, title: media.title },
     });
   } catch (error) {
+    if (publishedCleanup) {
+      try { deleteMediaFiles(publishedCleanup); } catch {}
+    }
     const canceled = controller.signal.aborted || error instanceof DownloadCanceledError;
     const storageError = !canceled && (error instanceof StorageUnavailableError || error instanceof InsufficientStorageError || error instanceof DownloadStorageFullError);
     await prisma.downloadJob.update({
