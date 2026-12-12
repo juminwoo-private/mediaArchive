@@ -5,12 +5,12 @@ import { musicShows, trackNames, type ShowId, type StageFilter } from "./person-
 const programs: Record<ShowId, { handle: string; pattern: RegExp }> = {
   kbs: { handle: "kbskpop", pattern: /뮤직\s*뱅크|music\s*bank/iu },
   mbc: { handle: "mbckpop", pattern: /음악\s*중심|music\s*core/iu },
-  sbs: { handle: "sbskpop", pattern: /인기\s*가요|inkigayo/iu },
+  sbs: { handle: "sbskpop", pattern: /인기\s*가요|inkigayo|\bSBS\s*\d{6}\s*방송/iu },
   mnet: { handle: "mnet", pattern: /엠카(?:운트다운)?|m\s*count\s*down/iu },
   champion: { handle: "allthekpop", pattern: /쇼\s*!?\s*챔피언|show\s*!?\s*champion/iu },
 };
 
-const nonStage = /후보|수상\s*소감|소감\s*발표|순위\s*발표|1\s*위\s*(?:발표|공약|소감|결과)|우승\s*소감|출근길|퇴근길|하이라이트|댄스\s*커버|커버\s*댄스|\b(?:winner|nominee|nomination|acceptance speech|dance cover|highlights?)\b|직캠|팬캠|페이스캠|풀캠|항공캠|세로캠|입덕캠|엔딩요정|원테이크캠|인터뷰|예고|티저|비하인드|리액션|챌린지|모음집?|메이킹|대기실|앵콜|앙코르|뮤직비디오|\b(?:(?:fan|face|full|focus|sky|one\s*take)\s*cam|interview|teaser|preview|behind|reaction|challenge|encore|making|m\/?v|music video|compilation)\b/iu;
+const nonStage = /인기\s*가요\s*끝나면\s*매점\s*가요|후보|수상\s*소감|소감\s*발표|순위\s*발표|1\s*위\s*(?:발표|공약|소감|결과)|우승\s*소감|출근길|퇴근길|하이라이트|댄스\s*커버|커버\s*댄스|\b(?:winner|nominee|nomination|acceptance speech|dance cover|highlights?)\b|직캠|팬캠|페이스캠|풀캠|항공캠|세로캠|입덕캠|엔딩요정|원테이크캠|인터뷰|예고|티저|비하인드|리액션|챌린지|모음집?|메이킹|대기실|앵콜|앙코르|뮤직비디오|\b(?:(?:fan|face|full|focus|sky|one\s*take)\s*cam|interview|teaser|preview|behind|reaction|challenge|encore|making|m\/?v|music video|compilation)\b/iu;
 
 // Program and channel alone are insufficient evidence of a performance.
 export function hasPerformanceTitle(title: string) {
@@ -21,13 +21,17 @@ function tokens(text: string) {
   return text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
+export function possibleShows(filter: StageFilter, title: string) {
+  return nonStage.test(title) ? [] : filter.shows.filter(show => programs[show].pattern.test(title));
+}
+
 export async function matchBroadcasts(filter: StageFilter, videos: YouTubeVideo[]) {
   const found = new Map<string, string>();
   const tracks = trackNames(filter.tracks).map(song => ({ song, key: tokens(song).join("") }))
     .filter(track => track.key).sort((a, b) => b.key.length - a.key.length);
   const possible = videos.flatMap(({ id, snippet: { channelId, title } }) => {
-    if (!channelId || nonStage.test(title)) return [];
-    const shows = filter.shows.filter(show => programs[show].pattern.test(title));
+    if (!channelId) return [];
+    const shows = possibleShows(filter, title);
     if (!shows.length) return [];
     if (!tracks.length) return [{ id, channelId, shows, song: "" }];
     // Compare whole words so "I AM" does not match "IAMX" or an artist's name.

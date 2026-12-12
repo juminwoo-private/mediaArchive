@@ -1,4 +1,4 @@
-import { hasPerformanceTitle, matchBroadcasts } from "./broadcast-stages";
+import { hasPerformanceTitle, matchBroadcasts, possibleShows } from "./broadcast-stages";
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -10,7 +10,7 @@ import {
 } from "./person-collection-shared";
 
 type Tx = Prisma.TransactionClient;
-type Cursor = { filterVersion?: number; from: number; until?: number; token?: string };
+type Cursor = { rechecked?: boolean; pages?: number; filterVersion?: number; from: number; until?: number; token?: string };
 type Rule = {
   personId: string; ownerId: string; config: string; cursor: string; nextAt: string | null;
   lastAt: string | null; note: string; leaseUntil: string | null;
@@ -191,7 +191,7 @@ export async function filterCollectionFormat(items: Candidate[], format: Collect
   return result;
 }
 
-async function searchPage(config: CollectionConfig, cursor: Cursor, name: string) {
+async function searchPage(config: CollectionConfig, cursor: Cursor, name: string, personId: string) {
   // Freeze the upper bound across pages, including when the server restarts.
   const until = cursor.until ?? Date.now();
   const params: Record<string, string> = {
@@ -207,15 +207,44 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
   if (cursor.token) params.pageToken = cursor.token;
   const page = await youtubeRequest<{ items: {id: {videoId?: string}}[]; nextPageToken?: string }>("search", params);
   const ids = [...new Set(page.items.map(item => item.id.videoId).filter((id): id is string => !!id && /^[\w-]{11}$/.test(id)))];
-  const videos = ids.length ? (await youtubeRequest<{ items: YouTubeVideo[] }>("videos", {
-    part: "snippet,contentDetails", id: ids.join(","),
-  })).items : [];
+  // Recheck a bounded batch of earlier hits once per new stage rule. Only use
+  // cached titles for preselection; fetch fresh public status and verify uploader.
+  const batches = [ids];
+  if (config.stage && !cursor.rechecked) {
+    const filter = config.stage;
+    const prior = await prisma.$queryRaw<{videoId:string; title:string}[]>`SELECT videoId, json_extract(payload,'$.title') AS title
+      FROM PersonCollectionItem WHERE personId=${personId} AND status='cleared'
+      AND json_extract(payload,'$.publishedAt') >= ${iso(startOfDay(config.since))}
+      ORDER BY actionAt DESC`;
+    const extra = prior.filter(row => row.title && possibleShows(filter, row.title).length &&
+      /^[\w-]{11}$/.test(row.videoId) && !ids.includes(row.videoId)).slice(0, 50).map(row => row.videoId);
+    if (extra.length) batches.unshift(extra);
+  }
+  const candidates: Candidate[] = [];
+  for (const batch of batches) {
+    if (!batch.length) continue;
+    const cached = batch !== ids;
+    const { items } = await youtubeRequest<{ items: (YouTubeVideo & {status?: {privacyStatus:string; embeddable:boolean}})[] }>("videos", {
+      part: cached ? "snippet,contentDetails,status" : "snippet,contentDetails", id: batch.join(","),
+    });
+    const videos = items.filter(video => batch.includes(video.id) &&
+      (!cached || (video.status?.privacyStatus === "public" && video.status.embeddable)));
+    candidates.push(...await classifyVideos(config, videos, name, cached ? startOfDay(config.since) : cursor.from, until));
+  }
+  const next: Cursor = page.nextPageToken
+    ? { from: cursor.from, until, token: page.nextPageToken, pages: (cursor.pages ?? 0) + 1 }
+    : { from: Math.max(startOfDay(config.since), until - 24 * hour) };
+  next.rechecked = !!config.stage;
+  return { next, candidates };
+}
+
+async function classifyVideos(config: CollectionConfig, videos: YouTubeVideo[], name: string, from: number, until: number) {
   const stages = config.stage ? await matchBroadcasts(config.stage, videos) : null;
   const candidates: Candidate[] = [];
   for (const video of videos) {
     const { title, description, publishedAt, channelTitle, liveBroadcastContent } = video.snippet;
     const date = Date.parse(publishedAt);
-    if (!ids.includes(video.id) || !Number.isFinite(date) || date < cursor.from || date >= until ||
+    if (!Number.isFinite(date) || date < from || date >= until ||
         liveBroadcastContent === "upcoming" || liveBroadcastContent === "live") continue;
     const stage = stages?.get(video.id);
     if (stages && !stage) continue;
@@ -228,10 +257,7 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
         config.stage && !config.stage.tracks && !hasPerformanceTitle(title) ? "무대 여부 확인 필요" : "",
     });
   }
-  const next: Cursor = page.nextPageToken
-    ? { from: cursor.from, until, token: page.nextPageToken }
-    : { from: Math.max(startOfDay(config.since), until - 24 * hour) };
-  return { next, candidates };
+  return candidates;
 }
 
 async function exists(tx: Tx, id: string) {
@@ -293,7 +319,7 @@ export async function runCollection(personId: string, force = false) {
     }
     const person = await prisma.person.findUnique({ where: { id: personId }, select: { name: true } });
     if (!person) return false;
-    const { next, candidates: found } = await searchPage(config, cursor, person.name);
+    const { next, candidates: found } = await searchPage(config, cursor, person.name, personId);
     // The daily overlap may include items already registered, dismissed or awaiting review.
     const seen = found.length && config.format && config.format !== "all"
       ? await prisma.$queryRaw<{ videoId: string }[]>`SELECT videoId FROM PersonCollectionItem
@@ -327,7 +353,7 @@ export async function runCollection(personId: string, force = false) {
         await tx.$executeRaw`UPDATE PersonCollectionItem SET status=${duplicate ? "duplicate" : "saved"},payload=''
           WHERE personId=${personId} AND videoId=${video.id}`;
       }
-      const note = "등록 " + added + "개 · 검토 " + waiting + "개" + (next.token ? " · 다음 페이지 대기 중" : " · 확인 완료");
+      const note = "이번 검색 " + ((cursor.pages ?? 0) + 1) + "페이지 · 등록 " + added + "개 · 검토 " + waiting + "개" + (next.token ? " · 다음 페이지 대기 중" : " · 확인 완료");
       await tx.$executeRaw`UPDATE PersonCollectionRule SET cursor=${JSON.stringify({ ...next, filterVersion: 2 })},note=${note},lastAt=${iso()},
         nextAt=${iso(Date.now() + (next.token ? 60_000 : config.interval * hour))},lease=NULL,leaseUntil=NULL WHERE lease=${lease}`;
     }, { timeout: 20000 });
@@ -336,7 +362,7 @@ export async function runCollection(personId: string, force = false) {
     const expired = error instanceof DiscoveryError && error.status === 410;
     const note = error instanceof DiscoveryError || error instanceof DiscoveryQuotaError ? error.message : "수집 실패 · 다음 확인 때 재시도합니다.";
     await prisma.$executeRaw`UPDATE PersonCollectionRule SET note=${note},lease=NULL,leaseUntil=NULL,
-      cursor=${expired ? JSON.stringify({from:cursor.from, until:cursor.until, filterVersion: 2}) : rule.cursor},
+      cursor=${expired ? JSON.stringify({from:cursor.from, until:cursor.until, filterVersion: 2, rechecked:cursor.rechecked}) : rule.cursor},
       nextAt=${iso(Date.now() + (expired ? 60_000 : hour))} WHERE lease=${lease}`;
   }
   return true;

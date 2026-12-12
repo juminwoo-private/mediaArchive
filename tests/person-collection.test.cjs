@@ -82,8 +82,10 @@ test("음악방송 필터는 지정한 채널과 곡의 본무대만 허용한�
     ["아일릿 - 다른 곡 인기가요",2],["아일릿 IAMX 엠카운트다운",3],
     ["아일릿 1위 후보 발표 [뮤직뱅크]",0],["아일릿 1위 수상소감 [뮤직뱅크]",0],
     ["아일릿 - Magnetic KPOP Dance Cover [Music Bank]",0],
+    ["체포하겠어 - 아일릿 (ILLIT) | SBS 261206 방송",2],["체포하겠어 - 아일릿 (ILLIT) | SBS 261206 방송",5],
+    ["아일릿 체포하겠어 #인기가요끝나면매점가요2 EP.24 #ILLIT",2],
   ].map(([title,id],i)=>({id:i+"",snippet:{title,channelId:String(id),channelTitle:"KBS Kpop"}}));
-  assert.deepEqual([...(await matchBroadcasts(allSongs,input))],[["2",shared.musicShows.sbs],["10",shared.musicShows.sbs]]);
+  assert.deepEqual([...(await matchBroadcasts(allSongs,input))],[["2",shared.musicShows.sbs],["10",shared.musicShows.sbs],["15",shared.musicShows.sbs]]);
   assert.deepEqual([...(await matchBroadcasts({...allSongs,shows:["kbs"]},input)).keys()],["0"]);
   assert.deepEqual([...(await matchBroadcasts(stage,input)).keys()],["0","1","2","3","4"]);
   assert.deepEqual([...(await matchBroadcasts({...stage,shows:["mbc"]},input)).keys()],["1"]);
@@ -131,6 +133,7 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
     video("ccccccccccc","오마이걸 아린 리액션"),video("ddddddddddd","아린"),video("eeeeeeeeeee"),video("fffffffffff")];
   await db.media.create({data:{filePath:"",type:"VIDEO",title:"old",sourceUrl:"https://youtu.be/eeeeeeeeeee?t=123",deletedAt:new Date()}});
   const calls=[];
+  let rechecks=0;
   let token="page2", fail=false;
   global.fetch=async input=>{
     const url=new URL(input);
@@ -142,6 +145,14 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
     }
     if(url.pathname.endsWith("/channels")) return Response.json({items:[{id:"channel",snippet:{customUrl:"@KBSKpop"}}]});
     assert.ok(url.pathname.endsWith("/videos"));
+    if (url.searchParams.get("part").includes("status")) {
+      rechecks++;
+      const items=["kkkkkkkkkkk","lllllllllll"].map((id,index)=>({
+        ...video(id),snippet:{...video(id,"오마이걸 아린 - 추가 무대 [Music Bank]").snippet,channelId:"channel"},
+        status:{privacyStatus:"public",embeddable:index===0},
+      }));
+      return Response.json({items});
+    }
     return Response.json({items:videos});
   };
   let user = null;
@@ -227,6 +238,11 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
   const otherStage=await db.media.findFirst({where:{sourceUrl:{contains:"hhhhhhhhhhh"}}});
   assert.equal(otherStage.memo,"음악방송 · KBS 뮤직뱅크");
   await post("save",{config:{...config,format:"video",stage:{tracks:"",shows:["kbs"]}}});
+  for(const key of ["kkkkkkkkkkk","lllllllllll"]) {
+    const cached=JSON.stringify({title:"오마이걸 아린 - 추가 무대 [Music Bank]",publishedAt:start});
+    await db.$executeRaw`INSERT INTO PersonCollectionItem(personId,videoId,status,payload,actionAt)
+      VALUES(${id},${key},'cleared',${cached},'2026-01-01')`;
+  }
   const stalePayload = JSON.stringify({title:"ILLIT 아일릿 KPOP Dance Cover",duration:24,reason:"일일 자동 등록 수 초과"});
   await db.$executeRaw`INSERT INTO PersonCollectionItem(personId,videoId,status,payload,actionAt)
     VALUES(${id},'iiiiiiiiiii','review',${stalePayload},'2026-01-01'),(${id},'jjjjjjjjjjj','cleared',${stalePayload},'2026-01-01')`;
@@ -237,12 +253,17 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
   videos.push({...video("iiiiiiiiiii"),snippet:{...video("iiiiiiiiiii","오마이걸 아린 [Music Bank]").snippet,channelId:"channel"}});
   await post("run");
   const checked=await collect.collectionStatus(id);
+  assert.equal(rechecks,1);
+  assert.equal(await db.media.count({where:{sourceUrl:{contains:"kkkkkkkkkkk"}}}),1);
+  assert.equal(await db.media.count({where:{sourceUrl:{contains:"lllllllllll"}}}),0);
+  await post("run");
+  assert.equal(rechecks,1);
   assert.equal(checked.waiting,1,checked.note);
   assert.equal(checked.pending[0].reason,"무대 여부 확인 필요");
   assert.equal(checked.pending[0].format,"video");
   assert.equal(checked.pending[0].stage,"KBS 뮤직뱅크");
   await post("ignore",{videoId:"iiiiiiiiiii"});
-  await db.$executeRaw`DELETE FROM PersonCollectionItem WHERE videoId IN ('iiiiiiiiiii','jjjjjjjjjjj')`;
+  await db.$executeRaw`DELETE FROM PersonCollectionItem WHERE videoId IN ('iiiiiiiiiii','jjjjjjjjjjj','lllllllllll')`;
   await post("save",{config});
   // Manual and scheduled searches share the entire budget, including the last request.
   const quota = load("lib/discovery-quota.ts");
