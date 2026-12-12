@@ -13,6 +13,14 @@ export function quotaDay(now = new Date()): string {
   return `${value("year")}-${value("month")}-${value("day")}`;
 }
 
+// Pacific midnight is 07:00 or 08:00 UTC. Resolve it against the same
+// timezone used by reserveDiscoveryQuota, including daylight saving changes.
+export function nextQuotaReset(now = new Date()): number {
+  const today = quotaDay(now);
+  const early = Date.parse(today + "T07:00:00Z") + 86400_000;
+  return quotaDay(new Date(early)) === today ? early + 3600_000 : early;
+}
+
 function dailyLimit(provider: Provider): number {
   const raw = provider === "vision" ? process.env.OUTFIT_VISION_DAILY_LIMIT : provider === "gemini" ? process.env.GEMINI_FREE_DAILY_LIMIT : process.env.YOUTUBE_FREE_DAILY_LIMIT;
   // 확인되지 않은 Google 한도를 추정하지 않는다. Gemini는 명시적으로 한도를 설정해야 호출한다.

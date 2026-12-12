@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Icon from "@/components/Icon";
-import { collectionFormats, musicShows, showIds, searchChanged as changedSearch, intervals, koreanDay, type CollectionFormat, type CollectionConfig, type CollectionStatus } from "@/lib/person-collection-shared";
+import { suggestedAliases, collectionFormats, musicShows, showGroups, showIds, searchChanged as changedSearch, intervals, koreanDay, type CollectionFormat, type CollectionConfig, type CollectionStatus } from "@/lib/person-collection-shared";
 import styles from "./PersonCollection.module.css";
 
 const time = (value: string) => new Date(value).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" });
@@ -30,10 +30,11 @@ export default function PersonCollection({ person, close, changed }: {
     format: "all", query: person.name, since: "", enabled: true, exclude: "", interval: 6, limit: 10, reviewOnly: false,
   });
 
+  const suggested = suggestedAliases(person.name);
   const saved = state?.config;
   const searchChanged = saved && changedSearch(saved, draft);
   const dirty = saved ? searchChanged || saved.interval !== draft.interval || saved.limit !== draft.limit ||
-    saved.reviewOnly !== draft.reviewOnly : !!(draft.since || draft.stage || draft.query !== person.name ||
+    saved.reviewOnly !== draft.reviewOnly : !!(draft.since || draft.stage || draft.aliases !== undefined || draft.query !== person.name ||
       draft.exclude || draft.format !== "all" || draft.interval !== 6 || draft.limit !== 10 || draft.reviewOnly);
 
   function tryClose() {
@@ -51,6 +52,28 @@ export default function PersonCollection({ person, close, changed }: {
     }).catch(e => { if (active) setError(e.message); });
     return () => { active = false; };
   }, [person.id]);
+
+  // Only poll the local status route. Keep unsaved settings and review search
+  // text untouched, and discard any response overtaken by a user action.
+  useEffect(() => {
+    if (!state?.config?.enabled || busy) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      if (!disposed && !document.hidden) {
+        try {
+          const result = await request(person.id, "status", { reviewQuery: state.reviewQuery });
+          if (disposed) return;
+          setState({ ...result, notice: state.notice });
+          return;
+        } catch { /* Transient failures should not interrupt editing. */ }
+      }
+      if (!disposed) timer = setTimeout(refresh, 5000);
+    };
+    const until = state.nextAt ? Date.parse(state.nextAt) - Date.now() : 60_000;
+    timer = setTimeout(refresh, state.running ? 2000 : Math.min(60_000, Math.max(3000, until + 500)));
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [person.id, busy, state]);
 
   async function act(action: string, params = {}) {
     setError("");
@@ -83,11 +106,19 @@ export default function PersonCollection({ person, close, changed }: {
           <div className={styles.scroll}>
             <fieldset disabled={busy}>
               <div className={styles.status}>
-                <strong>{state.running ? "검색 중" : saved?.enabled ? "수집 중" : saved ? "일시 정지" : "미설정"}</strong>
+                <strong>{state.running ? "검색 중" : saved?.enabled && !state.quota.available ? "한도 대기" : saved?.enabled ? "수집 중" : saved ? "일시 정지" : "미설정"}</strong>
                 <span>누적 등록 {state.registered}개 · 검토 {state.waiting}개</span>
                 <button type="button" className="icon-btn" title="상태 새로고침" aria-label="상태 새로고침" onClick={() => act("status")}><Icon name="refresh" size={16} /></button>
               </div>
               {!state.configured && <p role="alert">서버에 YouTube API 키를 설정해 주세요.</p>}
+              <div className={styles.progress} aria-live="polite">
+                {state.progress.pages > 0 && <span>
+                  {state.progress.more ? "진행 상황" : "최근 검색"} · {state.progress.pages}페이지 확인
+                  {state.progress.scanned != null && (" · " + (state.progress.countFrom ? state.progress.countFrom + "페이지부터 " : "") + "검색 결과 " + state.progress.scanned + "건")}
+                  {state.progress.added != null && " · 등록 " + state.progress.added + "개"}
+                </span>}
+                <span>오늘 YouTube 검색 {state.quota.used} / {state.quota.limit}회 (전체 공유)</span>
+              </div>
               {state.note && <p>{state.note}</p>}
               {state.lastAt && <p>최근 확인 {time(state.lastAt)}</p>}
               {state.nextAt && !state.running && <p>다음 확인 {time(state.nextAt)} (한국 시간)</p>}
@@ -121,18 +152,30 @@ export default function PersonCollection({ person, close, changed }: {
                       onChange={e => setDraft({ ...draft, stage: { ...draft.stage!, tracks: e.target.value } })} />
                   </label>
                   <p>비워 두면 선택한 음악방송에서 곡명 제한 없이 무대를 찾습니다. 여러 곡은 쉼표로 구분하세요. 직캠·인터뷰·티저는 제외합니다.</p>
-                  <div className={styles.shows} role="group" aria-label="수집할 음악방송">
-                    {showIds.map(id => (
-                      <label key={id}>
-                        <input type="checkbox" checked={draft.stage!.shows.includes(id)} onChange={e => {
-                          const stage = draft.stage!;
-                          const shows = showIds.filter(show => show === id ? e.target.checked : stage.shows.includes(show));
-                          setDraft({ ...draft, stage: { ...stage, shows } });
-                        }} />
-                        {musicShows[id]}
-                      </label>
-                    ))}
+                  <div className={styles.status}>
+                    <span>방송 선택 {draft.stage.shows.length}/{showIds.length}</span>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
+                      const stage = draft.stage!;
+                      setDraft({ ...draft, stage: { ...stage, shows: stage.shows.length === showIds.length ? [] : showIds } });
+                    }}>{draft.stage.shows.length === showIds.length ? "전체 해제" : "전체 선택"}</button>
                   </div>
+                  {showGroups.map(group => (
+                    <div key={group.label} role="group" aria-label={group.label}>
+                      <div className={styles.showHeading}>{group.label}</div>
+                      <div className={styles.shows}>
+                        {group.ids.map(id => (
+                          <label key={id}>
+                            <input type="checkbox" checked={draft.stage!.shows.includes(id)} onChange={e => {
+                              const stage = draft.stage!;
+                              const shows = showIds.filter(show => show === id ? e.target.checked : stage.shows.includes(show));
+                              setDraft({ ...draft, stage: { ...stage, shows } });
+                            }} />
+                            {musicShows[id]}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
                   {!draft.stage.shows.length && <p role="alert">음악방송을 하나 이상 선택해 주세요.</p>}
                 </>}
               </div>
@@ -140,7 +183,14 @@ export default function PersonCollection({ person, close, changed }: {
                 <input className="input-field" required maxLength={100} value={draft.query} placeholder="예) 오마이걸 아린"
                   onChange={e => setDraft({ ...draft, query: e.target.value })} />
               </label>
-              <p>제목에서 인물명과 검색어를 모두 확인하면 자동 등록합니다. 한두 글자 이름은 그룹명 등을 함께 입력하세요. 모호한 결과는 검토 목록에 남습니다.</p>
+              <label>검색 별칭 (선택)
+                <input className="input-field" maxLength={200} value={draft.aliases ?? suggested} placeholder="예) ITZY, 있지"
+                  onChange={e => setDraft({ ...draft, aliases: e.target.value })} />
+              </label>
+              <p>등록한 이름과 별칭 중 하나로 검색합니다. 별칭은 쉼표로 구분하고, 꼭 필요한 단어는 검색어에 추가하세요.</p>
+              {suggested && draft.aliases !== undefined && <button type="button" className="btn btn-ghost btn-sm"
+                onClick={() => setDraft({ ...draft, aliases: undefined })}>추천 별칭 사용 · {suggested}</button>}
+              <p>한두 글자 이름만 일치하면 검토로 보냅니다. 공식 음악방송 무대는 짧은 이름도 허용합니다.</p>
               <label>제목에서 제외할 단어
                 <input className="input-field" maxLength={200} placeholder="예) AI 커버, 리액션" value={draft.exclude}
                   onChange={e => setDraft({ ...draft, exclude: e.target.value })} />
@@ -159,7 +209,7 @@ export default function PersonCollection({ person, close, changed }: {
               <p>일반 보관함에 YouTube 링크로 추가합니다. 한도를 넘는 영상은 검토 목록으로 보냅니다.</p>
               {searchChanged && <p role="alert">검색 조건을 저장하면 미검토 후보를 초기화하고 기준일부터 다시 찾습니다. 등록한 영상과 제외 기록은 유지됩니다.</p>}
               {saved && <div className={styles.status}>
-                <button type="button" className="btn btn-secondary btn-sm" disabled={state.running || !saved.enabled || !!dirty || !state.configured}
+                <button type="button" className="btn btn-secondary btn-sm" disabled={state.running || !saved.enabled || !!dirty || !state.configured || !state.quota.available}
                   onClick={() => act("run")}>저장된 조건으로 지금 확인</button>
                 <button type="button" className="btn btn-secondary btn-sm"
                   disabled={!saved.enabled && draft.stage?.shows.length === 0}

@@ -4,17 +4,21 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getYouTubeVideoId } from "@/lib/media-url";
 import { DiscoveryError, durationSeconds, youtubeRequest, type YouTubeVideo } from "./discovery";
-import { DiscoveryQuotaError } from "./discovery-quota";
+import { DiscoveryQuotaError, discoveryQuota, nextQuotaReset } from "./discovery-quota";
 import {
-  classify, koreanDay, startOfDay, searchChanged, trackNames, type Candidate, type CollectionConfig, type CollectionStatus, type VideoFormat,
+  classify, collectionQuery, koreanDay, startOfDay, searchChanged, trackNames, type Candidate, type CollectionConfig, type CollectionStatus, type VideoFormat,
 } from "./person-collection-shared";
 
 type Tx = Prisma.TransactionClient;
-type Cursor = { rechecked?: boolean; pages?: number; filterVersion?: number; from: number; until?: number; token?: string };
+type Cursor = {
+  aliasQuery?: string; from: number; until?: number; token?: string; filterVersion?: number; rechecked?: boolean;
+  pages?: number; scanned?: number; added?: number; countFrom?: number;
+};
 type Rule = {
   personId: string; ownerId: string; config: string; cursor: string; nextAt: string | null;
   lastAt: string | null; note: string; leaseUntil: string | null;
 };
+const pageDelay = 3000;
 const hour = 3600_000;
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
 
@@ -116,6 +120,8 @@ export async function collectionStatus(personId: string, reviewQuery = ""): Prom
           OR instr(lower(json_extract(payload,'$.channel')),lower(${reviewQuery}))>0)
       ORDER BY actionAt DESC,videoId LIMIT 30`,
   }));
+  const cursor: Partial<Cursor> = rule ? JSON.parse(rule.cursor) : {};
+  const { used, limit, available } = (await discoveryQuota()).youtube;
   const count = (status: string) => Number(counts.find(row => row.status === status)?.total ?? 0);
   return {
     config: rule ? { format: "all", ...JSON.parse(rule.config) } : null, note: rule?.note ?? "",
@@ -123,6 +129,8 @@ export async function collectionStatus(personId: string, reviewQuery = ""): Prom
     running: Boolean(rule?.leaseUntil && rule.leaseUntil > iso()),
     pending: pending.map(row => JSON.parse(row.payload)), ...snapshot,
     cleared: count("cleared"), ignored: count("ignored"), reviewQuery,
+    progress: { countFrom: cursor.countFrom, pages: cursor.pages ?? 0, scanned: cursor.scanned ?? null, added: cursor.added ?? null, more: !!cursor.token },
+    quota: { used, limit, available },
     registered: count("saved"), configured: Boolean(process.env.YOUTUBE_API_KEY?.trim()),
   };
 }
@@ -195,7 +203,7 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
   // Freeze the upper bound across pages, including when the server restarts.
   const until = cursor.until ?? Date.now();
   const params: Record<string, string> = {
-    part: "snippet", type: "video", order: "date", q: config.query, maxResults: "50",
+    part: "snippet", type: "video", order: "date", q: collectionQuery(config, name), maxResults: "50",
     publishedAfter: iso(cursor.from - 1000), publishedBefore: iso(until),
     regionCode: "KR", relevanceLanguage: "ko", videoEmbeddable: "true",
   };
@@ -231,9 +239,15 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
       (!cached || (video.status?.privacyStatus === "public" && video.status.embeddable)));
     candidates.push(...await classifyVideos(config, videos, name, cached ? startOfDay(config.since) : cursor.from, until));
   }
+  const continuing = !!cursor.token;
   const next: Cursor = page.nextPageToken
-    ? { from: cursor.from, until, token: page.nextPageToken, pages: (cursor.pages ?? 0) + 1 }
+    ? { from: cursor.from, until, token: page.nextPageToken }
     : { from: Math.max(startOfDay(config.since), until - 24 * hour) };
+  next.pages = continuing ? (cursor.pages ?? 0) + 1 : 1;
+  // For searches started before counters existed, label exactly which pages are counted.
+  if (continuing) next.countFrom = cursor.scanned == null ? next.pages : cursor.countFrom;
+  next.scanned = (continuing ? cursor.scanned ?? 0 : 0) + page.items.length;
+  next.added = continuing ? cursor.added ?? 0 : 0;
   next.rechecked = !!config.stage;
   return { next, candidates };
 }
@@ -248,7 +262,7 @@ async function classifyVideos(config: CollectionConfig, videos: YouTubeVideo[], 
         liveBroadcastContent === "upcoming" || liveBroadcastContent === "live") continue;
     const stage = stages?.get(video.id);
     if (stages && !stage) continue;
-    const match = classify(config, title, description ?? "", name);
+    const match = classify(config, title, description ?? "", name, !!stage);
     if (match === "skip") continue;
     candidates.push({
       stage, stageFilter: config.stage, id: video.id, title: title.slice(0, 300), channel: channelTitle, publishedAt: iso(date),
@@ -309,7 +323,7 @@ export async function runCollection(personId: string, force = false) {
   const config: CollectionConfig = JSON.parse(rule.config);
   const previous: Cursor = JSON.parse(rule.cursor);
   // A pre-filter worker may have advanced past valid stages using a broad search.
-  const cursor = config.stage && previous.filterVersion !== 2 ? { from: startOfDay(config.since) } : previous;
+  let cursor: Cursor = previous;
   try {
     const owner = await prisma.user.findUnique({ where: { id: rule.ownerId }, select: { role: true } });
     if (owner?.role !== "ADMIN") {
@@ -319,13 +333,22 @@ export async function runCollection(personId: string, force = false) {
     }
     const person = await prisma.person.findUnique({ where: { id: personId }, select: { name: true } });
     if (!person) return false;
+    const query = collectionQuery(config, person.name);
+    const aliasQuery = query === config.query ? undefined : query;
+    // Page tokens belong to one query. Re-scan legacy rules once when their
+    // default aliases expand, including completed and currently paused rules.
+    if (previous.aliasQuery !== aliasQuery || (config.stage && previous.filterVersion !== 2)) {
+      cursor = { from: startOfDay(config.since), aliasQuery };
+    }
     const { next, candidates: found } = await searchPage(config, cursor, person.name, personId);
+    next.aliasQuery = aliasQuery;
     // The daily overlap may include items already registered, dismissed or awaiting review.
     const seen = found.length && config.format && config.format !== "all"
       ? await prisma.$queryRaw<{ videoId: string }[]>`SELECT videoId FROM PersonCollectionItem
           WHERE personId=${personId} AND status NOT IN ('cleared','released')
             AND (status!='review' OR ${matchesRule}) AND videoId IN (${Prisma.join(found.map(item => item.id))})`
       : [];
+    const exhausted = !!next.token && !(await discoveryQuota()).youtube.available;
     const candidates = await filterCollectionFormat(found.filter(item => !seen.some(row => row.videoId === item.id)), config.format);
     await prisma.$transaction(async tx => {
       // A pause or edit while fetching invalidates this lease before any link is saved.
@@ -353,17 +376,23 @@ export async function runCollection(personId: string, force = false) {
         await tx.$executeRaw`UPDATE PersonCollectionItem SET status=${duplicate ? "duplicate" : "saved"},payload=''
           WHERE personId=${personId} AND videoId=${video.id}`;
       }
-      const note = "이번 검색 " + ((cursor.pages ?? 0) + 1) + "페이지 · 등록 " + added + "개 · 검토 " + waiting + "개" + (next.token ? " · 다음 페이지 대기 중" : " · 확인 완료");
+      if (next.added != null) next.added += added;
+      const note = "최근 페이지 등록 " + added + "개 · 검토 " + waiting + "개" +
+        (exhausted ? " · 일일 한도 초기화 후 자동 재개" : next.token ? " · 다음 페이지 대기 중" : " · 확인 완료");
+      const nextAt = exhausted ? nextQuotaReset() : Date.now() + (next.token ? pageDelay : config.interval * hour);
       await tx.$executeRaw`UPDATE PersonCollectionRule SET cursor=${JSON.stringify({ ...next, filterVersion: 2 })},note=${note},lastAt=${iso()},
-        nextAt=${iso(Date.now() + (next.token ? 60_000 : config.interval * hour))},lease=NULL,leaseUntil=NULL WHERE lease=${lease}`;
+        nextAt=${iso(nextAt)},lease=NULL,leaseUntil=NULL WHERE lease=${lease}`;
     }, { timeout: 20000 });
   } catch (error) {
     // Do not advance the time window on a failed request.
     const expired = error instanceof DiscoveryError && error.status === 410;
-    const note = error instanceof DiscoveryError || error instanceof DiscoveryQuotaError ? error.message : "수집 실패 · 다음 확인 때 재시도합니다.";
+    const quota = error instanceof DiscoveryQuotaError || error instanceof DiscoveryError ? (await discoveryQuota()).youtube : null;
+    const exhausted = quota && quota.limit > 0 && !quota.available;
+    const note = exhausted ? "YouTube 검색 일일 한도 초기화 후 자동 재개" :
+      error instanceof DiscoveryError || error instanceof DiscoveryQuotaError ? error.message : "수집 실패 · 다음 확인 때 재시도합니다.";
     await prisma.$executeRaw`UPDATE PersonCollectionRule SET note=${note},lease=NULL,leaseUntil=NULL,
-      cursor=${expired ? JSON.stringify({from:cursor.from, until:cursor.until, filterVersion: 2, rechecked:cursor.rechecked}) : rule.cursor},
-      nextAt=${iso(Date.now() + (expired ? 60_000 : hour))} WHERE lease=${lease}`;
+      cursor=${expired ? JSON.stringify({from:cursor.from, until:cursor.until, filterVersion: 2, aliasQuery:cursor.aliasQuery, rechecked:cursor.rechecked}) : rule.cursor},
+      nextAt=${iso(exhausted ? nextQuotaReset() : Date.now() + (expired ? 60_000 : hour))} WHERE lease=${lease}`;
   }
   return true;
 }
@@ -371,30 +400,44 @@ export async function runCollection(personId: string, force = false) {
 const runtime = globalThis as typeof globalThis & {
   personCollectionTimer?: NodeJS.Timeout;
   collectionWorker?: typeof runCollection;
+  collectionSchedule?: (delay: number) => void;
 };
-export function startPersonCollection() {
-  // Next dev retains global timers across module reloads. Replace the old
-  // closure once, then route every tick through the latest loaded worker.
-  if (runtime.personCollectionTimer && !runtime.collectionWorker) clearTimeout(runtime.personCollectionTimer);
-  else if (runtime.personCollectionTimer) {
-    runtime.collectionWorker = runCollection;
+export function startPersonCollection(wake = false) {
+  runtime.collectionWorker = runCollection;
+  if (runtime.personCollectionTimer && runtime.collectionSchedule) {
+    if (wake) runtime.collectionSchedule(0);
     return;
   }
-  runtime.collectionWorker = runCollection;
+  // Replace the old fixed-interval timer on a development server reload.
+  let running = false;
+  let requested = false;
+  const schedule = (delay: number) => {
+    if (running) { requested = true; return; }
+    clearTimeout(runtime.personCollectionTimer);
+    runtime.personCollectionTimer = setTimeout(tick, delay);
+    runtime.personCollectionTimer.unref();
+  };
   const tick = async () => {
+    running = true;
+    let delay = 60_000;
     try {
       await ensureTables();
       const now = iso();
       const due = await prisma.$queryRaw<{personId:string}[]>`SELECT personId FROM PersonCollectionRule
         WHERE nextAt<=${now} AND (leaseUntil IS NULL OR leaseUntil<=${now}) ORDER BY nextAt LIMIT 10`;
       for (const row of due) await runtime.collectionWorker!(row.personId);
+      const [first] = await prisma.$queryRaw<{at: string | null}[]>`SELECT MIN(
+        CASE WHEN leaseUntil>nextAt THEN leaseUntil ELSE nextAt END
+      ) AS at FROM PersonCollectionRule WHERE nextAt IS NOT NULL`;
+      if (first?.at) delay = Math.min(delay, Math.max(100, Date.parse(first.at) - Date.now()));
     } catch {
       console.error("인물 자동 수집 대기열을 확인하지 못했습니다.");
     } finally {
-      runtime.personCollectionTimer = setTimeout(tick, 60_000);
-      runtime.personCollectionTimer.unref();
+      running = false;
+      schedule(requested ? 0 : delay);
+      requested = false;
     }
   };
-  runtime.personCollectionTimer = setTimeout(tick, 5000);
-  runtime.personCollectionTimer.unref();
+  runtime.collectionSchedule = schedule;
+  schedule(wake ? 0 : 1000);
 }

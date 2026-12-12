@@ -8,9 +8,19 @@ export const musicShows = {
   sbs: "SBS 인기가요",
   mnet: "Mnet 엠카운트다운",
   champion: "쇼! 챔피언",
+  theShow: "SBS M 더 쇼",
+  simply: "아리랑TV 심플리 케이팝",
+  seasons: "KBS2 더 시즌즈",
+  openConcert: "KBS1 열린음악회",
+  musicStage: "KBS1 가요무대",
+  space: "EBS 스페이스 공감",
 } as const;
 export type ShowId = keyof typeof musicShows;
 export const showIds = Object.keys(musicShows) as ShowId[];
+export const showGroups: { label: string; ids: ShowId[] }[] = [
+  { label: "K-POP 음악방송", ids: ["kbs", "mbc", "sbs", "mnet", "champion", "theShow", "simply"] },
+  { label: "라이브·가요", ids: ["seasons", "openConcert", "musicStage", "space"] },
+];
 export type StageFilter = { tracks: string; shows: ShowId[] };
 export const trackNames = (input: string) => input.split(/[,，\n]/).map(s => s.trim()).filter(Boolean);
 
@@ -19,6 +29,7 @@ export type CollectionConfig = {
   format: CollectionFormat;
   since: string;
   query: string;
+  aliases?: string;
   exclude: string;
   interval: number;
   limit: number;
@@ -50,6 +61,8 @@ export type CollectionStatus = {
   ignored: number;
   reviewQuery: string;
   registered: number;
+  progress: { countFrom?: number; pages: number; scanned: number | null; added: number | null; more: boolean };
+  quota: { used: number; limit: number; available: boolean };
   running: boolean;
   configured: boolean;
 };
@@ -81,6 +94,18 @@ export function parseCollectionConfig(input: unknown): CollectionConfig {
   const format = data.format === undefined ? "all" : data.format;
   if (format !== "all" && format !== "video" && format !== "shorts") throw new Error("영상 유형을 선택해 주세요.");
   const config: CollectionConfig = { format, since, query, exclude: data.exclude.trim(), interval, limit, enabled, reviewOnly };
+  if (data.aliases !== undefined) {
+    if (typeof data.aliases !== "string" || data.aliases.length > 200 || /[\x00-\x1f|"]/.test(data.aliases)) {
+      throw new Error("검색 별칭은 쉼표로 구분해 200자 이내로 입력해 주세요.");
+    }
+    const aliases = trackNames(data.aliases.normalize("NFKC"));
+    if (aliases.length > 10 || aliases.some(alias => !normalize(alias) || alias.length > 60 || /^-|[|"]/.test(alias))) {
+      throw new Error("검색 별칭은 이름당 60자 이내로 최대 10개까지 입력해 주세요.");
+    }
+    const cleaned = uniqueNames(aliases);
+    config.aliases = cleaned.join(", ").length <= 200 ? cleaned.join(", ") : cleaned.join(",");
+    if (config.aliases.length > 200) throw new Error("검색 별칭은 200자 이내로 입력해 주세요.");
+  }
   if (data.stage !== undefined) {
     const { tracks = "", shows } = data.stage ?? {};
     if (typeof tracks !== "string" || tracks.length > 480) throw new Error("곡명은 240자 이내로 입력해 주세요.");
@@ -101,18 +126,79 @@ export function parseCollectionConfig(input: unknown): CollectionConfig {
 }
 
 export function searchChanged(prev: CollectionConfig, next: CollectionConfig) {
-  return prev.since !== next.since || prev.query !== next.query || prev.exclude !== next.exclude ||
+  return prev.since !== next.since || prev.query !== next.query || prev.aliases !== next.aliases || prev.exclude !== next.exclude ||
     (prev.format ?? "all") !== (next.format ?? "all") ||
     prev.stage?.tracks !== next.stage?.tracks || prev.stage?.shows.join() !== next.stage?.shows.join();
 }
 
 const normalize = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-export function classify(config: CollectionConfig, title: string, description: string, name: string) {
+const groups = [
+  ["ITZY", "있지", "잇지"], ["ILLIT", "아일릿"], ["IVE", "아이브"],
+  ["aespa", "에스파"], ["LE SSERAFIM", "르세라핌"],
+];
+
+function uniqueNames(names: string[]) {
+  return names.filter((item, i) => names.findIndex(other => normalize(other) === normalize(item)) === i);
+}
+
+export function suggestedAliases(name: string) {
+  const key = normalize(name);
+  return groups.find(group => group.some(item => normalize(item) === key))
+    ?.filter(item => normalize(item) !== key).join(", ") ?? "";
+}
+
+// Replace just the name in a compound query. Other keywords remain mandatory.
+function searchParts(config: CollectionConfig, name: string) {
+  const aliases = trackNames(config.aliases ?? suggestedAliases(name));
+  const names = uniqueNames([name, ...aliases]).filter(item => normalize(item));
+  const words = config.query.trim().split(/\s+/);
+  for (let i = 0; i < words.length; i++) {
+    let key = "";
+    for (let j = i; j < words.length; j++) {
+      key += normalize(words[j]);
+      if (names.some(item => normalize(item) === key)) {
+        return { names, extra: [...words.slice(0, i), ...words.slice(j + 1)] };
+      }
+    }
+  }
+  return { names, extra: words };
+}
+
+export function collectionQuery(config: CollectionConfig, name: string) {
+  const { names, extra } = searchParts(config, name);
+  if (names.length < 2) return config.query;
+  const alternatives = names.map(item => {
+    const safe = item.replace(/[|"]/g, " ").trim();
+    return /\s/.test(safe) ? '"' + safe + '"' : safe;
+  });
+  return [alternatives.join("|"), ...extra].join(" ");
+}
+
+function mentions(value: string, item: string) {
+  // A word boundary prevents IVE matching LIVE and 있지 matching 맛있지.
+  const words = value.replace(/[ㅣ｜│]/g, " ").normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const key = normalize(item);
+  return words.some((_, i) => {
+    let part = "";
+    while (i < words.length && part.length < key.length) part += words[i++];
+    return part === key;
+  });
+}
+
+export function classify(config: CollectionConfig, title: string, description: string, name: string, verifiedStage = false) {
   const text = normalize(title);
   const body = normalize(description);
   const person = normalize(name);
   const terms = config.query.split(" ").map(normalize).filter(Boolean);
   if (config.exclude.split(",").map(normalize).some(word => word && text.includes(word))) return "skip";
+  const { names, extra } = searchParts(config, name);
+  if (names.length > 1 || verifiedStage) {
+    const matched = names.filter(item => mentions(title, item));
+    if (!matched.length) return !verifiedStage && names.some(item => mentions(description, item)) ? "review" : "skip";
+    if (!extra.every(word => text.includes(normalize(word)))) return "review";
+    if (!verifiedStage && !extra.length && (person.length < 3 || matched.every(item => normalize(item).length < 3))) return "review";
+    return "auto";
+  }
   if (!terms.some(word => text.includes(word) || body.includes(word))) return "skip";
   if (!person || !text.includes(person) || !terms.every(word => text.includes(word))) return "review";
   // A short, isolated name can refer to another person.

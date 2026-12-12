@@ -23,6 +23,30 @@ test("기준일은 한국 자정부터 포함하며 잘못된 날짜와 설정�
   assert.equal(shared.classify(config, "오마이걸 아린 AI커버", "", "아린"), "skip");
 });
 
+test("그룹 별칭을 대체 검색하고 공식 방송에만 짧은 이름을 허용한다", () => {
+  const itzy={...config,query:"잇지",stage:{tracks:"",shows:["kbs"]}};
+  assert.equal(shared.collectionQuery(itzy,"잇지"),"잇지|ITZY|있지");
+  for(const artist of ["있지","잇지","ITZY","Itzy (있지)"]) {
+    const title=artist+" - MOTTO [Music Bank]";
+    assert.equal(shared.classify(itzy,title,"","잇지",true),"auto");
+    assert.equal(shared.classify(itzy,title,"","잇지"),"review");
+  }
+  assert.equal(shared.classify(itzy,"맛있지 - 신곡 [Music Bank]","ITZY","잇지",true),"skip");
+  assert.equal(shared.classify(itzy,"ITZY 리액션 [Music Bank]","","잇지",true),"skip");
+  assert.equal(shared.classify({...config,query:"아이브"},"LIVE - 타 그룹 [Music Bank]","","아이브",true),"skip");
+  assert.equal(shared.classify({...config,query:"르세라핌"},"LE SSERAFIM - 신곡","","르세라핌",true),"auto");
+  assert.equal(shared.collectionQuery({...itzy,aliases:""},"잇지"),"잇지");
+  assert.equal(shared.searchChanged(itzy,{...itzy,aliases:""}),true);
+  const custom=shared.parseCollectionConfig({...config,aliases:"ARIN, arin, 아리니"});
+  assert.equal(custom.aliases,"ARIN, 아리니");
+  assert.equal(shared.collectionQuery(custom,"아린"),"아린|ARIN|아리니 오마이걸");
+  assert.equal(shared.classify(custom,"오마이걸 ARIN - 곡명","","아린",true),"auto");
+  assert.equal(shared.classify(custom,"ARIN - 곡명","","아린",true),"review");
+  for(const aliases of ["a|b","---",123,"A".repeat(61)]) {
+    assert.throws(()=>shared.parseCollectionConfig({...config,aliases}));
+  }
+});
+
 test("영상 유형은 기존 규칙에서 전체이며 짧은 일반 영상과 쇼츠를 분리한다", async t => {
   assert.equal(shared.parseCollectionConfig(config).format, "all");
   assert.throws(() => shared.parseCollectionConfig({...config, format:"other"}));
@@ -91,6 +115,45 @@ test("음악방송 필터는 지정한 채널과 곡의 본무대만 허용한�
   assert.deepEqual([...(await matchBroadcasts({...stage,shows:["mbc"]},input)).keys()],["1"]);
 });
 
+test("추가한 여섯 방송은 공식 업로더와 프로그램명, 곡명 및 무대 유형을 확인한다", async () => {
+  const { matchBroadcasts,hasPerformanceTitle }=modules({"./discovery":{youtubeRequest:async()=>assert.fail("채널 ID로 확인 가능")}})("lib/broadcast-stages.ts");
+  assert.deepEqual(shared.showGroups.flatMap(group=>group.ids),shared.showIds);
+  const original=["kbs","mbc","sbs","mnet","champion"];
+  assert.deepEqual(shared.parseCollectionConfig({...config,stage:{tracks:"",shows:original}}).stage.shows,original);
+  const legend="UCR5cyf8hncN_AaQPfmvmlgA",kbs="UCeLPm9yH_a_QH8n6445G-Ow";
+  const rows=[
+    ["theShow","UCoRXPcv8XK5fAplLbk9PTww","NEON – A2O LITE [THE SHOW] 261020 방송"],
+    ["simply","UC_6zPf4uuteHFFctnQtEaXQ","ONEWE (원위) ‘Scenario’ | Simply K-Pop EP.22"],
+    ["seasons",kbs,"폴킴 - My Only One [더 시즌즈-성시경의 고막남친] | KBS 방송"],
+    ["openConcert",legend,"ITZY - THATS A NO NO [열린 음악회/Open Concert] | KBS 260614 방송"],
+    ["musicStage",legend,"금잔디 - 수은등(김연자) [가요무대/Music Stage] | KBS 261207 방송"],
+    ["space","UCl_tB4AqPkkxuYcJQHz6dMw","실리카겔 - 새 노래ㅣEBS 스페이스 공감ㅣ#1729화"],
+  ];
+  const input=rows.map(([id,channelId,title])=>({id,snippet:{channelId,title}}));
+  const shows=rows.map(row=>row[0]);
+  const filter={tracks:"",shows};
+  const invalid=[
+    ["[THE SHOW CHOICE] NEON - A2O LITE",0],["[세로] 폴킴 - 노래 [더 시즌즈]",2],
+    ["폴킴의 일상 [더 시즌즈 - 성시경의 고막남친]",2],["폴킴 - 노래 토크 [The Seasons]",2],
+    ["실리카겔 - 라이브 플레이리스트 | 스페이스 공감",5],["더 쇼 직캠",0],
+  ].map(([title,i])=>({id:title,snippet:{channelId:rows[i][1],title}}));
+  const impostors=input.map(({id,snippet})=>({id:id+"fake",snippet:{...snippet,channelId:"fake"}}));
+  assert.deepEqual([...(await matchBroadcasts(filter,[...input,...invalid,...impostors])).keys()],shows);
+  assert.equal(hasPerformanceTitle(rows[1][2]),true);
+  assert.deepEqual([...(await matchBroadcasts({tracks:"Scenario",shows},input)).keys()],["simply"]);
+  assert.deepEqual([...(await matchBroadcasts({tracks:"",shows:["openConcert"]},input)).keys()],["openConcert"]);
+});
+
+test("검색 한도는 태평양 시간의 다음 자정에 재개한다", () => {
+  const { nextQuotaReset }=modules()("lib/discovery-quota.ts");
+  for (const [now,expected] of [
+    ["2026-12-12T07:59:59Z","2026-12-12T08:00:00Z"],
+    ["2026-06-12T07:00:00Z","2026-06-13T07:00:00Z"],
+    ["2026-03-08T12:00:00Z","2026-03-09T07:00:00Z"],
+    ["2026-11-01T12:00:00Z","2026-11-02T08:00:00Z"],
+  ]) assert.equal(nextQuotaReset(new Date(now)),Date.parse(expected));
+});
+
 test("개발 서버의 이전 수집 타이머를 교체하고 최신 작업만 유지한다", t => {
   const old=setTimeout(()=>{},60000);
   global.personCollectionTimer=old;
@@ -99,6 +162,7 @@ test("개발 서버의 이전 수집 타이머를 교체하고 최신 작업만 
     clearTimeout(global.personCollectionTimer);
     delete global.personCollectionTimer;
     delete global.collectionWorker;
+    delete global.collectionSchedule;
   });
   const first=modules()("lib/person-collection.ts");
   first.startPersonCollection();
@@ -108,6 +172,8 @@ test("개발 서버의 이전 수집 타이머를 교체하고 최신 작업만 
   updated.startPersonCollection();
   assert.equal(global.personCollectionTimer,active);
   assert.equal(global.collectionWorker,updated.runCollection);
+  updated.startPersonCollection(true);
+  assert.notEqual(global.personCollectionTimer,active);
 });
 
 test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인", async t => {
@@ -160,6 +226,9 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
     getSessionUser:async()=>user,isAdmin:u=>u?.role==="ADMIN",unauthorized:()=>new Response(null,{status:401}),forbidden:()=>new Response(null,{status:403}),
   }});
   t.after(() => { clearTimeout(global.personCollectionTimer); delete global.personCollectionTimer; delete global.collectionWorker; });
+  const collect=load("lib/person-collection.ts");
+  // Drive the queue explicitly to keep this integration test deterministic.
+  t.mock.method(collect,"startPersonCollection",()=>{});
   const api=load("app/api/manage/person-collection/route.ts");
   const post=(action,values={})=>api.POST(new Request("http://localhost/api/manage/person-collection",{method:"POST",body:JSON.stringify({personId:id,action,...values})}));
   assert.equal((await post("run")).status,401);
@@ -172,13 +241,15 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
   assert.ok(created.id);
   assert.equal((await post("save",{config:{...config,since:""}})).status,400);
   assert.equal((await post("save",{config:{...config,limit:1}})).status,200);
-  const collect=load("lib/person-collection.ts");
   await collect.runCollection(id);
   assert.equal(calls[0].get("order"),"date");
   assert.equal(calls[0].get("publishedAfter"),"2023-12-31T14:59:59.000Z");
   const status=await collect.collectionStatus(id);
   assert.equal(status.registered,1,status.note);
   assert.equal(status.waiting,2);
+  assert.deepEqual(status.progress,{countFrom:undefined,pages:1,scanned:6,added:1,more:true});
+  assert.equal(status.quota.used,1);
+  assert.ok(Math.abs(Date.parse(status.nextAt)-Date.parse(status.lastAt)-3000)<1000);
   assert.equal((await post("overview").then(r=>r.json()))[0].waiting,2);
   const media=await db.media.findFirst({where:{personId:id}});
   assert.equal(media.durationSec,222);
@@ -197,6 +268,11 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
   assert.equal(calls[1].get("pageToken"),"page2");
   assert.equal(calls[2].get("pageToken"),"page2");
   assert.equal(calls[2].get("publishedBefore"),calls[0].get("publishedBefore"));
+  const done=await collect.collectionStatus(id);
+  assert.equal(done.progress.pages,2);
+  assert.equal(done.progress.scanned,12);
+  assert.equal(done.progress.more,false);
+  assert.ok(Math.abs(Date.parse(done.nextAt)-Date.parse(done.lastAt)-6*3600_000)<1000);
   assert.equal((await collect.collectionStatus(id)).waiting,0);
   assert.equal(await db.media.count({where:{personId:id}}),1);
   await post("run");
@@ -269,14 +345,27 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
   const quota = load("lib/discovery-quota.ts");
   await db.$executeRaw`UPDATE ApiQuotaUsage SET used=98 WHERE provider='youtube'`;
   await quota.reserveDiscoveryQuota("youtube");
+  token="after-quota";
   const before = calls.length;
   await post("run");
   assert.equal(calls.length, before + 1);
   assert.equal((await quota.discoveryQuota()).youtube.used, 100);
+  const lastPage=await collect.collectionStatus(id);
+  assert.equal(Date.parse(lastPage.nextAt),quota.nextQuotaReset());
+  assert.equal(lastPage.progress.more,true);
+  token=undefined;
   await post("run");
   assert.equal(calls.length, before + 1);
-  assert.match((await collect.collectionStatus(id)).note, /일일 한도/);
+  const exhausted=await collect.collectionStatus(id);
+  assert.match(exhausted.note, /일일 한도/);
+  assert.equal(Date.parse(exhausted.nextAt),quota.nextQuotaReset());
+  assert.equal(exhausted.quota.available,false);
   await assert.rejects(quota.reserveDiscoveryQuota("youtube"), /일일 한도/);
+  await db.$executeRaw`UPDATE ApiQuotaUsage SET used=0 WHERE provider='youtube'`;
+  await db.$executeRaw`UPDATE PersonCollectionRule SET nextAt='2020-01-01' WHERE personId=${id}`;
+  await collect.runCollection(id);
+  assert.equal(calls.at(-1).get("pageToken"),"after-quota");
+  assert.equal((await collect.collectionStatus(id)).progress.more,false);
   // Bulk dismissal covers all 426 reviews, not just the first 30 rendered.
   await collect.saveCollection(created.id,owner.id,{...config,enabled:false});
   await db.$executeRaw`INSERT INTO PersonCollectionItem(personId,videoId,status,payload,actionAt)
@@ -322,7 +411,7 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
   assert.equal(released.ignored,0);
   assert.equal(released.nextAt,null);
   assert.equal(released.config.enabled,false);
-  assert.equal(calls.length,before+1);
+  assert.equal(calls.length,before+2);
   await db.$executeRaw`UPDATE ApiQuotaUsage SET used=0 WHERE provider='youtube'`;
   await post("save",{config});
   videos[3] = video("ddddddddddd");
@@ -333,6 +422,26 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
   assert.ok(rescanned.pending.some(v=>v.id==="ddddddddddd" && v.reason.includes("재검토")));
   assert.equal(rescanned.cleared,425);
   assert.ok(await db.media.findFirst({where:{sourceUrl:{contains:"00000000426"}}}));
+  // A paused legacy rule has already searched the misspelling. Expand the query
+  // at resume, retaining the same person and subsequent page tokens.
+  await db.person.update({where:{id:created.id},data:{name:"잇지"}});
+  const itzy={...config,query:"잇지",format:"video",enabled:false,stage:{tracks:"",shows:["kbs"]}};
+  await collect.saveCollection(created.id,owner.id,itzy);
+  const oldCursor=JSON.stringify({filterVersion:2,from:Date.now()-86400000,token:"old-search"});
+  await db.$executeRaw`UPDATE PersonCollectionRule SET cursor=${oldCursor} WHERE personId=${created.id}`;
+  assert.equal(await collect.runCollection(created.id,true),false);
+  await collect.setCollectionEnabled(created.id,owner.id,true);
+  videos.push({...video("zzzzzzzzzzz"),snippet:{...video("zzzzzzzzzzz","ITZY - MOTTO [Music Bank]").snippet,channelId:"channel"}});
+  token="alias-page-2";
+  await collect.runCollection(created.id);
+  assert.equal(calls.at(-1).get("q"),"잇지|ITZY|있지");
+  assert.equal(calls.at(-1).get("publishedAfter"),"2023-12-31T14:59:59.000Z");
+  assert.equal(calls.at(-1).get("pageToken"),null);
+  assert.equal((await collect.collectionStatus(created.id)).registered,1);
+  token=undefined;
+  await collect.runCollection(created.id,true);
+  assert.equal(calls.at(-1).get("pageToken"),"alias-page-2");
+  assert.equal(await db.media.count({where:{personId:created.id}}),1);
   await db.person.delete({where:{id:created.id}});
   await db.user.update({where:{id:owner.id},data:{role:"USER"}});
   assert.equal(await collect.runCollection(id,true),false);

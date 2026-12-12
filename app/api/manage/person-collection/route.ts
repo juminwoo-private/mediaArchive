@@ -38,7 +38,7 @@ export async function POST(request: Request) {
       try { config = parseCollectionConfig(body.config); }
       catch (e) { return error((e as Error).message); }
       await saveCollection(personId, user.id, config);
-      if (config.enabled) startPersonCollection();
+      if (config.enabled) startPersonCollection(true);
       notice = config.enabled ? "설정 저장 완료 · 검색 대기 중" : "설정 저장 완료 · 일시 정지 유지";
       break;
     }
@@ -46,12 +46,13 @@ export async function POST(request: Request) {
     case "resume": {
       const enabled = body.action === "resume";
       if (!await setCollectionEnabled(personId, user.id, enabled)) return error("먼저 수집 설정을 저장해 주세요.", 409);
-      if (enabled) startPersonCollection();
+      if (enabled) startPersonCollection(true);
       notice = enabled ? "수집을 재개했습니다." : "수집을 일시 정지했습니다.";
       break;
     }
     case "run":
       if (!await runCollection(personId, true)) return error("수집을 먼저 켜거나 진행 중인 검색이 끝난 후 다시 시도해 주세요.", 409);
+      startPersonCollection(true);
       break;
     case "restoreCleared": {
       const restored = await restoreCleared(personId);
@@ -61,7 +62,7 @@ export async function POST(request: Request) {
     case "releaseExclusions": {
       if (!Number.isSafeInteger(body.expected) || body.expected < 1) return error("제외 건수를 확인해 주세요.");
       const released = await releaseExclusions(personId, body.expected);
-      if (released) startPersonCollection();
+      if (released) startPersonCollection(true);
       notice = released ? "제외를 해제했습니다. 다음 수집 때 기준일부터 다시 찾습니다."
         : "제외 목록이 변경됐습니다. 건수를 다시 확인해 주세요.";
       break;

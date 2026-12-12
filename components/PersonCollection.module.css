@@ -27,6 +27,8 @@
 .dialog footer button { flex: none; }
 .dialog button { min-height: 44px; }
 .dialog p { font-size: .82rem; color: var(--text-secondary); margin: .3rem 0; line-height: 1.55; }
+.progress { display: grid; gap: .15rem; font-size: .8rem; font-variant-numeric: tabular-nums; line-height: 1.5; color: var(--text-secondary); word-break: keep-all; }
+.progress span:not(:only-child):first-child { color: var(--primary-text); font-weight: 650; }
 .dialog > p { padding-inline: 1rem; }
 .dialog [role="alert"] { color: var(--danger-text); }
 .scroll {
@@ -55,8 +57,9 @@
   display: flex; gap: .45rem; align-items: center; margin: 0; cursor: pointer; min-height: 44px;
 }
 .broadcast input[type="checkbox"] { flex: none; width: 1rem; height: 1rem; accent-color: var(--primary); }
+.showHeading { border-top: 1px solid var(--border); padding-top: .45rem; font-size: .76rem; font-weight: 700; color: var(--text-secondary); }
 .shows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 0 .45rem; }
-.shows label { font-size: .8rem; }
+.shows label { font-size: .8rem; word-break: keep-all; }
 @media (max-width: 540px) {
   .dialog { width: 100%; max-width: 100%; margin: auto auto 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 }
