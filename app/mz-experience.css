@@ -167,7 +167,7 @@
   text-decoration: underline;
 }
 
-/* Unified 2x2 Curation & Play Bento Grid */
+/* 포카 팩, 무대 밸런스 게임, 룩북 */
 .mz-curation-section {
   margin-bottom: 2.5rem;
 }
@@ -175,51 +175,16 @@
 .mz-curation-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem;
+  gap: .85rem;
   align-items: stretch;
 }
-
-.mz-curation-grid > section[class*="ticket"] {
-  margin-block: 0;
-  height: 100%;
-  box-shadow: var(--shadow-sm);
+.mz-curation-grid:has(> :nth-child(3)) {
+  grid-template-columns: minmax(0, 1.16fr) repeat(2, minmax(0, 1fr));
 }
-
-.mz-curation-grid > :last-child:nth-child(odd) {
-  grid-column: 1 / -1;
-}
-
-@media (max-width: 1120px) {
-  .mz-curation-grid > section[class*="ticket"] {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .mz-curation-grid > section[class*="ticket"] > div:first-child {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    padding: 0.55rem 0.9rem;
-    border-right: 0;
-    border-bottom: 2px dashed var(--border-strong);
-    border-radius: 13px 13px 0 0;
-  }
-  .mz-curation-grid > section[class*="ticket"] > div:first-child time {
-    margin-inline-start: auto;
-  }
-  .mz-curation-grid > section[class*="ticket"] > a {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 0.25rem 0.75rem;
-    padding: 0.8rem 0.9rem;
-    border-radius: 0 0 13px 13px;
-  }
-  .mz-curation-grid > section[class*="ticket"] > a > span:first-child {
-    grid-row: span 2;
-    width: 4.5rem;
-  }
-  .mz-curation-grid > section[class*="ticket"] > a > span:last-child {
-    grid-column: 2;
-    margin-inline-start: 0;
-  }
+@media (min-width: 769px) and (max-width: 1090px) {
+  .mz-curation-grid:has(> :nth-child(3)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mz-curation-grid > :first-child:nth-last-child(3) { grid-row: span 2; }
+  .mz-curation-grid .mz-feature-tile { padding: .65rem .8rem; }
 }
 
 .mz-feature-tile {
@@ -284,21 +249,6 @@
   object-fit: cover;
 }
 
-.mz-feature-dot {
-  position: absolute;
-  width: 1.15rem;
-  height: 1.15rem;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--primary-strong);
-  color: var(--primary-ink);
-  font-family: var(--font-lcd);
-  font-size: 0.65rem;
-  font-weight: 800;
-  box-shadow: 0 2px 6px rgb(0 0 0 / 35%);
-}
-
 .mz-feature-body {
   min-width: 0;
   flex: 1;
@@ -308,7 +258,7 @@
 
 .mz-kicker {
   font-family: var(--font-lcd);
-  font-size: 0.75rem;
+  font-size: .8rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -461,9 +411,6 @@
 }
 
 @media (max-width: 760px) {
-  .mz-curation-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .mz-feature-tile {
     padding: 0.85rem;
   }

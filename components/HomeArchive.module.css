@@ -50,6 +50,8 @@
   overscroll-behavior: contain;
   scroll-padding-block: .75rem;
 }
+.presets { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
+.presets button { min-height: 44px; }
 .hint {
   margin: .25rem 0 .7rem;
   font-size: .8rem;

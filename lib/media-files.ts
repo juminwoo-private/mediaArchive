@@ -106,7 +106,7 @@ export function deleteMediaFiles(media: { filePath: string | null; thumbnailPath
 }
 
 /** 인물 프로필 사진 폴더와 DB에 저장할 경로 ("/media/persons/파일") */
-const PERSON_IMAGE_DIR = path.join(PUBLIC_MEDIA_DIR, "persons");
+const PERSON_IMAGE_DIR = path.join(/* turbopackIgnore: true */ PUBLIC_MEDIA_DIR, "persons");
 const personImageStoredPath = (fileName: string) => `/media/persons/${fileName}`;
 
 export const MAX_PERSON_IMAGE_BYTES = 5 * 1024 * 1024;

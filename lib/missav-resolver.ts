@@ -22,7 +22,7 @@ export async function resolveMissavUrl(url: string) {
   ];
   let executablePath = undefined;
   for (const p of chromePaths) {
-    if (fs.existsSync(p)) {
+    if (fs.existsSync(/* turbopackIgnore: true */ p)) {
       executablePath = p;
       break;
     }

@@ -3514,6 +3514,7 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
 }
 
 .continue-card {
+  --remove-size: 44px;
   position: relative;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -3531,6 +3532,7 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
 .continue-link {
   display: flex;
   flex-direction: column;
+  height: 100%;
 }
 
 .continue-link:focus-visible {
@@ -3548,20 +3550,22 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
 
 .continue-thumb img {
   object-fit: cover;
+  object-position: center 20%;
 }
 
 .continue-resume {
   position: absolute;
-  inset: auto auto 0.65rem 0.65rem;
+  inset: auto auto .5rem .5rem;
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 0.32rem;
-  padding: 0.3rem 0.55rem;
+  gap: .25rem;
+  padding: 3px 7px;
   border-radius: var(--radius-pill);
-  background: var(--foreground);
-  color: var(--primary-ink);
-  font-size: 0.78rem;
+  background: #141320da;
+  color: white;
+  font-size: .75rem;
+  line-height: 1.3;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -3579,16 +3583,26 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
 }
 
 .continue-text {
+  --text-inset: 12px;
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
-  padding: 0.65rem 0.8rem 0.75rem;
+  min-height: var(--remove-size);
+  gap: .25rem;
+  padding: 10px var(--text-inset) 12px;
+}
+
+/* The first line can span the card when both artist and remaining time sit below it. */
+.continue-context,
+.continue-meta,
+.continue-title:not(.has-context),
+.continue-text:not(:has(.continue-meta)) .continue-title {
+  margin-inline-end: calc(var(--remove-size) - var(--text-inset));
 }
 
 .continue-heading {
   min-height: 2.8em;
-  font-size: 0.92rem;
-  line-height: 1.4;
+  font-size: .96rem;
+  line-height: 1.35;
 }
 
 .continue-title {
@@ -3607,9 +3621,10 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
 .continue-context {
   display: block;
   overflow: hidden;
+  margin-top: 2px;
   color: var(--text-secondary);
-  font-size: 0.8125rem;
-  font-weight: 550;
+  font-size: .8rem;
+  font-weight: 500;
   line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3618,33 +3633,42 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
 .continue-meta {
   display: flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: .25rem;
   color: var(--muted);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
+.continue-meta svg { color: var(--primary-text); }
 
 .continue-remove {
   position: absolute;
-  top: 0.4rem;
-  right: 0.4rem;
+  bottom: 0;
+  right: 0;
   z-index: 3;
-  background: rgba(12, 18, 14, 0.72);
-  color: #e2e8f0;
+  width: var(--remove-size);
+  height: var(--remove-size);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
   opacity: 0;
 }
+
+.continue-remove:is(:hover, :focus-visible) {
+  color: var(--primary-text);
+  background: var(--primary-soft);
+}
+.continue-remove:focus-visible { outline-offset: -3px; }
+.continue-card .continue-remove:disabled { opacity: .55; cursor: progress; }
 
 .continue-card:hover .continue-remove,
 .continue-remove:focus-visible {
   opacity: 1;
 }
 
-@media (hover: none) {
-  .continue-remove {
-    width: 44px;
-    height: 44px;
-    opacity: 1;
-  }
+@media (max-width: 768px), (any-pointer: coarse) {
+  .continue-remove { opacity: 1; }
 }
 
 /* ---------- 인물 스토리 · NEW 표시 ---------- */

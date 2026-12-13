@@ -63,8 +63,8 @@ interface MediaCardProps {
   isNew?: boolean;
   /** "새로 추가한 영상" 줄: 아래 줄에 "3일 전 추가"를 보여 준다 */
   showAdded?: boolean;
-  /** 홈 피드 가로 줄에서는 영상 중심의 간결한 카드 사용 */
-  variant?: "library" | "feed";
+  /** 홈에서는 추가 정보와 관리 동작을 상세 창으로 옮긴다. */
+  variant?: "library" | "feed" | "home";
   /** 재생 화면에 넘길 목록 조건(쿼리스트링). 이전/다음 영상이 보던 목록 순서를 따르게 한다 */
   listQuery?: string;
   /** 여러 개 선택 모드: 카드를 누르면 재생 대신 선택/해제 */
@@ -86,7 +86,8 @@ interface MediaCardProps {
 function MediaCard({ media, eager = false, isNew = false, showAdded = false, variant = "library", listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker, albumEdge, onCoverLoad, rank, cleanTitle = false, borderless = false }: MediaCardProps) {
   const session = useSession();
   const canEdit = session?.role === "ADMIN" || (!!media.userId && media.userId === session?.id);
-  const inFeed = variant === "feed";
+  const inFeed = variant !== "library";
+  const compact = variant === "home";
   // 썸네일 그림 자체가 세로면 잘라 내지 않고 가로 틀 안에 통째로 보여 준다 (카드 높이는 가로 카드와 같게)
   const [portrait, setPortrait] = useState(false);
   // 영상이 세로인지는 DB의 원본 크기로 판단 (유튜브 썸네일은 세로 영상도 16:9 그림이라 그림 크기로는 알 수 없음)
@@ -108,6 +109,7 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
   } = useMediaCardDetails(selectMode);
 
   const isExternal = Boolean(media.isExternal);
+  const isUhd = Math.min(media.width ?? 0, media.height ?? 0) >= 2160;
   const visibleStatuses = [
     media.fileAvailability && "availability",
     media.isHidden && "hidden",
@@ -115,14 +117,17 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
     isNew && "new",
     vertical && "vertical",
     media.watchState === "watched" && "watch",
-    Math.min(media.width ?? 0, media.height ?? 0) >= 2160 && "uhd",
-  ].filter(Boolean).slice(0, 2);
-  const showVertical = visibleStatuses.includes("vertical");
+    isUhd && "uhd",
+  ].filter(Boolean).slice(0, compact ? undefined : 2);
+  const showVertical = !compact && visibleStatuses.includes("vertical");
   const storageBadge = isExternal ? { kind: "link", icon: "link", label: "링크" } as const
     : media.fileAvailability === "offline" ? { kind: "offline", icon: "alertCircle", label: "저장소 오프라인" } as const
     : media.fileAvailability === "missing" ? { kind: "missing", icon: "alertCircle", label: "파일 없음" } as const
     : media.isNas ? { kind: "nas", icon: "hardDrive", label: "NAS" } as const
     : null;
+  const statusHint = compact && (media.fileAvailability || media.isHidden)
+    ? [media.fileAvailability && storageBadge?.label, media.isHidden && "시크릿 영상"].filter(Boolean).join(" · ")
+    : "";
   const showBackup = media.backupComplete && !media.fileAvailability && !isExternal;
 
 
@@ -149,13 +154,14 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
   const playHref = `/play/${media.id}${listQuery}`;
   const { thumb, inspectCover, failCover } = useQualityCover(media.id, getThumbnailSrc(media.id, media.thumbnailPath), isExternal);
   const tagNames = (media.tags ?? []).map(({ tag }) => tag.name);
-  const typeTag = inFeed ? tagNames.find(name => VIDEO_TYPE_TAGS.has(name.toLowerCase().replace(/\s/g, ""))) : undefined;
+  const typeTag = inFeed && !compact ? tagNames.find(name => VIDEO_TYPE_TAGS.has(name.toLowerCase().replace(/\s/g, ""))) : undefined;
   const comments = media._count?.comments ?? 0;
-  const recordedDate = formatMediaDate(media.recordedAt);
-  const date = recordedDate || formatMediaDate(media.createdAt);
-  const stamp = formatStampDate(media.recordedAt) || formatStampDate(media.createdAt);
+  const showFacts = !compact || detailsOpen;
+  const recordedDate = showFacts ? formatMediaDate(media.recordedAt) : "";
+  const date = recordedDate || (showFacts ? formatMediaDate(media.createdAt) : "");
+  const stamp = compact ? "" : formatStampDate(media.recordedAt) || formatStampDate(media.createdAt);
   const dateLabel = recordedDate ? "촬영일" : "추가일";
-  const added = showAdded ? formatAddedAgo(media.createdAt) : null;
+  const added = showFacts && showAdded ? formatAddedAgo(media.createdAt) : null;
   const personName = media.person?.name ?? "인물 미상";
   const duration = formatDuration(media.durationSec);
   const music = cleanTitle || inFeed ? featuredMusic(media.title, media.memo) : null;
@@ -184,7 +190,7 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
       {(media.viewCount || 0).toLocaleString()}
     </>
   );
-  const management = !selectMode && (canEdit || (session && media.watchState)) && (
+  const management = showFacts && !selectMode && (canEdit || (session && media.watchState)) && (
     <>
       {media.watchState && <WatchedButton mediaId={media.id} initialWatched={media.watchState === "watched"} />}
       {canEdit && (
@@ -200,10 +206,49 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
     </>
   );
 
+  const cardFacts = showFacts && (
+    <div className="media-card-facts">
+      {storageBadge && !(compact && isExternal) && <span className={styles.storageBadge} data-storage={storageBadge.kind}>
+        <Icon name={storageBadge.icon} size={11} />{storageBadge.label}
+      </span>}
+      {showBackup && <span className={styles.storageBadge} data-storage="backup">
+        <Icon name="check" size={11} />백업 완료
+      </span>}
+
+      {media.watchState && visibleStatuses.includes("watch") && <span className="media-card-watch-state" data-state={media.watchState}>
+        {media.watchState === "watched" && <Icon name="check" size={12} />}
+        {WATCH_LABELS[media.watchState]}
+      </span>}
+      {added && (
+        // 서버와 브라우저가 자정을 사이에 두고 그리면 글자가 다를 수 있어 경고를 끈다
+        <span className={styles.added} data-fresh={added.fresh ? "" : undefined} title={`${formatMediaDate(media.createdAt)} 추가`} suppressHydrationWarning>
+          {added.text}
+        </span>
+      )}
+      {visibleStatuses.includes("uhd") && <span className="badge" title={media.width + " × " + media.height}>4K</span>}
+      {visibleStatuses.includes("hidden") && <span className="badge secret-media-badge"><Icon name="lock" size={12} />시크릿 영상</span>}
+      <span className={`meta-item ${styles.views}`}>{viewCount}</span>
+      {comments > 0 && (
+        <span className="meta-item">
+          <Icon name="messageCircle" size={13} />
+          <span className="sr-only">댓글</span>
+          {comments}
+        </span>
+      )}
+    </div>
+  );
+  const footer = inFeed && management && (
+    <div className="media-card-footer">
+      {management}
+      {canEdit && <MediaVisibilityButton iconOnly mediaId={media.id} isHidden={media.isHidden} />}
+    </div>
+  );
+
   return (<>
     <article
       ref={detailsAnchor}
       className={`media-card ${styles.card}${inFeed ? ` ${styles.feed}` : ""}${borderless ? ` ${styles.borderless}` : ""}${rank !== undefined ? ` ${styles.ranked}` : ""}${selectMode ? " is-selectable" : ""}${selected ? " is-selected" : ""}`}
+      data-compact-card={compact || undefined}
       data-album-edge={albumEdge}
       data-vertical={showVertical ? "" : undefined}
       onPointerMove={trackLight}
@@ -253,7 +298,7 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
           </span>
         </span>
         {duration && <span className="media-card-duration">{duration}</span>}
-        {media.progress !== undefined && (
+        {!compact && media.progress !== undefined && (
           <span className="media-card-progress" aria-hidden="true">
             <span style={{ width: `${Math.round(media.progress * 100)}%` }} />
           </span>
@@ -270,7 +315,7 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
         >
           <Icon name={selected ? "checkSquare" : "square"} size={18} />
         </button>
-      ) : (
+      ) : !compact && (
         <>
           <FavoriteButton mediaId={media.id} initialFavorite={Boolean(media.isFavorite)} variant="card" />
           {!inFeed && management}
@@ -287,18 +332,18 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
               type="button"
               className={styles.detailToggle}
               ref={detailsTrigger}
-              aria-label={`${cardTitle} 상세 정보`}
+              aria-label={[cardTitle, statusHint, "상세 정보"].filter(Boolean).join(" ")}
               aria-haspopup="dialog"
               aria-expanded={Boolean(detailsOpen)}
               aria-controls={detailsOpen ? detailsId : undefined}
-              title="상세 정보"
+              title={statusHint || "상세 정보"}
               onClick={toggleDetails}
             >
-              <Icon name="info" size={16} />
+              <Icon name={statusHint ? media.fileAvailability ? "alertCircle" : "lock" : "info"} size={17} />
             </button>
           )}
         </div>
-        {stageSub && <p className={styles.stageSub} title={stageSub}>{stageSub}</p>}
+        {!compact && stageSub && <p className={styles.stageSub} title={stageSub}>{stageSub}</p>}
         <span className="media-card-person">
           {media.person?.id && !selectMode ? (
             <Link href={`/persons/${media.person.id}`} className="media-card-person-link" title={`${personName} 인물 페이지`}>
@@ -311,7 +356,7 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
               <span className="media-card-person-name">{personName}</span>
             </>
           )}
-          {visibleStatuses.includes("new") && <span className="new-badge">NEW</span>}
+          {!compact && visibleStatuses.includes("new") && <span className="new-badge">NEW</span>}
           {stamp && (
             <span className={styles.dateStamp} title={`${dateLabel} ${date}`}>
               <span className="sr-only">{dateLabel} {date}</span>
@@ -322,48 +367,15 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
 
         {matchedMarker && !selectMode && <SceneMatchLink mediaId={media.id} listQuery={listQuery} marker={matchedMarker} />}
 
-        <div className="media-card-facts">
-          {storageBadge && <span className={styles.storageBadge} data-storage={storageBadge.kind}>
-            <Icon name={storageBadge.icon} size={11} />{storageBadge.label}
-          </span>}
-          {showBackup && <span className={styles.storageBadge} data-storage="backup">
-            <Icon name="check" size={11} />백업 완료
-          </span>}
-
-          {media.watchState && visibleStatuses.includes("watch") && <span className="media-card-watch-state" data-state={media.watchState}>
-            {media.watchState === "watched" && <Icon name="check" size={12} />}
-            {WATCH_LABELS[media.watchState]}
-          </span>}
-          {added && (
-            // 서버와 브라우저가 자정을 사이에 두고 그리면 글자가 다를 수 있어 경고를 끈다
-            <span className={styles.added} data-fresh={added.fresh ? "" : undefined} title={`${formatMediaDate(media.createdAt)} 추가`} suppressHydrationWarning>
-              {added.text}
-            </span>
-          )}
-          {visibleStatuses.includes("uhd") && <span className="badge" title={media.width + " × " + media.height}>4K</span>}
-          {visibleStatuses.includes("hidden") && <span className="badge secret-media-badge"><Icon name="lock" size={12} />시크릿 영상</span>}
-          <span className={`meta-item ${styles.views}`}>{viewCount}</span>
-          {comments > 0 && (
-            <span className="meta-item">
-              <Icon name="messageCircle" size={13} />
-              <span className="sr-only">댓글</span>
-              {comments}
-            </span>
-          )}
-        </div>
-
-        <div className="media-card-meta">
-          {inFeed
-            ? typeTag && <StickerTags names={[typeTag]} max={1} />
-            : <StickerTags className="media-card-tags" names={tagNames} max={MAX_VISIBLE_TAGS} />}
-        </div>
-
-        {inFeed && management && (
-          <div className="media-card-footer">
-            {management}
-            {canEdit && <MediaVisibilityButton iconOnly mediaId={media.id} isHidden={media.isHidden} />}
+        {!compact && <>
+          {cardFacts}
+          <div className="media-card-meta">
+            {inFeed
+              ? typeTag && <StickerTags names={[typeTag]} max={1} />
+              : <StickerTags className="media-card-tags" names={tagNames} max={MAX_VISIBLE_TAGS} />}
           </div>
-        )}
+          {footer}
+        </>}
       </div>
     </article>
     {detailsOpen && (
@@ -388,7 +400,12 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
         duration={duration}
         tags={tagNames}
         motionOk={motionOk && !media.fileAvailability}
-      />
+      >
+        {compact && <div className={styles.detailExtras}>
+          {cardFacts}
+          {footer}
+        </div>}
+      </MediaCardDetails>
     )}
   </>);
 }

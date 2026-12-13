@@ -1,0 +1,44 @@
+/* Cyan drafting grid and registration marks. */
+:root[data-theme="blueprint"] {
+  --background: #081a34;
+  --bg-rgb: 8, 26, 52;
+  --surface-1: #102846;
+  --surface-rgb: 16, 40, 70;
+  --surface-2: #163251;
+  --surface-3: #1e3c5b;
+  --foreground: #f3faff;
+  --text-secondary: #c6def2;
+  --muted: #a1c1da;
+  --placeholder: #a1c1da;
+  --media-bg: #0c2039;
+  --card-paper: var(--surface-1);
+  --card-edge: #7bdafa61;
+  --border: #7bdafa38;
+  --border-strong: #7bdafa77;
+  --radius-sm: 3px;
+  --radius: 5px;
+  --radius-lg: 7px;
+  --radius-xl: 8px;
+  --draft-line: #88e5ff;
+  --draft-grid: linear-gradient(#71d7ff12 1px, transparent 1px), linear-gradient(90deg, #71d7ff12 1px, transparent 1px);
+}
+[data-theme="blueprint"] body { background-image: var(--draft-grid); background-size: 24px 24px; }
+[data-theme="blueprint"] .home-hero {
+  background-image: var(--draft-grid), radial-gradient(ellipse at 76% 48%, #164474, #0c2344 75%);
+  background-size: 14px 14px, 14px 14px, cover;
+  border: 1px solid var(--draft-line);
+  outline: 1px dashed var(--border-strong);
+  outline-offset: -6px;
+}
+[data-theme="blueprint"] :is(.section-kicker, .home-hero-eyebrow, .media-card-duration) {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  color: var(--draft-line);
+  font-variant-numeric: tabular-nums;
+}
+[data-theme="blueprint"] .home-hero-eyebrow { border-color: currentColor; box-shadow: none; transform: none; }
+[data-theme="blueprint"] :is(.media-card, .continue-card, .mz-feature-tile) {
+  background-image: linear-gradient(var(--draft-line), var(--draft-line)), linear-gradient(var(--draft-line), var(--draft-line));
+  background-size: 16px 2px, 2px 16px;
+  background-repeat: no-repeat;
+}
+[data-theme="blueprint"] .header { border-bottom: 1px dashed var(--border-strong); }

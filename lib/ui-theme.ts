@@ -71,6 +71,23 @@ export function applyTheme(value: ThemePreferences) {
     pixel: "#ffabbf",
     arcade: "#0f1326",
   };
+  // 크림과 공통 규칙은 기본 번들에 있다. 첫 표시와 테마 전환에서 같은 링크를 관리한다.
+  if (document.head) {
+    const previous = document.head.querySelector<HTMLLinkElement>("link[data-archive-theme]");
+    const mode = value.themeMode;
+    if (mode !== previous?.dataset.archiveTheme) {
+      previous?.remove();
+      if (mode !== "cream" && Object.hasOwn(themeColors, mode)) {
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.dataset.archiveTheme = mode;
+        link.href = `/themes/${mode}.css`;
+        link.setAttribute("blocking", "render");
+        link.onerror = () => link.remove();
+        document.head.append(link);
+      }
+    }
+  }
   root.style.setProperty("--primary-rgb", css(rgb));
   root.style.setProperty("--primary", accessible([255, 255, 255], 0, 4.6));
   root.style.setProperty("--primary-strong", accessible([255, 255, 255], 0, 5.2));

@@ -2,7 +2,7 @@
 // 서버에서 계산해 넘기므로 화면 첫 표시와 하이드레이션 결과가 같고, 같은 날에는 새로고침해도 같은 추천이 보인다.
 import type { ProgressInfo } from "@/lib/library-data";
 
-const ROW_SIZE = 12;
+const LATEST_LIMIT = 8;
 // 이보다 적으면 줄이 허전해 보여 만들지 않는다
 const MIN_ROW_ITEMS = 3;
 
@@ -61,7 +61,7 @@ export function buildHomeFeed(
   progress: Map<string, ProgressInfo>,
   loggedIn: boolean,
   now = new Date(),
-  rowSize = ROW_SIZE,
+  rowSize = LATEST_LIMIT,
   hiddenSections: readonly string[] = [],
 ): HomeFeed {
   const day = archiveDay(now);
@@ -105,14 +105,15 @@ export function buildHomeFeed(
     if (hiddenSections.includes(kind)) return;
     const candidates = distinct ? list.filter(m => !discovered.has(m.id)) : list;
     if (candidates.length < minItems) return;
-    const ids = candidates.slice(0, rowSize).map(m => m.id);
+    const limit = kind === "latest" ? Math.min(rowSize, LATEST_LIMIT) : rowSize;
+    const ids = candidates.slice(0, limit).map(m => m.id);
     rows.push({ kind, title, ids });
     if (distinct) ids.forEach(id => discovered.add(id));
   };
 
   addRow("latest", "새로 추가한 영상", media, 1, true);
 
-  if (loggedIn) {
+  if (loggedIn && !hiddenSections.includes("person")) {
     // 최애 인물: 즐겨찾기한 영상 2점 + 본 영상 1점
     const scores = new Map<string, number>();
     for (const m of media) {
@@ -126,11 +127,13 @@ export function buildHomeFeed(
       .map(([name]) => ({ name, list: media.filter(m => m.person?.name === name) }))
       .find(p => p.list.length >= MIN_ROW_ITEMS);
     if (topPerson) addRow("person", `${topPerson.name} 모아보기`, topPerson.list);
+  }
+  if (loggedIn && !hiddenSections.includes("favorites")) {
     // 즐겨찾기는 직접 고른 영상이라 1개만 있어도 보여준다
     addRow("favorites", "즐겨찾기", media.filter(m => favorites.has(m.id)), 1);
   }
-  addRow("popular", "다른 영상도 둘러보세요", media.filter(m => m.viewCount > 0).sort((a, b) => b.viewCount - a.viewCount), MIN_ROW_ITEMS, true);
-  if (loggedIn) addRow("unwatched", "아직 안 본 영상", dailyShuffle(unwatched, day), MIN_ROW_ITEMS, true);
+  if (!hiddenSections.includes("popular")) addRow("popular", "인기 영상", media.filter(m => m.viewCount > 0).sort((a, b) => b.viewCount - a.viewCount), MIN_ROW_ITEMS, true);
+  if (loggedIn && !hiddenSections.includes("unwatched")) addRow("unwatched", "아직 안 본 영상", dailyShuffle(unwatched, day), MIN_ROW_ITEMS, true);
 
   return { featuredId: featured?.id ?? null, featuredReason, rows };
 }

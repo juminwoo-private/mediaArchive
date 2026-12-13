@@ -104,6 +104,12 @@ export function findFfmpeg(): string | null {
   return null;
 }
 
+// The binary is resolved at runtime. Keep Turbopack from tracing the entire
+// working directory when the ffmpeg-static path is passed to spawn.
+function spawnFfmpeg(binary: string, args: string[], signal?: AbortSignal) {
+  return spawn(binary, args, { windowsHide: true, signal });
+}
+
 /** Merge videoPath + audioPath → single .mkv via spawn (handles Unicode paths on Windows). */
 async function mergeStreams(
   ffmpegBin: string,
@@ -117,7 +123,7 @@ async function mergeStreams(
   console.log(`[downloader] ffmpeg merge: ${path.basename(videoPath)} + ${path.basename(audioPath)} → ${path.basename(out)}`);
 
   return new Promise((resolve, reject) => {
-    const proc = spawn(ffmpegBin, args, { windowsHide: true, signal });
+    const proc = spawnFfmpeg(ffmpegBin, args, signal);
     let stderr = "";
     proc.stderr?.on("data", (d: Buffer) => { stderr += d.toString(); });
     proc.on("error", (err) => {
@@ -282,7 +288,7 @@ async function downloadIntoWorkspace(
     ];
 
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(ffmpegBin, ffmpegArgs, { windowsHide: true, signal });
+      const child = spawnFfmpeg(ffmpegBin, ffmpegArgs, signal);
       let duration = 0;
       let estimatedBytes = 0;
       let stderrBuffer = "";

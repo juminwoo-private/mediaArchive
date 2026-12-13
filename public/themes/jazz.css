@@ -1,0 +1,44 @@
+/* Brass trim and vinyl grooves on deep green. */
+:root[data-theme="jazz"] {
+  --background: #0b201c;
+  --bg-rgb: 11, 32, 28;
+  --surface-1: #142e29;
+  --surface-rgb: 20, 46, 41;
+  --surface-2: #1d3933;
+  --surface-3: #26423b;
+  --foreground: #fff6dd;
+  --text-secondary: #e1ddc6;
+  --muted: #b6c5b8;
+  --placeholder: #b6c5b8;
+  --media-bg: #071b18;
+  --card-paper: var(--surface-1);
+  --card-edge: #e1bc775c;
+  --border: #e1bc7738;
+  --border-strong: #e1bc7775;
+  --brass: #f2cd89;
+  --radius: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --card-shadow: 0 10px 24px -14px #0009;
+}
+[data-theme="jazz"] body { background-image: radial-gradient(ellipse 80% 650px at top, #21554688, transparent); }
+[data-theme="jazz"] .home-hero {
+  background:
+    repeating-radial-gradient(circle at 83% 50%, #edce8817 0 1px, transparent 1px 6px),
+    linear-gradient(105deg, #102621, #224638);
+  border: 1px solid var(--brass);
+  box-shadow: inset 0 0 0 4px var(--surface-1), inset 0 0 0 5px var(--border-strong);
+}
+[data-theme="jazz"] :is(.brand-name, .section-title, .home-hero-title, .page-title, .card-title) {
+  font-family: Georgia, "Batang", "AppleMyungjo", "Noto Serif KR", serif;
+  letter-spacing: -.025em;
+}
+[data-theme="jazz"] :is(.section-kicker, .home-hero-eyebrow) { color: var(--brass); letter-spacing: .14em; }
+[data-theme="jazz"] .home-hero-eyebrow {
+  border-color: var(--border-strong);
+  border-radius: var(--radius-pill);
+  box-shadow: none;
+  transform: none;
+}
+[data-theme="jazz"] .header { border-bottom: 3px double var(--border-strong); }
+[data-theme="jazz"] .media-card-thumb { outline: 1px solid var(--border-strong); outline-offset: -1px; }

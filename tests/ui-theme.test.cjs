@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
+const fs = require("node:fs");
+const path = require("node:path");
 const { modules } = require("./helpers.cjs");
 const { THEMES, ACCENTS, DEFAULT_THEME, sanitize, themeBootScript } = modules()("lib/ui-theme.ts");
 
@@ -22,6 +24,44 @@ test("all saved themes boot before hydration and preserve custom settings", () =
     assert.equal(vars["--primary-rgb"], "0, 51, 255");
   }
   assert.equal(boot({ themeMode: "unknown" }).theme, DEFAULT_THEME.themeMode);
+});
+
+test("초기 표시와 전환에서 현재 테마 한 장만 추가하고 크림으로 돌아오면 해제한다", () => {
+  const styles = new Set();
+  let inserts = 0;
+  const document = {
+    documentElement: { dataset: {}, style: { setProperty() {} } },
+    createElement: tag => {
+      assert.equal(tag, "link");
+      return { dataset: {}, setAttribute() {}, remove() { styles.delete(this); } };
+    },
+    head: {
+      querySelector: () => [...styles][0],
+      append(link) { styles.add(link); inserts++; },
+    },
+  };
+  const script = themeBootScript();
+  const change = (themeMode, accentHex) => vm.runInNewContext(script, {
+    document, localStorage: { getItem: () => JSON.stringify({ themeMode, accentHex }) },
+  });
+  for (const { value } of THEMES) {
+    change(value);
+    const count = inserts;
+    change(value, "#338899");
+    assert.equal(inserts, count, "강조색만 바꾸면 스타일시트를 다시 요청하지 않는다");
+    assert.equal(styles.size, value === "cream" ? 0 : 1);
+    if (value === "cream") continue;
+    const [link] = styles;
+    assert.equal(link.href, "/themes/" + value + ".css");
+    assert.equal(link.rel, "stylesheet");
+    const css = fs.readFileSync(path.join(__dirname, "../public", link.href), "utf8");
+    assert.ok(css.includes('[data-theme="' + value + '"]'));
+    assert.equal(css.match(/{/g).length, css.match(/}/g).length);
+  }
+  change("cream");
+  change("../test");
+  assert.equal(styles.size, 0);
+  assert.equal(inserts, THEMES.length - 1);
 });
 
 function light(rgb) {

@@ -82,6 +82,8 @@ test("applyTheme and themeBootScript sync --accent and meta[name=theme-color] wi
     press: "#fff4d6",
     blueprint: "#081a34",
     jazz: "#0b201c",
+    pixel: "#ffabbf",
+    arcade: "#0f1326",
   };
   const prevDocument = globalThis.document;
   try {

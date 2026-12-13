@@ -110,7 +110,7 @@
   background: var(--primary-soft);
 }
 
-.feed :global(.media-card-footer) {
+:is(.feed, .detailExtras) :global(.media-card-footer) {
   flex-wrap: nowrap;
   justify-content: space-between;
   gap: 0;
@@ -118,7 +118,7 @@
   border-top: 1px solid var(--border);
 }
 
-.feed :global(.media-card-footer) :global(.glass-icon-btn) {
+:is(.feed, .detailExtras) :global(.media-card-footer) :global(.glass-icon-btn) {
   position: static;
   flex-shrink: 0;
   border-color: transparent;
@@ -128,24 +128,24 @@
   transform: none;
 }
 
-.feed :global(.media-card-footer) :global(.media-card-watched.is-active) {
+:is(.feed, .detailExtras) :global(.media-card-footer) :global(.media-card-watched.is-active) {
   color: var(--success-text);
 }
 
-.feed :global(.media-card-footer) :global(.glass-icon-btn):hover:not(:disabled) {
+:is(.feed, .detailExtras) :global(.media-card-footer) :global(.glass-icon-btn):hover:not(:disabled) {
   background: var(--surface-2);
   color: var(--foreground);
 }
 
-.feed :global(.media-card-footer) :global(.glass-icon-btn):disabled {
+:is(.feed, .detailExtras) :global(.media-card-footer) :global(.glass-icon-btn):disabled {
   opacity: 0.5;
 }
 
-.feed :global(.media-card-footer) :global(.media-visibility-button) {
+:is(.feed, .detailExtras) :global(.media-card-footer) :global(.media-visibility-button) {
   position: relative;
 }
 
-.feed :global(.visibility-hint) {
+:is(.feed, .detailExtras) :global(.visibility-hint) {
   position: absolute;
   bottom: calc(100% + 4px);
   right: 0;
@@ -222,6 +222,17 @@
   padding: 0;
   background: transparent;
   color: var(--text-secondary);
+}
+
+.feed[data-compact-card] .titleRow { display: contents; }
+.feed[data-compact-card] .detailToggle {
+  grid-area: 2 / 2;
+  margin: 0;
+  width: 40px;
+  height: 36px;
+}
+@media (pointer: coarse), (max-width: 640px) {
+  .feed[data-compact-card] .detailToggle { width: 44px; height: 44px; }
 }
 
 .detailToggle:hover,
@@ -352,7 +363,21 @@
   left: 0.55rem;
 }
 
+.detailExtras {
+  display: grid;
+  gap: .55rem;
+}
+.detailExtras :global(.media-card-facts) { gap: .5rem; font-size: .8rem; }
+.detailExtras :global(.media-card-footer) { display: flex; justify-content: flex-end; gap: .5rem; }
+.detailExtras :global(.media-card-footer) :global(.glass-icon-btn) {
+  width: 44px;
+  height: 44px;
+  color: var(--foreground);
+  background: var(--surface-2);
+}
 .detailBody {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 0.55rem;
   padding: 0.85rem;

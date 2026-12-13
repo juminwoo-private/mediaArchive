@@ -6,12 +6,13 @@ export function formatMediaDate(value: string | Date | null | undefined): string
   return date ? date.toLocaleDateString("ko-KR", { year: "numeric", month: "short", day: "numeric" }) : "";
 }
 
-/** 포토카드 날짜 도장: "26.08.09" (제목 앞 YYMMDD 표기와 같은 순서) */
-export function formatStampDate(value: string | Date | null | undefined): string {
+/** 포토카드 날짜 도장. 작은 카드에는 "26.08.09", 대표 사진에는 "2026. 08. 09"를 쓴다. */
+export function formatStampDate(value: string | Date | null | undefined, style: "short" | "full" = "short"): string {
   const date = validMediaDate(value);
   if (!date) return "";
   const two = (n: number) => String(n).padStart(2, "0");
-  return `${two(date.getFullYear() % 100)}.${two(date.getMonth() + 1)}.${two(date.getDate())}`;
+  const year = style === "full" ? date.getFullYear() : two(date.getFullYear() % 100);
+  return [year, two(date.getMonth() + 1), two(date.getDate())].join(style === "full" ? ". " : ".");
 }
 
 /** "새로 추가한 영상" 줄의 추가 시각: 오늘·어제·N일 전·N주 전, 한 달이 넘으면 날짜. fresh는 일주일 안 */

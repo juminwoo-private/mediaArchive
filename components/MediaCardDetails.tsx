@@ -158,6 +158,7 @@ export function useMediaCardDetails(disabled: boolean) {
 }
 
 interface MediaCardDetailsProps extends Pick<ReturnType<typeof useMediaCardDetails>, "anchor" | "trigger" | "panel" | "close" | "open" | "keepHover" | "endHover"> {
+  children?: React.ReactNode;
   id: string;
   media: {
     id: string;
@@ -180,7 +181,7 @@ interface MediaCardDetailsProps extends Pick<ReturnType<typeof useMediaCardDetai
 }
 
 export default function MediaCardDetails({
-  id, anchor, trigger, panel, close, open, keepHover, endHover,
+  id, anchor, trigger, panel, close, open, keepHover, endHover, children,
   media, playHref, thumbnailSrc, portrait, vertical, cardTitle, stage, date, dateLabel, duration, tags, motionOk,
 }: MediaCardDetailsProps) {
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -317,6 +318,7 @@ export default function MediaCardDetails({
           </div>
         )}
         {tags.length > 0 && <StickerTags names={tags} max={5} />}
+        {children}
       </div>
     </section>,
     document.body,

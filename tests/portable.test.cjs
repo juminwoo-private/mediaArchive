@@ -89,6 +89,18 @@ test("portable package runs registration and sessions without source dependencie
     assert.equal(session.data.session.username, credentials.username);
     const home = await fetch(base, { headers: { Cookie: cookie }, signal: AbortSignal.timeout(10000) });
     assert.equal(home.status, 200);
+    assert.match(await home.text(), /보관함 탐색|영상 둘러보기/);
+    const archive = await fetch(base + "/discover/archive", { headers: { Cookie: cookie }, signal: AbortSignal.timeout(10000) });
+    assert.equal(archive.status, 200);
+    assert.match(await archive.text(), /보관함 탐색/);
+    // 공통 CSS와 분리한 테마도 배포판의 공개 경로에서 직접 제공돼야 한다.
+    const themeDir = path.join(__dirname, "../public/themes");
+    for (const file of fs.readdirSync(themeDir).filter(name => name.endsWith(".css"))) {
+      const css = await fetch(base + "/themes/" + file, { signal: AbortSignal.timeout(10000) });
+      assert.equal(css.status, 200, file);
+      assert.match(css.headers.get("content-type") || "", /text\/css/);
+      assert.equal(await css.text(), fs.readFileSync(path.join(themeDir, file), "utf8"), file);
+    }
     // 독립 배포판의 생성된 Prisma 모델·검색 색인·수정 트리거까지 실제 HTTP로 검사한다.
     execFileSync(process.execPath, ["-e", `
       const { PrismaClient } = require('@prisma/client');

@@ -9,6 +9,7 @@ const load = modules({
   "@/components/FavoriteButton": () => React.createElement("button", {className:"btn fav-btn"}, "즐겨찾기"),
   "@/components/PreviewVideo": () => null,
   "@/lib/use-media-query": { useMediaQuery: () => false },
+  "next/navigation": { useRouter: () => ({}) },
 });
 const render = (name, props) => renderToStaticMarkup(React.createElement(load("components/" + name).default, props));
 const preferences = load("lib/home-preferences").DEFAULT_HOME_PREFERENCES;
@@ -37,4 +38,45 @@ test("compact recommendation retains playback, duration, scene and artist links"
   assert.match(hero, /href="\/persons\/a\?albums=1#artist-albums"/);
   assert.match(hero, /home-mobile-duration">3:00/);
   assert.match(hero, /장면 미리보기/);
+});
+
+test("the record sleeve keeps the stage and shows a compact date only for dated recordings", () => {
+  const media = {
+    id: "live", title: "Live", viewCount: 1, thumbnailPath: "photo.webp",
+    memo: "곡명: Pink Venom\n무대명: 스페셜 스테이지", person: { id: "artist", name: "블랙핑크" },
+  };
+  const dated = render("HomeHero", { media: { ...media, recordedAt: new Date(2025, 1, 6) } });
+  assert.match(dated, /data-record="true"/);
+  assert.match(dated, /home-hero-caption-stage[^>]*>스페셜 스테이지/);
+  assert.match(dated, /home-desktop-date">촬영 2025년 2월 6일/);
+  assert.match(dated, /home-mobile-date">2025\. 02\. 06/);
+  assert.ok(dated.indexOf("home-hero-heading") < dated.indexOf("hero-artist-albums"));
+  for (const recordedAt of [null, "not-a-date"]) {
+    const undated = render("HomeHero", { media: { ...media, recordedAt } });
+    assert.doesNotMatch(undated, /home-hero-caption-date|home-mobile-date/);
+    assert.match(undated, /home-hero-caption-stage/);
+  }
+});
+
+test("home artwork reserves bounded space for portrait, landscape and ultrawide media", () => {
+  const renderSize = (width, height) => render("HomeHero", {
+    media: { id: "size", title: "Live", viewCount: 0, width, height },
+  });
+  for (const [width, height, ratio] of [[9, 16, 4 / 3], [16, 9, 16 / 9], [32, 9, 2]]) {
+    assert.ok(renderSize(width, height).includes(`aspect-ratio:${ratio}`));
+  }
+  assert.doesNotMatch(renderSize(1920, 0), /aspect-ratio:/);
+  assert.doesNotMatch(renderSize(null, null), /aspect-ratio:/);
+});
+
+test("continue cards keep removal separate from the play link when metadata is missing", () => {
+  const cards = render("ContinueWatching", { items: [
+    { id: "a", title: "기록 영상", position: 23 },
+    { id: "b", title: "긴 공연", position: 3663, durationSec: 7330, progress: 0.5 },
+  ] });
+  assert.match(cards, /href="\/play\/a"/);
+  assert.match(cards, /1:01:03부터/);
+  assert.match(cards, /1:01:07 남음/);
+  assert.equal(cards.match(/<\/a><button[^>]*continue-remove/g)?.length, 2);
+  assert.match(cards, /aria-label="기록 영상 이어보기 목록에서 지우기"/);
 });

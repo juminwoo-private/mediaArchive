@@ -219,6 +219,8 @@ function FilterRow({ label, icon, items, selected, onSelect, expanded = false, o
 }
 
 interface MediaGridProps {
+  browseArchive?: boolean;
+  recentlyWatched?: MediaItem[];
   homePreferences?: HomePreferences;
   homeMemories?: HomeMemory[];
   featuredPeriod?: string | null;
@@ -244,7 +246,7 @@ interface MediaGridProps {
   initialPage: number;
 }
 
-export default function MediaGrid({ initialMedia, continueWatching, feed, initialFilter, initialPage, mode = "discover", serverPaging, facets, feedMedia, stageOptions = [], comparisons = [], openComparison = false, initialComparison, encoreTicket, stageSpread, gachaPool = [], lookbookTeaser = null, homePreferences = DEFAULT_HOME_PREFERENCES, homeMemories = [], featuredPeriod }: MediaGridProps) {
+export default function MediaGrid({ initialMedia, continueWatching, recentlyWatched = [], browseArchive = false, feed, initialFilter, initialPage, mode = "discover", serverPaging, facets, feedMedia, stageOptions = [], comparisons = [], openComparison = false, initialComparison, encoreTicket, stageSpread, gachaPool = [], lookbookTeaser = null, homePreferences = DEFAULT_HOME_PREFERENCES, homeMemories = [], featuredPeriod }: MediaGridProps) {
   const router = useRouter();
   const [navigating, startTransition] = useTransition();
   const feedSource = feedMedia ?? initialMedia;
@@ -375,13 +377,9 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
     <PersonThumbnail person={personFacets.get(name) ?? { name }} className="avatar avatar-xs" />
   );
   const browseTags = useMemo(() => {
-    const counts = new Map<string, number>();
     const people = new Set(allPersons);
-    initialMedia.forEach(m => m.tags?.forEach(({ tag }) => {
-      if (!people.has(tag.name)) counts.set(tag.name, (counts.get(tag.name) ?? 0) + 1);
-    }));
-    return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6);
-  }, [initialMedia, allPersons]);
+    return [...tagCounts].filter(([name]) => !people.has(name)).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  }, [tagCounts, allPersons]);
 
   // 서버가 고른 추천·가로 줄의 id를 카드 데이터로 바꾼다 (즐겨찾기 등이 새로고침되면 함께 갱신)
   const { featured, rows } = useMemo(() => {
@@ -568,7 +566,7 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
   const showFeed = mode === "discover" && !isEmptyLibrary && !isFiltered && sortBy === DEFAULT_SORT && currentPage === 1 && !selectMode;
   const sectionIsVisible = (id: HomeSection) => (id === "hero" && Boolean(initialComparison)) || !homePreferences.hidden.includes(id);
   const mediaToCheck = showFeed
-    ? rows.filter(row => sectionIsVisible(row.kind)).flatMap(row => row.items.slice(0, homePreferences.count))
+    ? rows.filter(row => sectionIsVisible(row.kind)).flatMap(row => row.items.slice(0, homePreferences.count)).concat(recentlyWatched)
     : viewMode === "table" || mindmapMode ? [] : paged;
   const availability = useMediaAvailability(mediaToCheck.filter(item => !item.isExternal).map(item => item.id), session ? `${session.id}:${Boolean(session.secretMode)}` : undefined);
   const withAvailability = (media: MediaItem) => availability[media.id] ? { ...media, ...availability[media.id] } : media;
@@ -640,11 +638,14 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
             return media ? [{ media, scenes: option.scenes }] : [];
           })}
         />
+        {encoreTicket}
       </div>
     ),
-    continue: continueWatching.length > 0 && (
+    continue: (continueWatching.length > 0 || recentlyWatched.length > 0) && (
       <div id="continue-watching">
-        <ContinueWatching items={continueWatching.slice(0, homePreferences.count)} />
+        {continueWatching.length
+          ? <ContinueWatching items={continueWatching.slice(0, homePreferences.count)} />
+          : <MediaRow compact kind="recent" title="최근 본 영상" items={recentlyWatched.map(withAvailability)} />}
       </div>
     ),
     memories: homeMemories.length > 0 && <HomeMemories items={homeMemories.slice(0, homePreferences.count)} />,
@@ -652,16 +653,27 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
       <section className="mz-curation-section" id="archive-curation" aria-labelledby="archive-curation-title">
         <div className="collection-section-head">
           <div className="section-head-stack">
-            <span className="section-kicker">CURATION &amp; PLAY</span>
+            <span className="section-kicker">PLAY TIME</span>
             <h2 className="section-title" id="archive-curation-title">
               <Icon name="sparkles" size={18} />
-              오늘의 아카이브 큐레이션
+              오늘의 놀이
             </h2>
           </div>
         </div>
         <div className="mz-curation-grid">
           {gachaPool.length > 0 && <BlindPackGacha items={gachaPool} />}
-          {encoreTicket}
+          <Link href="/versus" className="mz-feature-tile">
+            <span className="mz-feature-thumb is-versus" aria-hidden="true">
+              <Icon name="zap" size={22} />
+              <span className="mz-versus-pill">VS</span>
+            </span>
+            <span className="mz-feature-body">
+              <span className="mz-kicker">STAGE VERSUS</span>
+              <strong>무대 밸런스 게임</strong>
+              <p>두 무대를 15초씩 보고 고르기</p>
+            </span>
+            <Icon name="chevronRight" size={18} className="mz-feature-arrow" />
+          </Link>
           <Link href="/lookbook" className="mz-feature-tile">
             <span className="mz-feature-thumb" aria-hidden="true">
               {lookbookTeaser ? (
@@ -669,24 +681,11 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
               ) : (
                 <Icon name="image" size={24} />
               )}
-              <span className="mz-feature-dot">1</span>
             </span>
             <span className="mz-feature-body">
               <span className="mz-kicker">STAGE LOOKBOOK</span>
-              <strong>{lookbookTeaser ? `${lookbookTeaser.personName ? `${lookbookTeaser.personName} · ` : ""}무대 착장 ${lookbookTeaser.outfitCount}컷` : "무대 착장 룩북 둘러보기"}</strong>
-              <p>영상 속 의상·브랜드·장면 포인트를 한 번에 확인</p>
-            </span>
-            <Icon name="chevronRight" size={18} className="mz-feature-arrow" />
-          </Link>
-          <Link href="/versus" className="mz-feature-tile">
-            <span className="mz-feature-thumb is-versus" aria-hidden="true">
-              <Icon name="zap" size={22} />
-              <span className="mz-versus-pill">VS</span>
-            </span>
-            <span className="mz-feature-body">
-              <span className="mz-kicker">15s STAGE VERSUS</span>
-              <strong>15초 무대 밸런스 게임</strong>
-              <p>같은 곡·레전드 직캠 4강/8강으로 오늘의 원픽 뽑기</p>
+              <strong>무대 착장 룩북</strong>
+              <p>{lookbookTeaser ? `${lookbookTeaser.personName ? `${lookbookTeaser.personName} · ` : ""}무대 착장 ${lookbookTeaser.outfitCount}컷` : "영상 속 의상과 브랜드 찾기"}</p>
             </span>
             <Icon name="chevronRight" size={18} className="mz-feature-arrow" />
           </Link>
@@ -718,13 +717,24 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
     ),
     ...Object.fromEntries(rows.filter(row => row.items.length > 0).map(row => [
       row.kind,
-      <MediaRow key={row.kind} kind={row.kind} title={row.title} items={row.items.slice(0, homePreferences.count).map(withAvailability)} isNew={m => isAddedSince(m, newSince)} />,
+      <MediaRow key={row.kind} compact={!browseArchive} kind={row.kind} title={row.title} items={row.items.slice(0, homePreferences.count).map(withAvailability)} isNew={m => isAddedSince(m, newSince)} />,
     ])),
   } : {};
 
+  const visibleSections = homePreferences.order.filter(id => sectionIsVisible(id) && homeSections[id]);
+  const shortcuts: Partial<Record<HomeSection, [href: string, label: string, short: string]>> = {
+    continue: continueWatching.length
+      ? ["#continue-watching", "이어서 보기", "이어보기"]
+      : ["#continue-watching", "최근 본 영상", "최근 본"],
+    latest: ["#new-videos", "새 영상", "새 영상"],
+    people: ["#browse-people", "인물별 보기", "인물"],
+    curation: ["#archive-curation", "오늘의 놀이", "놀이"],
+    memories: ["#archive-memories", "그날의 아카이브", "기록"],
+  };
+
   return (
     <div className={`library-page${mode === "discover" ? " discovery-home" : ""}`} data-home-feed={showFeed || undefined}>
-      {mode === "discover" ? <h1 className="sr-only">영상 둘러보기</h1> : <div className="page-header library-page-header">
+      {mode === "discover" ? <h1 className="sr-only">{browseArchive ? "보관함 탐색" : "영상 둘러보기"}</h1> : <div className="page-header library-page-header">
         <h1 className="page-title">전체 영상 <span className="library-title-count" aria-label={`총 ${libraryTotal.toLocaleString()}개`}>{libraryTotal.toLocaleString()}</span></h1>
         <button type="button" className="library-collection-info" aria-expanded={showCollection}
           aria-controls="library-collection-summary" onClick={() => setShowCollection(value => !value)}>
@@ -1043,27 +1053,38 @@ export default function MediaGrid({ initialMedia, continueWatching, feed, initia
 
       {showFeed && (
         <>
-          <div className="home-shortcuts">
-            <nav className="discovery-jump-links" aria-label="영상 둘러보기">
-              {sectionIsVisible("continue") && homeSections.continue && <a href="#continue-watching">이어서 보기</a>}
-              {sectionIsVisible("latest") && homeSections.latest && <a href="#new-videos">새 영상</a>}
-              {sectionIsVisible("memories") && homeSections.memories && <a href="#archive-memories">그날의 아카이브</a>}
-              {sectionIsVisible("curation") && <a href="#archive-curation">큐레이션</a>}
-              {sectionIsVisible("people") && homeSections.people && <a href="#browse-people">인물별 보기</a>}
-            </nav>
-            <Link className="home-library-total" href="/library">전체 {libraryTotal.toLocaleString()}개 <Icon name="chevronRight" size={14} /></Link>
-            {session && <HomePreferencesControl preferences={homePreferences} artists={facets?.persons ?? []} onSave={() => router.refresh()} />}
-          </div>
-          {homePreferences.order.filter(id => sectionIsVisible(id) && homeSections[id]).map(id => (
+          {!browseArchive && (
+            <div className="home-shortcuts">
+              <nav className="discovery-jump-links" aria-label="홈 바로가기">
+                {visibleSections.map(id => {
+                  const shortcut = shortcuts[id];
+                  if (!shortcut) return null;
+                  const [href, label, short] = shortcut;
+                  return <a key={id} href={href} aria-label={label}>
+                    <span className="home-jump-full">{label}</span>
+                    <span className="home-jump-short">{short}</span>
+                  </a>;
+                })}
+                <Link className={visibleSections.includes("latest") ? "home-jump-full" : undefined} href="/library">
+                  전체 {libraryTotal.toLocaleString()}개
+                </Link>
+              </nav>
+              <Link className="home-library-total" href="/discover/archive" prefetch={false} aria-label="보관함 탐색" title="색감, 주제, 무대별로 보관함 탐색">
+                <span className="home-browse-label">보관함 탐색</span><span className="home-browse-short">탐색</span><Icon name="chevronRight" size={14} />
+              </Link>
+              {session && <HomePreferencesControl preferences={homePreferences} artists={facets?.persons ?? []} onSave={() => router.refresh()} />}
+            </div>
+          )}
+          {visibleSections.map(id => (
             <div key={id} className={homeStyles.section} data-home-section={id} data-rail-size={homePreferences.size}>
               {homeSections[id]}
             </div>
           ))}
-          <div className="discovery-library-link">
-            <div><h2>마음에 드는 영상을 더 찾아보세요.</h2><p>{libraryTotal.toLocaleString()}개의 영상을 인물과 태그로 둘러볼 수 있어요.</p></div>
+          {browseArchive && <div className="discovery-library-link">
+            <div><h2>영상 더 찾아보기</h2><p>{libraryTotal.toLocaleString()}개의 영상을 인물과 태그로 둘러볼 수 있어요.</p></div>
             <Link href="/library" className="btn btn-secondary">전체 영상 보기 <Icon name="chevronRight" size={16} /></Link>
-          </div>
-          {session === null && (
+          </div>}
+          {browseArchive && session === null && (
             <aside className="discovery-save-note">
               <Icon name="heart" size={20} />
               <div><h2>좋아하는 순간을 다시 만나는 방법.</h2><p>로그인하면 즐겨찾기와 재생목록에 담고, 보던 영상도 이어볼 수 있어요.</p></div>

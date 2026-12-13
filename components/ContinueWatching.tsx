@@ -26,12 +26,12 @@ export interface ContinueItem {
 export default function ContinueWatching({ items }: { items: ContinueItem[] }) {
   const router = useRouter();
   const toast = useToast();
-  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [removals, setRemovals] = useState(() => new Map<string, "pending" | "removed">());
   const { dragging, handlers } = useDragScroll();
   const listRef = useRef<HTMLUListElement>(null);
   const listId = useId();
   const [edges, setEdges] = useState({ previous: false, next: false });
-  const visible = items.filter(i => !hidden.has(i.id));
+  const visible = items.filter(item => removals.get(item.id) !== "removed");
   const visibleCount = visible.length;
 
   useEffect(() => {
@@ -67,10 +67,17 @@ export default function ContinueWatching({ items }: { items: ContinueItem[] }) {
   if (visible.length === 0) return null;
 
   const remove = async (id: string) => {
-    setHidden(prev => new Set(prev).add(id));
+    // Removing and reinserting a failed item moves the scroll snap point to the next card.
+    if (removals.has(id)) return;
+    setRemovals(prev => new Map(prev).set(id, "pending"));
     const res = await fetch(`/api/progress/${id}`, { method: "DELETE" }).catch(() => null);
+    setRemovals(prev => {
+      const next = new Map(prev);
+      if (res?.ok) next.set(id, "removed");
+      else next.delete(id);
+      return next;
+    });
     if (!res?.ok) {
-      setHidden(prev => { const next = new Set(prev); next.delete(id); return next; });
       toast("이어보기 목록에서 지우지 못했습니다.", "error");
       return;
     }
@@ -143,11 +150,12 @@ export default function ContinueWatching({ items }: { items: ContinueItem[] }) {
                 <button
                   type="button"
                   className="icon-btn icon-btn-sm continue-remove"
+                  disabled={removals.get(item.id) === "pending"}
                   onClick={() => remove(item.id)}
                   aria-label={`${item.title} 이어보기 목록에서 지우기`}
                   title="목록에서 지우기"
                 >
-                  <Icon name="x" size={14} />
+                  <Icon name="x" size={16} />
                 </button>
               </li>
             );

@@ -13,7 +13,7 @@ export function createLibraryBackup() {
 async function writeVerifiedSnapshot() {
   const dir = backupDirectory(); fs.mkdirSync(dir, { recursive: true });
   const name = `library-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}.db`;
-  const file = path.join(dir, name);
+  const file = path.join(/* turbopackIgnore: true */ dir, name);
   // SQLite API로 스냅샷을 생성하므로 실행 중 쓰기와 WAL 내용도 일관되게 포함된다.
   const staging = file + ".partial";
   try {
@@ -25,13 +25,13 @@ async function writeVerifiedSnapshot() {
     await fs.promises.unlink(staging).catch(() => {});
     throw error;
   }
-  return { file, name, createdAt: new Date().toISOString(), bytes: fs.statSync(file).size };
+  return { file, name, createdAt: new Date().toISOString(), bytes: fs.statSync(/* turbopackIgnore: true */ file).size };
 }
 
 export function listLibraryBackups() {
   const dir = backupDirectory(); if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter(name => /^(library-[\w.-]+|before-first-start)\.db$/.test(name)).map(name => {
-    const stat = fs.statSync(path.join(dir, name)); return { name, bytes: stat.size, createdAt: stat.mtime.toISOString() };
+  return fs.readdirSync(/* turbopackIgnore: true */ dir).filter(name => /^(library-[\w.-]+|before-first-start)\.db$/.test(name)).map(name => {
+    const stat = fs.statSync(/* turbopackIgnore: true */ path.join(dir, name)); return { name, bytes: stat.size, createdAt: stat.mtime.toISOString() };
   }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
@@ -46,7 +46,7 @@ export function backupsToPrune(names: string[], keep = KEEP_BACKUPS) {
 
 export function pruneLibraryBackups(keep = KEEP_BACKUPS) {
   const dir = backupDirectory(); if (!fs.existsSync(dir)) return [];
-  const old = backupsToPrune(fs.readdirSync(dir), keep);
+  const old = backupsToPrune(fs.readdirSync(/* turbopackIgnore: true */ dir), keep);
   for (const name of old) fs.rmSync(path.join(dir, name), { force: true });
   return old;
 }

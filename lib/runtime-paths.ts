@@ -17,4 +17,4 @@ export function databasePath() {
   return path.isAbsolute(value) ? path.resolve(/* turbopackIgnore: true */ value) : path.resolve(/* turbopackIgnore: true */ process.cwd(), "prisma", value);
 }
 
-export const backupDirectory = () => path.join(dataDirectory(), "backups");
+export const backupDirectory = () => path.join(/* turbopackIgnore: true */ dataDirectory(), "backups");

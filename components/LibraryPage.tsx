@@ -9,7 +9,7 @@ import { getUserMediaState, progressRatio, watchState } from "@/lib/library-data
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { buildHomeFeed, homeDaypart } from "@/lib/home-feed";
 import { getHomePreferences } from "@/lib/home-preferences-store";
-import { DEFAULT_HOME_PREFERENCES } from "@/lib/home-preferences";
+import { archiveBrowsePreferences, DEFAULT_HOME_PREFERENCES, type HomeSection } from "@/lib/home-preferences";
 import { getHomeMemories } from "@/lib/home-memory";
 import { featuredMusic } from "@/lib/featured-caption";
 import { correspondingStageScene, prepareStageTiming, relatedStages } from "@/lib/stage-preview";
@@ -23,7 +23,11 @@ export const dynamic = "force-dynamic";
 // 홈 상단 "이어서 보기"에 보여줄 최대 개수
 const CONTINUE_WATCHING_LIMIT = 8;
 
-export default async function LibraryPage({ searchParams, mode = "discover" }: { searchParams: Promise<SearchParamsRecord>; mode?: "discover" | "library" }) {
+export default async function LibraryPage({ searchParams, mode = "discover", browseArchive = false }: {
+  searchParams: Promise<SearchParamsRecord>;
+  mode?: "discover" | "library";
+  browseArchive?: boolean;
+}) {
   const [params, user] = await Promise.all([searchParams, getSessionUser(), ensureMarkerSchema()]);
   const filter = parseLibraryFilter(params);
   const requestedPage = Number.parseInt(String(params.page ?? "1"), 10) || 1;
@@ -32,7 +36,7 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
   const pageSize = binderSize || [24, 48, 96].includes(requestedSize) ? requestedSize : 24;
   const hasFilter = Boolean(toLibraryQuery(filter));
   const mayShowHome = mode === "discover" && !hasFilter;
-  const [pageResult, media, filteredLibraryTotal, persons, tags, resume] = await Promise.all([
+  const [pageResult, media, filteredLibraryTotal, persons, tags, savedPreferences] = await Promise.all([
     queryLibrary(filter, user, requestedPage, pageSize),
     mayShowHome
       ? prisma.media.findMany({ where: visibleMediaWhere(user), orderBy: { createdAt: "desc" }, select: libraryItemDbSelect, take: 120 }).then(rows => rows.map(toLibraryItem))
@@ -61,33 +65,49 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
       },
       orderBy: { name: "asc" },
     }),
-    user && mayShowHome ? prisma.watchProgress.findMany({ where: { userId: user.id, completed: false, position: { gte: 15 }, duration: { gt: 0 }, media: visibleMediaWhere(user) }, orderBy: { updatedAt: "desc" }, take: CONTINUE_WATCHING_LIMIT, include: { media: { select: libraryItemDbSelect } } }) : Promise.resolve([]),
+    mayShowHome ? getHomePreferences(user?.id) : DEFAULT_HOME_PREFERENCES,
   ]);
   const libraryTotal = filteredLibraryTotal ?? pageResult.total;
   const homePage = mayShowHome && pageResult.page === 1 && media.length > 0;
   const now = new Date();
-  const [homePreferences, homeMemories] = homePage
-    ? await Promise.all([getHomePreferences(user?.id), getHomeMemories(user, now)])
-    : [DEFAULT_HOME_PREFERENCES, []];
+  const homePreferences = browseArchive ? archiveBrowsePreferences(savedPreferences) : savedPreferences;
+  const showSection = (section: HomeSection) => homePage && !homePreferences.hidden.includes(section);
+  const historyQuery = {
+    orderBy: { updatedAt: "desc" as const },
+    take: Math.min(homePreferences.count, CONTINUE_WATCHING_LIMIT),
+    include: { media: { select: libraryItemDbSelect } },
+  };
+  const [homeMemories, resume] = await Promise.all([
+    showSection("memories") ? getHomeMemories(user, now) : [],
+    user && showSection("continue") ? prisma.watchProgress.findMany({
+      ...historyQuery,
+      where: { userId: user.id, completed: false, position: { gte: 15 }, duration: { gt: 0 }, media: visibleMediaWhere(user) },
+    }) : [],
+  ]);
+  const recentlyWatched = user && showSection("continue") && !resume.length ? await prisma.watchProgress.findMany({
+    ...historyQuery,
+    where: { userId: user.id, completed: true, media: visibleMediaWhere(user) },
+  }) : [];
 
-  const pinnedArtist = homePage && !homePreferences.hidden.includes("person") && persons.find(person => person.id === homePreferences.artistId);
+  const pinnedArtist = showSection("person") && persons.find(person => person.id === homePreferences.artistId);
   const pinnedVideos = pinnedArtist ? await prisma.media.findMany({
     where: { AND: [visibleMediaWhere(user), { personId: pinnedArtist.id }] },
     select: libraryItemDbSelect,
     take: homePreferences.count + 1,
     orderBy: [{ createdAt: "desc" }, { id: "asc" }],
   }).then(rows => rows.map(toLibraryItem)) : [];
-  const requestedStage = mode === "discover" && typeof params.stage === "string" ? params.stage : null;
+  const requestedStage = mode === "discover" && !browseArchive && typeof params.stage === "string" ? params.stage : null;
   const stage = requestedStage ? media.find(item => item.id === requestedStage) ?? await prisma.media.findFirst({
     where: { AND: [visibleMediaWhere(user), { id: requestedStage }] }, select: libraryItemDbSelect,
   }).then(row => (row ? toLibraryItem(row) : null)) : null;
   const loadedIds = new Set([
     ...pageResult.items.map(item => item.id), ...media.map(item => item.id),
-    ...pinnedVideos.map(item => item.id), ...resume.map(item => item.mediaId), ...(stage ? [stage.id] : []),
+    ...pinnedVideos.map(item => item.id), ...resume.map(item => item.mediaId), ...recentlyWatched.map(item => item.mediaId),
+    ...(stage ? [stage.id] : []),
   ]);
   const homeState = await getUserMediaState(user?.id ?? null, { mediaIds: [...loadedIds] });
   const feed = buildHomeFeed(media, homeState.favorites, homeState.progress, Boolean(user), now, homePreferences.count, homePreferences.hidden);
-  const selected = stage ?? media.find(item => item.id === feed.featuredId);
+  const selected = stage ?? (showSection("hero") ? media.find(item => item.id === feed.featuredId) : undefined);
   const seeds = [...(filter.q ? pageResult.items : []), ...(selected ? [selected] : [])];
   const terms = new Set<string>();
   for (const item of seeds) {
@@ -163,7 +183,7 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
     ...(previewStart !== undefined && { start: previewStart }),
   } : undefined;
   let lookbookTeaser: { id: string; mediaId: string; title: string; personName: string | null; outfitCount: number } | null = null;
-  if (homePage) {
+  if (showSection("curation")) {
     await ensureOutfitSchema();
     const [latestOutfit, outfitCount] = await Promise.all([
       prisma.mediaOutfit.findFirst({
@@ -183,7 +203,7 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
       };
     }
   }
-  const gachaPool = homePage
+  const gachaPool = showSection("curation")
     ? media
       .filter(item => item.type === "VIDEO" && Boolean(item.thumbnailPath))
       .slice(0, 24)
@@ -201,8 +221,9 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
     : [];
   return (
     <MediaGrid
-      stageSpread={homePage && !stage ? <StageSpread media={media.filter(item => !item.isExternal)} favorites={homeState.favorites} /> : null}
-      encoreTicket={homePage
+      browseArchive={browseArchive}
+      stageSpread={showSection("stages") && !stage ? <StageSpread media={media.filter(item => !item.isExternal)} favorites={homeState.favorites} /> : null}
+      encoreTicket={showSection("hero") && selected
         ? <EncoreTicket user={user} featuredId={selected?.id ?? null} /> : null}
       gachaPool={gachaPool}
       lookbookTeaser={lookbookTeaser}
@@ -221,6 +242,7 @@ export default async function LibraryPage({ searchParams, mode = "discover" }: {
         tags: tags.map(t => ({ name: t.name, count: t._count.medias })),
       }}
       continueWatching={continueWatching}
+      recentlyWatched={recentlyWatched.map(item => enrich(toLibraryItem(item.media)))}
       feed={feed}
       stageOptions={stageOptions}
       comparisons={comparisons}

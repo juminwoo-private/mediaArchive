@@ -14,7 +14,7 @@ function load(relative) {
   return mod.exports;
 }
 const { archiveDay, buildHomeFeed, homeDaypart } = load("lib/home-feed.ts");
-const { HOME_SECTIONS, normalizeHomePreferences } = load("lib/home-preferences.ts");
+const { HOME_SECTIONS, DEFAULT_HOME_PREFERENCES, archiveBrowsePreferences, normalizeHomePreferences } = load("lib/home-preferences.ts");
 const { formatMediaDate, formatStampDate, formatAddedAgo, displayTitle, stickerTone } = load("lib/format-media.ts");
 const media = (id, name = "인물") => ({ id, person: { name }, thumbnailPath: `/media/${id}.webp`, viewCount: 3 });
 
@@ -24,7 +24,7 @@ test("추천·신규·추가 탐색 구역은 같은 영상을 반복하지 않�
   assert.ok(feed.featuredId);
   assert.ok(feed.featuredReason);
   const latest = feed.rows.find(row => row.kind === "latest");
-  assert.deepEqual(latest.ids, list.filter(m => m.id !== feed.featuredId).slice(0, 12).map(m => m.id));
+  assert.deepEqual(latest.ids, list.filter(m => m.id !== feed.featuredId).slice(0, 8).map(m => m.id));
   const allIds = [feed.featuredId, ...feed.rows.flatMap(row => row.ids)];
   assert.equal(new Set(allIds).size, allIds.length);
 });
@@ -67,7 +67,34 @@ test("홈 설정은 지정한 순서를 보존하고 알려지지 않은 값은 
   assert.deepEqual(saved.hidden, ["memories"]);
   assert.equal(saved.artistId, "artist");
   assert.equal(saved.size, "medium");
-  assert.equal(saved.count, 12);
+  assert.equal(saved.count, 8);
+});
+
+test("새 홈은 다섯 섹션으로 시작하고, 탐색은 홈 설정을 바꾸지 않고 나머지를 연다", () => {
+  const visible = prefs => prefs.order.filter(id => !prefs.hidden.includes(id));
+  const expected = ["hero", "continue", "latest", "people", "curation"];
+  for (const value of [null, {}, [], DEFAULT_HOME_PREFERENCES]) {
+    assert.deepEqual(visible(normalizeHomePreferences(value)), expected);
+  }
+  const saved = normalizeHomePreferences({ order: ["favorites", "topics"], hidden: [], count: 24, artistId: "singer" });
+  const other = archiveBrowsePreferences(saved);
+  assert.deepEqual(visible(saved).slice(0, 2), ["favorites", "topics"]);
+  assert.equal(visible(saved).length, HOME_SECTIONS.length);
+  assert.equal(other.artistId, "singer");
+  assert.equal(other.count, 24);
+  assert.deepEqual([...expected, ...visible(other)].sort(), HOME_SECTIONS.map(([id]) => id).sort());
+});
+
+test("줄당 설정을 유지하되 새 영상은 최대 8개로 제한하고 인기 영상 줄에 중복하지 않는다", () => {
+  const list = Array.from({ length: 40 }, (_, i) => media(String(i)));
+  for (const limit of [4, 8, 12, 24]) {
+    const feed = buildHomeFeed(list, new Set(), new Map(), false, new Date(), limit);
+    const latest = feed.rows.find(row => row.kind === "latest").ids;
+    const popular = feed.rows.find(row => row.kind === "popular").ids;
+    assert.equal(latest.length, Math.min(limit, 8));
+    assert.equal(popular.length, limit);
+    assert.equal(latest.some(id => popular.includes(id)), false);
+  }
 });
 
 test("작은 컬렉션·빈 컬렉션·썸네일 없는 영상도 비어 있는 추천을 만들지 않는다", () => {

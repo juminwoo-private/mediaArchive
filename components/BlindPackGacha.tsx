@@ -46,7 +46,7 @@ function pickCard(pool: GachaItem[], excludeId?: string): DrawnCard | null {
   return { item, startSec, sceneLabel, rarity };
 }
 
-/** 홈 벤토 우측의 비로그인 체험형 '오늘의 포카 팩 뜯기' 카드 */
+/** 보관함 영상에서 장면을 뽑는 오늘의 포카 팩. */
 export default function BlindPackGacha({ items }: { items: GachaItem[] }) {
   const pool = useMemo(() => items.filter(item => Boolean(item.thumbnailPath)), [items]);
   const [drawn, setDrawn] = useState<DrawnCard | null>(null);
@@ -70,25 +70,22 @@ export default function BlindPackGacha({ items }: { items: GachaItem[] }) {
 
   return (
     <section className={styles.packCard} aria-labelledby="blind-pack-title">
-      <div className={styles.head}>
+      {drawn && <div className={styles.head}>
         <div>
-          <span className={styles.kicker}>DAILY BLIND PACK</span>
-          <h2 className={styles.title} id="blind-pack-title">오늘의 포카 팩 뜯기</h2>
+          <h3 className={styles.title} id="blind-pack-title">오늘의 포카</h3>
         </div>
-        {drawn && (
-          <button type="button" className={styles.retryBtn} onClick={openPack} aria-label="다른 포토카드 다시 뽑기">
-            <Icon name="refresh" size={14} />
-            다시 뽑기
-          </button>
-        )}
-      </div>
+        <button type="button" className={styles.retryBtn} onClick={openPack} aria-label="다른 포토카드 다시 뽑기">
+          <Icon name="refresh" size={14} />
+          다시 뽑기
+        </button>
+      </div>}
 
       {!drawn ? (
         <button type="button" className={styles.sealed} onClick={openPack}>
           <span className={styles.sealedCopy}>
-            <span className={styles.serial}>SEALED EDITION // {String(pool.length).padStart(2, "0")} CARDS</span>
-            <strong>오늘의 레전드 장면 1장 뽑기</strong>
-            <span>누르면 은박 팩이 열리고 추천 장면이 나와요</span>
+            <span className={styles.serial}>BLIND PACK</span>
+            <strong id="blind-pack-title">오늘의 포카 팩</strong>
+            <span>{pool.length}개 영상에서 한 장 뽑기</span>
           </span>
           <span className={styles.cta}>
             <Icon name="sparkles" size={15} />

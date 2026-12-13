@@ -7,6 +7,7 @@ import { visibleMediaWhere } from "@/lib/media-visibility";
 import { getThumbnailSrc } from "@/lib/media-url";
 import { displayTitle, formatDuration } from "@/lib/format-media";
 import { featuredMusic } from "@/lib/featured-caption";
+import { archiveDay } from "@/lib/home-feed";
 import styles from "./EncoreTicket.module.css";
 
 const ticketMedia = {
@@ -16,9 +17,9 @@ const ticketMedia = {
 };
 
 export default async function EncoreTicket({ user, featuredId }: { user: SessionUser | null; featuredId: string | null }) {
-  const today = new Date();
-  const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const day = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86400000;
+  const today = archiveDay(new Date());
+  const midnight = new Date(today + "T00:00:00+09:00");
+  const day = Date.parse(today) / 86_400_000;
   const visible = { AND: [visibleMediaWhere(user), ...(featuredId ? [{ id: { not: featuredId } }] : [])] };
   const favoriteWhere = { userId: user?.id, createdAt: { lt: midnight }, media: visible };
   const count = user ? await prisma.favorite.count({ where: favoriteWhere }) : 0;
@@ -43,23 +44,21 @@ export default async function EncoreTicket({ user, featuredId }: { user: Session
   if (!favorite && !scene) return null;
   const title = featuredMusic(media.title, media.memo).song || displayTitle(media.title);
   const thumb = getThumbnailSrc(media.id, media.thumbnailPath);
-  const date = (value: Date) => value.toLocaleDateString("ko-KR", { year: "numeric", month: "long", day: "numeric" });
+  const caption = [media.person?.name, title].filter(Boolean).join(" · ");
+  const origin = favorite
+    ? favorite.createdAt.toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" }) + " 즐겨찾기"
+    : "보관함에서 고른 장면";
+  const cue = scene ? [formatDuration(scene.startSec), scene.label].join(" · ") : "";
   return (
-    <section className={styles.ticket} aria-labelledby="encore-heading">
-      <div className={styles.stub}>
-        <Icon name="rotateCcw" size={22} />
-        <h2 id="encore-heading">오늘의 앙코르</h2>
-        <time dateTime={[today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-")}>{date(today)}</time>
-      </div>
-      <Link className={styles.entry} href={`/play/${media.id}?t=${scene?.startSec ?? 0}`}>
-        <span className={styles.photo}>{thumb ? <Image src={thumb} fill unoptimized alt="" /> : <Icon name="film" size={26} />}</span>
-        <span className={styles.copy}>
-          <span className={styles.origin}>{favorite ? `${date(favorite.createdAt)}에 즐겨찾기한 영상` : "보관함에서 꺼낸 오늘의 장면"}</span>
-          <strong>{[media.person?.name, title].filter(Boolean).join(" · ")}</strong>
-          {scene && <span className={styles.scene}>{formatDuration(scene.startSec)} · {scene.label}</span>}
-        </span>
-        <span className={styles.action}><Icon name="play" size={15} />{scene ? "장면부터 보기" : "다시 보기"}</span>
-      </Link>
-    </section>
+    <Link className={styles.ticket} href={`/play/${media.id}?t=${scene?.startSec ?? 0}`}
+      title={[origin, caption, cue].filter(Boolean).join(" · ")}>
+      <span className={styles.stub}><Icon name="rotateCcw" size={16} />오늘의 앙코르</span>
+      {thumb && <span className={styles.photo}><Image src={thumb} fill unoptimized alt="" /></span>}
+      <span className={styles.copy}>
+        <strong>{caption}</strong>
+        {cue && <span className={styles.scene}>{cue}</span>}
+      </span>
+      <span className={styles.action}><Icon name="play" size={14} /><span>{scene ? "장면부터 보기" : "다시 보기"}</span></span>
+    </Link>
   );
 }

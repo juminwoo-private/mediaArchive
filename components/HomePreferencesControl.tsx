@@ -10,9 +10,9 @@ import {
 import styles from "./HomeArchive.module.css";
 
 const sectionHelp: Record<HomeSection, string> = {
-  hero: "시간대와 시청 기록, 즐겨찾기를 참고해 보관함에서 영상 한 편을 추천합니다.",
-  continue: "보다가 멈춘 영상을 마지막으로 재생한 지점부터 이어 봅니다.",
-  latest: "보관함에 최근 추가한 영상을 모아 봅니다.",
+  hero: "시간대와 시청 기록을 참고해 한 편을 추천합니다. 다시 볼 장면이나 즐겨찾기가 있으면 앙코르도 함께 보여 줍니다.",
+  continue: "멈춘 지점부터 이어 봅니다. 이어볼 영상이 없으면 최근에 다 본 영상을 보여 줍니다.",
+  latest: "보관함에 최근 추가한 영상을 한 줄에 최대 8개까지 보여 줍니다.",
   memories: "지난 날짜의 기록을 바탕으로 추억의 영상을 다시 만나 봅니다.",
   curation: "무작위 영상 뽑기, 무대 착장 룩북, 밸런스 게임 등을 모아 봅니다.",
   people: "인물을 선택해 그 사람이 등장하는 영상을 찾습니다.",
@@ -137,7 +137,13 @@ export default function HomePreferencesControl({ preferences, artists, onSave }:
           <div className={styles.settingsScroll} onScroll={() => setTip(null)}>
             <fieldset disabled={busy}>
               <legend>섹션 표시 순서</legend>
-              <p className={styles.hint}>체크를 해제하면 홈에서 숨겨집니다. 화살표나 드래그로 순서를 바꿀 수 있어요.</p>
+              <p className={styles.hint}>체크한 섹션만 홈에 표시합니다. 화살표나 드래그로 순서를 바꿀 수 있어요.</p>
+              <div className={styles.presets}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDraft({
+                  ...draft, order: DEFAULT_HOME_PREFERENCES.order, hidden: DEFAULT_HOME_PREFERENCES.hidden,
+                })}>핵심 5개만</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDraft({ ...draft, hidden: [] })}>모두 표시</button>
+              </div>
               <ol className={styles.settingsOrder}>
                 {draft.order.map((id, index) => {
                   const label = HOME_SECTIONS.find(section => section[0] === id)?.[1] ?? id;
@@ -197,7 +203,7 @@ export default function HomePreferencesControl({ preferences, artists, onSave }:
                 <div>
                   <div className={styles.fieldTitle}>
                     <label htmlFor="home-count">줄마다 표시할 최대 영상 수</label>
-                    {helpButton("줄마다 표시할 최대 영상 수", "옆으로 넘겨 볼 수 있는 영상의 총 개수입니다. 실제 영상 수에 따라 더 적게 표시될 수 있습니다.")}
+                    {helpButton("줄마다 표시할 최대 영상 수", "옆으로 넘겨 볼 수 있는 영상 수입니다. 새로 추가한 영상과 이어서 보기는 최대 8개까지 표시합니다.")}
                   </div>
                   <select id="home-count" className="input-field" value={draft.count} onChange={event => setDraft({ ...draft, count: Number(event.target.value) })}>
                     {HOME_RAIL_COUNTS.map(count => <option value={count} key={count}>{count}개</option>)}

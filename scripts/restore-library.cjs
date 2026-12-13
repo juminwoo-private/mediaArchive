@@ -6,12 +6,13 @@ const crypto = require("node:crypto");
 const os = require("node:os");
 const { PrismaClient } = require("@prisma/client");
 const { leaseProcessAlive } = require("./lease-process.cjs");
-const dataDir = () => path.resolve(process.env.MEDIA_ARCHIVE_DATA_DIR || path.join(process.cwd(), "prisma"));
+// Runtime paths can point outside the app. They must not be traced into the standalone build.
+const dataDir = () => path.resolve(/* turbopackIgnore: true */ process.env.MEDIA_ARCHIVE_DATA_DIR || path.join(/* turbopackIgnore: true */ process.cwd(), "prisma"));
 const restoreDir = () => path.join(dataDir(), "backups", "restore-staging");
 const markerPath = () => path.join(dataDir(), "restore-request.json");
 const databasePath = () => {
   if (!process.env.DATABASE_URL?.startsWith("file:")) throw new Error("SQLite DB 경로가 필요합니다");
-  return path.resolve(process.cwd(), "prisma", process.env.DATABASE_URL.slice(5));
+  return path.resolve(/* turbopackIgnore: true */ process.cwd(), "prisma", process.env.DATABASE_URL.slice(5));
 };
 async function digest(file) {
   const hash = crypto.createHash("sha256");
@@ -115,7 +116,7 @@ async function applyPendingRestore() {
   if (!liveBackedUp && fs.existsSync(target)) {
     fs.copyFileSync(target, backup);
     for (const suffix of ["-wal", "-shm"]) {
-      if (fs.existsSync(target + suffix)) fs.copyFileSync(target + suffix, backup + suffix);
+      if (fs.existsSync(/* turbopackIgnore: true */ target + suffix)) fs.copyFileSync(target + suffix, backup + suffix);
     }
   }
 

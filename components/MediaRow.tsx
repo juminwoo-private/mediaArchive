@@ -10,7 +10,10 @@ import type { HomeRowKind } from "@/lib/home-feed";
 import { useDragScroll } from "@/lib/use-drag-scroll";
 import { MOTION_OK, useMediaQuery } from "@/lib/use-media-query";
 
-const ROW_ICONS: Record<HomeRowKind, IconName> = {
+type RowKind = HomeRowKind | "recent" | "related";
+const ROW_ICONS: Record<RowKind, IconName> = {
+  recent: "clock",
+  related: "listVideo",
   latest: "clock",
   person: "user",
   favorites: "heart",
@@ -18,7 +21,8 @@ const ROW_ICONS: Record<HomeRowKind, IconName> = {
   unwatched: "sparkles",
 };
 
-const ROW_KICKERS: Record<HomeRowKind | "related", string> = {
+const ROW_KICKERS: Record<RowKind, string> = {
+  recent: "RECENTLY WATCHED",
   latest: "NEW ARRIVALS",
   person: "ARTIST PICK",
   favorites: "FAVORITES",
@@ -28,14 +32,15 @@ const ROW_KICKERS: Record<HomeRowKind | "related", string> = {
 };
 
 interface MediaRowProps {
-  kind: HomeRowKind | "related";
+  kind: RowKind;
+  compact?: boolean;
   title: string;
   items: React.ComponentProps<typeof MediaCard>["media"][];
   isNew?: (media: { createdAt: string | Date }) => boolean;
 }
 
 /** 홈 가로 줄 (인물 모아보기·즐겨찾기·많이 본·아직 안 본). 마우스로 끌어 좌우 이동 */
-export default function MediaRow({ kind, title, items, isNew }: MediaRowProps) {
+export default function MediaRow({ kind, title, items, isNew, compact = false }: MediaRowProps) {
   const headingId = `row-${kind}`;
   const session = useSession();
   const availability = useMediaAvailability(
@@ -75,7 +80,7 @@ export default function MediaRow({ kind, title, items, isNew }: MediaRowProps) {
         <div className="section-head-stack">
           <span className="section-kicker">{ROW_KICKERS[kind]}</span>
           <h2 className="section-title" id={headingId}>
-            <Icon name={kind === "related" ? "listVideo" : ROW_ICONS[kind]} size={18} />
+            <Icon name={ROW_ICONS[kind]} size={18} />
             {title}
           </h2>
         </div>
@@ -85,14 +90,14 @@ export default function MediaRow({ kind, title, items, isNew }: MediaRowProps) {
               전체 보기 <Icon name="chevronRight" size={14} />
             </Link>
           )}
-          <div className="collection-rail-controls" aria-label={`${title} 목록 이동`}>
+          {(edges.previous || edges.next) && <div className="collection-rail-controls" aria-label={`${title} 목록 이동`}>
             <button type="button" className="icon-btn" disabled={!edges.previous} onClick={() => scroll(-1)} aria-label={`${title} 이전 영상들`}>
               <Icon name="chevronLeft" size={17} />
             </button>
             <button type="button" className="icon-btn" disabled={!edges.next} onClick={() => scroll(1)} aria-label={`${title} 다음 영상들`}>
               <Icon name="chevronRight" size={17} />
             </button>
-          </div>
+          </div>}
         </div>
       </div>
       <ul
@@ -104,7 +109,12 @@ export default function MediaRow({ kind, title, items, isNew }: MediaRowProps) {
       >
         {items.map(media => (
           <li key={media.id}>
-            <MediaCard media={availability[media.id] ? { ...media, ...availability[media.id] } : media} variant={kind === "related" ? "library" : "feed"} isNew={isNew?.(media) ?? false} showAdded={kind === "latest"} />
+            <MediaCard
+              media={availability[media.id] ? { ...media, ...availability[media.id] } : media}
+              variant={compact ? "home" : kind === "related" ? "library" : "feed"}
+              isNew={isNew?.(media) ?? false}
+              showAdded={kind === "latest"}
+            />
           </li>
         ))}
       </ul>

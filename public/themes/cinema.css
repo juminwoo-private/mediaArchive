@@ -1,0 +1,34 @@
+/* 시네마(콘서트홀) 테마: 최애 컬러가 배경 위쪽에 응원봉 무드로 은은히 번짐 */
+:root[data-theme="cinema"] body {
+  background-image:
+    radial-gradient(680px circle at 18% 0%, rgba(var(--primary-rgb), 0.16), transparent 62%),
+    radial-gradient(540px circle at 85% 10%, rgba(124, 92, 255, 0.12), transparent 60%);
+}
+
+[data-theme="cinema"] :is(.home-hero, .mz-feature-tile, .mz-curation-grid > *) {
+  box-shadow: 0 18px 40px -22px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+[data-theme="cinema"] .media-row-list .media-card {
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-theme="cinema"] .media-row-list .media-card:hover {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+[data-theme="cinema"] .media-row-list .media-card .media-card-thumb {
+  border-radius: var(--radius-lg);
+}
+
+[data-theme="cinema"] .media-row-list .media-card .media-card-body {
+  padding: 0.55rem 0.15rem 0.1rem;
+}
+
+[data-theme="cinema"] .persistent-player:not(.is-mini) .video-frame {
+  box-shadow: 0 0 4rem color-mix(in srgb, var(--mini-player-accent, var(--primary)) 30%, transparent);
+}

@@ -49,6 +49,37 @@ function elements(tree, predicate) {
   return [...(predicate(tree) ? [tree] : []), ...elements(tree.props.children, predicate)];
 }
 
+test("이어보기 삭제 응답 전에는 카드를 유지하고 실패하면 그 자리에서 다시 시도한다", async t => {
+  const hooks = componentHooks();
+  const refresh = t.mock.fn();
+  const toast = t.mock.fn();
+  const ContinueWatching = modules({
+    react: hooks.react,
+    "next/navigation": { useRouter: () => ({ refresh }) },
+    "@/components/Toast": { useToast: () => toast },
+  })("components/ContinueWatching").default;
+  const items = ["a", "b"].map(id => ({ id, title: id, position: 15 }));
+  const controls = () => elements(hooks.render(ContinueWatching, { items }),
+    el => el.type === "button" && el.props.className.includes("continue-remove")).map(el => el.props);
+  let finish;
+  const request = t.mock.method(global, "fetch", () => new Promise(resolve => { finish = resolve; }));
+
+  const first = controls()[0].onClick();
+  assert.deepEqual(controls().map(b => b.disabled), [true, false]);
+  assert.deepEqual(request.mock.calls[0].arguments, ["/api/progress/a", { method: "DELETE" }]);
+  finish({ ok: false });
+  await first;
+  assert.deepEqual(controls().map(b => b.disabled), [false, false]);
+  assert.equal(toast.mock.callCount(), 1);
+  assert.equal(refresh.mock.callCount(), 0);
+
+  const retry = controls()[0].onClick();
+  finish({ ok: true });
+  await retry;
+  assert.deepEqual(controls().map(b => b["aria-label"]), ["b 이어보기 목록에서 지우기"]);
+  assert.equal(refresh.mock.callCount(), 1);
+});
+
 test("음악 파일의 화면 속 화면에서 같은 창으로 이전·다음 곡을 넘긴다", async t => {
   const hooks = componentHooks();
   const handlers = new Map();

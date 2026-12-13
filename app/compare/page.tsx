@@ -32,7 +32,7 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
   })));
   const requested = typeof params.t === "string" ? Number(params.t) : 0;
   return <div className="container" style={{ paddingBlock: "2rem" }}>
-    <Link href="/#stage-spread" className="btn btn-secondary">홈으로</Link>
+    <Link href="/discover/archive#stage-spread" className="btn btn-secondary">보관함 탐색으로</Link>
     <StageSplitCompare key={`${left.id}:${right.id}:${requested}`} stages={[stages[0], stages[1]]} startAt={Number.isFinite(requested) ? Math.max(0, requested) : 0} />
   </div>;
 }

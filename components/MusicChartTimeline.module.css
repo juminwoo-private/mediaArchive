@@ -18,6 +18,19 @@
 }
 .sections a:hover, .sections a[aria-current="page"] { color: var(--primary-text); }
 .sections a[aria-current="page"] { border-color: var(--primary); }
+@media (max-width: 560px) {
+  .sections { gap: 0; margin-bottom: .8rem; }
+  .sections a {
+    flex: 1 1 25%;
+    padding: .75rem 0;
+    text-align: center;
+    font-size: .8rem;
+    word-break: keep-all;
+  }
+}
+@media (max-width: 375px) {
+  .sections a { flex-basis: 50%; }
+}
 .timeline :focus-visible, .sections a:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .modes { gap: .5rem; }
 .modes button { min-width: 3.8rem; cursor: pointer; }

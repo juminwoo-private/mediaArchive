@@ -9,7 +9,7 @@ import PreviewVideo from "@/components/PreviewVideo";
 import StickerTags from "@/components/StickerTags";
 import { useToast } from "@/components/Toast";
 import { getThumbnailSrc } from "@/lib/media-url";
-import { formatMediaDate, formatDuration } from "@/lib/format-media";
+import { formatMediaDate, formatDuration, formatStampDate } from "@/lib/format-media";
 import { featuredCaption, featuredMusic, featuredTitleParts } from "@/lib/featured-caption";
 import { frameHue } from "@/lib/frame-hue";
 import { HOVER_PREVIEW_OK, MOTION_OK, useMediaQuery } from "@/lib/use-media-query";
@@ -28,6 +28,8 @@ interface HomeHeroProps {
     recordedAt?: Date | string | null;
     memo?: string | null;
     thumbnailPath?: string | null;
+    width?: number | null;
+    height?: number | null;
     durationSec?: number | null;
     markers?: { label: string; startSec: number }[];
     viewCount: number;
@@ -275,6 +277,10 @@ export default function HomeHero({ media: original, reason, period, stages = [],
     };
   }, [canPreview, scenePickerOpen, hoverPoints, media.id, media.isExternal, sequencePlaying]);
   const thumb = getThumbnailSrc(media.id, media.thumbnailPath);
+  // Reserve the sleeve before the thumbnail loads. Keep portrait and ultrawide media compact.
+  const { width, height } = media;
+  const sleeveRatio = width && height && width > 0 && height > 0
+    ? Math.min(2, Math.max(4 / 3, width / height)) : undefined;
   const duration = formatDuration(media.durationSec);
   const tags = (media.tags ?? []).map(mt => mt.tag.name);
   const music = featuredMusic(media.title, media.memo);
@@ -336,18 +342,18 @@ export default function HomeHero({ media: original, reason, period, stages = [],
           <span className="home-hero-stamp-star" aria-hidden="true">✦</span>
           오늘의 한 장
         </span>
-        {media.person && (media.person.id
-          ? <Link className="home-hero-person hero-artist-albums" prefetch={false}
-              href={`/persons/${encodeURIComponent(media.person.id)}?albums=1#artist-albums`}>
-              <Icon name="disc" size={16} />{media.person.name} 앨범 보기
-            </Link>
-          : <span className="home-hero-person">{media.person.name}</span>)}
         <div className="home-hero-heading">
           <h2 className="home-hero-title" id="home-hero-title" title={media.title} data-short={Array.from(titleParts.title).length <= 18 || undefined}>
             <span className="home-hero-title-mark">{titleParts.title}</span>
           </h2>
           {titleParts.credit && <p className="home-hero-credit">{titleParts.credit}</p>}
         </div>
+        {media.person && (media.person.id
+          ? <Link className="home-hero-person hero-artist-albums" prefetch={false}
+              href={`/persons/${encodeURIComponent(media.person.id)}?albums=1#artist-albums`}>
+              <Icon name="disc" size={16} /><span>{media.person.name} 앨범 보기</span>
+            </Link>
+          : <span className="home-hero-person">{media.person.name}</span>)}
         {photoCaption && <span className="sr-only">{photoCaption}</span>}
         <div className="home-hero-actions">
           <Link href={`/play/${media.id}`} className="btn btn-primary btn-lg">
@@ -417,7 +423,7 @@ export default function HomeHero({ media: original, reason, period, stages = [],
         }}>
         <span className="home-hero-card">
           <span className="home-hero-favorite-stamp" aria-hidden="true"><Icon name="heart" size={17} fill="currentColor" /></span>
-          <span className="home-hero-media">
+          <span className="home-hero-media" style={{ aspectRatio: sleeveRatio }}>
             {duration && sceneStart === null && <span className="home-mobile-duration">{duration}</span>}
             {thumb && <Image key={`photo-${media.id}`} src={thumb} alt="" fill unoptimized priority className="home-hero-img"
               onLoad={event => {
@@ -447,7 +453,12 @@ export default function HomeHero({ media: original, reason, period, stages = [],
           {photoCaption && (
             <span className="home-hero-card-caption">
               {music.stage && <span className="home-hero-caption-stage" title={music.stage}>{music.stage}</span>}
-              {recordedDate && <span className="home-hero-caption-date">촬영 {recordedDate}</span>}
+              {recordedDate && (
+                <span className="home-hero-caption-date">
+                  <span className="home-desktop-date">촬영 {recordedDate}</span>
+                  <span className="home-mobile-date">{formatStampDate(media.recordedAt, "full")}</span>
+                </span>
+              )}
             </span>
           )}
         </span>
