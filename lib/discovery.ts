@@ -135,10 +135,18 @@ export async function youtubeRequest<T>(resource: string, params: Record<string,
     const data = await response.json().catch(() => null);
     const reason = data?.error?.errors?.[0]?.reason;
     if (reason === "invalidPageToken") throw new DiscoveryError("검색 페이지가 만료되어 다시 확인합니다.", 410);
-    if (reason === "quotaExceeded" || reason === "dailyLimitExceeded") await blockDiscoveryQuota("youtube");
-    throw new DiscoveryError(reason === "quotaExceeded" || reason === "dailyLimitExceeded"
-      ? "YouTube 검색 할당량을 모두 사용했습니다. 할당량 초기화 후 다시 시도해 주세요."
-      : youtubeErrorMessage(data?.error, response.status), 502);
+    const isQuotaOrRateLimit =
+      response.status === 429 ||
+      reason === "quotaExceeded" ||
+      reason === "dailyLimitExceeded" ||
+      reason === "rateLimitExceeded";
+    if (isQuotaOrRateLimit) await blockDiscoveryQuota("youtube");
+    throw new DiscoveryError(
+      isQuotaOrRateLimit
+        ? "YouTube 검색 할당량을 모두 사용했습니다. 할당량 초기화 후 다시 시도해 주세요."
+        : youtubeErrorMessage(data?.error, response.status),
+      502,
+    );
   }
   return response.json();
 }

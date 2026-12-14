@@ -449,3 +449,299 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
   await db.person.delete({where:{id}});
   assert.deepEqual(await collect.collectionOverview(),[]);
 });
+
+test("YouTube 500건 상한에 도달하면 가장 오래된 날짜 이전으로 구간을 이어 기준일까지 검색한다", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "person-collection-window-"));
+  const db = new PrismaClient({ datasources: { db: { url: "file:" + path.join(dir, "test.db").replaceAll("\\", "/") } } });
+  const oldFetch = global.fetch;
+  const previous = { ...process.env };
+  t.after(async () => {
+    global.fetch = oldFetch;
+    for (const key of ["YOUTUBE_API_KEY", "YOUTUBE_FREE_DAILY_LIMIT"]) {
+      if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key];
+    }
+    clearTimeout(global.personCollectionTimer);
+    delete global.personCollectionTimer;
+    delete global.collectionWorker;
+    await db.$disconnect();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.YOUTUBE_API_KEY = "mock-only";
+  process.env.YOUTUBE_FREE_DAILY_LIMIT = "100";
+  const sql = execFileSync(process.execPath, [path.join(root, "node_modules/prisma/build/index.js"), "migrate", "diff", "--from-empty", "--to-schema-datamodel", path.join(root, "prisma/schema.prisma"), "--script"], { encoding: "utf8" });
+  for (const statement of sql.split(";").map(s => s.trim()).filter(Boolean)) await db.$executeRawUnsafe(statement);
+  const owner = await db.user.create({ data: { username: "admin", role: "ADMIN", password: "pw" } });
+  const person = await db.person.create({ data: { name: "아일릿" } });
+
+  const windowStart = Date.parse("2026-10-30T00:00:00.000Z");
+  const windowEnd = Date.parse("2026-12-01T00:00:00.000Z");
+  const filler = Array.from({ length: 400 }, (_, i) => {
+    const id = String(i).padStart(11, "0");
+    // 중간·마지막 페이지에 정렬 예외(옛 날짜)가 섞여 있어도 전체 구간을 건너뛰지 않아야 한다
+    const ts = (i === 120 || i === 398)
+      ? Date.parse("2026-04-28T00:00:00.000Z")
+      : windowEnd - Math.floor((i * (windowEnd - windowStart)) / 399);
+    return video(id, "무관한 영상", new Date(ts).toISOString());
+  });
+  const olderStage = video("oldstage001", "아일릿 - It's Me", "2026-06-06T12:00:00.000Z");
+  const byId = new Map([...filler, olderStage].map(v => [v.id, v]));
+
+  const searchCalls = [];
+  global.fetch = async input => {
+    const url = new URL(input);
+    if (url.pathname.endsWith("/search")) {
+      searchCalls.push(url.searchParams);
+      const before = Date.parse(url.searchParams.get("publishedBefore"));
+      const after = Date.parse(url.searchParams.get("publishedAfter"));
+      const token = url.searchParams.get("pageToken");
+      if (before > Date.parse("2026-11-10T00:00:00.000Z")) {
+        const pageIndex = token ? Number(token.replace("p", "")) : 0;
+        const slice = filler.slice(pageIndex * 50, (pageIndex + 1) * 50);
+        return Response.json({
+          items: slice.map(v => ({ id: { videoId: v.id }, snippet: { publishedAt: v.snippet.publishedAt } })),
+          nextPageToken: pageIndex < 7 ? `p${pageIndex + 1}` : undefined,
+        });
+      }
+      const matching = [...filler, olderStage].filter(v => {
+        const ts = Date.parse(v.snippet.publishedAt);
+        return ts > after && ts < before;
+      });
+      return Response.json({
+        items: matching.map(v => ({ id: { videoId: v.id }, snippet: { publishedAt: v.snippet.publishedAt } })),
+      });
+    }
+    assert.ok(url.pathname.endsWith("/videos"));
+    const ids = url.searchParams.get("id").split(",");
+    return Response.json({ items: ids.map(id => byId.get(id)).filter(Boolean) });
+  };
+
+  const load = modules({
+    "@/lib/prisma": { prisma: db },
+    "@/lib/api-auth": { getSessionUser: async () => owner, isAdmin: () => true },
+  });
+  const collect = load("lib/person-collection.ts");
+  t.mock.method(collect, "startPersonCollection", () => {});
+
+  await collect.saveCollection(person.id, owner.id, {
+    enabled: true, query: "아일릿", since: "2026-04-26", exclude: "", limit: 50, interval: 6, reviewOnly: false,
+  });
+
+  // 1구간 8페이지(400건) 진행 — 마지막 페이지에 nextPageToken이 없어도 2026-04-26까지 아직 남았으므로 계속 이어져야 한다
+  for (let p = 0; p < 8; p++) {
+    assert.equal(await collect.runCollection(person.id, true), true);
+  }
+  const mid = await collect.collectionStatus(person.id);
+  assert.equal(mid.progress.pages, 8);
+  assert.equal(mid.progress.scanned, 400);
+  assert.equal(mid.progress.more, true);
+  assert.equal(mid.registered, 0);
+
+  // 2구간: pageToken 없이 publishedBefore가 마지막 페이지 중앙값(10월 말~11월 초)으로 당겨져 2026-04-28 예외 영상에 속지 않고 2026-06-06 무대를 찾아야 한다
+  assert.equal(await collect.runCollection(person.id, true), true);
+  assert.equal(searchCalls[8].has("pageToken"), false);
+  const shiftedBefore = Date.parse(searchCalls[8].get("publishedBefore"));
+  assert.ok(shiftedBefore > Date.parse("2026-10-29T00:00:00.000Z"));
+  assert.ok(shiftedBefore < Date.parse("2026-11-10T00:00:00.000Z"));
+  const done = await collect.collectionStatus(person.id);
+  assert.equal(done.progress.pages, 9);
+  assert.ok(done.progress.scanned > 400 && done.progress.scanned <= 450);
+  assert.equal(done.progress.more, false);
+  assert.equal(done.registered, 1);
+
+  // 다음 정기 실행의 publishedAfter는 2026-10-30이 아니라 원래 탐색 시작 시점(runUntil - 24h) 기준이어야 한다
+  assert.equal(await collect.runCollection(person.id, true), true);
+  assert.ok(Date.parse(searchCalls[9].get("publishedAfter")) > Date.parse("2026-11-01T00:00:00.000Z"));
+});
+
+test("음악방송 규칙은 YouTube 검색 한도 초과 시 yt-dlp 채널 조회로 자동 전환한다", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "person-collection-ytdlp-"));
+  const db = new PrismaClient({ datasources: { db: { url: "file:" + path.join(dir, "test.db").replaceAll("\\", "/") } } });
+  const oldFetch = global.fetch;
+  const previous = { ...process.env };
+  t.after(async () => {
+    global.fetch = oldFetch;
+    for (const key of ["YOUTUBE_API_KEY", "YOUTUBE_FREE_DAILY_LIMIT"]) {
+      if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key];
+    }
+    clearTimeout(global.personCollectionTimer);
+    delete global.personCollectionTimer;
+    delete global.collectionWorker;
+    await db.$disconnect();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.YOUTUBE_API_KEY = "mock-only";
+  process.env.YOUTUBE_FREE_DAILY_LIMIT = "100";
+  const sql = execFileSync(process.execPath, [path.join(root, "node_modules/prisma/build/index.js"), "migrate", "diff", "--from-empty", "--to-schema-datamodel", path.join(root, "prisma/schema.prisma"), "--script"], { encoding: "utf8" });
+  for (const statement of sql.split(";").map(s => s.trim()).filter(Boolean)) await db.$executeRawUnsafe(statement);
+  const owner = await db.user.create({ data: { username: "admin", role: "ADMIN", password: "pw" } });
+  const person = await db.person.create({ data: { name: "아일릿" } });
+
+  const stagesMod = modules()("lib/broadcast-stages.ts");
+  const targets = stagesMod.broadcastChannelTargets(["kbs", "mbc"]);
+  assert.deepEqual(targets.map(item => item.handle), ["kbskpop", "mbckpop"]);
+  const offlineMatched = stagesMod.matchBroadcastsOffline(
+    { tracks: "It's Me", shows: ["kbs", "mbc"] },
+    [
+      { id: "HKEwA_IhzN0", title: "It‘s Me - 아일릿 (ILLIT) [뮤직뱅크/Music Bank] | KBS 260501 방송", handle: "@KBSKpop" },
+      { id: "fake0000001", title: "It‘s Me - 아일릿 (ILLIT) [뮤직뱅크/Music Bank]", handle: "@FakeChannel" },
+    ],
+  );
+  assert.deepEqual([...offlineMatched.entries()], [["HKEwA_IhzN0", "KBS 뮤직뱅크 · It's Me"]]);
+
+  const ytdlpCalls = [];
+  let apiCalls = 0;
+  global.fetch = async () => {
+    apiCalls++;
+    return Response.json({ items: [] });
+  };
+
+  const quota = modules({ "@/lib/prisma": { prisma: db } })("lib/discovery-quota.ts");
+  const day = quota.quotaDay();
+  await db.$executeRaw`INSERT INTO "ApiQuotaUsage" ("id","provider","day","used","blocked") VALUES (${`youtube:${day}`},'youtube',${day},100,false)`;
+
+  const load = modules({
+    "@/lib/prisma": { prisma: db },
+    "@/lib/api-auth": { getSessionUser: async () => owner, isAdmin: () => true },
+    "./ytdlp-collection": {
+      searchBroadcastChannelWithYtDlp: async ({ target }) => {
+        ytdlpCalls.push(target.key);
+        if (target.handle === "kbskpop") {
+          return {
+            scanned: 12,
+            candidates: [{
+              stage: "KBS 뮤직뱅크 · It's Me",
+              stageFilter: { tracks: "It's Me", shows: ["kbs", "mbc"] },
+              id: "HKEwA_IhzN0",
+              title: "It‘s Me - 아일릿 (ILLIT) [뮤직뱅크/Music Bank] | KBS 260501 방송",
+              channel: "KBS Kpop",
+              publishedAt: "2026-05-01T10:00:00.000Z",
+              duration: 166,
+              reason: "",
+            }],
+          };
+        }
+        return { scanned: 8, candidates: [] };
+      },
+    },
+  });
+  const collect = load("lib/person-collection.ts");
+  t.mock.method(collect, "startPersonCollection", () => {});
+
+  await collect.saveCollection(person.id, owner.id, {
+    enabled: true,
+    query: "아일릿",
+    since: "2026-04-26",
+    exclude: "",
+    limit: 50,
+    interval: 6,
+    reviewOnly: false,
+    stage: { tracks: "It's Me", shows: ["kbs", "mbc"] },
+  });
+
+  // 1채널(@kbskpop): API 호출 없이 yt-dlp 채널 조회로 전환되어 무대 등록 + 다음 채널(3초 뒤) 대기
+  assert.equal(await collect.runCollection(person.id, true), true);
+  assert.equal(apiCalls, 0);
+  assert.deepEqual(ytdlpCalls, ["handle:kbskpop"]);
+  const mid = await collect.collectionStatus(person.id);
+  assert.equal(mid.registered, 1);
+  assert.equal(mid.progress.more, true);
+  assert.match(mid.note, /yt-dlp 채널 조회 \(1\/2\)/);
+  assert.ok(Math.abs(Date.parse(mid.nextAt) - Date.parse(mid.lastAt) - 3000) < 1000);
+
+  // 2채널(@mbckpop): 마지막 채널까지 완료 후 정상 간격(6시간) 예약
+  assert.equal(await collect.runCollection(person.id, true), true);
+  assert.equal(apiCalls, 0);
+  assert.deepEqual(ytdlpCalls, ["handle:kbskpop", "handle:mbckpop"]);
+  const done = await collect.collectionStatus(person.id);
+  assert.equal(done.progress.more, false);
+  assert.equal(done.progress.scanned, 20);
+  assert.match(done.note, /yt-dlp 채널 조회 \(2\/2\).*확인 완료/);
+  assert.ok(Math.abs(Date.parse(done.nextAt) - Date.parse(done.lastAt) - 6 * 3600_000) < 1000);
+
+  // 로컬 한도 여유(94/100)가 남아도 YouTube가 HTTP 429를 반환하면 즉시 차단 후 같은 실행에서 yt-dlp 채널 조회로 전환해야 한다
+  await db.$executeRaw`UPDATE "ApiQuotaUsage" SET "used"=94,"blocked"=false WHERE "id"=${`youtube:${day}`}`;
+  global.fetch = async () => {
+    apiCalls++;
+    return Response.json({ error: { message: "rate limit" } }, { status: 429 });
+  };
+  assert.equal(await collect.runCollection(person.id, true), true);
+  assert.equal(apiCalls, 1);
+  assert.equal((await quota.discoveryQuota()).youtube.available, false);
+  assert.deepEqual(ytdlpCalls, ["handle:kbskpop", "handle:mbckpop", "handle:kbskpop"]);
+  const recovered = await collect.collectionStatus(person.id);
+  assert.match(recovered.note, /yt-dlp 채널 조회 \(1\/2\)/);
+  assert.ok(Math.abs(Date.parse(recovered.nextAt) - Date.parse(recovered.lastAt) - 3000) < 1000);
+});
+
+test("시작일과 종료일 기간을 지정해 수집하면 해당 구간만 검색하고 완료 후 자동 중지한다", async t => {
+  const parsed = shared.parseCollectionConfig({ ...config, since: "2026-04-26", until: "2026-06-30" });
+  assert.equal(parsed.until, "2026-06-30");
+  assert.equal(shared.searchChanged({ ...config, since: "2026-04-26" }, parsed), true);
+  assert.equal(shared.searchChanged(parsed, { ...parsed, until: "2026-07-01" }), true);
+  assert.equal(shared.parseCollectionConfig({ ...config, since: "2026-04-26", until: "" }).until, undefined);
+  for (const badUntil of ["2026-04-25", "2026-02-30", "2999-01-01", 123]) {
+    assert.throws(() => shared.parseCollectionConfig({ ...config, since: "2026-04-26", until: badUntil }));
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "person-collection-range-"));
+  const db = new PrismaClient({ datasources: { db: { url: "file:" + path.join(dir, "test.db").replaceAll("\\", "/") } } });
+  const oldFetch = global.fetch;
+  const previous = { ...process.env };
+  t.after(async () => {
+    global.fetch = oldFetch;
+    for (const key of ["YOUTUBE_API_KEY", "YOUTUBE_FREE_DAILY_LIMIT"]) {
+      if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key];
+    }
+    clearTimeout(global.personCollectionTimer);
+    delete global.personCollectionTimer;
+    delete global.collectionWorker;
+    await db.$disconnect();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.YOUTUBE_API_KEY = "mock-only";
+  process.env.YOUTUBE_FREE_DAILY_LIMIT = "100";
+  const sql = execFileSync(process.execPath, [path.join(root, "node_modules/prisma/build/index.js"), "migrate", "diff", "--from-empty", "--to-schema-datamodel", path.join(root, "prisma/schema.prisma"), "--script"], { encoding: "utf8" });
+  for (const statement of sql.split(";").map(s => s.trim()).filter(Boolean)) await db.$executeRawUnsafe(statement);
+  const owner = await db.user.create({ data: { username: "admin", role: "ADMIN", password: "pw" } });
+  const person = await db.person.create({ data: { name: "아일릿" } });
+
+  const inRange = video("inrange0001", "아일릿 - It's Me", "2026-05-01T10:00:00.000Z");
+  const outOfRange = video("outrange001", "아일릿 - 이후 영상", "2026-07-02T00:00:00.000Z");
+  const byId = new Map([[inRange.id, inRange], [outOfRange.id, outOfRange]]);
+  const searchCalls = [];
+  global.fetch = async input => {
+    const url = new URL(input);
+    if (url.pathname.endsWith("/search")) {
+      searchCalls.push(url.searchParams);
+      return Response.json({
+        items: [inRange, outOfRange].map(v => ({ id: { videoId: v.id }, snippet: { publishedAt: v.snippet.publishedAt } })),
+      });
+    }
+    assert.ok(url.pathname.endsWith("/videos"));
+    const ids = url.searchParams.get("id").split(",");
+    return Response.json({ items: ids.map(id => byId.get(id)).filter(Boolean) });
+  };
+
+  const load = modules({
+    "@/lib/prisma": { prisma: db },
+    "@/lib/api-auth": { getSessionUser: async () => owner, isAdmin: () => true },
+  });
+  const collect = load("lib/person-collection.ts");
+  t.mock.method(collect, "startPersonCollection", () => {});
+
+  await collect.saveCollection(person.id, owner.id, {
+    enabled: true, query: "아일릿", since: "2026-04-26", until: "2026-06-30", exclude: "", limit: 50, interval: 6, reviewOnly: false,
+  });
+
+  assert.equal(await collect.runCollection(person.id, true), true);
+  assert.equal(searchCalls[0].get("publishedAfter"), "2026-04-25T14:59:59.000Z");
+  assert.equal(searchCalls[0].get("publishedBefore"), "2026-06-30T15:00:00.000Z");
+
+  const status = await collect.collectionStatus(person.id);
+  assert.equal(status.registered, 1);
+  assert.equal(status.config.enabled, false);
+  assert.equal(status.nextAt, null);
+  assert.match(status.note, /지정 기간 검색 완료/);
+  assert.ok(await db.media.findFirst({ where: { sourceUrl: { contains: inRange.id } } }));
+  assert.equal(await db.media.findFirst({ where: { sourceUrl: { contains: outOfRange.id } } }), null);
+});

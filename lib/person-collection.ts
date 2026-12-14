@@ -1,4 +1,4 @@
-import { hasPerformanceTitle, matchBroadcasts, possibleShows } from "./broadcast-stages";
+import { broadcastChannelTargets, hasPerformanceTitle, matchBroadcasts, possibleShows } from "./broadcast-stages";
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -6,12 +6,16 @@ import { getYouTubeVideoId } from "@/lib/media-url";
 import { DiscoveryError, durationSeconds, youtubeRequest, type YouTubeVideo } from "./discovery";
 import { DiscoveryQuotaError, discoveryQuota, nextQuotaReset } from "./discovery-quota";
 import {
-  classify, collectionQuery, koreanDay, startOfDay, searchChanged, trackNames, type Candidate, type CollectionConfig, type CollectionStatus, type VideoFormat,
+  classify, collectionQuery, endOfDay, koreanDay, startOfDay, searchChanged, trackNames, type Candidate, type CollectionConfig, type CollectionStatus, type VideoFormat,
 } from "./person-collection-shared";
+import { searchBroadcastChannelWithYtDlp } from "./ytdlp-collection";
 
 type Tx = Prisma.TransactionClient;
 type Cursor = {
-  aliasQuery?: string; from: number; until?: number; token?: string; filterVersion?: number; rechecked?: boolean;
+  aliasQuery?: string; from: number; until?: number; runUntil?: number; token?: string;
+  windowScanned?: number; boundary?: number;
+  ytdlp?: { index: number; total: number };
+  filterVersion?: number; rechecked?: boolean;
   pages?: number; scanned?: number; added?: number; countFrom?: number;
 };
 type Rule = {
@@ -20,7 +24,13 @@ type Rule = {
 };
 const pageDelay = 3000;
 const hour = 3600_000;
+const SEARCH_WINDOW_CAP = 400;
+const hasMore = (cursor: Partial<Cursor>) => Boolean(cursor.token || cursor.until != null || cursor.ytdlp != null);
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
+const initialUpperBound = (config: CollectionConfig, now = Date.now()) =>
+  config.until ? Math.min(now, endOfDay(config.until)) : now;
+const fixedRangeComplete = (config: CollectionConfig, runUntil: number, now = Date.now()) =>
+  Boolean(config.until && endOfDay(config.until) <= Math.max(runUntil, now));
 
 // Portable installations may already have a library without the latest migration.
 let ready: Promise<void> | undefined;
@@ -90,10 +100,12 @@ export async function restoreCleared(personId: string) {
     const [rule] = await tx.$queryRaw<Rule[]>`SELECT * FROM PersonCollectionRule WHERE personId=${personId}`;
     if (!rule) return 0;
     let sinceIso = "";
+    let untilIso = "";
     let excludes: string[] = [];
     try {
       const parsed = JSON.parse(rule.config) as CollectionConfig;
       sinceIso = iso(startOfDay(parsed.since));
+      untilIso = parsed.until ? iso(endOfDay(parsed.until)) : "";
       excludes = parsed.exclude.split(",").map(s => s.normalize("NFC").toLowerCase().trim()).filter(Boolean);
     } catch {
       // 설정 파싱이 불가능하면 기존 규칙 조건만으로 복원
@@ -105,6 +117,7 @@ export async function restoreCleared(personId: string) {
         try {
           const data = JSON.parse(row.payload) as { publishedAt?: string; title?: string };
           if (sinceIso && typeof data.publishedAt === "string" && data.publishedAt < sinceIso) return false;
+          if (untilIso && typeof data.publishedAt === "string" && data.publishedAt >= untilIso) return false;
           if (excludes.length && typeof data.title === "string") {
             const lowerTitle = data.title.normalize("NFC").toLowerCase();
             if (excludes.some(word => lowerTitle.includes(word))) return false;
@@ -162,7 +175,7 @@ export async function collectionStatus(personId: string, reviewQuery = ""): Prom
     running: Boolean(rule?.leaseUntil && rule.leaseUntil > iso()),
     pending: pending.map(row => JSON.parse(row.payload)), ...snapshot,
     cleared: count("cleared"), ignored: count("ignored"), reviewQuery,
-    progress: { countFrom: cursor.countFrom, pages: cursor.pages ?? 0, scanned: cursor.scanned ?? null, added: cursor.added ?? null, more: !!cursor.token },
+    progress: { countFrom: cursor.countFrom, pages: cursor.pages ?? 0, scanned: cursor.scanned ?? null, added: cursor.added ?? null, more: hasMore(cursor) },
     quota: { used, limit, available },
     registered: count("saved"), configured: Boolean(process.env.YOUTUBE_API_KEY?.trim()),
   };
@@ -234,7 +247,8 @@ export async function filterCollectionFormat(items: Candidate[], format: Collect
 
 async function searchPage(config: CollectionConfig, cursor: Cursor, name: string, personId: string) {
   // Freeze the upper bound across pages, including when the server restarts.
-  const until = cursor.until ?? Date.now();
+  const until = cursor.until ?? initialUpperBound(config);
+  const runUntil = cursor.runUntil ?? until;
   const params: Record<string, string> = {
     part: "snippet", type: "video", order: "date", q: collectionQuery(config, name), maxResults: "50",
     publishedAfter: iso(cursor.from - 1000), publishedBefore: iso(until),
@@ -246,8 +260,17 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
   }
   if (config.format === "shorts") params.videoDuration = "short";
   if (cursor.token) params.pageToken = cursor.token;
-  const page = await youtubeRequest<{ items?: {id: {videoId?: string}}[]; nextPageToken?: string }>("search", params);
+  const page = await youtubeRequest<{ items?: {id: {videoId?: string}; snippet?: {publishedAt?: string}}[]; nextPageToken?: string }>("search", params);
   const pageItems = page.items ?? [];
+  const pageTimestamps = new Map<string, number>();
+  const recordPageTimestamp = (videoId?: string, publishedAt?: string) => {
+    if (!videoId || !publishedAt) return;
+    const ts = Date.parse(publishedAt);
+    if (Number.isFinite(ts) && ts >= cursor.from && ts < until) {
+      pageTimestamps.set(videoId, ts);
+    }
+  };
+  for (const item of pageItems) recordPageTimestamp(item.id?.videoId, item.snippet?.publishedAt);
   const ids = [...new Set(pageItems.map(item => item.id?.videoId).filter((id): id is string => !!id && /^[\w-]{11}$/.test(id)))];
   // Recheck a bounded batch of earlier hits once per new stage rule. Only use
   // cached titles for preselection; fetch fresh public status and verify uploader.
@@ -271,19 +294,80 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
     });
     const videos = items.filter(video => batch.includes(video.id) &&
       (!cached || (video.status?.privacyStatus === "public" && video.status.embeddable)));
+    if (!cached) {
+      for (const video of videos) recordPageTimestamp(video.id, video.snippet.publishedAt);
+    }
     candidates.push(...await classifyVideos(config, videos, name, cached ? startOfDay(config.since) : cursor.from, until));
   }
-  const continuing = !!cursor.token;
-  const next: Cursor = page.nextPageToken
-    ? { from: cursor.from, until, token: page.nextPageToken }
-    : { from: Math.max(startOfDay(config.since), until - 24 * hour) };
+  const pageDates = [...pageTimestamps.values()].sort((a, b) => a - b);
+  const pageMedian = pageDates.length ? pageDates[Math.floor(pageDates.length / 2)] : undefined;
+  const boundary = pageDates.length >= 10 ? pageMedian : (cursor.boundary ?? pageMedian);
+  const windowScanned = (cursor.windowScanned ?? 0) + pageItems.length;
+  const continuing = hasMore(cursor);
+  let next: Cursor;
+  const doneCursor = (): Cursor => fixedRangeComplete(config, runUntil)
+    ? { from: startOfDay(config.since) }
+    : { from: Math.max(startOfDay(config.since), runUntil - 24 * hour) };
+  if (page.nextPageToken) {
+    next = { from: cursor.from, until, runUntil, token: page.nextPageToken, windowScanned, boundary };
+  } else if (windowScanned >= SEARCH_WINDOW_CAP && boundary !== undefined && boundary > cursor.from && boundary < until) {
+    const nextUntil = Math.min(until - 1000, boundary + 1000);
+    next = nextUntil > cursor.from
+      ? { from: cursor.from, until: nextUntil, runUntil, windowScanned: 0 }
+      : doneCursor();
+  } else {
+    next = doneCursor();
+  }
   next.pages = continuing ? (cursor.pages ?? 0) + 1 : 1;
   // For searches started before counters existed, label exactly which pages are counted.
   if (continuing) next.countFrom = cursor.scanned == null ? next.pages : cursor.countFrom;
   next.scanned = (continuing ? cursor.scanned ?? 0 : 0) + pageItems.length;
   next.added = continuing ? cursor.added ?? 0 : 0;
   next.rechecked = !!config.stage;
-  return { next, candidates };
+  return { next, candidates, runUntil };
+}
+
+async function searchYtDlpStep(config: CollectionConfig, cursor: Cursor, name: string, personId: string) {
+  const targets = broadcastChannelTargets(config.stage!.shows);
+  const index = cursor.ytdlp?.index ?? 0;
+  const runUntil = cursor.runUntil ?? cursor.until ?? initialUpperBound(config);
+  const continuing = hasMore(cursor);
+  let scanned = 0;
+  let candidates: Candidate[] = [];
+
+  if (index < targets.length) {
+    const known = await prisma.$queryRaw<{ videoId: string }[]>`SELECT videoId FROM PersonCollectionItem
+      WHERE personId=${personId} AND status IN ('saved','ignored','duplicate')`;
+    const skipIds = new Set(known.map(row => row.videoId));
+    const result = await searchBroadcastChannelWithYtDlp({
+      config,
+      name,
+      target: targets[index],
+      from: cursor.from,
+      until: runUntil,
+      skipIds,
+    });
+    scanned = result.scanned;
+    candidates = result.candidates;
+  }
+
+  const next: Cursor = index + 1 < targets.length
+    ? { from: cursor.from, runUntil, ytdlp: { index: index + 1, total: targets.length } }
+    : fixedRangeComplete(config, runUntil)
+      ? { from: startOfDay(config.since) }
+      : { from: Math.max(startOfDay(config.since), runUntil - 24 * hour) };
+  next.pages = continuing ? (cursor.pages ?? 0) + 1 : 1;
+  if (continuing) next.countFrom = cursor.scanned == null ? next.pages : cursor.countFrom;
+  next.scanned = (continuing ? cursor.scanned ?? 0 : 0) + scanned;
+  next.added = continuing ? cursor.added ?? 0 : 0;
+  next.rechecked = true;
+  return {
+    next,
+    candidates,
+    runUntil,
+    source: "ytdlp" as const,
+    channelProgress: { done: Math.min(index + 1, targets.length), total: targets.length },
+  };
 }
 
 async function classifyVideos(config: CollectionConfig, videos: YouTubeVideo[], name: string, from: number, until: number) {
@@ -395,7 +479,29 @@ export async function runCollection(personId: string, force = false) {
     if (previous.aliasQuery !== aliasQuery || (config.stage && previous.filterVersion !== 2)) {
       cursor = { from: startOfDay(config.since), aliasQuery };
     }
-    const { next, candidates: found } = await searchPage(config, cursor, person.name, personId);
+    const canYtDlp = Boolean(config.stage);
+    const quotaBefore = (await discoveryQuota()).youtube;
+    let step:
+      | { next: Cursor; candidates: Candidate[]; runUntil: number; source: "api"; channelProgress: null }
+      | { next: Cursor; candidates: Candidate[]; runUntil: number; source: "ytdlp"; channelProgress: { done: number; total: number } };
+    if (canYtDlp && (cursor.ytdlp != null || !quotaBefore.available)) {
+      step = await searchYtDlpStep(config, cursor, person.name, personId);
+    } else {
+      try {
+        const apiResult = await searchPage(config, cursor, person.name, personId);
+        step = { ...apiResult, source: "api", channelProgress: null };
+      } catch (error) {
+        const quotaBlockedNow = error instanceof DiscoveryQuotaError
+          || (error instanceof DiscoveryError && !(await discoveryQuota()).youtube.available);
+        if (quotaBlockedNow && canYtDlp) {
+          step = await searchYtDlpStep(config, cursor, person.name, personId);
+        } else {
+          throw error;
+        }
+      }
+    }
+    let next = step.next;
+    const found = step.candidates;
     next.aliasQuery = aliasQuery;
     // The daily overlap may include items already registered, dismissed or awaiting review.
     const seen = found.length && config.format && config.format !== "all"
@@ -403,7 +509,23 @@ export async function runCollection(personId: string, force = false) {
           WHERE personId=${personId} AND status NOT IN ('cleared','released')
             AND (status!='review' OR ${matchesRule}) AND videoId IN (${Prisma.join(found.map(item => item.id))})`
       : [];
-    const exhausted = !!next.token && !(await discoveryQuota()).youtube.available;
+    const quotaAvailableAfter = step.source === "api" && hasMore(next) ? (await discoveryQuota()).youtube.available : true;
+    const switchedToYtDlp = step.source === "api" && hasMore(next) && !quotaAvailableAfter && canYtDlp;
+    const apiExhausted = step.source === "api" && hasMore(next) && !quotaAvailableAfter && !canYtDlp;
+    if (switchedToYtDlp) {
+      const targets = broadcastChannelTargets(config.stage!.shows);
+      next = {
+        from: next.from,
+        runUntil: next.runUntil ?? next.until ?? Date.now(),
+        ytdlp: { index: 0, total: targets.length },
+        pages: next.pages,
+        scanned: next.scanned,
+        added: next.added,
+        countFrom: next.countFrom,
+        rechecked: next.rechecked,
+        aliasQuery,
+      };
+    }
     const candidates = await filterCollectionFormat(found.filter(item => !seen.some(row => row.videoId === item.id)), config.format);
     const currentConfig = config;
     await prisma.$transaction(async tx => {
@@ -435,11 +557,19 @@ export async function runCollection(personId: string, force = false) {
           WHERE personId=${personId} AND videoId=${video.id}`;
       }
       if (next.added != null) next.added += added;
-      const note = "최근 페이지 등록 " + added + "개 · 검토 " + waiting + "개" +
-        (exhausted ? " · 일일 한도 초기화 후 자동 재개" : next.token ? " · 다음 페이지 대기 중" : " · 확인 완료");
-      const nextAt = exhausted ? nextQuotaReset() : Date.now() + (next.token ? pageDelay : currentConfig.interval * hour);
-      await tx.$executeRaw`UPDATE PersonCollectionRule SET cursor=${JSON.stringify({ ...next, filterVersion: 2 })},note=${note},lastAt=${iso()},
-        nextAt=${iso(nextAt)},lease=NULL,leaseUntil=NULL WHERE lease=${lease}`;
+      const completedFixedRange = !hasMore(next) && !apiExhausted && fixedRangeComplete(currentConfig, step.runUntil);
+      const doneSuffix = completedFixedRange ? " · 지정 기간 검색 완료 (자동 중지)" : " · 확인 완료";
+      const note = step.source === "ytdlp"
+        ? `yt-dlp 채널 조회 (${step.channelProgress.done}/${step.channelProgress.total}) · 등록 ${added}개 · 검토 ${waiting}개` +
+          (hasMore(next) ? " · 다음 채널 대기 중" : doneSuffix)
+        : switchedToYtDlp
+          ? `최근 페이지 등록 ${added}개 · 검토 ${waiting}개 · 일일 한도 도달 · yt-dlp 채널 조회 전환 대기 중`
+          : "최근 페이지 등록 " + added + "개 · 검토 " + waiting + "개" +
+            (apiExhausted ? " · 일일 한도 초기화 후 자동 재개" : hasMore(next) ? " · 다음 페이지 대기 중" : doneSuffix);
+      const nextAt = apiExhausted ? nextQuotaReset() : Date.now() + (hasMore(next) ? pageDelay : currentConfig.interval * hour);
+      const updatedConfig = completedFixedRange ? JSON.stringify({ ...currentConfig, enabled: false }) : rule.config;
+      await tx.$executeRaw`UPDATE PersonCollectionRule SET config=${updatedConfig},cursor=${JSON.stringify({ ...next, filterVersion: 2 })},note=${note},lastAt=${iso()},
+        nextAt=${completedFixedRange ? null : iso(nextAt)},lease=NULL,leaseUntil=NULL WHERE lease=${lease}`;
     }, { timeout: 20000 });
   } catch (error) {
     if (error instanceof RoleRevokedError && config) {
@@ -449,12 +579,22 @@ export async function runCollection(personId: string, force = false) {
     }
     // Do not advance the time window on a failed request.
     const expired = error instanceof DiscoveryError && error.status === 410;
-    const quota = error instanceof DiscoveryQuotaError || error instanceof DiscoveryError ? (await discoveryQuota()).youtube : null;
+    const quota = error instanceof DiscoveryQuotaError || error instanceof DiscoveryError || (config?.stage && !(await discoveryQuota()).youtube.available)
+      ? (await discoveryQuota()).youtube
+      : null;
     const exhausted = quota && quota.limit > 0 && !quota.available;
-    const note = exhausted ? "YouTube 검색 일일 한도 초기화 후 자동 재개" :
-      error instanceof DiscoveryError || error instanceof DiscoveryQuotaError ? error.message : "수집 실패 · 다음 확인 때 재시도합니다.";
+    const errCode = (error as NodeJS.ErrnoException | null)?.code;
+    const note = exhausted
+      ? (config?.stage
+          ? (errCode === "ENOENT"
+              ? "YouTube 검색 일일 한도 초과 · yt-dlp를 찾을 수 없어 한도 초기화 후 자동 재개"
+              : "YouTube 검색 일일 한도 초과 · yt-dlp 채널 조회 실패로 한도 초기화 후 재시도")
+          : "YouTube 검색 일일 한도 초기화 후 자동 재개")
+      : error instanceof DiscoveryError || error instanceof DiscoveryQuotaError
+        ? error.message
+        : "수집 실패 · 다음 확인 때 재시도합니다.";
     await prisma.$executeRaw`UPDATE PersonCollectionRule SET note=${note},lease=NULL,leaseUntil=NULL,
-      cursor=${expired ? JSON.stringify({from:cursor.from, until:cursor.until, filterVersion: 2, aliasQuery:cursor.aliasQuery, rechecked:cursor.rechecked}) : rule.cursor},
+      cursor=${expired ? JSON.stringify({from:cursor.from, until:cursor.until, runUntil:cursor.runUntil, filterVersion: 2, aliasQuery:cursor.aliasQuery, rechecked:cursor.rechecked}) : rule.cursor},
       nextAt=${iso(exhausted ? nextQuotaReset() : Date.now() + (expired ? 60_000 : hour))} WHERE lease=${lease}`.catch(() => {});
   }
   return true;

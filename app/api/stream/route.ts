@@ -4,7 +4,7 @@ import fs from "fs";
 import path from "path";
 import { fileResponseStream } from "@/lib/file-response-stream";
 import { readImportedSubtitle } from "@/lib/imported-subtitles";
-import { findSubtitleFiles, lowQualityPath, previewImagePath, resolveMediaPath } from "@/lib/media-files";
+import { findSubtitleFilesAsync, lowQualityPath, previewImagePath, resolveMediaPath } from "@/lib/media-files";
 import { getSessionUser } from "@/lib/api-auth";
 import { trashMediaWhere, visibleMediaWhere } from "@/lib/media-visibility";
 import { isFolderReachable, isNetworkPath, STORAGE_OFFLINE_HINT, STORAGE_OFFLINE_MESSAGE } from "@/lib/media-storage";
@@ -111,6 +111,21 @@ export async function GET(req: Request) {
     const isHidden = Boolean(media.isHidden);
     const hasVersion = searchParams.has("v");
     const ifNoneMatch = req.headers.get("if-none-match");
+    const isLowQualityVideo = type === "video" && searchParams.get("q") === "720" && !download;
+    if (
+      type !== "sub" &&
+      type !== "preview" &&
+      !isLowQualityVideo &&
+      storedPath &&
+      (storedPath.startsWith("http://") || storedPath.startsWith("https://"))
+    ) {
+      if (!isSafeExternalRedirect(storedPath)) {
+        return new NextResponse("Invalid redirect target", { status: 400 });
+      }
+      const response = NextResponse.redirect(storedPath);
+      response.headers.set("Cache-Control", isHidden || trashThumb ? PRIVATE_NO_STORE : "public, max-age=3600");
+      return response;
+    }
     const checkAllowed =
       typeof (prisma as { settings?: { findUnique?: unknown } }).settings?.findUnique === "function"
         ? await inspectAllowedMediaPath()
@@ -121,7 +136,7 @@ export async function GET(req: Request) {
       const lang = searchParams.get("lang");
       const imported = /^und-import([1-9]\d*)$/.exec(lang ?? "");
       const saved = imported && await readImportedSubtitle(media.id, Number(imported[1]));
-      const subtitle = saved ? null : findSubtitleFiles(media.filePath).find(s => s.lang === lang);
+      const subtitle = saved ? null : (await findSubtitleFilesAsync(media.filePath)).find(s => s.lang === lang);
       if (!saved && !subtitle) return new NextResponse("Subtitle not found", { status: 404 });
       if (!saved && subtitle && checkAllowed) {
         const checked = await checkAllowed(subtitle.fullPath);
@@ -161,7 +176,7 @@ export async function GET(req: Request) {
 
     // q=720: 미리 만들어 둔 720p 사본 (lib/media-transcode.ts). 없으면 원본으로 바꿔 주지 않는다 —
     // 같은 주소가 중간에 다른 파일을 가리키면 이어 받던 범위(Range)가 어긋나기 때문
-    if (type === "video" && searchParams.get("q") === "720" && !download) {
+    if (isLowQualityVideo) {
       const lowPath = lowQualityPath(targetPath);
       if (checkAllowed && (await checkAllowed(lowPath)).kind !== "available") {
         return new NextResponse("Low quality copy not ready", { status: 404 });
@@ -170,16 +185,6 @@ export async function GET(req: Request) {
       const stat = await fs.promises.stat(lowPath);
       const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;
       return streamFile(req, lowPath, "inline", buildAssetCacheHeaders(isHidden, "media", false, etag), stat.size);
-    }
-
-    // If it's an HTTP URL (like youtube thumb), redirect
-    if (targetPath.startsWith("http://") || targetPath.startsWith("https://")) {
-      if (!isSafeExternalRedirect(targetPath)) {
-        return new NextResponse("Invalid redirect target", { status: 400 });
-      }
-      const response = NextResponse.redirect(targetPath);
-      response.headers.set("Cache-Control", isHidden || trashThumb ? PRIVATE_NO_STORE : "public, max-age=3600");
-      return response;
     }
 
     // Resolve full path

@@ -17,8 +17,45 @@ async function configuredMediaRoots() {
     .filter((v): v is string => Boolean(v?.trim())).map(v => path.resolve(v.trim())))];
 }
 
+const ROOT_REALPATH_TTL_MS = 15_000;
+const ROOT_CACHE_MAX_ENTRIES = 64;
+const rootRealpathCache = new Map<string, { value: string; at: number }>();
+const rootRealpathPending = new Map<string, Promise<string | null>>();
+
+export function invalidateAllowedMediaRootsCache() {
+  rootRealpathCache.clear();
+}
+
+async function resolveRoot(root: string): Promise<string | null> {
+  const key = process.platform === "win32" ? path.resolve(root).toLowerCase() : path.resolve(root);
+  const cached = rootRealpathCache.get(key);
+  if (cached && Date.now() - cached.at < ROOT_REALPATH_TTL_MS) return cached.value;
+
+  const pending = rootRealpathPending.get(key);
+  if (pending) return pending;
+
+  const work = probeFileSystem(fs.promises.realpath(root).catch(() => null))
+    .then(value => {
+      if (value !== null) {
+        rootRealpathCache.delete(key);
+        rootRealpathCache.set(key, { value, at: Date.now() });
+        while (rootRealpathCache.size > ROOT_CACHE_MAX_ENTRIES) {
+          const oldest = rootRealpathCache.keys().next().value;
+          if (oldest === undefined) break;
+          rootRealpathCache.delete(oldest);
+        }
+      }
+      return value;
+    })
+    .finally(() => {
+      rootRealpathPending.delete(key);
+    });
+  rootRealpathPending.set(key, work);
+  return work;
+}
+
 async function resolveRoots(configured: string[]) {
-  const resolved = await Promise.all(configured.map(root => probeFileSystem(fs.promises.realpath(root).catch(() => null))));
+  const resolved = await Promise.all(configured.map(resolveRoot));
   return [...new Set(resolved.filter((root): root is string => root !== null))];
 }
 

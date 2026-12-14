@@ -39,7 +39,7 @@ export default function PersonCollection({ person, close, changed }: {
   const saved = state?.config;
   const searchChanged = saved && changedSearch(saved, draft);
   const dirty = saved ? searchChanged || saved.interval !== draft.interval || saved.limit !== draft.limit ||
-    saved.reviewOnly !== draft.reviewOnly : !!(draft.since || draft.stage || draft.aliases !== undefined || draft.query !== person.name ||
+    saved.reviewOnly !== draft.reviewOnly : !!(draft.since || draft.until || draft.stage || draft.aliases !== undefined || draft.query !== person.name ||
       draft.exclude || draft.format !== "all" || draft.interval !== 6 || draft.limit !== 10 || draft.reviewOnly);
 
   function tryClose() {
@@ -116,7 +116,7 @@ export default function PersonCollection({ person, close, changed }: {
           <div className={styles.scroll}>
             <fieldset disabled={busy}>
               <div className={styles.status}>
-                <strong>{state.running ? "검색 중" : saved?.enabled && !state.quota.available ? "한도 대기" : saved?.enabled ? "수집 중" : saved ? "일시 정지" : "미설정"}</strong>
+                <strong>{state.running ? "검색 중" : saved?.enabled && !state.quota.available && !saved.stage ? "한도 대기" : saved?.enabled ? "수집 중" : saved?.until && state.note.includes("지정 기간 검색 완료") ? "기간 완료" : saved ? "일시 정지" : "미설정"}</strong>
                 <span>누적 등록 {state.registered}개 · 검토 {state.waiting}개</span>
                 <button type="button" className="icon-btn" title="상태 새로고침" aria-label="상태 새로고침" onClick={() => act("status")}><Icon name="refresh" size={16} /></button>
               </div>
@@ -133,22 +133,37 @@ export default function PersonCollection({ person, close, changed }: {
               {state.lastAt && <p>최근 확인 {time(state.lastAt)}</p>}
               {state.nextAt && !state.running && <p>다음 확인 {time(state.nextAt)} (한국 시간)</p>}
               <div className={styles.fields}>
-                <label>기준일
-                  <input className="input-field" type="date" required min="2005-01-01" max={koreanDay()} value={draft.since}
+                <label>검색 시작일
+                  <input className="input-field" type="date" required min="2005-01-01" max={draft.until || koreanDay()} value={draft.since}
                     onChange={e => setDraft({ ...draft, since: e.target.value })} />
                 </label>
+                <label>검색 종료일 (선택)
+                  <input className="input-field" type="date" min={draft.since || "2005-01-01"} max={koreanDay()} value={draft.until ?? ""}
+                    onChange={e => setDraft({ ...draft, until: e.target.value || undefined })} />
+                </label>
+              </div>
+              <div className={styles.status}>
+                <p>{draft.until
+                  ? "시작일 00시부터 종료일 23:59(한국 시간)까지 공개된 영상을 찾은 뒤 완료되면 자동으로 중지합니다."
+                  : "시작일 00시(한국 시간)부터 오늘까지 공개된 영상을 최신순으로 계속 찾습니다. 과거 영상은 여러 번에 걸쳐 확인합니다."}</p>
+                {draft.until && (
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDraft({ ...draft, until: undefined })}>
+                    종료일 지우기
+                  </button>
+                )}
+              </div>
+              <div className={styles.fields}>
                 <label>확인 주기
                   <select className="input-field" value={draft.interval} onChange={e => setDraft({ ...draft, interval: Number(e.target.value) })}>
                     {intervals.map(n => <option key={n} value={n}>{n}시간마다</option>)}
                   </select>
                 </label>
+                <label>수집할 영상 유형
+                  <select className="input-field" value={draft.format} onChange={e => setDraft({ ...draft, format: e.target.value as CollectionFormat })}>
+                    {Object.entries(collectionFormats).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                </label>
               </div>
-              <p>기준일 00시(한국 시간)부터 공개된 영상을 최신순으로 찾습니다. 과거 영상은 여러 번에 걸쳐 확인합니다.</p>
-              <label>수집할 영상 유형
-                <select className="input-field" value={draft.format} onChange={e => setDraft({ ...draft, format: e.target.value as CollectionFormat })}>
-                  {Object.entries(collectionFormats).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-              </label>
               {draft.format !== "all" && <p>선택한 유형으로 확인된 영상만 검토하거나 등록합니다.</p>}
               <div className={styles.broadcast}>
                 <label>
@@ -219,7 +234,7 @@ export default function PersonCollection({ person, close, changed }: {
               <p>일반 보관함에 YouTube 링크로 추가합니다. 한도를 넘는 영상은 검토 목록으로 보냅니다.</p>
               {searchChanged && <p role="alert">검색 조건을 저장하면 미검토 후보를 초기화하고 기준일부터 다시 찾습니다. 등록한 영상과 제외 기록은 유지됩니다.</p>}
               {saved && <div className={styles.status}>
-                <button type="button" className="btn btn-secondary btn-sm" disabled={state.running || !saved.enabled || !!dirty || !state.configured || !state.quota.available}
+                <button type="button" className="btn btn-secondary btn-sm" disabled={state.running || !saved.enabled || !!dirty || (!state.configured && !saved.stage) || (!state.quota.available && !saved.stage)}
                   onClick={() => act("run")}>저장된 조건으로 지금 확인</button>
                 <button type="button" className="btn btn-secondary btn-sm"
                   disabled={!saved.enabled && draft.stage?.shows.length === 0}

@@ -13,7 +13,7 @@ import { getThumbnailSrc } from "@/lib/media-url";
 import { getExternalPlaybackInfo, getLinkConversionPlayback } from "@/lib/external-media";
 import { type SearchParamsRecord } from "@/lib/media-filter";
 import { listImportedSubtitleNumbers } from "@/lib/imported-subtitles";
-import { findSubtitleFiles, resolveMediaPath } from "@/lib/media-files";
+import { findSubtitleFilesAsync, resolveMediaPath } from "@/lib/media-files";
 import { getUserMediaState, resumePosition, watchState, type UserMediaState } from "@/lib/library-data";
 import { loadPlayQueueWindow, type QueueNeighbor } from "@/lib/play-queue";
 import { formatDuration, formatResolution, formatMediaDate } from "@/lib/format-media";
@@ -197,12 +197,14 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
     );
   }
 
-  const [userState, context, markers, outfits, lowQualityReady] = await Promise.all([
+  const [userState, context, markers, outfits, lowQualityReady, legacySubtitleFiles, importedSubtitles] = await Promise.all([
     getUserMediaState(user?.id ?? null),
     loadPlayQueueWindow({ currentId: id, query, user }),
     getMarkers(media.id),
     getOutfits(media.id),
     fileExists ? hasLowQualityAsync(media.filePath) : Promise.resolve(false),
+    fileExists ? findSubtitleFilesAsync(media.filePath) : Promise.resolve([]),
+    (fileExists || externalInfo?.kind === "direct-video") ? listImportedSubtitleNumbers(media.id) : Promise.resolve([]),
   ]);
   const resolvedCandidates = await getTargetedCandidates(media, userState, user);
   const { prevMedia, nextMedia, listQuery } = context;
@@ -229,17 +231,16 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
 
   const thumb = getThumbnailSrc(media.id, media.thumbnailPath);
   // 자동 번역 자막(-auto)은 플레이어가 만들어지는 대로 따로 받아 넣으므로 파일 트랙에서는 뺀다 (components/useAutoSubtitles.ts)
-  const legacySubtitles = fileExists
-    ? findSubtitleFiles(media.filePath).filter(s => !s.lang.toLowerCase().endsWith("-auto")).map(s => ({
-        lang: s.lang,
-        label: s.label,
-        src: `/api/stream?id=${media.id}&type=sub&lang=${encodeURIComponent(s.lang)}`,
-      }))
-    : [];
+  const legacySubtitles = legacySubtitleFiles
+    .filter(s => !s.lang.toLowerCase().endsWith("-auto"))
+    .map(s => ({
+      lang: s.lang,
+      label: s.label,
+      src: `/api/stream?id=${media.id}&type=sub&lang=${encodeURIComponent(s.lang)}`,
+    }));
   const duration = formatDuration(media.durationSec);
   const resolution = formatResolution(media.height);
   const recordedDate = formatMediaDate(media.recordedAt);
-  const importedSubtitles = (fileExists || externalInfo?.kind === "direct-video") ? await listImportedSubtitleNumbers(media.id) : [];
   const subtitles = new Map(legacySubtitles.map(track => [track.lang, track]));
   for (const number of importedSubtitles) {
     const lang = `und-import${number}`;

@@ -1,4 +1,5 @@
 import { featuredMusic } from "./featured-caption";
+import { personImageSrc } from "./media-url";
 
 export const MINDMAP_WIDTH = 1200;
 export const MINDMAP_HEIGHT = 820;
@@ -518,7 +519,7 @@ export function buildMindmapOverview(
         id: pid,
         name: pname,
         count: 0,
-        photo: item.person?.profileImage ?? null,
+        photo: item.person ? personImageSrc(item.person) : null,
         coverId: item.thumbnailPath ? item.id : undefined,
         coverPath: item.thumbnailPath ?? null,
         hasNew: item.hasNew,
@@ -528,8 +529,8 @@ export function buildMindmapOverview(
       bucketMap.set(pid, bucket);
     }
 
-    if (!bucket.photo && item.person?.profileImage) {
-      bucket.photo = item.person.profileImage;
+    if (!bucket.photo && item.person) {
+      bucket.photo = personImageSrc(item.person);
     }
     if (!bucket.coverPath && item.thumbnailPath) {
       bucket.coverId = item.id;
@@ -844,14 +845,14 @@ export function buildMindmapDrilldown(
         name: v.person.name,
         score: 0,
         count: 0,
-        photo: v.person.profileImage ?? null,
+        photo: personImageSrc(v.person),
         coverId: v.thumbnailPath ? v.id : undefined,
         coverPath: v.thumbnailPath ?? null,
       };
       peerBuckets.set(v.person.id, bucket);
     }
-    if (!bucket.photo && v.person.profileImage) {
-      bucket.photo = v.person.profileImage;
+    if (!bucket.photo) {
+      bucket.photo = personImageSrc(v.person);
     }
     bucket.count++;
     for (const t of v.tags) {

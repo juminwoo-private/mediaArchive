@@ -1,17 +1,39 @@
 import { observeWork } from "@/lib/background-work";
 import path from "node:path";
 import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
 import { forbidden, getSessionUser, isAdmin } from "@/lib/api-auth";
-import { relocateMediaPaths } from "@/lib/media-relocate";
+import { findRelocatableSources, relocateMediaPaths } from "@/lib/media-relocate";
 import { isAllowedMediaPath } from "@/lib/allowed-paths";
+import { networkShareRoot } from "@/lib/media-file-state";
+import { isNetworkPath } from "@/lib/media-storage";
 
 export const dynamic = "force-dynamic";
 
 const isDriveRootPath = (resolved: string) => {
+  if (isNetworkPath(resolved)) return networkShareRoot(resolved) === null;
   const normalized = resolved.replace(/[\\/]+$/, "");
   const root = path.parse(resolved).root.replace(/[\\/]+$/, "");
   return normalized.toLowerCase() === root.toLowerCase();
 };
+
+/** 현재 저장 경로(`DOWNLOAD_PATH`)와 다른 이전 경로를 가리키는 미디어 소스 목록을 조회한다 */
+export async function GET() {
+  const user = await getSessionUser();
+  if (!user || !isAdmin(user)) return forbidden("관리자만 영상 경로를 확인할 수 있습니다");
+  try {
+    const setting = await prisma.settings.findUnique({ where: { key: "DOWNLOAD_PATH" } });
+    const to = setting?.value?.trim() || "";
+    if (!to) {
+      return NextResponse.json({ to: "", sources: [] }, { headers: { "Cache-Control": "private, no-store" } });
+    }
+    const sources = await findRelocatableSources(to, user);
+    return NextResponse.json({ to, sources }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch (error) {
+    console.error("[api/library/relocate GET]", error);
+    return NextResponse.json({ error: "이전 저장 경로를 확인하지 못했습니다." }, { status: 500 });
+  }
+}
 
 /** 이전 저장 경로의 영상 경로를 새 경로로 바꾼다 { from, to, apply } — apply가 false면 바꿀 개수만 알려 준다 */
 export async function POST(req: Request) {

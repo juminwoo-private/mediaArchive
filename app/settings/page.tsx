@@ -17,6 +17,7 @@ import { refreshDownloads } from "@/lib/use-downloads";
 
 type SaveMessage = { type: "success" | "error"; text: string };
 type RelocateOffer = { from: string; to: string; count: number; found: number; skipped: number; skippedThumbnails: number };
+type RelocateSource = { from: string; count: number };
 
 export default function SettingsPage() {
   const session = useSession();
@@ -25,11 +26,16 @@ export default function SettingsPage() {
   const [downloadPath, setDownloadPath] = useState("");
   const [savedPath, setSavedPath] = useState("");
   const [relocate, setRelocate] = useState<RelocateOffer | null>(null);
+  const [relocateScan, setRelocateScan] = useState<{ target: string; sources: RelocateSource[] } | null>(null);
+  const [checkingFrom, setCheckingFrom] = useState<string | null>(null);
+  const [manualFrom, setManualFrom] = useState("");
   const [relocating, setRelocating] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<SaveMessage | null>(null);
   const [storageRevision, setStorageRevision] = useState(0);
+
+  const relocateSources = savedPath.trim() && relocateScan?.target === savedPath.trim() ? relocateScan.sources : [];
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -42,6 +48,62 @@ export default function SettingsPage() {
       .catch(console.error)
       .finally(() => setLoaded(true));
   }, [isAdmin]);
+
+  useEffect(() => {
+    const target = savedPath.trim();
+    if (!isAdmin || !target) return;
+    const controller = new AbortController();
+    fetch("/api/library/relocate", { cache: "no-store", signal: controller.signal })
+      .then(async res => {
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (!controller.signal.aborted && Array.isArray(data?.sources)) {
+          setRelocateScan({ target, sources: data.sources });
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [isAdmin, savedPath, session?.secretMode, storageRevision]);
+
+  const checkRelocate = async (from: string, to: string, reportEmpty = true) => {
+    const cleanFrom = from.trim();
+    const cleanTo = to.trim();
+    if (!cleanFrom || !cleanTo) return;
+    setCheckingFrom(cleanFrom);
+    setMessage(null);
+    try {
+      const check = await fetch("/api/library/relocate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ from: cleanFrom, to: cleanTo, apply: false }),
+      });
+      const found = await check.json().catch(() => null);
+      if (!check.ok) {
+        setRelocate(null);
+        setMessage({ type: "error", text: found?.error || "이전 경로를 확인하지 못했습니다." });
+        return;
+      }
+      if (found?.count) {
+        setRelocate({
+          from: cleanFrom,
+          to: cleanTo,
+          count: found.count,
+          found: found.found,
+          skipped: found.skipped,
+          skippedThumbnails: found.skippedThumbnails,
+        });
+      } else {
+        setRelocate(null);
+        if (reportEmpty) {
+          setMessage({ type: "error", text: `이전 경로 ${cleanFrom}을(를) 가리키는 영상이 없습니다.` });
+        }
+      }
+    } catch {
+      setMessage({ type: "error", text: "이전 경로를 확인하는 중 오류가 발생했습니다." });
+    } finally {
+      setCheckingFrom(null);
+    }
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -60,9 +122,7 @@ export default function SettingsPage() {
         setRelocate(null);
         // 저장 경로를 바꿨으면 옛 경로를 가리키는 영상이 있는지 세어 바꿀지 묻는다 (NAS 주소 변경 등)
         if (from && to && from.toLowerCase() !== to.toLowerCase()) {
-          const check = await fetch("/api/library/relocate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from, to, apply: false }) });
-          const found = await check.json().catch(() => null);
-          if (check.ok && found?.count) setRelocate({ from, to, count: found.count, found: found.found, skipped: found.skipped, skippedThumbnails: found.skippedThumbnails });
+          await checkRelocate(from, to, false);
         }
       } else {
         const data = await res.json().catch(() => null);
@@ -149,21 +209,73 @@ export default function SettingsPage() {
               <div className="alert-body">{message.text}</div>
             </div>
           )}
-          {relocate && (
-            <div className="alert alert-warning" role="status">
-              <Icon name="alertCircle" size={18} />
-              <div className="alert-body">
-                <p>이전 저장 경로 <code>{relocate.from}</code>를 가리키는 영상이 {relocate.count}개 있습니다.</p>
-                <p>새 위치에서 확인 {relocate.found}개 · 확인 보류 {relocate.skipped}개{relocate.skippedThumbnails > 0 && ` · 확인 보류 썸네일 ${relocate.skippedThumbnails}개`}</p>
-                <div className="btn-group">
-                  {relocate.found > 0 && <button type="button" className="btn btn-primary btn-sm" disabled={relocating} onClick={applyRelocate}>
-                    {relocating ? "다시 확인 중…" : `확인된 ${relocate.found}개 경로 바꾸기`}
-                  </button>}
-                  <button type="button" className="btn btn-ghost btn-sm" disabled={relocating} onClick={() => setRelocate(null)}>닫기</button>
+          <div id="settings-relocate" className="stack">
+            {savedPath.trim() && relocateSources.length > 0 && !relocate && (
+              <div className="alert alert-warning" role="status">
+                <Icon name="alertCircle" size={18} />
+                <div className="alert-body stack">
+                  <p>현재 저장 경로와 다른 이전 경로를 가리키는 영상이 있습니다. NAS 주소(IP)나 폴더가 바뀌었다면 아래에서 확인 후 일괄 변경하세요.</p>
+                  <ul className="stack">
+                    {relocateSources.map(source => (
+                      <li key={source.from} className="btn-group" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+                        <span><code>{source.from}</code> · {source.count}개</span>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={checkingFrom !== null || relocating}
+                          onClick={() => void checkRelocate(source.from, savedPath)}
+                        >
+                          {checkingFrom === source.from ? "확인 중…" : "새 위치에서 확인"}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               </div>
-            </div>
-          )}
+            )}
+            {relocate && (
+              <div className="alert alert-warning" role="status">
+                <Icon name="alertCircle" size={18} />
+                <div className="alert-body">
+                  <p>이전 저장 경로 <code>{relocate.from}</code>를 가리키는 영상이 {relocate.count}개 있습니다.</p>
+                  <p>새 위치에서 확인 {relocate.found}개 · 확인 보류 {relocate.skipped}개{relocate.skippedThumbnails > 0 && ` · 확인 보류 썸네일 ${relocate.skippedThumbnails}개`}</p>
+                  <div className="btn-group">
+                    {relocate.found > 0 && <button type="button" className="btn btn-primary btn-sm" disabled={relocating} onClick={applyRelocate}>
+                      {relocating ? "다시 확인 중…" : `확인된 ${relocate.found}개 경로 바꾸기`}
+                    </button>}
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={relocating} onClick={() => setRelocate(null)}>닫기</button>
+                  </div>
+                </div>
+              </div>
+            )}
+            {savedPath.trim() && (
+              <details>
+                <summary className="field-hint" style={{ cursor: "pointer" }}>다른 이전 경로 직접 입력</summary>
+                <div className="stack" style={{ marginTop: "0.5rem" }}>
+                  <div className="btn-group" style={{ alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+                    <input
+                      type="text"
+                      className="input-field"
+                      style={{ flex: "1 1 16rem" }}
+                      placeholder={String.raw`\\이전NAS\공유폴더`}
+                      value={manualFrom}
+                      onChange={e => setManualFrom(e.target.value)}
+                      disabled={checkingFrom !== null || relocating}
+                      aria-label="이전 저장 경로"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={!manualFrom.trim() || checkingFrom !== null || relocating}
+                      onClick={() => void checkRelocate(manualFrom, savedPath)}
+                    >
+                      {checkingFrom === manualFrom.trim() && manualFrom.trim() ? "확인 중…" : "새 위치에서 확인"}
+                    </button>
+                  </div>
+                </div>
+              </details>
+            )}
+          </div>
           <label className="field"><span><input type="checkbox" checked={registrationOpen} onChange={e => setRegistrationOpen(e.target.checked)} /> 새 회원가입 허용</span><span className="field-hint">꺼도 기존 계정은 계속 로그인할 수 있습니다.</span></label>
         </div>
 

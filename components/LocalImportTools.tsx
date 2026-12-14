@@ -93,7 +93,7 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
         </form>
         {notice && <p className={`alert ${notice.error ? "alert-warning" : "alert-success"}`} role={notice.error ? "alert" : "status"} style={{ whiteSpace: "pre-line" }}>{notice.text}</p>}
         {scan && <>
-          {scan.unavailable > 0 && <p className="alert alert-warning" role="status">이전 저장소에 연결할 수 없어 영상 {scan.unavailable}개의 원본을 확인하지 못했습니다. 연결을 확인한 뒤 다시 검사하세요.</p>}
+          {scan.unavailable > 0 && <p className="alert alert-warning" role="status">이전 저장소에 연결할 수 없어 영상 {scan.unavailable}개의 원본을 확인하지 못했습니다. 연결을 확인한 뒤 다시 검사하세요. NAS 주소(IP)나 저장 폴더가 바뀌었다면 <a href="#settings-relocate">위 저장 경로의 기존 영상 경로 일괄 변경</a>을 사용하세요.</p>}
           {incomplete && <p className="field-hint" role="status">
             {scan.truncated && "최대 1,000개 폴더·파일을 검사했습니다. 하위 폴더를 나눠 확인할 수 있습니다. "}
             {scan.unreadableFolders > 0 && `하위 폴더 ${scan.unreadableFolders}개를 읽지 못했습니다. `}

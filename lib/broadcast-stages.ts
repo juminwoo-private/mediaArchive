@@ -45,15 +45,64 @@ export function possibleShows(filter: StageFilter, title: string) {
   });
 }
 
-export async function matchBroadcasts(filter: StageFilter, videos: YouTubeVideo[]) {
-  const found = new Map<string, string>();
+export type BroadcastChannelTarget = {
+  key: string;
+  url: string;
+  handle?: string;
+  channelId?: string;
+  shows: ShowId[];
+};
+
+export function broadcastChannelTargets(shows: readonly ShowId[]): BroadcastChannelTarget[] {
+  const byKey = new Map<string, BroadcastChannelTarget>();
+  for (const show of shows) {
+    const program = programs[show];
+    if ("handle" in program) {
+      const key = `handle:${program.handle}`;
+      const existing = byKey.get(key);
+      if (existing) {
+        if (!existing.shows.includes(show)) existing.shows.push(show);
+      } else {
+        byKey.set(key, {
+          key,
+          url: `https://www.youtube.com/@${program.handle}`,
+          handle: program.handle,
+          shows: [show],
+        });
+      }
+    } else {
+      for (const channelId of program.channels) {
+        const key = `channel:${channelId}`;
+        const existing = byKey.get(key);
+        if (existing) {
+          if (!existing.shows.includes(show)) existing.shows.push(show);
+        } else {
+          byKey.set(key, {
+            key,
+            url: `https://www.youtube.com/channel/${channelId}`,
+            channelId,
+            shows: [show],
+          });
+        }
+      }
+    }
+  }
+  return [...byKey.values()];
+}
+
+type PossibleStageMatch = { id: string; channelId?: string; handle?: string; shows: ShowId[]; song: string };
+
+function findPossibleBroadcastMatches(
+  filter: StageFilter,
+  videos: { id: string; title: string; channelId?: string; handle?: string }[],
+): PossibleStageMatch[] {
   const tracks = trackNames(filter.tracks).map(song => ({ song, key: tokens(song).join("") }))
     .filter(track => track.key).sort((a, b) => b.key.length - a.key.length);
-  const possible = videos.flatMap(({ id, snippet: { channelId, title } }) => {
-    if (!channelId) return [];
+  return videos.flatMap(({ id, title, channelId, handle }) => {
+    if (!channelId && !handle) return [];
     const shows = possibleShows(filter, title);
     if (!shows.length) return [];
-    if (!tracks.length) return [{ id, channelId, shows, song: "" }];
+    if (!tracks.length) return [{ id, channelId, handle, shows, song: "" }];
     // Compare whole words so "I AM" does not match "IAMX" or an artist's name.
     const words = tokens(title);
     const track = tracks.find(({ key }) => words.some((_, start) => {
@@ -61,10 +110,45 @@ export async function matchBroadcasts(filter: StageFilter, videos: YouTubeVideo[
       for (let i = start; i < words.length && chunk.length < key.length; i++) chunk += words[i];
       return chunk === key;
     }));
-    return track ? [{ id, channelId, shows, song: track.song }] : [];
+    return track ? [{ id, channelId, handle, shows, song: track.song }] : [];
   });
-  if (!possible.length) return found;
-  const ids = new Set(possible.filter(row => row.shows.some(show => "handle" in programs[show])).map(row => row.channelId));
+}
+
+function resolveBroadcastMatches(possible: PossibleStageMatch[], handles: Map<string, string>): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const row of possible) {
+    const rowHandle = row.handle?.replace(/^@/, "").toLowerCase() ?? (row.channelId ? handles.get(row.channelId) : undefined);
+    const program = row.shows.find(show => {
+      const entry = programs[show];
+      return "channels" in entry
+        ? Boolean(row.channelId && entry.channels.includes(row.channelId))
+        : Boolean(rowHandle && entry.handle === rowHandle);
+    });
+    if (program) found.set(row.id, row.song ? musicShows[program] + " · " + row.song : musicShows[program]);
+  }
+  return found;
+}
+
+export function matchBroadcastsOffline(
+  filter: StageFilter,
+  videos: { id: string; title: string; channelId?: string; handle?: string }[],
+): Map<string, string> {
+  const possible = findPossibleBroadcastMatches(filter, videos);
+  if (!possible.length) return new Map();
+  return resolveBroadcastMatches(possible, new Map());
+}
+
+export async function matchBroadcasts(filter: StageFilter, videos: YouTubeVideo[]) {
+  const possible = findPossibleBroadcastMatches(
+    filter,
+    videos.map(v => ({ id: v.id, title: v.snippet.title, channelId: v.snippet.channelId })),
+  );
+  if (!possible.length) return new Map<string, string>();
+  const ids = new Set(
+    possible
+      .filter(row => row.channelId && row.shows.some(show => "handle" in programs[show]))
+      .map(row => row.channelId!),
+  );
   const handles = new Map<string, string>();
   if (ids.size) {
     const channels = await youtubeRequest<{ items?: { id: string; snippet: { customUrl?: string } }[] }>("channels", {
@@ -75,12 +159,5 @@ export async function matchBroadcasts(filter: StageFilter, videos: YouTubeVideo[
       if (handle) handles.set(channel.id, handle.replace(/^@/, "").toLowerCase());
     }
   }
-  for (const row of possible) {
-    const program = row.shows.find(show => {
-      const entry = programs[show];
-      return "channels" in entry ? entry.channels.includes(row.channelId) : entry.handle === handles.get(row.channelId);
-    });
-    if (program) found.set(row.id, row.song ? musicShows[program] + " · " + row.song : musicShows[program]);
-  }
-  return found;
+  return resolveBroadcastMatches(possible, handles);
 }

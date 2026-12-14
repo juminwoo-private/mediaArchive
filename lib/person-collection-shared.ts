@@ -28,6 +28,7 @@ export type CollectionConfig = {
   stage?: StageFilter;
   format: CollectionFormat;
   since: string;
+  until?: string;
   query: string;
   aliases?: string;
   exclude: string;
@@ -69,15 +70,27 @@ export type CollectionStatus = {
 
 export const koreanDay = (time = Date.now()) => new Date(time + 9 * 3600_000).toISOString().slice(0, 10);
 export const startOfDay = (date: string) => Date.parse(date + "T00:00:00+09:00");
+export const endOfDay = (date: string) => startOfDay(date) + 24 * 3600_000;
 export const intervals = [6, 12, 24];
 
 export function parseCollectionConfig(input: unknown): CollectionConfig {
   const data = input as Partial<CollectionConfig> | null;
   const since = data?.since;
+  const today = koreanDay();
   if (!since || typeof since !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(since) ||
       !Number.isFinite(startOfDay(since)) || koreanDay(startOfDay(since)) !== since ||
-      since < "2005-01-01" || since > koreanDay()) {
+      since < "2005-01-01" || since > today) {
     throw new Error("기준일은 2005년 1월 1일부터 오늘 사이의 날짜로 입력해 주세요.");
+  }
+  const rawUntil = data?.until;
+  let until: string | undefined;
+  if (rawUntil !== undefined && rawUntil !== null && rawUntil !== "") {
+    if (typeof rawUntil !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(rawUntil) ||
+        !Number.isFinite(startOfDay(rawUntil)) || koreanDay(startOfDay(rawUntil)) !== rawUntil ||
+        rawUntil < since || rawUntil > today) {
+      throw new Error("종료일은 시작일 이후부터 오늘 사이의 날짜로 입력해 주세요.");
+    }
+    until = rawUntil;
   }
   if (typeof data.query !== "string" || typeof data.exclude !== "string" ||
       data.query.length > 100 || data.exclude.length > 200 || /[\x00-\x1f]/.test(data.query + data.exclude)) {
@@ -93,7 +106,7 @@ export function parseCollectionConfig(input: unknown): CollectionConfig {
   }
   const format = data.format === undefined ? "all" : data.format;
   if (format !== "all" && format !== "video" && format !== "shorts") throw new Error("영상 유형을 선택해 주세요.");
-  const config: CollectionConfig = { format, since, query, exclude: data.exclude.trim(), interval, limit, enabled, reviewOnly };
+  const config: CollectionConfig = { format, since, ...(until ? { until } : {}), query, exclude: data.exclude.trim(), interval, limit, enabled, reviewOnly };
   if (data.aliases !== undefined) {
     if (typeof data.aliases !== "string" || data.aliases.length > 200 || /[\x00-\x1f|"]/.test(data.aliases)) {
       throw new Error("검색 별칭은 쉼표로 구분해 200자 이내로 입력해 주세요.");
@@ -126,7 +139,8 @@ export function parseCollectionConfig(input: unknown): CollectionConfig {
 }
 
 export function searchChanged(prev: CollectionConfig, next: CollectionConfig) {
-  return prev.since !== next.since || prev.query !== next.query || prev.aliases !== next.aliases || prev.exclude !== next.exclude ||
+  return prev.since !== next.since || (prev.until ?? "") !== (next.until ?? "") ||
+    prev.query !== next.query || prev.aliases !== next.aliases || prev.exclude !== next.exclude ||
     (prev.format ?? "all") !== (next.format ?? "all") ||
     prev.stage?.tracks !== next.stage?.tracks || prev.stage?.shows.join() !== next.stage?.shows.join();
 }

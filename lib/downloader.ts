@@ -54,12 +54,25 @@ export class DownloadCanceledError extends Error {
 
 // ── binary helpers ───────────────────────────────────────────────────────────
 
-function findYtDlp(): string {
+export function findYtDlp(): string {
   // Prefer bundled yt-dlp.exe next to server.js (standalone package)
   const bundled = path.join(/* turbopackIgnore: true */ process.cwd(), "yt-dlp.exe");
   if (fs.existsSync(/* turbopackIgnore: true */ bundled)) {
     console.log("[downloader] yt-dlp bundled:", bundled);
     return bundled;
+  }
+  if (process.platform === "win32" && process.env.LOCALAPPDATA) {
+    const wingetRoot = path.join(/* turbopackIgnore: true */ process.env.LOCALAPPDATA, "Microsoft", "WinGet");
+    const linkExe = path.join(/* turbopackIgnore: true */ wingetRoot, "Links", "yt-dlp.exe");
+    if (fs.existsSync(/* turbopackIgnore: true */ linkExe)) return linkExe;
+    try {
+      const packagesDir = path.join(/* turbopackIgnore: true */ wingetRoot, "Packages");
+      for (const entry of fs.readdirSync(/* turbopackIgnore: true */ packagesDir)) {
+        if (!entry.startsWith("yt-dlp")) continue;
+        const pkgExe = path.join(/* turbopackIgnore: true */ packagesDir, entry, "yt-dlp.exe");
+        if (fs.existsSync(/* turbopackIgnore: true */ pkgExe)) return pkgExe;
+      }
+    } catch {}
   }
   return "yt-dlp";
 }

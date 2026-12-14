@@ -196,6 +196,7 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
       {canEdit && (
         <Link
           href={`/edit/${media.id}`}
+          prefetch={false}
           className="glass-icon-btn media-card-edit"
           aria-label={`${media.title} 수정`}
           title="수정 / 삭제"
@@ -256,6 +257,7 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
       {/* 썸네일 링크는 제목 링크와 목적지가 같으므로 탭 순서에서 제외 */}
       <Link
         href={playHref}
+        prefetch={false}
         className={`media-card-thumb${portrait ? " is-portrait" : ""}${selectMode ? "" : ` ${styles.detailTriggerThumb}`}`}
         tabIndex={-1}
         aria-hidden="true"
@@ -324,7 +326,7 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
 
       <div className="media-card-body">
         <div className={styles.titleRow}>
-          <Link href={playHref} className="media-card-title-link" onClick={handleSelectClick}>
+          <Link href={playHref} prefetch={false} className="media-card-title-link" onClick={handleSelectClick}>
             <h3 className="media-card-title" title={media.title}>{cardTitle}</h3>
           </Link>
           {!selectMode && (
@@ -346,7 +348,7 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
         {!compact && stageSub && <p className={styles.stageSub} title={stageSub}>{stageSub}</p>}
         <span className="media-card-person">
           {media.person?.id && !selectMode ? (
-            <Link href={`/persons/${media.person.id}`} className="media-card-person-link" title={`${personName} 인물 페이지`}>
+            <Link href={`/persons/${media.person.id}`} prefetch={false} className="media-card-person-link" title={`${personName} 인물 페이지`}>
               <PersonAvatar person={media.person} className="avatar avatar-xs" />
               <span className="media-card-person-name">{personName}</span>
             </Link>

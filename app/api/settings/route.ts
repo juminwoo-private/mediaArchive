@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import path from "node:path";
 import { getSessionUser, forbidden } from "@/lib/api-auth";
+import { invalidateAllowedMediaRootsCache } from "@/lib/allowed-paths";
 import { isNetworkPath, writableFolderProblem } from "@/lib/media-storage";
 
 export const dynamic = "force-dynamic";
@@ -53,6 +54,7 @@ export async function POST(req: Request) {
         });
       }
     }
+    if (body.DOWNLOAD_PATH !== undefined) invalidateAllowedMediaRootsCache();
     return NextResponse.json({ success: true });
   } catch (error: unknown) {
     console.error("[settings POST]", error);

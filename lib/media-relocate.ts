@@ -3,11 +3,14 @@
 import path from "path";
 import { prisma } from "@/lib/prisma";
 import { createLibraryBackup } from "@/lib/library-backups";
-import { inspectInBatches, mediaFileInspector } from "@/lib/media-file-state";
+import { inspectInBatches, mediaFileInspector, networkShareRoot } from "@/lib/media-file-state";
+import { isNetworkPath } from "@/lib/media-storage";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import type { SessionUser } from "@/lib/api-auth";
 
 const normalize = (value: string) => path.normalize(value.trim().replace(/[\\/]/g, path.sep)).replace(/[\\/]+$/, "");
+const isRelocatableStoredPath = (value: string | null): value is string =>
+  Boolean(value && !/^https?:\/\//i.test(value) && !value.startsWith("/media/") && path.isAbsolute(value.trim()));
 
 /** stored가 from 폴더 안이면 to 폴더 기준 경로, 아니면 null. 대소문자는 무시하고 폴더 경계에서만 맞춘다(media ≠ media2) */
 export function relocatePath(stored: string | null, from: string, to: string): string | null {
@@ -57,4 +60,46 @@ export async function relocateMediaPaths(from: string, to: string, apply: boolea
   })));
   const count = updated.reduce((sum, result) => sum + result.count, 0);
   return { count, skipped: candidates.length - count, skippedThumbnails, backup: backup.name };
+}
+
+/** 현재 저장 경로(`to`) 바깥의 절대 경로를 가리키는 미디어의 이전 루트 폴더 목록을 DB에서 찾아 개수를 센다 */
+export async function findRelocatableSources(to: string, user?: SessionUser | null): Promise<{ from: string; count: number }[]> {
+  const targetRoot = normalize(to);
+  if (!targetRoot) return [];
+  const targetKey = targetRoot.toLowerCase();
+
+  const medias = await prisma.media.findMany({
+    ...(user ? { where: { deletedAt: null, AND: visibleMediaWhere(user) } } : {}),
+    select: { id: true, filePath: true, thumbnailPath: true },
+  });
+
+  const groups = new Map<string, { from: string; ids: Set<string> }>();
+  for (const media of medias) {
+    for (const stored of [media.filePath, media.thumbnailPath]) {
+      if (!isRelocatableStoredPath(stored)) continue;
+      if (relocatePath(stored, targetRoot, targetRoot) !== null || normalize(stored).toLowerCase() === targetKey) continue;
+
+      let source: string | null;
+      if (isNetworkPath(stored)) {
+        const share = networkShareRoot(stored);
+        source = share ? normalize(share) : null;
+      } else {
+        const dir = normalize(path.dirname(stored));
+        const driveRoot = path.parse(dir).root.replace(/[\\/]+$/, "");
+        source = dir.toLowerCase() === driveRoot.toLowerCase() ? null : dir;
+      }
+      if (!source) continue;
+
+      const key = source.toLowerCase();
+      if (key === targetKey) continue;
+
+      const existing = groups.get(key);
+      if (existing) existing.ids.add(media.id);
+      else groups.set(key, { from: source, ids: new Set([media.id]) });
+    }
+  }
+
+  return Array.from(groups.values(), ({ from, ids }) => ({ from, count: ids.size }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 20);
 }

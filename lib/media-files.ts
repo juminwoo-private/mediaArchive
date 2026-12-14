@@ -22,17 +22,12 @@ export interface SubtitleFile {
   fullPath: string;
 }
 
-/** 영상 파일과 같은 이름으로 저장된 자막(`영상이름.ko.vtt`)을 찾는다 */
-export function findSubtitleFiles(videoPath: string, directoryEntries?: Map<string, string[]>): SubtitleFile[] {
-  if (!videoPath.trim()) return [];
-  const fullPath = resolveMediaPath(videoPath);
-  const dir = path.dirname(fullPath);
-  const base = path.basename(fullPath, path.extname(fullPath));
-  let entries = directoryEntries?.get(dir);
-  if (!entries) {
-    entries = fs.existsSync(/* turbopackIgnore: true */ dir) ? fs.readdirSync(/* turbopackIgnore: true */ dir) : [];
-    directoryEntries?.set(dir, entries);
-  }
+const SUBTITLE_DIR_CACHE_TTL_MS = 15_000;
+const SUBTITLE_DIR_CACHE_MAX_ENTRIES = 64;
+const subtitleDirCache = new Map<string, { entries: string[]; at: number }>();
+const subtitleDirPending = new Map<string, Promise<string[]>>();
+
+function matchSubtitleEntries(dir: string, base: string, entries: string[]): SubtitleFile[] {
   const prefix = `${process.platform === "win32" ? base.toLowerCase() : base}.`;
   return entries
     .filter(name => (process.platform === "win32" ? name.toLowerCase() : name).startsWith(prefix) && name.slice(base.length).match(SUBTITLE_FILE)?.index === 0)
@@ -44,6 +39,58 @@ export function findSubtitleFiles(videoPath: string, directoryEntries?: Map<stri
       const imported = lang.match(/^und-import(\d+)$/i);
       return { lang, label: imported ? `불러온 자막 ${imported[1]}` : (LANGUAGE_LABELS[baseLang] ?? lang) + auto, fullPath: path.join(/* turbopackIgnore: true */ dir, name) };
     });
+}
+
+async function readSubtitleDirEntries(dir: string): Promise<string[]> {
+  const key = process.platform === "win32" ? path.resolve(dir).toLowerCase() : path.resolve(dir);
+  const cached = subtitleDirCache.get(key);
+  if (cached && Date.now() - cached.at < SUBTITLE_DIR_CACHE_TTL_MS) return cached.entries;
+
+  const pending = subtitleDirPending.get(key);
+  if (pending) return pending;
+
+  const work = fs.promises
+    .readdir(/* turbopackIgnore: true */ dir)
+    .then(entries => {
+      subtitleDirCache.delete(key);
+      subtitleDirCache.set(key, { entries, at: Date.now() });
+      while (subtitleDirCache.size > SUBTITLE_DIR_CACHE_MAX_ENTRIES) {
+        const oldest = subtitleDirCache.keys().next().value;
+        if (oldest === undefined) break;
+        subtitleDirCache.delete(oldest);
+      }
+      return entries;
+    })
+    .catch(() => [] as string[])
+    .finally(() => {
+      subtitleDirPending.delete(key);
+    });
+  subtitleDirPending.set(key, work);
+  return work;
+}
+
+/** 영상 파일과 같은 이름으로 저장된 자막(`영상이름.ko.vtt`)을 찾는다 */
+export function findSubtitleFiles(videoPath: string, directoryEntries?: Map<string, string[]>): SubtitleFile[] {
+  if (!videoPath.trim()) return [];
+  const fullPath = resolveMediaPath(videoPath);
+  const dir = path.dirname(fullPath);
+  const base = path.basename(fullPath, path.extname(fullPath));
+  let entries = directoryEntries?.get(dir);
+  if (!entries) {
+    entries = fs.existsSync(/* turbopackIgnore: true */ dir) ? fs.readdirSync(/* turbopackIgnore: true */ dir) : [];
+    directoryEntries?.set(dir, entries);
+  }
+  return matchSubtitleEntries(dir, base, entries);
+}
+
+/** 비동기 + 짧은 디렉터리 캐시로 자막 파일을 찾는다 (NAS 동기 I/O 차단 방지) */
+export async function findSubtitleFilesAsync(videoPath: string): Promise<SubtitleFile[]> {
+  if (!videoPath.trim()) return [];
+  const fullPath = resolveMediaPath(videoPath);
+  const dir = path.dirname(fullPath);
+  const base = path.basename(fullPath, path.extname(fullPath));
+  const entries = await readSubtitleDirEntries(dir);
+  return matchSubtitleEntries(dir, base, entries);
 }
 
 function removeFile(fullPath: string) {

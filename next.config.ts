@@ -1,5 +1,27 @@
+import os from "node:os";
 import type { NextConfig } from "next";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
+
+/** 현재 PC의 LAN/Tailscale IPv4 주소와 호스트명을 자동 수집해 개발 서버 허용 목록을 만든다 */
+function detectAllowedDevOrigins(): string[] {
+  const host = os.hostname().trim();
+  const interfaceIps = Object.values(os.networkInterfaces())
+    .flat()
+    .filter((entry): entry is os.NetworkInterfaceInfo => Boolean(entry && !entry.internal && entry.family === "IPv4"))
+    .map(entry => entry.address);
+  const extra = (process.env.MEDIA_ARCHIVE_ALLOWED_DEV_ORIGINS ?? "")
+    .split(",")
+    .map(value => value.trim())
+    .filter(Boolean);
+
+  return [...new Set([
+    "tying-darkening-leggings.ngrok-free.dev",
+    "*.ts.net",
+    ...(host ? [host, host.toLowerCase()] : []),
+    ...interfaceIps,
+    ...extra,
+  ])];
+}
 
 const nextConfig: NextConfig = {
   devIndicators: false,
@@ -39,8 +61,8 @@ const nextConfig: NextConfig = {
       "./node_modules/pretendard/dist/web/static/woff/Pretendard-Bold.woff",
     ],
   },
-  // 개발 서버(next dev)를 localhost 밖에서 열 때 허용할 주소: ngrok 무료 주소, Tailscale(이 PC 이름·주소)
-  allowedDevOrigins: ["tying-darkening-leggings.ngrok-free.dev", "sfc-202205-007", "*.ts.net", "100.112.236.117"],
+  // 개발 서버(next dev)를 localhost 밖에서 열 때 허용할 주소: ngrok 무료 주소, Tailscale 및 현재 PC IP·호스트명 자동 감지
+  allowedDevOrigins: detectAllowedDevOrigins(),
   async headers() {
     return [
       {

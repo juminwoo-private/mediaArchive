@@ -41,7 +41,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
   const person = await getPerson(id);
   if (!person) notFound();
 
-  const [media, profile, following, rawPeers] = await Promise.all([
+  const [media, profile, following, peerCounts] = await Promise.all([
     prisma.media.findMany({
       where: { personId: id, AND: visibleMediaWhere(user) },
       orderBy: { createdAt: "desc" },
@@ -69,31 +69,47 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
     }),
     getPersonProfile(id),
     user ? isFollowingArtist(user.id, id) : Promise.resolve(null),
-    prisma.person.findMany({
-      where: { id: { not: id }, medias: { some: visibleMediaWhere(user) } },
-      select: {
-        id: true,
-        name: true,
-        profileImage: true,
-        _count: { select: { medias: { where: visibleMediaWhere(user) } } },
-        medias: {
-          where: visibleMediaWhere(user),
-          orderBy: { createdAt: "desc" },
-          take: 1,
-          select: { id: true, thumbnailPath: true },
-        },
-      },
-      orderBy: { name: "asc" },
+    prisma.media.groupBy({
+      by: ["personId"],
+      where: { personId: { not: null, notIn: [id] }, AND: visibleMediaWhere(user) },
+      _count: { _all: true },
+      orderBy: { _count: { personId: "desc" } },
+      take: 24,
     }),
   ]);
-  const otherPersons = [...rawPeers]
-    .sort((a, b) => b._count.medias - a._count.medias || a.name.localeCompare(b.name, "ko"))
-    .slice(0, 16);
   if (media.length === 0 && !isAdmin(user) && !user?.secretMode) {
     const anyHiddenOrDeleted = await prisma.media.count({ where: { personId: id } });
     if (anyHiddenOrDeleted > 0) notFound();
   }
-  const userState = await getUserMediaState(user?.id ?? null, { mediaIds: media.map(m => m.id) });
+  const peerCountMap = new Map(
+    peerCounts
+      .filter((row): row is typeof row & { personId: string } => Boolean(row.personId))
+      .map(row => [row.personId, row._count._all]),
+  );
+  const topPeerIds = [...peerCountMap.keys()];
+  const [userState, rawPeers] = await Promise.all([
+    getUserMediaState(user?.id ?? null, { mediaIds: media.map(m => m.id) }),
+    topPeerIds.length
+      ? prisma.person.findMany({
+          where: { id: { in: topPeerIds } },
+          select: {
+            id: true,
+            name: true,
+            profileImage: true,
+            medias: {
+              where: visibleMediaWhere(user),
+              orderBy: { createdAt: "desc" },
+              take: 1,
+              select: { id: true, thumbnailPath: true },
+            },
+          },
+        })
+      : Promise.resolve([]),
+  ]);
+  const otherPersons = rawPeers
+    .map(peer => ({ ...peer, _count: { medias: peerCountMap.get(peer.id) ?? 0 } }))
+    .sort((a, b) => b._count.medias - a._count.medias || a.name.localeCompare(b.name, "ko"))
+    .slice(0, 16);
   const albumMedia = media.map(m => ({ id: m.id, type: m.type, title: m.title, memo: m.memo, chapters: m.markers }));
   const items = media.map(toLibraryItem).map(m => ({
     id: m.id,
@@ -224,7 +240,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
                 : null;
               return (
                 <li key={peer.id}>
-                  <Link href={`/persons/${encodeURIComponent(peer.id)}`} className="person-peer-card">
+                  <Link href={`/persons/${encodeURIComponent(peer.id)}`} prefetch={false} className="person-peer-card">
                     <PersonAvatar person={peer} className="avatar person-peer-avatar" fallbackSrc={fallbackThumb} />
                     <span className="person-peer-name">{peer.name}</span>
                     <span className="person-peer-count">영상 {peer._count.medias}</span>
