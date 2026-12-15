@@ -17,7 +17,7 @@ import ShareSceneButton from "@/components/ShareSceneButton";
 import UpgradeToLocalButton from "@/components/UpgradeToLocalButton";
 import { ReactionBar, ReactionOverlay, useMediaReactions } from "@/components/ReactionBar";
 import { activeLyricIndex, parseLyrics } from "@/lib/lyrics";
-import { continuationHref, type ExternalPlaybackInfo } from "@/lib/external-media";
+import { continuationHref, describeYouTubeEmbedError, type ExternalPlaybackInfo, type YouTubeEmbedErrorInfo } from "@/lib/external-media";
 import { PLAY_MODES, fetchPlayQueue, loadPlayMode, markPlayed, pickShuffleItem, savePlayMode, type PlayMode } from "@/lib/play-order";
 import { documentPip, openDocPipWindow, parkPipWindow, takeParkedPipWindow } from "@/lib/doc-pip";
 import { clearYouTubeCaptions, loadYouTubeIframeApi, type YTNamespace, type YTPlayerInstance } from "@/lib/youtube-iframe-api";
@@ -145,7 +145,8 @@ export default function ExternalMediaPlayer({
     setShuffleNext(null);
     savePlayMode(mode);
   };
-  const [embedError, setEmbedError] = useState<string | null>(null);
+  const [embedError, setEmbedError] = useState<YouTubeEmbedErrorInfo | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [countdown, setCountdown] = useState<number | null>(null);
   /** 랜덤 재생으로 고른 다음 영상 (순차 재생이면 null이고 next를 씀) */
   const [shuffleNext, setShuffleNext] = useState<{ href: string; title: string } | null>(null);
@@ -276,7 +277,7 @@ export default function ExternalMediaPlayer({
    * host 안에 유튜브 플레이어를 만든다 (본 화면, 화면 속 화면 창 모두). isActive()가 false인 동안(창이 열려 멈춰 둔 본 화면 플레이어)은
    * 재생 이벤트를 무시해 재생 상태·진행률·끝난 뒤 동작이 지금 재생 중인 플레이어만 따른다.
    */
-  const createPlayer = useCallback((YT: YTNamespace, doc: Document, host: HTMLElement, startSeconds: number, autoPlayOnce: boolean, isActive: () => boolean, onEmbedError: () => void) => {
+  const createPlayer = useCallback((YT: YTNamespace, doc: Document, host: HTMLElement, startSeconds: number, autoPlayOnce: boolean, isActive: () => boolean, onEmbedError: (code?: number) => void) => {
     let stopped = false;
     let pollTimer: number | null = null;
     let clearedOnApiChange = false;
@@ -376,11 +377,11 @@ export default function ExternalMediaPlayer({
             }
           }
         },
-        onError: () => {
+        onError: event => {
           if (!live()) return;
           setPlaying(false);
           clearPoll();
-          onEmbedError();
+          onEmbedError(event?.data);
         },
       },
     });
@@ -524,12 +525,17 @@ export default function ExternalMediaPlayer({
       .then(YT => {
         if (disposed || !hostRef.current) return;
         created = createPlayer(YT, document, hostRef.current, initialStartRef.current, initialAutoPlayRef.current, () => !pipOpenRef.current,
-          () => setEmbedError("이 영상은 외부 사이트 정책상 내장 플레이어 재생이 제한되어 있습니다."));
+          code => setEmbedError(describeYouTubeEmbedError(code)));
         playerRef.current = created.player;
       })
       .catch(() => {
         if (!disposed) {
-          setEmbedError("YouTube 플레이어를 불러오지 못했습니다. 원본 링크에서 시청하거나 파일로 소장할 수 있습니다.");
+          setEmbedError({
+            code: null,
+            reason: "unknown",
+            retryable: true,
+            message: "YouTube 플레이어를 불러오지 못했습니다. 원본 링크에서 시청하거나 파일로 소장할 수 있습니다.",
+          });
         }
       });
 
@@ -539,7 +545,7 @@ export default function ExternalMediaPlayer({
       created?.stop();
       playerRef.current = null;
     };
-  }, [mediaId, youtubeId, saveProgress, createPlayer]);
+  }, [mediaId, youtubeId, retryNonce, saveProgress, createPlayer]);
 
   // 플레이어가 사라질 때(다른 영상으로 바뀜 등) 창은 다음 플레이어에 넘긴다. 위 effect보다 뒤에 두어 진행률을 창 플레이어 기준으로 먼저 저장한다
   useEffect(() => () => {
@@ -695,18 +701,27 @@ export default function ExternalMediaPlayer({
                 {externalHostname}
               </span>
               <p className={styles.fallbackDesc}>
-                {embedError ?? "이 사이트의 영상은 원본 페이지에서 재생되거나 파일로 내려받아 아카이브에서 재생할 수 있습니다."}
+                {embedError?.message ?? "이 사이트의 영상은 원본 페이지에서 재생되거나 파일로 내려받아 아카이브에서 재생할 수 있습니다."}
               </p>
               <div className={styles.fallbackActions}>
                 <a href={playback.sourceUrl} target="_blank" rel="noreferrer" className="btn btn-primary">
                   <Icon name="externalLink" size={16} />
                   원본 사이트에서 재생
                 </a>
-                {canUpgrade && (
-                  <div className={header ? styles.desktopUpgrade : undefined}>
-                    <UpgradeToLocalButton mediaId={mediaId} />
-                  </div>
+                {embedError?.retryable && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      setEmbedError(null);
+                      setRetryNonce(n => n + 1);
+                    }}
+                  >
+                    <Icon name="rotateCw" size={16} />
+                    다시 시도
+                  </button>
                 )}
+                {canUpgrade && <UpgradeToLocalButton mediaId={mediaId} />}
               </div>
             </div>
           </div>

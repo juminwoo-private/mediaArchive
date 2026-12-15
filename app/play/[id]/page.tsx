@@ -33,6 +33,7 @@ import FavoriteButton from "@/components/FavoriteButton";
 import AddToPlaylist from "@/components/AddToPlaylist";
 import PlayMoreMenu from "@/components/PlayMoreMenu";
 import PlaybackTopTools from "@/components/PlaybackTopTools";
+import MediaAlbumCard from "@/components/MediaAlbumCard";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { getMarkers } from "@/lib/media-markers";
 import { getPreviewInfo } from "@/lib/media-preview";
@@ -522,6 +523,8 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
             <h2>{media.title}</h2>
             {playMeta}
           </section>
+
+          {media.type === "VIDEO" && <MediaAlbumCard mediaId={media.id} personId={media.person?.id} />}
 
           <Suspense fallback={null}>
             <PlayRelatedInfo

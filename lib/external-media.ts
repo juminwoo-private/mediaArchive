@@ -97,3 +97,62 @@ export function continuationHref(href: string): string {
   url.searchParams.set("autoplay", "1");
   return url.pathname + url.search + url.hash;
 }
+
+export interface YouTubeEmbedErrorInfo {
+  code: number | null;
+  reason: "restricted" | "unavailable" | "player" | "invalid" | "referrer" | "unknown";
+  retryable: boolean;
+  message: string;
+}
+
+/** YouTube IFrame API onError 코드를 사용자 안내 정보로 변환한다. */
+export function describeYouTubeEmbedError(code?: number): YouTubeEmbedErrorInfo {
+  if (code === 101 || code === 150) {
+    return {
+      code,
+      reason: "restricted",
+      retryable: false,
+      message: `업로더 또는 저작권 정책으로 외부 사이트 재생이 제한된 영상입니다. (오류 ${code})`,
+    };
+  }
+  if (code === 100) {
+    return {
+      code,
+      reason: "unavailable",
+      retryable: false,
+      message: "삭제되었거나 비공개로 전환된 영상입니다. (오류 100)",
+    };
+  }
+  if (code === 5) {
+    return {
+      code,
+      reason: "player",
+      retryable: true,
+      message: "브라우저 재생 중 일시적인 오류가 발생했습니다. 다시 시도하거나 원본 사이트에서 시청하세요. (오류 5)",
+    };
+  }
+  if (code === 2) {
+    return {
+      code,
+      reason: "invalid",
+      retryable: false,
+      message: "유효하지 않은 YouTube 영상 주소입니다. (오류 2)",
+    };
+  }
+  if (code === 153) {
+    return {
+      code,
+      reason: "referrer",
+      retryable: true,
+      message: "재생 요청 출처 정보 오류로 재생하지 못했습니다. 다시 시도하거나 원본 사이트에서 시청하세요. (오류 153)",
+    };
+  }
+  return {
+    code: typeof code === "number" && Number.isFinite(code) ? code : null,
+    reason: "unknown",
+    retryable: true,
+    message: typeof code === "number" && Number.isFinite(code)
+      ? `YouTube 내장 플레이어에서 재생하지 못했습니다. (오류 ${code})`
+      : "이 영상은 외부 사이트 정책상 내장 플레이어 재생이 제한되어 있습니다.",
+  };
+}

@@ -295,6 +295,7 @@ test("쇼츠에 있을 때 늦게 준비된 YouTube 플레이어는 재생되지
   const Player = modules({
     react: hooks.react, "./ExternalMediaPlayer.module.css": {}, "next/navigation": { useRouter: () => ({}) },
     "@/components/ReactionBar": { useMediaReactions: () => ({ floating: [], buckets: [] }) },
+    "@/components/Toast": { useToast: () => noop },
     "@/lib/youtube-iframe-api": { clearYouTubeCaptions: noop, loadYouTubeIframeApi: () => new Promise(resolve => { resolveApi = resolve; }) },
     ...Object.fromEntries(["Icon", "SceneBar", "ChapterList", "SegmentMarkers", "LyricsPanel", "ShareSceneButton", "UpgradeToLocalButton"].map(name => [`@/components/${name}`, noop])),
   })("components/ExternalMediaPlayer.tsx").default;
