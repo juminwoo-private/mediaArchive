@@ -164,10 +164,11 @@ test("QA 회귀 검증: person.profileImage 반영 및 드릴다운 상한 소�
   }));
 
   const overview = buildMindmapOverview(richItems, { groupBy: "person" });
-  assert.equal(overview.nodes[0].photo, "/uploads/winter.jpg");
+  assert.match(overview.nodes[0].photo, /^\/api\/persons\/artist-1\/image\?v=[a-z0-9]+$/);
 
   const drill = buildMindmapDrilldown(richItems, { focusId: "artist-1", groupBy: "person" });
   assert.ok(drill);
+  assert.equal(drill.center.photo, overview.nodes[0].photo);
   assert.equal(drill.videos.length, 16);
   for (const branch of drill.branches) {
     assert.ok(drill.videos.some(v => v.branchId === branch.id), `빈 가지가 남으면 안 됩니다: ${branch.label}`);

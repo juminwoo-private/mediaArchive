@@ -200,6 +200,17 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
                 쇼츠로 보기
               </Link>
             )}
+            {latest && (
+              <Link
+                href={`/persons/${encodeURIComponent(id)}/mindmap`}
+                className="btn btn-secondary btn-sm"
+                title={`${person.name} 중심으로 곡과 태그별 영상 보기`}
+                prefetch={false}
+              >
+                <Icon name="mindmap" size={15} />
+                마인드맵 보기
+              </Link>
+            )}
             <Link href={`/${listQuery}`} className="btn btn-ghost btn-sm">
               <Icon name="search" size={15} />
               라이브러리에서 찾기

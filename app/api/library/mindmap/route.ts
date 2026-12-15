@@ -4,11 +4,9 @@ import { getSessionUser } from "@/lib/api-auth";
 import { libraryOrderBy, libraryWhere } from "@/lib/library-query";
 import { refreshLibrarySearch } from "@/lib/library-search";
 import { parseLibraryFilter, parseSearchQuery, type SearchParamsRecord } from "@/lib/media-filter";
-import type { MindmapMediaItem } from "@/lib/mindmap-layout";
+import { MAX_MINDMAP_ITEMS, queryMindmapItems } from "@/lib/mindmap-query";
 
 export const dynamic = "force-dynamic";
-
-const MAX_MINDMAP_ITEMS = 240;
 
 export async function GET(req: Request) {
   try {
@@ -25,37 +23,10 @@ export async function GET(req: Request) {
     const where = libraryWhere(filter, user);
     const orderBy = libraryOrderBy(filter.sort);
 
-    const [total, rows] = await Promise.all([
+    const [total, items] = await Promise.all([
       prisma.media.count({ where }),
-      prisma.media.findMany({
-        where,
-        orderBy,
-        take: MAX_MINDMAP_ITEMS,
-        select: {
-          id: true,
-          title: true,
-          memo: true,
-          thumbnailPath: true,
-          durationSec: true,
-          height: true,
-          viewCount: true,
-          person: { select: { id: true, name: true, profileImage: true } },
-          tags: { select: { tag: { select: { name: true } } } },
-        },
-      }),
+      queryMindmapItems({ where, orderBy, take: MAX_MINDMAP_ITEMS }),
     ]);
-
-    const items: MindmapMediaItem[] = rows.map(row => ({
-      id: row.id,
-      title: row.title,
-      memo: row.memo,
-      thumbnailPath: row.thumbnailPath,
-      durationSec: row.durationSec,
-      height: row.height,
-      viewCount: row.viewCount,
-      person: row.person,
-      tags: row.tags.map(t => t.tag.name),
-    }));
 
     return NextResponse.json({ total, items });
   } catch {

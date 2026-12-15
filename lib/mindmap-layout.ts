@@ -744,7 +744,8 @@ export function buildMindmapDrilldown(
   );
   if (!seed && personVideos.length === 0) return null;
 
-  const focusName = seed?.name ?? personVideos[0]?.person?.name ?? "미분류";
+  const person = personVideos[0]?.person;
+  const focusName = seed?.name ?? person?.name ?? "미분류";
   const cover = personVideos.find(v => v.thumbnailPath);
   const center: MindmapHubNode = {
     id: options.focusId,
@@ -754,7 +755,7 @@ export function buildMindmapDrilldown(
     x: MINDMAP_CENTER.x,
     y: MINDMAP_CENTER.y,
     size: 94,
-    photo: seed?.photo ?? null,
+    photo: seed?.photo ?? (person ? personImageSrc(person) : null),
     coverId: seed?.coverId ?? cover?.id,
     coverPath: seed?.coverPath ?? cover?.thumbnailPath ?? null,
     hasNew: seed?.hasNew,

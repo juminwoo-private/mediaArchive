@@ -7,6 +7,7 @@ import Link from "next/link";
 import Icon from "@/components/Icon";
 import { displayTitle, formatDuration, formatResolution } from "@/lib/format-media";
 import { getThumbnailSrc } from "@/lib/media-url";
+import { EMPTY_FILTER, toLibraryQuery } from "@/lib/media-filter";
 import {
   UNASSIGNED_PERSON_ID,
   UNTAGGED_GROUP_ID,
@@ -29,6 +30,7 @@ interface RadialMindmapProps {
   initialGroupBy?: MindmapGroupBy;
   initialFocusId?: string | null;
   listQuery?: string;
+  playByPerson?: boolean;
   compact?: boolean;
   loading?: boolean;
   allowGroupSwitch?: boolean;
@@ -78,6 +80,7 @@ export default function RadialMindmap({
   initialGroupBy = "person",
   initialFocusId = null,
   listQuery = "",
+  playByPerson = false,
   compact = false,
   loading = false,
   allowGroupSwitch = true,
@@ -285,6 +288,10 @@ export default function RadialMindmap({
     }
     return "/library";
   }, [drilldown]);
+
+  const playbackQuery = playByPerson && selectedVideo?.person
+    ? toLibraryQuery({ ...EMPTY_FILTER, person: selectedVideo.person.name })
+    : listQuery;
 
   const mindmapBody = (
     <div
@@ -799,7 +806,7 @@ export default function RadialMindmap({
                 .join(" · ")}
             </p>
             <div className={styles.previewActions}>
-              <Link href={`/play/${selectedVideo.id}${listQuery}`} className="btn btn-primary btn-sm">
+              <Link href={`/play/${selectedVideo.id}${playbackQuery}`} className="btn btn-primary btn-sm">
                 <Icon name="play" size={14} />
                 바로 재생
               </Link>
