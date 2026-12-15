@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { forbidden, getSessionUser, isAdmin, notFound } from "@/lib/api-auth";
-import { downloadNamuImage, isNamuImageUrl, normalizeNamuUrl } from "@/lib/namu-wiki";
+import { downloadWikiImage, isWikiImageUrl, normalizeWikiUrl } from "@/lib/namu-wiki";
 import { MAX_SUMMARY, encodeProfileContent, ensurePersonProfileSchema, getPersonProfile, parseFacts, parseMembers } from "@/lib/person-profile";
 import { MAX_PERSON_IMAGE_BYTES, writePersonImage } from "@/lib/media-files";
 
@@ -24,8 +24,8 @@ export async function PUT(req: Request, { params }: Params) {
 
   const body = await req.json().catch(() => null);
   const rawUrl = String(body?.wikiUrl ?? "").trim();
-  const wikiUrl = rawUrl ? normalizeNamuUrl(rawUrl) : null;
-  if (rawUrl && !wikiUrl) return badRequest("나무위키 문서 주소(https://namu.wiki/w/…)를 확인해 주세요");
+  const wikiUrl = rawUrl ? normalizeWikiUrl(rawUrl) : null;
+  if (rawUrl && !wikiUrl) return badRequest("나무위키(https://namu.wiki/w/…) 또는 위키백과(https://ko.wikipedia.org/wiki/…) 주소를 확인해 주세요");
   const summary = String(body?.summary ?? "").trim().slice(0, MAX_SUMMARY);
   const facts = parseFacts(body?.facts ?? []);
   if (!facts) return badRequest("프로필 항목 형식이 올바르지 않습니다");
@@ -40,9 +40,9 @@ export async function PUT(req: Request, { params }: Params) {
   // 사진은 덤: 받지 못해도 소개 저장은 성공으로 본다
   let photoSaved = false;
   const imageUrl = typeof body?.imageUrl === "string" ? body.imageUrl : "";
-  if (imageUrl && !person.profileImage && isNamuImageUrl(imageUrl)) {
+  if (imageUrl && !person.profileImage && isWikiImageUrl(imageUrl)) {
     try {
-      const bytes = await downloadNamuImage(imageUrl);
+      const bytes = await downloadWikiImage(imageUrl);
       const profileImage = bytes.length <= MAX_PERSON_IMAGE_BYTES ? writePersonImage(id, bytes) : null;
       if (profileImage) {
         await prisma.person.update({ where: { id }, data: { profileImage } });

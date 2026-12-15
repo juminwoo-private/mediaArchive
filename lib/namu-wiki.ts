@@ -37,6 +37,33 @@ export function normalizeNamuUrl(value: string): string | null {
   }
 }
 
+const WIKIPEDIA_HOSTS = new Map<string, string>([
+  ["ko.wikipedia.org", "ko.wikipedia.org"],
+  ["ko.m.wikipedia.org", "ko.wikipedia.org"],
+  ["en.wikipedia.org", "en.wikipedia.org"],
+  ["en.m.wikipedia.org", "en.wikipedia.org"],
+]);
+
+const WIKI_IMAGE_HOSTS = new Set(["i.namu.wiki", "upload.wikimedia.org", "thumb.wikimedia.org"]);
+
+/** https://ko.wikipedia.org/wiki/문서 (또는 en/모바일 주소) 형식만 허용하고 데스크톱 주소로 정규화한다 */
+export function normalizeWikipediaUrl(value: string): string | null {
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    const host = WIKIPEDIA_HOSTS.get(url.hostname.toLowerCase());
+    if (!host || !url.pathname.startsWith("/wiki/") || url.pathname.length <= 6) return null;
+    return `https://${host}${url.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+/** 나무위키 또는 위키백과 문서 주소만 허용한다 */
+export function normalizeWikiUrl(value: string): string | null {
+  return normalizeNamuUrl(value) ?? normalizeWikipediaUrl(value);
+}
+
 /** 나무위키 이미지 서버 주소만 허용 */
 export function isNamuImageUrl(value: string): boolean {
   try {
@@ -47,9 +74,19 @@ export function isNamuImageUrl(value: string): boolean {
   }
 }
 
+/** 나무위키 또는 위키미디어 공용 이미지 서버 주소만 허용한다 */
+export function isWikiImageUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && WIKI_IMAGE_HOSTS.has(url.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'" };
 
-function decodeEntities(text: string): string {
+export function decodeEntities(text: string): string {
   return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, code: string) => {
     if (code[0] === "#") {
       const n = code[1].toLowerCase() === "x" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
@@ -132,7 +169,7 @@ function parseImages(html: string, tableHtml: string): string[] {
 const MAX_TABLE_IMAGES = 3;
 
 /** 표마다 <table>…</table> 범위 (표 안에 표가 들어 있어도 짝을 맞춘다), 문서 순서대로 */
-function findTables(html: string): string[] {
+export function findTables(html: string): string[] {
   const ranges: { start: number; end: number }[] = [];
   const open: number[] = [];
   for (const tag of html.matchAll(/<(\/?)table[\s>]/gi)) {
@@ -239,13 +276,29 @@ export function parseNamuPage(html: string): Omit<WikiProfile, "imageUrl"> & { i
   return { summary: parseSummary(html), facts: best.facts, members: parseMembers(html, best.html), imageUrls: parseImages(html, best.html) };
 }
 
-async function fetchLimited(url: string, accept: string): Promise<Buffer> {
+/** HTML 안의 canonical / og:url에서 나무위키 문서 주소를 찾는다 */
+export function extractNamuCanonicalUrl(html: string): string | null {
+  const canonical = html.match(/<link\b[^>]*rel=['"]canonical['"][^>]*href=['"]([^'"]+)['"]/i)?.[1]
+    ?? html.match(/<link\b[^>]*href=['"]([^'"]+)['"][^>]*rel=['"]canonical['"]/i)?.[1]
+    ?? html.match(/<meta\b[^>]*property=['"]og:url['"][^>]*content=['"]([^'"]+)['"]/i)?.[1]
+    ?? html.match(/<meta\b[^>]*content=['"]([^'"]+)['"][^>]*property=['"]og:url['"]/i)?.[1];
+  if (!canonical) return null;
+  return normalizeNamuUrl(decodeEntities(canonical));
+}
+
+async function fetchLimited(url: string, accept: string, userAgent = USER_AGENT): Promise<Buffer> {
   const res = await fetch(url, {
-    headers: { "User-Agent": USER_AGENT, Accept: accept, "Accept-Language": "ko-KR,ko;q=0.9" },
+    headers: { "User-Agent": userAgent, Accept: accept, "Accept-Language": "ko-KR,ko;q=0.9" },
     redirect: "error",
     signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(res.status === 404 ? "나무위키에 없는 문서입니다" : `나무위키가 응답하지 않습니다 (${res.status})`);
+  if (!res.ok) {
+    if (res.status === 404) throw new Error("나무위키에 없는 문서입니다");
+    if (res.status === 403 && accept === "text/html" && normalizeNamuUrl(url)) {
+      throw new Error("나무위키가 자동 요청을 차단했습니다 (403). 아래의 '위키백과에서 찾기' 또는 '나무위키 HTML 불러오기'를 이용해 주세요");
+    }
+    throw new Error(`나무위키가 응답하지 않습니다 (${res.status})`);
+  }
   const length = Number(res.headers.get("content-length") ?? 0);
   if (length > MAX_PAGE_BYTES) throw new Error("문서가 너무 큽니다");
   const bytes = Buffer.from(await res.arrayBuffer());
@@ -261,6 +314,17 @@ export async function fetchNamuProfile(url: string): Promise<WikiProfile> {
   return { ...profile, imageUrl: await firstUsableImage(imageUrls) };
 }
 
+/** 브라우저에서 저장하거나 복사한 나무위키 HTML에서 소개·프로필 표·멤버·사진 주소를 추출한다 */
+export async function parseNamuHtmlProfile(html: string): Promise<WikiProfile & { detectedWikiUrl: string | null }> {
+  if (Buffer.byteLength(html, "utf8") > MAX_PAGE_BYTES) throw new Error("문서가 너무 큽니다");
+  const { imageUrls, ...profile } = parseNamuPage(html);
+  if (!profile.summary && profile.facts.length === 0 && !profile.members.length) {
+    throw new Error("문서에서 정보를 찾지 못했습니다. 나무위키 문서 전체 HTML(페이지 소스 또는 저장한 .html 파일)을 넣어 주세요");
+  }
+  const imageUrl = await firstUsableImage(imageUrls).catch(() => null);
+  return { ...profile, imageUrl, detectedWikiUrl: extractNamuCanonicalUrl(html) };
+}
+
 /** 후보를 차례로 받아 프로필 사진으로 저장할 수 있는(JPG·PNG·WebP, 5MB 이하) 첫 주소. SVG 로고 등은 건너뛴다 */
 async function firstUsableImage(urls: string[]): Promise<string | null> {
   for (const url of urls) {
@@ -274,4 +338,12 @@ async function firstUsableImage(urls: string[]): Promise<string | null> {
 export async function downloadNamuImage(url: string): Promise<Buffer> {
   if (!isNamuImageUrl(url)) throw new Error("나무위키 사진 주소가 아닙니다");
   return fetchLimited(url, "image/*");
+}
+
+/** 나무위키·위키미디어 이미지 받기 (허용된 위키 이미지 호스트만) */
+export async function downloadWikiImage(url: string): Promise<Buffer> {
+  if (!isWikiImageUrl(url)) throw new Error("허용된 위키 사진 주소가 아닙니다");
+  const host = new URL(url).hostname.toLowerCase();
+  const ua = host === "i.namu.wiki" ? USER_AGENT : "MediaArchive/1.0 (local personal archive)";
+  return fetchLimited(url, "image/*", ua);
 }

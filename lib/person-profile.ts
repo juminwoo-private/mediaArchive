@@ -1,6 +1,6 @@
 // 인물 소개·프로필 표 (서버 전용). 표는 기존 DB에 자동으로 만들어 prisma db push 없이 동작한다.
 import { prisma } from "@/lib/prisma";
-import { normalizeNamuUrl, type Fact, type WikiMember } from "@/lib/namu-wiki";
+import { normalizeWikiUrl, type Fact, type WikiMember } from "@/lib/namu-wiki";
 
 export const MAX_SUMMARY = 2000;
 export const MAX_FACTS = 30;
@@ -58,7 +58,7 @@ export function parseMembers(value: unknown): WikiMember[] | null {
   for (const item of value) {
     if (!item || typeof item.name !== "string" || !item.name.trim()
       || ["birthDate", "nationality", "position"].some(field => typeof item[field] !== "string")) return null;
-    const wikiUrl = item.wikiUrl == null || item.wikiUrl === "" ? null : typeof item.wikiUrl === "string" ? normalizeNamuUrl(item.wikiUrl) : null;
+    const wikiUrl = item.wikiUrl == null || item.wikiUrl === "" ? null : typeof item.wikiUrl === "string" ? normalizeWikiUrl(item.wikiUrl) : null;
     if (item.wikiUrl && !wikiUrl) return null;
     const member = { name: item.name.trim().slice(0, 40), wikiUrl, birthDate: item.birthDate.trim().slice(0, 40), nationality: item.nationality.trim().slice(0, 100), position: item.position.trim().slice(0, 150) };
     if (!members.some(m => m.name === member.name)) members.push(member);

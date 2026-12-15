@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
@@ -19,10 +19,22 @@ export interface PersonProfileView {
 
 interface PersonProfileProps {
   personId: string;
+  personName?: string;
   profile: PersonProfileView | null;
   canEdit: boolean;
   /** 직접 올린 프로필 사진이 있으면 가져온 사진을 쓰지 않는다 */
   hasPhoto: boolean;
+}
+
+const MAX_HTML_BYTES = 5 * 1024 * 1024;
+
+function wikiSourceLabel(url: string | null | undefined): string {
+  if (!url) return "나무위키";
+  try {
+    return new URL(url).hostname.endsWith("wikipedia.org") ? "위키백과" : "나무위키";
+  } catch {
+    return "나무위키";
+  }
 }
 
 interface Draft {
@@ -46,12 +58,14 @@ const toDraft = (profile: PersonProfileView | null): Draft => ({
   useImage: true,
 });
 
-/** 인물 페이지의 소개·프로필 표. 관리자는 나무위키 주소로 가져오거나 직접 고칠 수 있다 */
-export default function PersonProfile({ personId, profile, canEdit, hasPhoto }: PersonProfileProps) {
+/** 인물 페이지의 소개·프로필 표. 관리자는 위키백과 API·나무위키 주소·HTML 불러오기로 채우거나 직접 고칠 수 있다 */
+export default function PersonProfile({ personId, personName, profile, canEdit, hasPhoto }: PersonProfileProps) {
   const router = useRouter();
   const toast = useToast();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [htmlSource, setHtmlSource] = useState("");
+  const htmlDetailsRef = useRef<HTMLDetailsElement>(null);
 
   const hasContent = Boolean(profile && (profile.summary || profile.facts.length || profile.members.length));
   if (!draft && !hasContent && !profile?.wikiUrl && !canEdit) return null;
@@ -65,11 +79,27 @@ export default function PersonProfile({ personId, profile, canEdit, hasPhoto }: 
       if (!res.ok || !data) throw new Error(data?.error || `서버가 요청을 처리하지 못했습니다 (${res.status})`);
       return data;
     } catch (error) {
-      toast(error instanceof Error ? error.message : "요청을 처리하지 못했습니다", "error");
+      const message = error instanceof Error ? error.message : "요청을 처리하지 못했습니다";
+      toast(message, "error");
+      if (/403/.test(message) && htmlDetailsRef.current) htmlDetailsRef.current.open = true;
       return null;
     } finally {
       setBusy(false);
     }
+  };
+
+  const applyFetched = (data: { wikiUrl?: string; summary: string; facts: Fact[]; members?: WikiMember[]; imageUrl: string | null }) => {
+    if (!draft) return;
+    setDraft({
+      ...draft,
+      wikiUrl: data.wikiUrl || draft.wikiUrl,
+      summary: data.summary,
+      facts: data.facts.length ? data.facts : [["", ""]],
+      members: data.members ?? [],
+      fetched: true,
+      imageUrl: data.imageUrl,
+    });
+    toast(`가져온 정보: 항목 ${data.facts.length}개${data.members?.length ? ` · 멤버 ${data.members.length}명` : ""}. 확인한 뒤 저장해 주세요`, "info");
   };
 
   const fetchWiki = async () => {
@@ -79,9 +109,47 @@ export default function PersonProfile({ personId, profile, canEdit, hasPhoto }: 
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ wikiUrl: draft.wikiUrl }),
     });
+    if (data) applyFetched(data);
+  };
+
+  const fetchWikipedia = async () => {
+    if (!draft) return;
+    const query = (personName || draft.wikiUrl).trim();
+    if (!query) return;
+    const data = await request(`/api/persons/${personId}/profile/fetch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: "wikipedia", query }),
+    });
+    if (data) applyFetched(data);
+  };
+
+  const importHtml = async (rawHtml: string) => {
+    if (!draft || !rawHtml.trim()) return;
+    const data = await request(`/api/persons/${personId}/profile/fetch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ html: rawHtml, wikiUrl: draft.wikiUrl }),
+    });
     if (!data) return;
-    setDraft({ ...draft, wikiUrl: data.wikiUrl, summary: data.summary, facts: data.facts.length ? data.facts : [["", ""]], members: data.members ?? [], fetched: true, imageUrl: data.imageUrl });
-    toast(`가져온 정보: 항목 ${data.facts.length}개${data.members?.length ? ` · 멤버 ${data.members.length}명` : ""}. 확인한 뒤 저장해 주세요`, "info");
+    applyFetched(data);
+    setHtmlSource("");
+  };
+
+  const handleHtmlFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > MAX_HTML_BYTES) {
+      toast("파일이 5MB를 초과합니다", "error");
+      return;
+    }
+    const text = await file.text().catch(() => "");
+    if (!text.trim()) {
+      toast("HTML 파일을 읽지 못했습니다", "error");
+      return;
+    }
+    await importHtml(text);
   };
 
   const save = async () => {
@@ -123,14 +191,14 @@ export default function PersonProfile({ personId, profile, canEdit, hasPhoto }: 
     return (
       <section className="card person-profile is-editing" aria-label="인물 정보 편집">
         <form className="person-profile-form" onSubmit={e => { e.preventDefault(); save(); }}>
-          <label className="field-label" htmlFor="profile-wiki">나무위키 문서 주소</label>
+          <label className="field-label" htmlFor="profile-wiki">위키 문서 주소 (위키백과 · 나무위키)</label>
           <div className="person-profile-fetch">
             <input
               id="profile-wiki"
               className="input-field"
               type="url"
               inputMode="url"
-              placeholder="https://namu.wiki/w/나영(LIGHTSUM)"
+              placeholder="https://ko.wikipedia.org/wiki/ITZY 또는 https://namu.wiki/w/..."
               value={draft.wikiUrl}
               onChange={e => setDraft({ ...draft, wikiUrl: e.target.value })}
             />
@@ -139,6 +207,41 @@ export default function PersonProfile({ personId, profile, canEdit, hasPhoto }: 
               가져오기
             </button>
           </div>
+
+          <div className="person-profile-tools">
+            {personName && (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={fetchWikipedia} disabled={busy}>
+                <Icon name="search" size={14} />
+                위키백과에서 찾기 ({personName})
+              </button>
+            )}
+          </div>
+
+          <details ref={htmlDetailsRef} className="person-html-import">
+            <summary>나무위키 HTML로 불러오기 (403 차단 시)</summary>
+            <p className="field-hint">
+              브라우저에서 연 나무위키 문서를 저장(Ctrl+S → .html)해 선택하거나 페이지 소스(Ctrl+U)를 붙여넣으면 소개·표·멤버·사진을 바로 추출합니다.
+            </p>
+            <div className="person-html-import-actions">
+              <label className="btn btn-secondary btn-sm">
+                <Icon name="folder" size={14} />
+                .html 파일 선택
+                <input type="file" accept=".html,.htm,text/html" hidden disabled={busy} onChange={e => { void handleHtmlFile(e); }} />
+              </label>
+              <button type="button" className="btn btn-secondary btn-sm" disabled={busy || !htmlSource.trim()} onClick={() => { void importHtml(htmlSource); }}>
+                <Icon name="download" size={14} />
+                HTML에서 추출
+              </button>
+            </div>
+            <textarea
+              className="input-field"
+              rows={4}
+              aria-label="나무위키 페이지 HTML 소스"
+              placeholder="<!DOCTYPE html>로 시작하는 나무위키 페이지 소스를 붙여넣으세요"
+              value={htmlSource}
+              onChange={e => setHtmlSource(e.target.value)}
+            />
+          </details>
 
           {draft.imageUrl && !hasPhoto && (
             <label className="person-profile-image-option">
@@ -231,15 +334,15 @@ export default function PersonProfile({ personId, profile, canEdit, hasPhoto }: 
           <dl>{([['birthDate', '생년월일'], ['nationality', '국적'], ['position', '포지션']] as const).filter(([field]) => member[field]).map(([field, label]) => <div className="person-fact" key={field}><dt>{label}</dt><dd>{member[field]}</dd></div>)}</dl>
         </li>)}</ul>
       </section>}
-      {!hasContent && canEdit && <p className="person-profile-empty">나무위키 주소를 넣으면 소개와 프로필 표·그룹 멤버를 가져올 수 있어요. 직접 적어도 됩니다.</p>}
+      {!hasContent && canEdit && <p className="person-profile-empty">위키백과 자동 검색이나 나무위키 주소·HTML로 소개와 프로필 표·그룹 멤버를 가져올 수 있어요. 직접 적어도 됩니다.</p>}
 
       {profile?.wikiUrl && (
         <p className="person-profile-source">
           <a href={profile.wikiUrl} target="_blank" rel="noreferrer">
             <Icon name="externalLink" size={13} />
-            나무위키에서 보기
+            {wikiSourceLabel(profile.wikiUrl)}에서 보기
           </a>
-          {profile.fetchedOn && <span>출처: 나무위키 · {profile.fetchedOn} 기준 (나이·햇수는 그날 기준)</span>}
+          {profile.fetchedOn && <span>출처: {wikiSourceLabel(profile.wikiUrl)} · {profile.fetchedOn} 기준 (나이·햇수는 그날 기준)</span>}
         </p>
       )}
     </section>

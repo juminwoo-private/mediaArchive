@@ -270,6 +270,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
 
       <PersonProfile
         personId={person.id}
+        personName={person.name}
         profile={profile && { ...profile, fetchedOn: profile.fetchedAt?.toLocaleDateString("ko-KR") ?? null }}
         canEdit={isAdmin(user)}
         hasPhoto={Boolean(person.profileImage)}

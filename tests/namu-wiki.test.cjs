@@ -120,3 +120,150 @@ test('저장·다시 읽기: 기존 SQLite와 멤버 저장, 이전 화면 호�
     fs.rmSync(resolved, { recursive: true, force: true });
   }
 });
+
+test('위키백과 주소 정규화·이미지 허용 및 정보 상자 파싱', () => {
+  const wiki = load('lib/namu-wiki.ts');
+  const wp = load('lib/wikipedia-profile.ts');
+  assert.equal(wiki.normalizeWikipediaUrl('https://ko.m.wikipedia.org/wiki/ITZY?foo=1#bar'), 'https://ko.wikipedia.org/wiki/ITZY');
+  assert.equal(wiki.normalizeWikipediaUrl('http://en.wikipedia.org/wiki/Illit'), 'https://en.wikipedia.org/wiki/Illit');
+  assert.equal(wiki.normalizeWikipediaUrl('https://evil.example/wiki/ITZY'), null);
+  assert.equal(wiki.normalizeWikiUrl('https://namu.wiki/w/ITZY'), 'https://namu.wiki/w/ITZY');
+  assert.equal(wiki.isWikiImageUrl('https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a.png'), true);
+  assert.equal(wiki.isWikiImageUrl('https://upload.wikimedia.org/wikipedia/commons/a/a.png'), true);
+  assert.equal(wiki.isWikiImageUrl('https://evil.example/a.png'), false);
+
+  const html = `
+    <table class="infobox vcard">
+      <tr><th>소속사</th><td>빌리프랩<sup class="reference">[1]</sup></td></tr>
+      <tr><th>구성원</th><td>
+        <a href="/wiki/%EC%9C%A4%EC%95%84">윤아</a> ·
+        <a href="/wiki/%EB%AA%A8%EC%B9%B4" title="모카">모카</a> ·
+        <a class="new" href="/w/index.php?title=Red&redlink=1">없음</a> ·
+        <a href="/wiki/File:Logo.png">파일</a>
+      </td></tr>
+    </table>`;
+  const parsed = wp.parseWikipediaInfobox(html, 'ko');
+  assert.deepEqual(parsed.facts, [['소속사', '빌리프랩'], ['구성원', '윤아 · 모카 · 없음 · 파일']]);
+  assert.deepEqual(parsed.members.map(m => m.name), ['윤아', '모카']);
+  assert.equal(decodeURIComponent(parsed.members[0].wikiUrl), 'https://ko.wikipedia.org/wiki/윤아');
+});
+
+test('나무위키 HTML 붙여넣기 및 위키백과 검색 API (동음이의 건너뛰기)', async () => {
+  const originalFetch = global.fetch;
+  let admin = true;
+  const htmlFixture = `<link rel="canonical" href="https://namu.wiki/w/아일릿">${fs.readFileSync(path.join(__dirname, 'fixtures/namu-group-members.html'), 'utf8')}`;
+  const loadRoute = modules({
+    '@/lib/media-files': { ...mediaStub, PERSON_IMAGE_FORMATS: [/^PNG/] },
+    '@/lib/api-auth': {
+      getSessionUser: async () => admin ? { role: 'ADMIN' } : null,
+      isAdmin: user => user?.role === 'ADMIN',
+      forbidden: error => Response.json({ error }, { status: 403 }),
+    },
+  });
+  const { POST } = loadRoute('app/api/persons/[id]/profile/fetch/route.ts');
+
+  try {
+    // 1. HTML 직접 불러오기 (외부 fetch 없이 오프라인 추출)
+    let networkCalls = 0;
+    global.fetch = async () => { networkCalls++; throw new Error('network blocked'); };
+    const htmlRes = await POST(new Request('http://localhost/profile/fetch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ html: htmlFixture }),
+    }));
+    assert.equal(htmlRes.status, 200);
+    const htmlJson = await htmlRes.json();
+    assert.equal(htmlJson.source, 'namu-html');
+    assert.equal(decodeURIComponent(htmlJson.wikiUrl), 'https://namu.wiki/w/아일릿');
+    assert.equal(htmlJson.members.length, 5);
+    assert.equal(networkCalls, 0);
+
+    // 2. 위키백과 이름 검색 (첫 결과가 동음이의어면 (가수) 문서를 우선 선택)
+    global.fetch = async url => {
+      const target = String(url);
+      if (target.includes('list=search')) {
+        return Response.json({ query: { search: [{ title: '카리나' }, { title: '카리나 (배우)' }, { title: '카리나 (가수)' }] } });
+      }
+      if (target.includes('action=parse')) {
+        const parsedTitle = decodeURIComponent(new URL(target).searchParams.get('page') || '');
+        if (parsedTitle === '카리나') return Response.json({ parse: { title: '카리나', text: '' } });
+        return Response.json({ parse: { title: '카리나 (가수)', text: '<table class="infobox"><tr><th>소속사</th><td>SM</td></tr></table>' } });
+      }
+      if (target.includes('/page/summary/')) {
+        if (target.includes(encodeURIComponent('카리나_(가수)'))) {
+          return Response.json({
+            type: 'standard',
+            extract: '에스파의 멤버이다.',
+            thumbnail: { source: 'https://thumb.wikimedia.org/wikipedia/commons/karina.png' },
+            content_urls: { desktop: { page: 'https://ko.wikipedia.org/wiki/%EC%B9%B4%EB%A6%AC%EB%82%98_(%EA%B0%80%EC%88%98)' } },
+          });
+        }
+        return Response.json({ type: 'disambiguation', extract: '동음이의어' });
+      }
+      if (target.startsWith('https://thumb.wikimedia.org/')) {
+        return new Response(Buffer.from('PNG_BYTES'));
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const wpRes = await POST(new Request('http://localhost/profile/fetch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'wikipedia', query: '카리나' }),
+    }));
+    assert.equal(wpRes.status, 200);
+    const wpJson = await wpRes.json();
+    assert.equal(wpJson.source, 'wikipedia');
+    assert.equal(decodeURIComponent(wpJson.wikiUrl), 'https://ko.wikipedia.org/wiki/카리나_(가수)');
+    assert.equal(wpJson.summary, '에스파의 멤버이다.');
+    assert.deepEqual(wpJson.facts, [['소속사', 'SM']]);
+    assert.equal(wpJson.imageUrl, 'https://thumb.wikimedia.org/wikipedia/commons/karina.png');
+
+    admin = false;
+    assert.equal((await POST(new Request('http://localhost/profile/fetch', { method: 'POST', body: JSON.stringify({ html: htmlFixture }) }))).status, 403);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('프로필 저장은 위키백과 문서 및 멤버 주소를 허용하고 신뢰되지 않은 주소는 거부한다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wiki-profile-save-'));
+  const db = new PrismaClient({ datasources: { db: { url: `file:${path.join(dir, 'test.db').replaceAll('\\', '/')}` } } });
+  try {
+    await db.$executeRawUnsafe('CREATE TABLE "Person" ("id" TEXT PRIMARY KEY, "name" TEXT NOT NULL, "profileImage" TEXT)');
+    await db.person.create({ data: { id: 'itzy', name: '있지' } });
+    const loadSave = modules({
+      '@/lib/prisma': { prisma: db },
+      '@/lib/media-files': mediaStub,
+      '@/lib/api-auth': {
+        getSessionUser: async () => ({ role: 'ADMIN' }),
+        isAdmin: user => user?.role === 'ADMIN',
+        forbidden: error => Response.json({ error }, { status: 403 }),
+        notFound: error => Response.json({ error }, { status: 404 }),
+      },
+    });
+    const profile = loadSave('lib/person-profile.ts');
+    const route = loadSave('app/api/persons/[id]/profile/route.ts');
+    const params = { params: Promise.resolve({ id: 'itzy' }) };
+    const put = body => route.PUT(new Request('http://localhost/api/persons/itzy/profile', {
+      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }), params);
+
+    const ok = await put({
+      wikiUrl: 'https://ko.wikipedia.org/wiki/ITZY',
+      summary: '대한민국의 5인조 걸그룹이다.',
+      facts: [['소속사', 'JYP']],
+      members: [{ name: '예지', wikiUrl: 'https://ko.wikipedia.org/wiki/예지', birthDate: '', nationality: '', position: '' }],
+    });
+    assert.equal(ok.status, 200);
+    const saved = await profile.getPersonProfile('itzy');
+    assert.equal(saved.wikiUrl, 'https://ko.wikipedia.org/wiki/ITZY');
+    assert.equal(decodeURIComponent(saved.members[0].wikiUrl), 'https://ko.wikipedia.org/wiki/예지');
+
+    const bad = await put({ wikiUrl: 'https://untrusted.example/wiki/ITZY', summary: '', facts: [] });
+    assert.equal(bad.status, 400);
+  } finally {
+    await db.$disconnect();
+    fs.rmSync(path.resolve(dir), { recursive: true, force: true });
+  }
+});
