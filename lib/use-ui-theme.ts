@@ -32,7 +32,11 @@ function subscribe(listener: () => void) {
 export function useUiTheme() {
   const theme = useSyncExternalStore(subscribe, readTheme, () => DEFAULT_THEME);
   const update = (change: Partial<ThemePreferences>) => {
-    current = sanitize({ ...readTheme(), ...change });
+    const previous = readTheme();
+    current = sanitize({
+      ...previous, ...change,
+      autoAccent: change.autoAccent ?? (change.accentHex ? false : previous.autoAccent),
+    });
     try { localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(current)); } catch {}
     applyTheme(current);
     listeners.forEach(listener => listener());

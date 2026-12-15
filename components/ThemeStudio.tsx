@@ -34,8 +34,9 @@ export default function ThemeStudio() {
         </fieldset>
         <fieldset className="theme-options">
           <legend className="field-label">최애 컬러</legend>
+          <button type="button" className="theme-option" aria-pressed={theme.autoAccent} onClick={() => update({ autoAccent: true })}>테마 기본색</button>
           {ACCENTS.map(([label, hex]) => (
-            <button type="button" key={hex} className="theme-swatch" aria-label={label} title={label} aria-pressed={theme.accentHex === hex} onClick={() => update({ accentHex: hex })}>
+            <button type="button" key={hex} className="theme-swatch" aria-label={label} title={label} aria-pressed={!theme.autoAccent && theme.accentHex === hex} onClick={() => update({ accentHex: hex })}>
               <span style={{ background: hex }} />
             </button>
           ))}

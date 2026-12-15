@@ -347,7 +347,7 @@ export default function RadialMindmap({
         </div>
       </div>
 
-      <div className={`${styles.stageShell}${compact ? ` ${styles.compact}` : ""}`} aria-busy={loading}>
+      <div data-mindmap-stage className={`${styles.stageShell}${compact ? ` ${styles.compact}` : ""}`} aria-busy={loading}>
         <div ref={hudTopRef} className={styles.hudTop}>
           {drilldown ? (
             <>
@@ -551,6 +551,7 @@ export default function RadialMindmap({
                   >
                     <button
                       type="button"
+                      data-mindmap-center
                       className={styles.centerHub}
                       onClick={resetView}
                       title="화면 가운데로 맞춤"
@@ -589,6 +590,7 @@ export default function RadialMindmap({
                           title={`${node.label} · ${node.count}편 (클릭해 가지 펼치기)`}
                         >
                           <span
+                            data-mindmap-avatar
                             className={`${styles.hubAvatar}${node.hasNew ? ` ${styles.hasNew}` : ""}`}
                             style={{ width: `${node.size}px`, height: `${node.size}px` }}
                           >
@@ -622,6 +624,7 @@ export default function RadialMindmap({
                       title="전체 조감으로 돌아가기"
                     >
                       <span
+                        data-mindmap-avatar
                         className={`${styles.hubAvatar} ${styles.focusAvatar}`}
                         style={{ width: `${drilldown.center.size}px`, height: `${drilldown.center.size}px` }}
                       >
@@ -742,6 +745,7 @@ export default function RadialMindmap({
                           title={`${peer.label} 마인드맵으로 이동`}
                         >
                           <span
+                            data-mindmap-avatar
                             className={`${styles.hubAvatar} ${styles.peerAvatar}`}
                             style={{ width: `${peer.size}px`, height: `${peer.size}px` }}
                           >

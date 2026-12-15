@@ -18,12 +18,21 @@ function boot(value) {
 test("all saved themes boot before hydration and preserve custom settings", () => {
   for (const { value } of THEMES) {
     const pref = { themeMode: value, customBrandTitle: "내 음반장", accentHex: "#0033ff" };
-    assert.deepEqual(sanitize(pref), pref);
+    assert.deepEqual(sanitize(pref), { ...pref, autoAccent: false });
     const { theme, vars } = boot(pref);
     assert.equal(theme, value);
     assert.equal(vars["--primary-rgb"], "0, 51, 255");
   }
   assert.equal(boot({ themeMode: "unknown" }).theme, DEFAULT_THEME.themeMode);
+});
+
+test("테마 기본 강조색은 전환을 따르고 직접 지정한 체리는 유지된다", () => {
+  const inlay = sanitize({ ...DEFAULT_THEME, themeMode: "inlay" });
+  const sea = sanitize({ ...inlay, themeMode: "sea" });
+  assert.equal(boot(inlay).vars["--primary-rgb"], "139, 237, 216");
+  assert.equal(boot(sea).vars["--primary-rgb"], "0, 100, 188");
+  assert.equal(sanitize({ ...sea, themeMode: "cream" }).accentHex, DEFAULT_THEME.accentHex);
+  assert.equal(boot({ ...sea, accentHex: "#e03a62", autoAccent: false }).vars["--primary-rgb"], "224, 58, 98");
 });
 
 test("초기 표시와 전환에서 현재 테마 한 장만 추가하고 크림으로 돌아오면 해제한다", () => {
@@ -69,7 +78,7 @@ function light(rgb) {
     .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
 }
 test("accent text remains readable across the new palettes", () => {
-  for (const [themeMode, surface] of Object.entries({ press: [255,218,69], blueprint: [30,60,91], jazz: [38,66,59], pixel: [255,171,191], arcade: [46,48,88] })) {
+  for (const [themeMode, surface] of Object.entries({ press: [255,218,69], blueprint: [30,60,91], jazz: [38,66,59], pixel: [255,171,191], arcade: [46,48,88], inlay: [36,50,68], sea: [203,240,255] })) {
     for (const accentHex of [...ACCENTS.map(pair => pair[1]), "#000000", "#ffffff"]) {
       const { vars } = boot({ themeMode, accentHex });
       const a = light(surface);

@@ -8,6 +8,8 @@ export const THEMES = [
   { value: "jazz", label: "재즈 라운지", short: "재즈 라운지", description: "녹색 벨벳과 금빛 레코드 홈", preview: "repeating-radial-gradient(circle at 35% 95%, #e5c183 0 1px, #10352f 2px 6px)" },
   { value: "pixel", label: "픽셀 팝", short: "픽셀 팝", description: "분홍 구름과 라임색 8비트 아케이드", preview: "url(/themes/pixel-bunny.svg) center / contain no-repeat, linear-gradient(#ef8bc9 44%, #ffafbf 44% 76%, #fff9ec 76%)" },
   { value: "arcade", label: "레트로 오락실", short: "오락실", description: "금빛 타이틀과 조이스틱이 있는 밤의 오락실", preview: "url(/themes/arcade-stick.svg) center / contain no-repeat, linear-gradient(#10152c 65%, #efad49 65% 82%, #90522a 82%)" },
+  { value: "inlay", label: "자개함", short: "자개함", description: "검은 옻칠 위에 피어난 자개 꽃과 비취빛 테두리", preview: "url(/themes/inlay-floral.svg) center / contain no-repeat, #0b111b" },
+  { value: "sea", label: "여름엽서", short: "여름엽서", description: "푸른 파도와 항공우편 무늬를 담은 여름 엽서", preview: "url(/themes/sea-waves.svg) center bottom / 100% 80% no-repeat, #9cdfff" },
 ] as const;
 export const ACCENTS = [
   ["체리", "#e03a62"], ["라벤더", "#7c5cff"], ["일렉트릭 블루", "#2563eb"],
@@ -17,15 +19,21 @@ export const ACCENTS = [
 export interface ThemePreferences {
   themeMode: (typeof THEMES)[number]["value"];
   accentHex: string;
+  autoAccent?: boolean;
   customBrandTitle: string;
 }
-export const DEFAULT_THEME: ThemePreferences = { themeMode: "cream", accentHex: "#e03a62", customBrandTitle: "" };
+export const DEFAULT_THEME: ThemePreferences = { themeMode: "cream", accentHex: "#e03a62", autoAccent: true, customBrandTitle: "" };
 
 export function sanitize(value: Partial<ThemePreferences> | null, modes: readonly string[] = THEMES.map(theme => theme.value)): ThemePreferences {
-  const mode = value?.themeMode;
+  const mode = value?.themeMode && modes.includes(value.themeMode) ? value.themeMode : "cream";
+  const saved = typeof value?.accentHex === "string" && /^#[0-9a-f]{6}$/i.test(value.accentHex) ? value.accentHex.toLowerCase() : "";
+  // Older settings stored the default cherry color even when only the theme changed.
+  const autoAccent = !saved || value?.autoAccent === true || (value?.autoAccent === undefined && saved === "#e03a62");
+  const preset = mode === "sea" ? "#0064bc" : mode === "inlay" ? "#8bedd8" : "#e03a62";
   return {
-    themeMode: mode && modes.includes(mode) ? mode : "cream",
-    accentHex: typeof value?.accentHex === "string" && /^#[0-9a-f]{6}$/i.test(value.accentHex) ? value.accentHex.toLowerCase() : "#e03a62",
+    themeMode: mode,
+    accentHex: autoAccent ? preset : saved,
+    autoAccent,
     customBrandTitle: typeof value?.customBrandTitle === "string" ? value.customBrandTitle.slice(0, 28) : "",
   };
 }
@@ -54,14 +62,16 @@ export function applyTheme(value: ThemePreferences) {
   };
   const darkSurfaces: Partial<Record<ThemePreferences["themeMode"], number[]>> = {
     cinema: [40, 44, 58], blueprint: [30, 60, 91], jazz: [38, 66, 59], arcade: [46, 48, 88],
+    inlay: [36, 50, 68],
   };
   const dark = darkSurfaces[value.themeMode];
   const lightSurfaces: Partial<Record<ThemePreferences["themeMode"], number[]>> = {
     press: [255, 218, 69], pixel: [255, 171, 191],
+    sea: [203, 240, 255],
   };
   const surface = dark ?? lightSurfaces[value.themeMode] ?? [230, 226, 223];
   const primaryText = accessible(surface, dark ? 255 : 0, 4.7);
-  const themeColors: Record<string, string> = {
+  const themeColors: Record<ThemePreferences["themeMode"], string> = {
     cream: "#f7f3ec",
     cinema: "#0d0e12",
     y2k: "#eceff4",
@@ -70,6 +80,8 @@ export function applyTheme(value: ThemePreferences) {
     jazz: "#0b201c",
     pixel: "#ffabbf",
     arcade: "#0f1326",
+    inlay: "#0b111b",
+    sea: "#cbf0ff",
   };
   // 크림과 공통 규칙은 기본 번들에 있다. 첫 표시와 테마 전환에서 같은 링크를 관리한다.
   if (document.head) {

@@ -50,7 +50,7 @@ export default async function EncoreTicket({ user, featuredId }: { user: Session
     : "보관함에서 고른 장면";
   const cue = scene ? [formatDuration(scene.startSec), scene.label].join(" · ") : "";
   return (
-    <Link className={styles.ticket} href={`/play/${media.id}?t=${scene?.startSec ?? 0}`}
+    <Link data-encore-ticket className={styles.ticket} href={`/play/${media.id}?t=${scene?.startSec ?? 0}`}
       title={[origin, caption, cue].filter(Boolean).join(" · ")}>
       <span className={styles.stub}><Icon name="rotateCcw" size={16} />오늘의 앙코르</span>
       {thumb && <span className={styles.photo}><Image src={thumb} fill unoptimized alt="" /></span>}

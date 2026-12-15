@@ -1,0 +1,152 @@
+/* 자개함 — 옻칠 바탕과 자개 꽃 */
+:root[data-theme="inlay"] {
+  --background: #0b111b;
+  --bg-rgb: 11, 17, 27;
+  --surface-1: #131e29;
+  --surface-rgb: 19, 30, 41;
+  --surface-2: #1a2a37;
+  --surface-3: #243244;
+  --ink-rgb: 248, 241, 231;
+  --foreground: #f8f1e7;
+  --text-secondary: #d5dfe5;
+  --muted: #bac7d2;
+  --placeholder: #bac7d2;
+  --media-bg: #101820;
+  --card-paper: var(--surface-1);
+  --card-edge: #53726e;
+  --border: #43565e;
+  --border-strong: #68817e;
+  --border-hover: #86aeac;
+  --inlay-mint: #8bedd8;
+  --inlay-ink: #082427;
+  --inlay-foil: linear-gradient(110deg, #84e9d5, #e3ddf8 53%, #f6c0c7 80%, #97ddd2);
+  --portrait-ring: linear-gradient(45deg, #96e8d9, #eba4cd, #eaeaca);
+  --inlay-lacquer: radial-gradient(ellipse at 78% 8%, #243244, transparent 65%);
+  --inlay-frame: inset 0 0 0 3px #101a20, inset 0 0 0 4px #81978366;
+  --inlay-serif: "Batang", "AppleMyungjo", "Noto Serif KR", serif;
+}
+
+[data-theme="inlay"] body {
+  background-image: radial-gradient(ellipse 80% 42rem at top left, #162a32, transparent);
+}
+
+[data-theme="inlay"] :is(.brand-name, .section-title, .home-hero .home-hero-eyebrow) {
+  font-family: var(--inlay-serif);
+}
+
+[data-theme="inlay"] .brand-logo-icon,
+[data-theme="inlay"] .home-hero-actions .btn-primary {
+  background: var(--inlay-foil);
+  color: var(--inlay-ink);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+[data-theme="inlay"] .home-hero-actions .btn-primary:hover:not(:disabled) {
+  background: var(--inlay-foil);
+  box-shadow: 0 0 0 2px var(--inlay-mint);
+}
+
+[data-theme="inlay"] .home-hero-actions .btn-primary:focus-visible {
+  outline: 2px solid var(--inlay-mint);
+  outline-offset: 3px;
+}
+
+[data-theme="inlay"] :is(.brand-accent, .section-more-link, .home-hero .home-hero-eyebrow) {
+  color: var(--inlay-mint);
+}
+
+[data-theme="inlay"] .header {
+  border-bottom-color: var(--border);
+}
+
+[data-theme="inlay"] .discovery-home .library-toolbar.is-home-compact {
+  background: var(--surface-1);
+}
+
+[data-theme="inlay"] [data-encore-ticket] {
+  --primary-text: var(--inlay-mint);
+  --primary-soft: rgb(139 237 216 / 9%);
+}
+
+[data-theme="inlay"] :is(.home-hero, [data-mindmap-stage]) {
+  background:
+    url("/themes/inlay-floral.svg") right 4px top 4px / var(--inlay-floral-width) auto no-repeat,
+    var(--inlay-lacquer),
+    #0f1922;
+  border-color: #86aeac;
+  box-shadow: var(--inlay-frame);
+}
+
+[data-theme="inlay"] .home-hero {
+  --inlay-floral-width: clamp(4.5rem, 7.5vw, 6.5rem);
+}
+
+[data-theme="inlay"] .home-hero .home-hero-eyebrow {
+  padding-inline: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+}
+
+[data-theme="inlay"] .home-hero-title-mark {
+  background: transparent;
+}
+
+[data-theme="inlay"] .home-hero .home-hero-card {
+  background: #d3efe8;
+  border-color: #b4dbd5;
+  box-shadow: 0 10px 24px #0208107a;
+}
+
+[data-theme="inlay"] .discovery-home[data-home-feed] .home-hero-card-caption,
+[data-theme="inlay"] .home-hero-card-caption :is(.home-hero-caption-date, .home-mobile-date) {
+  color: #152e30;
+}
+
+[data-theme="inlay"] .home-hero-card-caption :is(.home-hero-caption-date, .home-mobile-date) {
+  font-family: var(--font-lcd);
+}
+
+[data-theme="inlay"] [data-mindmap-stage] {
+  --inlay-floral-width: clamp(5.7rem, 15vw, 8.5rem);
+  --border-strong: #618b87;
+}
+
+[data-theme="inlay"] [data-mindmap-center] {
+  color: var(--inlay-mint);
+  border-color: var(--inlay-mint);
+  background: var(--surface-1);
+  box-shadow: 0 0 0 6px var(--background), 0 0 0 7px var(--border);
+}
+
+[data-theme="inlay"] [data-mindmap-center]:is(:hover, :focus-visible) {
+  background: var(--surface-2);
+}
+
+[data-theme="inlay"] [data-mindmap-center]:focus-visible {
+  outline: 2px solid var(--inlay-mint);
+  outline-offset: 4px;
+}
+
+[data-theme="inlay"] [data-mindmap-avatar] {
+  border-color: transparent;
+  background: linear-gradient(var(--surface-2), var(--surface-2)) padding-box, var(--portrait-ring) border-box;
+}
+
+@media (max-width: 768px) {
+  [data-theme="inlay"] .home-hero {
+    --inlay-floral-width: clamp(3.35rem, 16vw, 6.25rem);
+  }
+
+  [data-theme="inlay"] .home-hero :is(.home-hero-heading, .home-hero-eyebrow, .home-hero-person) {
+    text-shadow: 0 1px 3px #0b111b, 0 0 5px #0b111b;
+  }
+}
+
+@media (max-width: 390px) {
+  [data-theme="inlay"] .home-hero {
+    --inlay-floral-width: 3.25rem;
+  }
+}

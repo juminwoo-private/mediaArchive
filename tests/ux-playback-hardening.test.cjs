@@ -84,6 +84,8 @@ test("applyTheme and themeBootScript sync --accent and meta[name=theme-color] wi
     jazz: "#0b201c",
     pixel: "#ffabbf",
     arcade: "#0f1326",
+    inlay: "#0b111b",
+    sea: "#cbf0ff",
   };
   const prevDocument = globalThis.document;
   try {

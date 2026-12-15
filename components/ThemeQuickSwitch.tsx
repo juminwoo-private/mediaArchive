@@ -109,7 +109,10 @@ export default function ThemeQuickSwitch() {
           </div>
 
           <div className={styles.group}>
-            <span className={styles.groupTitle}>최애 컬러</span>
+            <div className={styles.colorRow}>
+              <span className={styles.groupTitle}>최애 컬러</span>
+              <button type="button" className={styles.soundBtn} aria-pressed={theme.autoAccent} onClick={() => update({ autoAccent: true })}>테마 기본색</button>
+            </div>
             <div className={styles.swatches}>
               {ACCENTS.map(([label, hex]) => (
                 <button
@@ -118,7 +121,7 @@ export default function ThemeQuickSwitch() {
                   className={styles.swatch}
                   aria-label={label}
                   title={label}
-                  aria-pressed={theme.accentHex === hex}
+                  aria-pressed={!theme.autoAccent && theme.accentHex === hex}
                   onClick={() => update({ accentHex: hex })}
                 >
                   <span style={{ background: hex }} />

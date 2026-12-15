@@ -42,6 +42,7 @@
   width: min(20rem, calc(100vw - 1.5rem));
   max-height: calc(100dvh - 1.5rem);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.85rem;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
@@ -113,6 +114,7 @@
   flex-shrink: 0;
 }
 
+.colorRow,
 .swatches {
   display: flex;
   align-items: center;
@@ -166,6 +168,7 @@
   cursor: pointer;
 }
 
+.soundBtn[aria-pressed="true"],
 .soundBtn[aria-checked="true"] {
   border-color: var(--primary-text);
   background: var(--primary-soft);
