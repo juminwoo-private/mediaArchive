@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { cache } from "react";
+import { cache, Suspense } from "react";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import fs from "fs";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getOutfits } from "@/lib/media-outfits";
 import { outfitAnalysisStatus } from "@/lib/outfit-analysis";
@@ -14,7 +15,7 @@ import { getExternalPlaybackInfo, getLinkConversionPlayback } from "@/lib/extern
 import { type SearchParamsRecord } from "@/lib/media-filter";
 import { listImportedSubtitleNumbers } from "@/lib/imported-subtitles";
 import { findSubtitleFilesAsync, resolveMediaPath } from "@/lib/media-files";
-import { getUserMediaState, resumePosition, watchState, type UserMediaState } from "@/lib/library-data";
+import { getUserMediaState, resumePosition, watchState } from "@/lib/library-data";
 import { loadPlayQueueWindow, type QueueNeighbor } from "@/lib/play-queue";
 import { formatDuration, formatResolution, formatMediaDate } from "@/lib/format-media";
 import { formatFileSize } from "@/lib/format-file-size";
@@ -103,7 +104,33 @@ export async function generateMetadata({ params, searchParams }: PageProps): Pro
   };
 }
 
-async function getTargetedCandidates(media: NonNullable<Awaited<ReturnType<typeof getMedia>>>, userState: UserMediaState, user: SessionUser | null) {
+type PlayMediaRecord = NonNullable<Awaited<ReturnType<typeof getMedia>>>;
+type LibraryMediaRow = Prisma.MediaGetPayload<{ select: typeof libraryItemDbSelect }>;
+type RelatedCandidate = Omit<LibraryMediaRow, "filePath"> & {
+  isExternal: boolean;
+  isNas: boolean;
+  isFavorite: boolean;
+  watchState?: ReturnType<typeof watchState>;
+};
+type RelatedMediaData = {
+  otherStage: RelatedCandidate | undefined;
+  otherStageLabel: string | undefined;
+  sameSong: RelatedCandidate[];
+  sameDay: RelatedCandidate[];
+  sameArtist: RelatedCandidate[];
+  similarMedia: RelatedCandidate[];
+};
+
+const EMPTY_RELATED: RelatedMediaData = {
+  otherStage: undefined,
+  otherStageLabel: undefined,
+  sameSong: [],
+  sameDay: [],
+  sameArtist: [],
+  similarMedia: [],
+};
+
+async function loadRelatedMedia(media: PlayMediaRecord, user: SessionUser | null, fileExists: boolean): Promise<RelatedMediaData> {
   const tagIds = media.tags.map(t => t.tagId);
   const song = featuredMusic(media.title, media.memo).song;
   const songTerm = song?.match(/[\p{L}\p{N}]+/gu)?.sort((a, b) => b.length - a.length)[0];
@@ -125,11 +152,87 @@ async function getTargetedCandidates(media: NonNullable<Awaited<ReturnType<typeo
     select: libraryItemDbSelect,
   }) : []));
   const rows = [...new Map(results.flat().map(row => [row.id, row])).values()];
-  return rows.map(toLibraryItem).map(m => ({
+  const userState = await getUserMediaState(user?.id ?? null, { mediaIds: rows.map(row => row.id) });
+  const resolvedCandidates: RelatedCandidate[] = rows.map(toLibraryItem).map(m => ({
     ...m,
     isFavorite: userState.favorites.has(m.id),
     ...(user && { watchState: watchState(userState.progress.get(m.id)) }),
   }));
+
+  const similarMedia = pickSimilarMedia(media, resolvedCandidates);
+  const otherStage = fileExists && media.type === "VIDEO"
+    ? relatedStages(media, resolvedCandidates.filter(item => item.type === "VIDEO" && !item.isExternal))[0]
+    : undefined;
+  const otherStageLabel = otherStage && (featuredMusic(otherStage.title, otherStage.memo).stage || otherStage.title);
+  const sameSong = song ? resolvedCandidates.filter(item => {
+    const title = featuredMusic(item.title, item.memo).song;
+    return Boolean(media.personId && item.person?.id === media.personId && title && songKey(title) === songKey(song)
+      && (!item.sourceUrl || item.sourceUrl !== media.sourceUrl));
+  }).slice(0, 6) : [];
+  const dayLabel = formatMediaDate(media.recordedAt);
+  const sameDay = dayLabel ? resolvedCandidates.filter(item => formatMediaDate(item.recordedAt) === dayLabel
+    && !sameSong.some(stage => stage.id === item.id)).slice(0, 6) : [];
+  const sameArtist = media.personId ? resolvedCandidates.filter(item => item.person?.id === media.personId
+    && !sameSong.some(stage => stage.id === item.id) && !sameDay.some(stage => stage.id === item.id)).slice(0, 8) : [];
+
+  return { otherStage, otherStageLabel, sameSong, sameDay, sameArtist, similarMedia };
+}
+
+async function PlayRelatedInfo({
+  relatedPromise,
+  mediaId,
+  compareAt,
+  recordedDate,
+}: {
+  relatedPromise: Promise<RelatedMediaData>;
+  mediaId: string;
+  compareAt: number;
+  recordedDate: string;
+}) {
+  const { otherStage, otherStageLabel, sameSong, sameDay } = await relatedPromise;
+  return (
+    <>
+      {otherStage && <section className="play-stage-compare card card-body" aria-label="같은 곡의 다른 무대">
+        <div><strong>같은 곡, 다른 무대</strong><p>{otherStageLabel}</p></div>
+        <Link className="btn btn-secondary" href={stageCompareHref(mediaId, otherStage.id, compareAt)}>
+          <Icon name="play" size={16} />두 무대 함께 보기
+        </Link>
+      </section>}
+
+      {(sameSong.length > 0 || sameDay.length > 0) && <nav className="related-stage-navigation card card-body" aria-label="관련 무대">
+        {[{ title: "같은 곡의 다른 무대", stages: sameSong }, { title: `${recordedDate} 촬영 무대`, stages: sameDay }].map(({ title, stages }) => stages.length > 0 && (
+          <section key={title}>
+            <h2>{title}</h2>
+            <ul>{stages.map(stage => <li key={stage.id}><Link href={`/play/${stage.id}`}>
+              {featuredMusic(stage.title, stage.memo).stage || stage.title}
+              <Icon name="chevronRight" size={16} />
+            </Link></li>)}</ul>
+          </section>
+        ))}
+      </nav>}
+    </>
+  );
+}
+
+async function PlayRelatedNext({
+  relatedPromise,
+  artistName,
+  hasNextMedia,
+}: {
+  relatedPromise: Promise<RelatedMediaData>;
+  artistName: string;
+  hasNextMedia: boolean;
+}) {
+  const { sameArtist, similarMedia } = await relatedPromise;
+  return (
+    <>
+      {sameArtist.length > 0 && <MediaRow kind="person" title={`${artistName}의 다른 영상`} items={sameArtist} />}
+      {similarMedia.length > 0 && <MediaRow kind="related" title="이어서 볼 만한 영상" items={similarMedia} />}
+      {!hasNextMedia && !sameArtist.length && !similarMedia.length && (
+        <p className="play-next-empty">이어서 추천할 영상이 없습니다.</p>
+      )}
+    </>
+  );
 }
 
 // 하단 "이어서 보기" 카드 (이전/다음 공용)
@@ -197,8 +300,10 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
     );
   }
 
+  const relatedPromise = loadRelatedMedia(media, user, fileExists).catch(() => EMPTY_RELATED);
+
   const [userState, context, markers, outfits, lowQualityReady, legacySubtitleFiles, importedSubtitles] = await Promise.all([
-    getUserMediaState(user?.id ?? null),
+    getUserMediaState(user?.id ?? null, { mediaIds: [media.id] }),
     loadPlayQueueWindow({ currentId: id, query, user }),
     getMarkers(media.id),
     getOutfits(media.id),
@@ -206,29 +311,12 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
     fileExists ? findSubtitleFilesAsync(media.filePath) : Promise.resolve([]),
     (fileExists || externalInfo?.kind === "direct-video") ? listImportedSubtitleNumbers(media.id) : Promise.resolve([]),
   ]);
-  const resolvedCandidates = await getTargetedCandidates(media, userState, user);
   const { prevMedia, nextMedia, listQuery } = context;
-  const similarMedia = pickSimilarMedia(media, resolvedCandidates);
-  const outfitStatus = outfitAnalysisStatus();
   // 검색 결과의 장면 링크(?t=초)로 들어오면 그 시각부터 재생
   const requestedTime = typeof query.t === "string" && query.t.trim() ? Number(query.t) : NaN;
   const startAt = Number.isFinite(requestedTime) && requestedTime >= 0 ? requestedTime : undefined;
-  const otherStage = fileExists && media.type === "VIDEO"
-    ? relatedStages(media, resolvedCandidates.filter(item => item.type === "VIDEO" && !item.isExternal))[0]
-    : undefined;
-  const otherStageLabel = otherStage && (featuredMusic(otherStage.title, otherStage.memo).stage || otherStage.title);
-  const song = featuredMusic(media.title, media.memo).song;
-  const sameSong = song ? resolvedCandidates.filter(item => {
-    const title = featuredMusic(item.title, item.memo).song;
-    return Boolean(media.personId && item.person?.id === media.personId && title && songKey(title) === songKey(song)
-      && (!item.sourceUrl || item.sourceUrl !== media.sourceUrl));
-  }).slice(0, 6) : [];
-  const day = formatMediaDate(media.recordedAt);
-  const sameDay = day ? resolvedCandidates.filter(item => formatMediaDate(item.recordedAt) === day
-    && !sameSong.some(stage => stage.id === item.id)).slice(0, 6) : [];
-  const sameArtist = media.personId ? resolvedCandidates.filter(item => item.person?.id === media.personId
-    && !sameSong.some(stage => stage.id === item.id) && !sameDay.some(stage => stage.id === item.id)).slice(0, 8) : [];
 
+  const outfitStatus = outfitAnalysisStatus();
   const thumb = getThumbnailSrc(media.id, media.thumbnailPath);
   // 자동 번역 자막(-auto)은 플레이어가 만들어지는 대로 따로 받아 넣으므로 파일 트랙에서는 뺀다 (components/useAutoSubtitles.ts)
   const legacySubtitles = legacySubtitleFiles
@@ -427,9 +515,6 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
             </nav>
           )}
           <InstantQueuePanel />
-          {!nextMedia && !sameArtist.length && !similarMedia.length && (
-            <p className="play-next-empty">이어서 추천할 영상이 없습니다.</p>
-          )}
         </div>
 
         <div data-play-panel="info">
@@ -438,24 +523,14 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
             {playMeta}
           </section>
 
-          {otherStage && <section className="play-stage-compare card card-body" aria-label="같은 곡의 다른 무대">
-            <div><strong>같은 곡, 다른 무대</strong><p>{otherStageLabel}</p></div>
-            <Link className="btn btn-secondary" href={stageCompareHref(media.id, otherStage.id, startAt ?? highlightStart(media.durationSec))}>
-              <Icon name="play" size={16} />두 무대 함께 보기
-            </Link>
-          </section>}
-
-          {(sameSong.length > 0 || sameDay.length > 0) && <nav className="related-stage-navigation card card-body" aria-label="관련 무대">
-            {[{ title: "같은 곡의 다른 무대", stages: sameSong }, { title: `${day} 촬영 무대`, stages: sameDay }].map(({ title, stages }) => stages.length > 0 && (
-              <section key={title}>
-                <h2>{title}</h2>
-                <ul>{stages.map(stage => <li key={stage.id}><Link href={`/play/${stage.id}`}>
-                  {featuredMusic(stage.title, stage.memo).stage || stage.title}
-                  <Icon name="chevronRight" size={16} />
-                </Link></li>)}</ul>
-              </section>
-            ))}
-          </nav>}
+          <Suspense fallback={null}>
+            <PlayRelatedInfo
+              relatedPromise={relatedPromise}
+              mediaId={media.id}
+              compareAt={startAt ?? highlightStart(media.durationSec)}
+              recordedDate={recordedDate}
+            />
+          </Suspense>
         </div>
 
         <div data-play-panel="next">
@@ -463,8 +538,13 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
             <PlaylistPanel id={context.playlist.id} name={context.playlist.name} currentId={media.id} items={context.playlist.items} />
           )}
 
-          {sameArtist.length > 0 && <MediaRow kind="person" title={`${media.person?.name ?? "이 아티스트"}의 다른 영상`} items={sameArtist} />}
-          {similarMedia.length > 0 && <MediaRow kind="related" title="이어서 볼 만한 영상" items={similarMedia} />}
+          <Suspense fallback={null}>
+            <PlayRelatedNext
+              relatedPromise={relatedPromise}
+              artistName={media.person?.name ?? "이 아티스트"}
+              hasNextMedia={Boolean(nextMedia)}
+            />
+          </Suspense>
         </div>
 
         <div data-play-panel="info">

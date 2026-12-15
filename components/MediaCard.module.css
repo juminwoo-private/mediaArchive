@@ -463,11 +463,43 @@
   }
 }
 
+.navigating {
+  opacity: 0.82;
+}
+
+.navigating :global(.media-card-play-overlay) {
+  opacity: 1;
+}
+
+.navigating :global(.media-card-play-btn) {
+  padding-left: 0;
+  transform: scale(1);
+}
+
+.navigatingSpinner {
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 2.5px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: mediaCardSpin 0.65s linear infinite;
+}
+
+@keyframes mediaCardSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :global(.media-card).card,
   :global(.media-card).card:hover,
   .card:hover :is(:global(.media-card-thumb), :global(.media-card-img)) {
     transform: none;
     transition: none;
+  }
+
+  .navigatingSpinner {
+    animation: none;
   }
 }

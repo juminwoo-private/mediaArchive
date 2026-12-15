@@ -3,6 +3,7 @@
 import { memo, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { useSession } from "@/app/providers";
 import Icon from "@/components/Icon";
 import FavoriteButton from "@/components/FavoriteButton";
@@ -84,6 +85,7 @@ interface MediaCardProps {
 }
 
 function MediaCard({ media, eager = false, isNew = false, showAdded = false, variant = "library", listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker, albumEdge, onCoverLoad, rank, cleanTitle = false, borderless = false }: MediaCardProps) {
+  const router = useRouter();
   const session = useSession();
   const canEdit = session?.role === "ADMIN" || (!!media.userId && media.userId === session?.id);
   const inFeed = variant !== "library";
@@ -134,8 +136,13 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
   // 마우스 위치를 --mx/--my로 넘겨 테두리 빛·즐겨찾기 홀로그램이 커서를 따라가게 한다 (한 프레임에 한 번만 계산)
   const lightFrame = useRef(0);
   const lightPoint = useRef({ x: 0, y: 0 });
+  const prefetchedPlayRef = useRef<string | null>(null);
+  const prefetchedPersonRef = useRef<string | null>(null);
+  const [navigating, setNavigating] = useState(false);
+  const navigatingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => {
     cancelAnimationFrame(lightFrame.current);
+    clearTimeout(navigatingTimer.current);
   }, []);
   const trackLight = (event: React.PointerEvent<HTMLElement>) => {
     if (!motionOk || event.pointerType !== "mouse") return;
@@ -152,6 +159,23 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
   };
 
   const playHref = `/play/${media.id}${listQuery}`;
+  const personHref = media.person?.id ? `/persons/${media.person.id}` : null;
+  const prefetchPlay = () => {
+    if (selectMode || prefetchedPlayRef.current === playHref) return;
+    prefetchedPlayRef.current = playHref;
+    router.prefetch(playHref);
+  };
+  const prefetchPerson = () => {
+    if (selectMode || !personHref || prefetchedPersonRef.current === personHref) return;
+    prefetchedPersonRef.current = personHref;
+    router.prefetch(personHref);
+  };
+  const markNavigating = (e: React.MouseEvent) => {
+    if (selectMode || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    setNavigating(true);
+    clearTimeout(navigatingTimer.current);
+    navigatingTimer.current = setTimeout(() => setNavigating(false), 8000);
+  };
   const { thumb, inspectCover, failCover } = useQualityCover(media.id, getThumbnailSrc(media.id, media.thumbnailPath), isExternal);
   const tagNames = (media.tags ?? []).map(({ tag }) => tag.name);
   const typeTag = inFeed && !compact ? tagNames.find(name => VIDEO_TYPE_TAGS.has(name.toLowerCase().replace(/\s/g, ""))) : undefined;
@@ -180,7 +204,11 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
       e.preventDefault();
       return;
     }
-    if (selectMode) handleSelectClick(e);
+    if (selectMode) {
+      handleSelectClick(e);
+      return;
+    }
+    markNavigating(e);
   };
 
   const viewCount = (
@@ -248,10 +276,11 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
   return (<>
     <article
       ref={detailsAnchor}
-      className={`media-card ${styles.card}${inFeed ? ` ${styles.feed}` : ""}${borderless ? ` ${styles.borderless}` : ""}${rank !== undefined ? ` ${styles.ranked}` : ""}${selectMode ? " is-selectable" : ""}${selected ? " is-selected" : ""}`}
+      className={`media-card ${styles.card}${inFeed ? ` ${styles.feed}` : ""}${borderless ? ` ${styles.borderless}` : ""}${rank !== undefined ? ` ${styles.ranked}` : ""}${selectMode ? " is-selectable" : ""}${selected ? " is-selected" : ""}${navigating ? ` ${styles.navigating}` : ""}`}
       data-compact-card={compact || undefined}
       data-album-edge={albumEdge}
       data-vertical={showVertical ? "" : undefined}
+      aria-busy={navigating || undefined}
       onPointerMove={trackLight}
     >
       {/* 썸네일 링크는 제목 링크와 목적지가 같으므로 탭 순서에서 제외 */}
@@ -261,10 +290,17 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
         className={`media-card-thumb${portrait ? " is-portrait" : ""}${selectMode ? "" : ` ${styles.detailTriggerThumb}`}`}
         tabIndex={-1}
         aria-hidden="true"
-        onPointerEnter={startHover}
+        {...touchHandlers}
+        onPointerDown={e => {
+          touchHandlers.onPointerDown(e);
+          prefetchPlay();
+        }}
+        onPointerEnter={e => {
+          startHover(e);
+          if (e.pointerType === "mouse") prefetchPlay();
+        }}
         onPointerLeave={endHover}
         onClick={handleThumbClick}
-        {...touchHandlers}
       >
         {thumb ? (
           <>
@@ -296,7 +332,7 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
         {showVertical && <span className="media-card-orient">세로</span>}
         <span className="media-card-play-overlay">
           <span className="media-card-play-btn">
-            <Icon name="play" size={18} />
+            {navigating ? <span className={styles.navigatingSpinner} aria-hidden="true" /> : <Icon name="play" size={18} />}
           </span>
         </span>
         {duration && <span className="media-card-duration">{duration}</span>}
@@ -326,7 +362,20 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
 
       <div className="media-card-body">
         <div className={styles.titleRow}>
-          <Link href={playHref} prefetch={false} className="media-card-title-link" onClick={handleSelectClick}>
+          <Link
+            href={playHref}
+            prefetch={false}
+            className="media-card-title-link"
+            onPointerDown={prefetchPlay}
+            onMouseEnter={prefetchPlay}
+            onClick={e => {
+              if (selectMode) {
+                handleSelectClick(e);
+                return;
+              }
+              markNavigating(e);
+            }}
+          >
             <h3 className="media-card-title" title={media.title}>{cardTitle}</h3>
           </Link>
           {!selectMode && (
@@ -347,8 +396,15 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
         </div>
         {!compact && stageSub && <p className={styles.stageSub} title={stageSub}>{stageSub}</p>}
         <span className="media-card-person">
-          {media.person?.id && !selectMode ? (
-            <Link href={`/persons/${media.person.id}`} prefetch={false} className="media-card-person-link" title={`${personName} 인물 페이지`}>
+          {media.person && personHref && !selectMode ? (
+            <Link
+              href={personHref}
+              prefetch={false}
+              className="media-card-person-link"
+              title={`${personName} 인물 페이지`}
+              onPointerDown={prefetchPerson}
+              onMouseEnter={prefetchPerson}
+            >
               <PersonAvatar person={media.person} className="avatar avatar-xs" />
               <span className="media-card-person-name">{personName}</span>
             </Link>
