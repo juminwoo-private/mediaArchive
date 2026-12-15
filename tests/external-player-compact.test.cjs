@@ -44,4 +44,10 @@ test("외부 사이트 영상은 원본 링크를 제공하고 빈 장면 탭이
   assert.match(markup, /aria-label="재생 설정" aria-expanded="false" aria-controls="[^"]+" disabled/);
   assert.match(markup, /<nav data-scenes="false"/);
   assert.doesNotMatch(markup, /iframeHost/);
+  assert.doesNotMatch(markup, /화면 속 화면/);
+});
+
+test("documentPictureInPicture가 없는 HTTP IP 환경에서도 유튜브 화면 속 화면 버튼을 표시한다", () => {
+  const markup = render({ ...youtube });
+  assert.match(markup, />화면 속 화면<\/button>/);
 });

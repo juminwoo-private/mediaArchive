@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
+import { useToast } from "@/components/Toast";
 import PlaybackTabs from "@/components/PlaybackTabs";
 import { AmbientLevelSelect, useAmbientLevel } from "@/components/PlayerCinema";
 import SceneBar from "@/components/SceneBar";
@@ -108,6 +109,7 @@ export default function ExternalMediaPlayer({
   queueOnly = false,
 }: ExternalMediaPlayerProps) {
   const router = useRouter();
+  const toast = useToast();
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   // 화면 속 화면 창이 열려 있으면 그 창의 플레이어가 재생을 맡는다 (본 화면 플레이어는 멈춰 둠)
@@ -400,6 +402,8 @@ export default function ExternalMediaPlayer({
   // 유튜브 iframe은 다른 창으로 옮기면 처음부터 다시 불러와지므로, 창에 플레이어를 새로 띄워 보던 시간부터 잇고 본 화면 플레이어는 멈춘다.
   // 창을 닫으면 본 화면이 창에서 본 시간부터 이어 튼다
   const pipSupported = useSyncExternalStore(subscribeNothing, () => documentPip() !== undefined, () => false);
+  const isSecureContext = useSyncExternalStore(subscribeNothing, () => window.isSecureContext, () => true);
+  const canShowPipButton = playback.kind === "youtube" && !embedError;
   const [pip, setPip] = useState<{ win: Window; layer: HTMLDivElement } | null>(null);
   const pipRef = useRef<{ win: Window; detach: () => void } | null>(null);
   /** 창이 열려 있는 동안 true: 본 화면 플레이어는 이벤트를 무시하고 자동 재생도 하지 않는다 */
@@ -466,13 +470,36 @@ export default function ExternalMediaPlayer({
       pipRef.current.win.close();
       return;
     }
-    if (playback.kind !== "youtube" || embedError || !documentPip()) return;
+    if (playback.kind !== "youtube" || embedError) return;
+    const pipApi = documentPip();
+    if (!pipApi) {
+      onMinimize?.();
+      if (!window.isSecureContext) {
+        toast(
+          onMinimize
+            ? "HTTP 주소에서는 브라우저 밖 화면 속 화면이 제한되어 보관함 안의 작은 창으로 재생합니다. (localhost 또는 HTTPS에서 독립 창 지원)"
+            : "HTTP 주소에서는 브라우저 밖 화면 속 화면이 제한됩니다. localhost 또는 HTTPS 주소에서 사용해 주세요.",
+          "info",
+        );
+      } else {
+        toast(
+          onMinimize
+            ? "이 브라우저에서는 보관함 안의 작은 창으로 재생합니다."
+            : "이 브라우저에서는 유튜브 화면 속 화면을 지원하지 않습니다.",
+          "info",
+        );
+      }
+      return;
+    }
     const startSeconds = playerRef.current?.getCurrentTime?.() ?? latestProgressRef.current.currentTime;
     const resume = playingRef.current;
     openDocPipWindow({ width: 480, height: 270 })
       .then(win => attachPip(win, startSeconds, resume))
-      .catch(() => onMinimize?.());
-  }, [attachPip, embedError, playback.kind, onMinimize]);
+      .catch(() => {
+        onMinimize?.();
+        if (onMinimize) toast("화면 속 화면을 열지 못해 보관함 안의 작은 창으로 재생합니다.", "info");
+      });
+  }, [attachPip, embedError, playback.kind, onMinimize, toast]);
 
   useEffect(() => {
     if (!registerPip || mini || !pipSupported || playback.kind !== "youtube" || embedError) return;
@@ -638,7 +665,7 @@ export default function ExternalMediaPlayer({
   const showFallbackCard = playback.kind === "external-page" || Boolean(embedError);
   const externalHostname = playback.kind === "external-page" ? playback.hostname : "youtube.com";
   const hasScenes = !showFallbackCard || Boolean(parsedLyrics.text || canEditLyrics);
-  const hasMobileSettings = Boolean(poster || (!showFallbackCard && (shareScene || pipSupported || (canUpgrade && !header))));
+  const hasMobileSettings = Boolean(poster || (!showFallbackCard && (shareScene || canShowPipButton || (canUpgrade && !header))));
 
   const returnToVideo = () => {
     if (onRestoreMini?.()) return;
@@ -739,7 +766,7 @@ export default function ExternalMediaPlayer({
           <button type="button" className="btn btn-secondary" onClick={goPrev} disabled={!prev}>이전 영상</button>
           <button type="button" className="btn btn-primary" onClick={togglePlay}>{playing ? "일시 정지" : "재생"}</button>
           <button type="button" className="btn btn-secondary" onClick={goNext} disabled={!next && !hasQueuedNext}>다음 영상</button>
-          {pipSupported && <button type="button" className="btn btn-ghost" onClick={togglePip}>화면 속 화면</button>}
+          {canShowPipButton && <button type="button" className="btn btn-ghost" onClick={togglePip}>화면 속 화면</button>}
         </MobilePlayerSheet>
       </div>}
 
@@ -852,8 +879,18 @@ export default function ExternalMediaPlayer({
               getTime={getCurrentTime}
             />
           )}
-          {pipSupported && playback.kind === "youtube" && !embedError && (
-            <button type="button" className="btn btn-ghost btn-sm" aria-pressed={pip !== null} onClick={togglePip} title="화면 속 화면 (I)">
+          {canShowPipButton && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              aria-pressed={pip !== null}
+              onClick={togglePip}
+              title={pipSupported
+                ? "화면 속 화면 (I)"
+                : !isSecureContext
+                  ? "화면 속 화면 (I) · HTTP 주소에서는 보관함 안 작은 창으로 재생"
+                  : "화면 속 화면 (I) · 보관함 안 작은 창으로 재생"}
+            >
               <Icon name="pictureInPicture" size={16} />
               {pip ? "화면 속 화면 닫기" : "화면 속 화면"}
             </button>
