@@ -14,6 +14,31 @@ export function getFriendlyErrorMessage(err: string): string {
   if (lower.includes("재생목록 주소")) {
     return "재생목록 주소는 저장할 수 없습니다. 영상 하나의 주소를 입력해 주세요.";
   }
+  if (lower.includes("http error 403") || lower.includes("403: forbidden")) {
+    return "영상 서버에서 다운로드를 거부했습니다(HTTP 403). yt-dlp를 최신 버전으로 업데이트한 뒤 다시 시도해 주세요.";
+  }
+  if (lower.includes("http error 429") || lower.includes("too many requests")) {
+    return "요청이 너무 많아 일시적으로 차단되었습니다(HTTP 429). 잠시 후 다시 시도해 주세요.";
+  }
+  if (
+    lower.includes("sign in to confirm")
+    || lower.includes("confirm your age")
+    || lower.includes("age-restricted")
+    || lower.includes("use --cookies")
+  ) {
+    return "로그인 또는 연령·봇 확인이 필요한 영상이라 자동으로 다운로드할 수 없습니다.";
+  }
+  if (
+    lower.includes("private video")
+    || lower.includes("video unavailable")
+    || lower.includes("members-only")
+    || lower.includes("join this channel")
+  ) {
+    return "비공개·삭제되었거나 멤버십 전용 영상이라 다운로드할 수 없습니다.";
+  }
+  if (lower.includes("not available in your country") || lower.includes("uploader has not made this video available")) {
+    return "지역 제한이 걸려 있어 다운로드할 수 없는 영상입니다.";
+  }
   if (lower.includes("yt-dlp")) {
     return "다운로드 엔진 처리 중 오류가 발생했습니다. 지원되는 영상 링크인지 확인해 주세요.";
   }

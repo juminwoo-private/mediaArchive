@@ -461,10 +461,10 @@ async function downloadIntoWorkspace(
   // 자막·썸네일 오류로 종료했어도 완성된 영상이 있는지 확인한다.
   let ytdlpCode = 0;
   let storageFull = false;
+  let stderrTail = "";
   await new Promise<void>((resolve) => {
     const child = spawn(ytDlp, args, { windowsHide: true, signal });
     let stdoutBuffer = "";
-    let stderrTail = "";
     child.stdout.on("data", (data: Buffer) => {
       stdoutBuffer += data.toString();
       const lines = stdoutBuffer.split(/[\r\n]+/);
@@ -512,7 +512,18 @@ async function downloadIntoWorkspace(
     /\.(mp4|mkv|webm|mov|m4v|avi|mp3|m4a|aac|ogg|opus|wav|flac|mpa)$/i.test(f) &&
     fs.statSync(path.join(workDir, f)).size > 0,
   );
-  if (!mediaFiles.length) throw new Error(`yt-dlp failed (exit ${ytdlpCode}) and produced no output files`);
+  const lastErrorLine = stderrTail
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line => /^ERROR:/i.test(line))
+    .pop();
+  if (!mediaFiles.length) {
+    throw new Error(
+      lastErrorLine
+        ? `yt-dlp failed (exit ${ytdlpCode}): ${lastErrorLine.slice(0, 300)}`
+        : `yt-dlp failed (exit ${ytdlpCode}) and produced no output files`,
+    );
+  }
 
   const streamSuffix = (file: string) => {
     const stem = path.parse(file).name;
