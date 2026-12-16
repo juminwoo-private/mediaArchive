@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { prisma } from "./prisma";
 import { getYouTubeVideoId } from "./media-url";
 import { parseCollectionConfig, showIds, type Candidate, type CollectionConfig } from "./person-collection-shared";
-import { archivedAppearance, collectedAppearance, guideEvidenceUrl, stageSong, stageSongKey, validStageDate, type StageAppearance } from "./stage-guide";
+import { archivedAppearance, archivedStageMetadata, collectedAppearance, guideEvidenceUrl, stageSong, stageSongKey, validStageDate, type StageAppearance } from "./stage-guide";
 
 const confirmationKey = (personId: string) => `STAGE_CONFIRMATION:${personId}:`;
 const publicVideo = { isHidden: false, deletedAt: null, type: "VIDEO" };
-const videoSelect = { id: true, title: true, memo: true, sourceUrl: true, personId: true, isHidden: true, deletedAt: true } as const;
+const videoSelect = { id: true, title: true, memo: true } as const;
 
 function confirmation(value: string): StageAppearance | null {
   try {
@@ -54,7 +54,7 @@ async function collectionEvidence(personId: string) {
 
 export async function loadStageGuide(person: { id: string; name: string }, includeCollectionReview = false) {
   const [archive, manual, { config, reviews }] = await Promise.all([
-    prisma.media.findMany({ where: { ...publicVideo, personId: person.id }, select: videoSelect, orderBy: { id: "asc" } }),
+    prisma.media.findMany({ where: { ...publicVideo, personId: person.id }, select: videoSelect, orderBy: [{ createdAt: "desc" }, { id: "asc" }] }),
     prisma.settings.findMany({ where: { key: { startsWith: confirmationKey(person.id) } }, select: { value: true } }),
     includeCollectionReview ? collectionEvidence(person.id) : { config: null, reviews: [] },
   ]);
@@ -68,7 +68,7 @@ export async function loadStageGuide(person: { id: string; name: string }, inclu
     return episode ? [episode] : [];
   });
   const appearances = archive.flatMap(media => {
-    const episode = archivedAppearance(media);
+    const episode = archivedAppearance(media, person.name);
     return episode ? [episode] : [];
   });
   const ids = [...new Set([
@@ -106,5 +106,8 @@ export async function loadStageGuide(person: { id: string; name: string }, inclu
     if (match?.restricted && !match.publicId) continue;
     appearances.push({ ...episode, mediaId: match?.publicId, sourceUrl: `https://www.youtube.com/watch?v=${videoId}` });
   }
-  return { appearances, criteria: config?.stage };
+  const videos = archive.map(({ id, title, memo }) => ({
+    id, title, ...archivedStageMetadata({ title, memo }, person.name),
+  }));
+  return { appearances, criteria: config?.stage, videos };
 }

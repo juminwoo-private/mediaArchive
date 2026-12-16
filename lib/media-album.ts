@@ -496,7 +496,7 @@ const globalArtistCache = globalThis as unknown as {
   __mediaAlbumArtistCache?: Map<string, { expiresAt: number; names: string[] }>;
 };
 
-async function resolveCatalogArtistNames(artistName: string): Promise<string[]> {
+export async function resolveCatalogArtistNames(artistName: string): Promise<string[]> {
   const key = compact(artistName);
   if (!key) return [];
   const cache = (globalArtistCache.__mediaAlbumArtistCache ??= new Map());

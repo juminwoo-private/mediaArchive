@@ -1,5 +1,6 @@
 import { hasPerformanceTitle, possibleShows } from "./broadcast-stages";
 import { featuredMusic } from "./featured-caption";
+import { extractSongQueryCandidates } from "./media-album";
 import { classify, koreanDay, musicShows, showIds, startOfDay, trackNames, type Candidate, type CollectionConfig, type ShowId } from "./person-collection-shared";
 
 export type StageAppearance = { show: ShowId; song: string; date: string; mediaId?: string; sourceUrl?: string };
@@ -9,6 +10,7 @@ const allPrograms = { shows: showIds, tracks: "" };
 const datePattern = "(?:20\\d{2}[.\\-/년]\\s*\\d{1,2}[.\\-/월]\\s*\\d{1,2}(?:일)?|\\d{6}|20\\d{6})";
 const labelledDate = new RegExp(`(?:방송일|방영일|air[ -]?date)\\s*[:：]?\\s*(${datePattern})(?!\\d)|(?<!\\d)(${datePattern})\\s*(?:방송|방영|broadcast)`, "giu");
 const bracketedDate = new RegExp(`^[[(]?(${datePattern})(?:[)\\]]|\\s)|[[(](${datePattern})[)\\]]`, "gu");
+const trailingDate = new RegExp(`(?:^|[\\s@),.])(${datePattern})\\s*$`, "gu");
 
 export function validStageDate(date: string, today = koreanDay()) {
   return /^20\d{2}-\d{2}-\d{2}$/.test(date) && date <= today
@@ -28,8 +30,15 @@ function parseStageDate(value: string) {
 export function stageDate(text: string, hasVerifiedProgram = false) {
   const source = text.normalize("NFKC");
   const explicit = [...source.matchAll(labelledDate)];
-  const matches = explicit.length ? explicit : hasVerifiedProgram ? [...source.matchAll(bracketedDate)] : [];
-  const dates = new Set(matches.map(match => parseStageDate(match[1] ?? match[2])));
+  const matches = explicit.length
+    ? explicit
+    : hasVerifiedProgram
+      ? (() => {
+          const bracketed = [...source.matchAll(bracketedDate)];
+          return bracketed.length ? bracketed : [...source.matchAll(trailingDate)];
+        })()
+      : [];
+  const dates = new Set(matches.map(match => parseStageDate(match[1] ?? match[2])).filter(Boolean));
   return dates.size === 1 ? [...dates][0] : null;
 }
 
@@ -38,6 +47,58 @@ export function stageSong(value: unknown) {
 }
 export const stageSongKey = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
 
+const SONG_VARIANT_SUB_RE = /\b(?:remix|inst\.?|instrumental|ver\.?|version|live|acoustic|sped\s*up|slowed|reverb|feat\.?|ft\.?|narr\.?|prod\.?|cover|mv|m\/?v)\b|버전|리믹스|인스트|라이브/i;
+
+function compactSongKey(value: string) {
+  return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/** 한·영 병기("You’re Under Arrest (체포하겠어)") 및 구두점 차이를 통합하기 위한 비교 키 목록을 반환한다. */
+export function stageSongVariants(value: string): string[] {
+  const clean = stageSong(value).replace(/[‘’]/g, "'");
+  if (!clean) return [];
+  const keys: string[] = [];
+  const push = (raw: string) => {
+    const k1 = stageSongKey(raw);
+    const k2 = compactSongKey(raw);
+    if (k1.length >= 2 && !keys.includes(k1)) keys.push(k1);
+    if (k2.length >= 2 && !keys.includes(k2)) keys.push(k2);
+  };
+  push(clean);
+
+  const paren = clean.match(/^(.+?)\s*(?:\(([^()]+)\)|\[([^\[\]]+)\])$/u);
+  if (paren) {
+    const main = paren[1].trim();
+    const sub = (paren[2] ?? paren[3] ?? "").trim();
+    push(main);
+    if (sub && !SONG_VARIANT_SUB_RE.test(sub)) {
+      push(sub);
+    }
+  }
+  return keys;
+}
+
+export function stageSongsMatch(a: string, b: string): boolean {
+  const ka = stageSongVariants(a);
+  if (!ka.length) return false;
+  const kb = new Set(stageSongVariants(b));
+  return ka.some(k => kb.has(k));
+}
+
+export function pickPreferredStageSong(candidates: readonly string[]): string {
+  const unique = [...new Set(candidates.map(c => stageSong(c)).filter(Boolean))];
+  if (!unique.length) return "";
+  return unique.sort((a, b) => {
+    const aHasParen = /[()[\]]/.test(a) ? 1 : 0;
+    const bHasParen = /[()[\]]/.test(b) ? 1 : 0;
+    if (aHasParen !== bHasParen) return aHasParen - bHasParen;
+    const aHasHangul = /[가-힣]/.test(a) ? 0 : 1;
+    const bHasHangul = /[가-힣]/.test(b) ? 0 : 1;
+    if (aHasHangul !== bHasHangul) return aHasHangul - bHasHangul;
+    return a.length - b.length || a.localeCompare(b, "ko");
+  })[0];
+}
+
 function namedStage(label: string) {
   const show = showIds.find(id => label.startsWith(`${musicShows[id]} · `));
   if (!show) return null;
@@ -45,16 +106,26 @@ function namedStage(label: string) {
   return song ? { show, song } : null;
 }
 
-export function archivedAppearance(media: { id: string; title: string; memo: string | null }): StageAppearance | null {
+export function archivedStageMetadata(media: { title: string; memo: string | null }, personName?: string) {
   const memo = media.memo ?? "";
   const collectionLabel = memo.match(/^음악방송 · (.+)$/m)?.[1];
   const stored = collectionLabel ? namedStage(collectionLabel) : null;
   const music = featuredMusic(media.title, memo);
   const shows = possibleShows(allPrograms, `${media.title} ${music.stage}`);
   const show = stored?.show ?? (shows.length === 1 ? shows[0] : undefined);
-  const song = stored?.song ?? stageSong(music.song);
-  if (!show || !song || !shows.includes(show) || (!stored && !music.stage && !hasPerformanceTitle(media.title))) return null;
-  const date = stageDate(memo) ?? stageDate(media.title, true);
+  let song = stored?.song ?? stageSong(music.song);
+  if (!song && (show || hasPerformanceTitle(media.title))) {
+    const fallback = extractSongQueryCandidates(media.title, memo, personName)[0];
+    song = stageSong(fallback);
+  }
+  const broadcast = show && shows.includes(show) && (stored || music.stage || hasPerformanceTitle(media.title)) ? show : undefined;
+  return { show: broadcast, song };
+}
+
+export function archivedAppearance(media: { id: string; title: string; memo: string | null }, personName?: string): StageAppearance | null {
+  const { show, song } = archivedStageMetadata(media, personName);
+  if (!show || !song) return null;
+  const date = stageDate(media.memo ?? "") ?? stageDate(media.title, true);
   return date ? { show, song, date, mediaId: media.id } : null;
 }
 
@@ -63,7 +134,7 @@ export function collectedAppearance(candidate: Candidate, config: CollectionConf
     || !Array.isArray(candidate.stageFilter.shows) || candidate.format === "shorts" || candidate.override) return null;
   const label = namedStage(candidate.stage);
   if (!label || !candidate.stageFilter.shows.includes(label.show)
-    || !trackNames(candidate.stageFilter.tracks).some(song => stageSongKey(song) === stageSongKey(label.song))
+    || !trackNames(candidate.stageFilter.tracks).some(song => stageSongsMatch(song, label.song))
     || !possibleShows(allPrograms, candidate.title).includes(label.show)
     || !hasPerformanceTitle(candidate.title) || classify(config, candidate.title, "", person, true) !== "auto") return null;
   const date = stageDate(candidate.title, true);
@@ -83,11 +154,12 @@ export function guideEvidenceUrl(input: unknown) {
 }
 
 const day = 86_400_000;
-export function stageWeeks(appearances: StageAppearance[], song: string) {
+export function stageWeeks(appearances: StageAppearance[], song: string, range?: { from?: string; to?: string }) {
   const episodes = new Map<string, StageCell>();
-  const selected = stageSongKey(song);
   for (const episode of appearances) {
-    if (stageSongKey(episode.song) !== selected) continue;
+    if (!stageSongsMatch(episode.song, song)) continue;
+    if (range?.from && episode.date < range.from) continue;
+    if (range?.to && episode.date > range.to) continue;
     const key = `${episode.show}:${episode.date}`;
     const previous = episodes.get(key);
     if (!previous || (!previous.mediaId && episode.mediaId)) {

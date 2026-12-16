@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { modules } = require("./helpers.cjs");
 
 const load = modules();
-const { archivedAppearance, collectedAppearance, guideEvidenceUrl, stageDate, stageWeeks } = load("lib/stage-guide.ts");
+const { archivedAppearance, archivedStageMetadata, collectedAppearance, guideEvidenceUrl, stageDate, stageWeeks } = load("lib/stage-guide.ts");
 const { musicShows } = load("lib/person-collection-shared.ts");
 const person = { id: "artist-a", name: "가수이름" };
 const config = {
@@ -28,6 +28,9 @@ test("broadcast dates come from the dated broadcast title, never the upload date
   assert.equal(stageDate("240301 방송, 240305 방송"), null);
   assert.equal(stageDate("번호 240301"), null);
   assert.equal(collectedAppearance(candidate("stagevideo1", "가수이름 - 노래제목 뮤직뱅크"), config, person.name), null);
+  const undated = { id: "undated", title: "가수이름 ‘노래제목’ 뮤직뱅크", memo: null };
+  assert.deepEqual(archivedStageMetadata(undated), { show: "kbs", song: "노래제목" });
+  assert.equal(archivedAppearance(undated), null);
 });
 
 test("archive and pending evidence exclude unrelated titles, clips and unconfirmed metadata", () => {
@@ -100,5 +103,5 @@ test("known private and trashed videos stay out of the guide, including pending 
   const { loadStageGuide } = modules({ "./prisma": { prisma } })("lib/stage-guide-store.ts");
   const { appearances } = await loadStageGuide(person, true);
   assert.deepEqual(appearances.map(row => [row.date, row.mediaId]), [["2024-03-03", "media2"], ["2024-03-04", undefined]]);
-  assert.deepEqual(await loadStageGuide(person), { appearances: [], criteria: undefined });
+  assert.deepEqual(await loadStageGuide(person), { appearances: [], criteria: undefined, videos: [] });
 });

@@ -232,7 +232,7 @@ export function collectionQuery(config: CollectionConfig, name: string) {
 
 const HANGUL_PARTICLE_RE = /^(?:은|는|이|가|을|를|의|와|과|도|로|으로|에서|부터|까지|에게|한테|랑|이랑|야|아)$/;
 
-function mentions(value: string, item: string) {
+export function mentions(value: string, item: string) {
   // 공백·구분 기호뿐 아니라 한글↔영문/숫자 경계에서도 토큰을 분리해 조사·밀착 표기를 함께 처리한다.
   const words = value.replace(/[ㅣ｜│]/g, " ").normalize("NFKC").toLowerCase().match(/[가-힣]+|[a-z0-9]+|[\p{L}\p{N}]+/gu) ?? [];
   const key = normalize(item);
