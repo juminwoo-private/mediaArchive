@@ -199,6 +199,12 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
       무대 룩북
     </Link>
   );
+  const stageLink = user && videoCount > 0 && (
+    <Link href={`/discover/stages?${new URLSearchParams({ person: id })}`} className="btn btn-ghost btn-sm" prefetch={false}>
+      <Icon name="calendar" size={15} />
+      무대 영상 도감
+    </Link>
+  );
 
   return (
     <div className="person-page">
@@ -245,7 +251,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
               <Icon name="search" size={15} />
               라이브러리에서 찾기
             </Link>
-            {chartLink && lookbookLink ? (
+            {[chartLink, lookbookLink, stageLink].filter(Boolean).length > 1 ? (
               <details className={styles.more}>
                 <summary className="btn btn-ghost btn-sm" aria-label="인물 관련 페이지 더 보기" title="관련 페이지 더 보기">
                   <Icon name="moreHorizontal" size={18} />
@@ -253,9 +259,10 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
                 <nav className={styles.links} aria-label="인물 관련 페이지">
                   {chartLink}
                   {lookbookLink}
+                  {stageLink}
                 </nav>
               </details>
-            ) : chartLink || lookbookLink}
+            ) : chartLink || lookbookLink || stageLink}
           </div>
           <dl className="person-kpi-strip" aria-label="인물 통계">
             <div>

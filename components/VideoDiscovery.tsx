@@ -25,13 +25,15 @@ async function post<T>(url: string, body: unknown, signal?: AbortSignal): Promis
   return data;
 }
 
-export default function VideoDiscovery({ connection }: { connection: DiscoveryConnectionStatus }) {
+export default function VideoDiscovery({ connection, initialPerson = "", initialKeywords = "", initialPeriod = "30" }: {
+  connection: DiscoveryConnectionStatus; initialPerson?: string; initialKeywords?: string; initialPeriod?: DiscoveryPeriod;
+}) {
   const { persons } = useTaxonomy({ withImages: true });
   const { jobs } = useDownloads();
   const toast = useToast();
-  const [person, setPerson] = useState("");
-  const [keywords, setKeywords] = useState("");
-  const [period, setPeriod] = useState<DiscoveryPeriod>("30");
+  const [person, setPerson] = useState(initialPerson);
+  const [keywords, setKeywords] = useState(initialKeywords);
+  const [period, setPeriod] = useState<DiscoveryPeriod>(initialPeriod);
   const [quality, setQuality] = useState("best");
   const [result, setResult] = useState<DiscoveryResult | null>(null);
   const [searching, setSearching] = useState(false);

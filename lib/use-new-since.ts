@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 const BASELINE_KEY = "media-new-baseline";
 // 로그인하지 않았을 때만 쓰는 마지막 방문 시각(브라우저별)
 const GUEST_LAST_VISIT_KEY = "media-last-visit";
-const GUEST = "guest";
+export const GUEST_VISIT_OWNER = "guest";
 
 interface Baseline {
   /** 사용자 id 또는 guest. 계정이 바뀌면 기준을 새로 받는다 */
@@ -15,11 +15,14 @@ interface Baseline {
 }
 
 let current: Baseline | null = null;
+let activeVisit: { owner: string } | null = null;
 const listeners = new Set<() => void>();
 
-function save(baseline: Baseline) {
+function save(baseline: Baseline, persist = true) {
   current = baseline;
-  try { sessionStorage.setItem(BASELINE_KEY, JSON.stringify(baseline)); } catch {}
+  if (persist) {
+    try { sessionStorage.setItem(BASELINE_KEY, JSON.stringify(baseline)); } catch {}
+  }
   listeners.forEach(listener => listener());
 }
 
@@ -37,9 +40,13 @@ function savedBaseline(owner: string): Baseline | null {
  * 그 응답으로 NEW 기준을 정한다. 로그인하지 않았으면 이 브라우저에 저장한 시각을 쓴다.
  */
 export function startVisit(userId: string | null) {
-  const owner = userId ?? GUEST;
+  const owner = userId ?? GUEST_VISIT_OWNER;
+  if (activeVisit?.owner === owner) return;
+  const visit = { owner };
+  activeVisit = visit;
   const saved = savedBaseline(owner);
   if (saved) save(saved);
+  else save({ owner, since: null }, false);
 
   if (!userId) {
     let since: number | null = null;
@@ -54,8 +61,8 @@ export function startVisit(userId: string | null) {
   // 새로고침마다 방문을 기록하되(날짜가 바뀌어도 연속 방문이 이어지게), NEW 기준은 탭에서 처음 받은 값을 유지
   fetch("/api/visit", { method: "POST" })
     .then(res => (res.ok ? res.json() : null))
-    .then(data => { if (!saved) save({ owner, since: data?.newSince ?? null }); })
-    .catch(() => { if (!saved) save({ owner, since: null }); });
+    .then(data => { if (!saved && activeVisit === visit) save({ owner, since: data?.newSince ?? null }); })
+    .catch(() => {});
 }
 
 const subscribe = (listener: () => void) => {

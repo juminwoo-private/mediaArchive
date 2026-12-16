@@ -1,5 +1,6 @@
 import { compileMediaSearch, matchesSearchClauses } from "./korean-search";
 import type { SearchTerm } from "./korean-search";
+import { visitTimestamp, type VisitVideoFilter } from "./visit-summary";
 export { normalizeText, parseSearchQuery } from "./korean-search";
 export type { SearchTerm } from "./korean-search";
 
@@ -53,6 +54,7 @@ export const SOURCE_FILTERS = [
 export type SourceFilter = (typeof SOURCE_FILTERS)[number]["value"];
 
 export interface LibraryFilter {
+  visitVideos?: VisitVideoFilter;
   /** 최근 N일 이내 추가 (스마트 목록). 0 또는 생략 = 전체 */
   days?: number;
   q: string;
@@ -73,6 +75,7 @@ export const EMPTY_FILTER: LibraryFilter = { q: "", person: "", tag: "", sort: D
 
 export interface FilterableMedia {
   title: string;
+  type?: string;
   memo?: string | null;
   createdAt: string | Date;
   recordedAt?: string | Date | null;
@@ -84,7 +87,7 @@ export interface FilterableMedia {
   filePath?: string | null;
   isFavorite?: boolean;
   watchState?: WatchState;
-  person?: { name: string } | null;
+  person?: { id?: string; name: string } | null;
   tags?: { tag: { name: string } }[];
   /** 구간·챕터 이름과 시작 시각 (검색에서 장면 찾기) */
   markers?: SceneMarker[];
@@ -124,7 +127,11 @@ export function parseLibraryFilter(params: SearchParamsRecord): LibraryFilter {
   const watched = firstParam(params, "watched");
   const res = firstParam(params, "res");
   const source = firstParam(params, "source");
+  const since = visitTimestamp(firstParam(params, "visitSince"));
+  const until = visitTimestamp(firstParam(params, "visitUntil"));
+  const artistId = firstParam(params, "visitArtist");
   return {
+    ...(since && until && since < until && { visitVideos: { since, until, ...(artistId && { artistId }) } }),
     ...(Number(firstParam(params, "days")) > 0 ? { days: Math.min(3650, Math.floor(Number(firstParam(params, "days")))) } : {}),
     q: firstParam(params, "q"),
     person: firstParam(params, "person"),
@@ -140,6 +147,11 @@ export function parseLibraryFilter(params: SearchParamsRecord): LibraryFilter {
 /** 필터를 쿼리스트링으로 만든다. 기본값은 생략해 주소를 짧게 유지하며, 필터가 없으면 "" */
 export function toLibraryQuery(filter: LibraryFilter, extra: Record<string, string> = {}): string {
   const params = new URLSearchParams();
+  if (filter.visitVideos) {
+    params.set("visitSince", String(filter.visitVideos.since));
+    params.set("visitUntil", String(filter.visitVideos.until));
+    if (filter.visitVideos.artistId) params.set("visitArtist", filter.visitVideos.artistId);
+  }
   if (filter.days && filter.days > 0) params.set("days", String(filter.days));
   if (filter.q) params.set("q", filter.q);
   if (filter.person) params.set("person", filter.person);
@@ -174,6 +186,11 @@ export function filterAndSortMedia<T extends FilterableMedia>(list: T[], filter:
   const watched = filter.watched || search.watched;
   const res = RESOLUTION_FILTERS.find(r => r.value === (filter.res || search.res));
   const filtered = list.filter(m => {
+    if (filter.visitVideos) {
+      const created = toTime(m.createdAt);
+      const { since, until, artistId } = filter.visitVideos;
+      if (m.type !== "VIDEO" || !(created > since && created <= until) || (artistId && m.person?.id !== artistId)) return false;
+    }
     if (filter.days && toTime(m.createdAt) < now - filter.days * 86400_000) return false;
     if (filter.fav && !m.isFavorite) return false;
     if (watched && m.watchState !== watched) return false;

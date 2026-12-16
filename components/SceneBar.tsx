@@ -1,7 +1,10 @@
 "use client";
 
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useSceneReplays } from "@/lib/use-scene-replays";
+import { useSceneBookmarks } from "@/lib/use-scene-bookmarks";
+import { sceneBookmarkPage } from "@/lib/scene-bookmark-data";
 import { formatDuration } from "@/lib/format-media";
 import type { PreviewInfo } from "@/lib/media-preview";
 import type { Marker } from "@/components/SegmentMarkers";
@@ -20,16 +23,6 @@ interface SceneBarProps {
 }
 
 const percent = (sec: number, duration: number) => `${Math.min(100, Math.max(0, (sec / duration) * 100))}%`;
-const BOOKMARK_EVENT = "archive-scene-bookmarks";
-const noBookmarks = () => "";
-function subscribeBookmarks(update: () => void) {
-  window.addEventListener("storage", update);
-  window.addEventListener(BOOKMARK_EVENT, update);
-  return () => {
-    window.removeEventListener("storage", update);
-    window.removeEventListener(BOOKMARK_EVENT, update);
-  };
-}
 
 /**
  * 플레이어 아래 장면 막대: 챕터 칸, 구간 강조, 반응 봉우리/핀, 지금 위치.
@@ -41,23 +34,11 @@ export default function SceneBar({ duration, currentTime, chapters, segments, pr
   const barRef = useRef<HTMLDivElement>(null);
   const touch = useRef<number | null>(null);
   const [hover, setHover] = useState<{ x: number; width: number; time: number } | null>(null);
-  const storageKey = bookmarkKey ? `media-archive:scene-bookmarks:${bookmarkKey}` : null;
-  const saved = useSyncExternalStore(subscribeBookmarks, () => {
-    try { return storageKey ? localStorage.getItem(storageKey) ?? "" : ""; }
-    catch { return ""; }
-  }, noBookmarks);
-  const bookmarks = useMemo(() => saved.split(",").filter(Boolean).map(Number)
-    .filter(time => Number.isFinite(time) && time >= 0 && time <= duration), [saved, duration]);
-  const bookmark = Math.floor(Math.min(duration, Math.max(0, currentTime)));
-  const isSaved = bookmarks.includes(bookmark);
-  const toggleBookmark = (time: number) => {
-    if (!storageKey) return;
-    const next = bookmarks.includes(time) ? bookmarks.filter(item => item !== time) : [...bookmarks.slice(-99), time];
-    try {
-      localStorage.setItem(storageKey, next.join(","));
-      window.dispatchEvent(new Event(BOOKMARK_EVENT));
-    } catch { /* Playback stays available when browser storage is blocked. */ }
-  };
+  const saved = useSceneBookmarks(bookmarkKey);
+  const bookmarks = saved.times.filter(time => time <= duration);
+  const bookmark = Number(Math.min(duration, Math.max(0, currentTime)).toFixed(3));
+  const existingBookmark = bookmarks.find(time => Math.floor(time) === Math.floor(bookmark));
+  const isSaved = existingBookmark !== undefined;
 
   const timeAt = (clientX: number) => {
     const rect = barRef.current!.getBoundingClientRect();
@@ -239,13 +220,16 @@ export default function SceneBar({ duration, currentTime, chapters, segments, pr
         </div>
       )}
     </div>
-    {bookmarkKey && <div className="scene-bookmark-actions" aria-label="장면 북마크">
-      <button type="button" className="btn btn-ghost btn-sm" aria-pressed={isSaved} onClick={() => toggleBookmark(bookmark)}>
-        {isSaved ? "현재 위치 북마크 삭제" : "현재 위치 북마크 추가"}
+    {bookmarkKey && <div className="scene-bookmark-actions" aria-label="좋아하는 장면">
+      <button type="button" className="btn btn-ghost btn-sm" aria-pressed={isSaved} disabled={saved.pending}
+        onClick={() => void saved.update(existingBookmark ?? bookmark, !isSaved)}>
+        {isSaved ? "현재 장면 삭제" : "현재 장면 저장"}
       </button>
+      <Link className="btn btn-ghost btn-sm" href={sceneBookmarkPage}>좋아하는 장면 모아보기</Link>
       {[...bookmarks].sort((a, b) => a - b).map(time => (
         <button key={time} type="button" className="chip" onClick={() => onSeek(time)} aria-label={`${formatDuration(time)} 북마크로 이동`}>{formatDuration(time)}</button>
       ))}
+      {saved.message && <span role="status">{saved.message}</span>}
     </div>}
   </>);
 }

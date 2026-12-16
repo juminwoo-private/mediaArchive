@@ -14,6 +14,7 @@ import PersonStories, { type PersonStory } from "@/components/PersonStories";
 import PersonThumbnail from "@/components/PersonThumbnail";
 import HomeHero from "@/components/HomeHero";
 import FollowedStages from "@/components/FollowedStages";
+import VisitSummary from "@/components/VisitSummary";
 import type { StageOption } from "@/lib/stage-preview";
 import SubtitleSearch from "@/components/SubtitleSearch";
 import { MediaCardSkeletons } from "@/components/LibrarySkeleton";
@@ -24,7 +25,7 @@ import Icon, { type IconName } from "@/components/Icon";
 import RadialMindmap from "@/components/RadialMindmap";
 import type { MindmapMediaItem } from "@/lib/mindmap-layout";
 import { useSession } from "@/app/providers";
-import { useNewSince } from "@/lib/use-new-since";
+import { GUEST_VISIT_OWNER, useNewSince } from "@/lib/use-new-since";
 import type { HomeFeed } from "@/lib/home-feed";
 import { BINDER_PAGE_SIZE, DEFAULT_SORT, SORT_OPTIONS, RESOLUTION_FILTERS, SOURCE_FILTERS, WATCH_STATES, filterAndSortMedia, findMatchedMarker, parseLibraryFilter, toLibraryQuery, type LibraryFilter, type ResolutionFilter, type SceneMarker, type SortValue, type SourceFilter, type WatchState } from "@/lib/media-filter";
 import { useSavedFilters } from "@/lib/saved-filters";
@@ -282,6 +283,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
   const [resFilter, setResFilter] = useState(initialFilter.res);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter | "">(initialFilter.source);
   const [daysFilter, setDaysFilter] = useState(initialFilter.days || 0);
+  const [visitVideos, setVisitVideos] = useState(initialFilter.visitVideos);
   const [showAllPersons, setShowAllPersons] = useState(false);
   const [showAllTags, setShowAllTags] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
@@ -313,6 +315,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
       setSearch(initialFilter.q); setSortBy(initialFilter.sort); setPage(initialPage);
       setPersonFilter(initialFilter.person); setTagFilter(initialFilter.tag); setFavOnly(initialFilter.fav);
       setWatchedFilter(initialFilter.watched); setResFilter(initialFilter.res); setSourceFilter(initialFilter.source); setDaysFilter(initialFilter.days || 0);
+      setVisitVideos(initialFilter.visitVideos);
       if (serverPaging && serverPaging.pageSize !== BINDER_PAGE_SIZE) setServerPageSize(serverPaging.pageSize as LibraryView["pageSize"]);
       setSelectedIds(new Set());
     }
@@ -393,8 +396,8 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
   }, [feedSource, feed]);
 
   const filter: LibraryFilter = useMemo(
-    () => ({ q: search, person: personFilter, tag: tagFilter, sort: sortBy, fav: favOnly, watched: watchedFilter, res: resFilter, source: sourceFilter, ...(daysFilter ? { days: daysFilter } : {}) }),
-    [search, personFilter, tagFilter, sortBy, favOnly, watchedFilter, resFilter, sourceFilter, daysFilter]
+    () => ({ q: search, person: personFilter, tag: tagFilter, sort: sortBy, fav: favOnly, watched: watchedFilter, res: resFilter, source: sourceFilter, ...(daysFilter ? { days: daysFilter } : {}), ...(visitVideos && { visitVideos }) }),
+    [search, personFilter, tagFilter, sortBy, favOnly, watchedFilter, resFilter, sourceFilter, daysFilter, visitVideos]
   );
   const sortedMedia = useMemo(() => serverPaging ? initialMedia : filterAndSortMedia(initialMedia, filter), [initialMedia, filter, serverPaging]);
   const mindmapMode = viewMode === "mindmap";
@@ -514,7 +517,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
   const handleWatched = (v: string) => { setWatchedFilter(v as WatchState | ""); setPage(1); };
   const handleRes = (v: string) => { setResFilter(v as ResolutionFilter | ""); setPage(1); };
   const handleSource = (v: string) => { setSourceFilter(v as SourceFilter | ""); setPage(1); };
-  const clearFilters = () => { handlePerson(""); handleTag(""); handleFavOnly(false); handleWatched(""); handleRes(""); handleSource(""); setDaysFilter(0); };
+  const clearFilters = () => { handlePerson(""); handleTag(""); handleFavOnly(false); handleWatched(""); handleRes(""); handleSource(""); setDaysFilter(0); setVisitVideos(undefined); };
   const resetFilters = () => { handleSearch(""); clearFilters(); handleSort(DEFAULT_SORT); };
 
   // 저장한 조건 적용: 주소 형식으로 저장했으므로 같은 규칙으로 읽는다
@@ -529,6 +532,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
     setResFilter(saved.res);
     setSourceFilter(saved.source);
     setDaysFilter(saved.days || 0);
+    setVisitVideos(saved.visitVideos);
     setPage(1);
   };
   const submitSavedFilter = (e: React.FormEvent) => {
@@ -554,14 +558,15 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
     resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const isFiltered = Boolean(search || personFilter || tagFilter || favOnly || watchedFilter || resFilter || sourceFilter || daysFilter);
+  const isFiltered = Boolean(search || personFilter || tagFilter || favOnly || watchedFilter || resFilter || sourceFilter || daysFilter || visitVideos);
   const libraryTotal = serverPaging?.libraryTotal ?? initialMedia.length;
   const canSaveFilter = isFiltered || sortBy !== DEFAULT_SORT || (mode === "library" && showFilters);
   const isEmptyLibrary = (serverPaging?.libraryTotal ?? initialMedia.length) === 0;
   // 시청 상태는 로그인 사용자만 기록되므로 그때만, 해상도는 해상도를 아는 영상이 있을 때만 필터에 보인다
   const hasResolutions = initialMedia.some(m => m.height);
   const hasFilterOptions = !isEmptyLibrary || allPersons.length > 0 || allTags.length > 0 || Boolean(session) || hasResolutions;
-  const activeFilterCount = [personFilter, tagFilter, favOnly, watchedFilter, resFilter, sourceFilter, daysFilter].filter(Boolean).length;
+  const visitArtistName = facets?.persons.find(person => person.id === visitVideos?.artistId)?.name;
+  const activeFilterCount = [personFilter, tagFilter, favOnly, watchedFilter, resFilter, sourceFilter, daysFilter, visitVideos].filter(Boolean).length;
   const watchedLabel = WATCH_STATES.find(s => s.value === watchedFilter)?.label;
   const resLabel = RESOLUTION_FILTERS.find(r => r.value === resFilter)?.label;
   const sourceLabel = SOURCE_FILTERS.find(s => s.value === sourceFilter)?.label;
@@ -582,7 +587,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
     { value: "new", label: "새로 추가", title: `최근 ${NEW_TAB_DAYS}일에 추가한 영상` },
   ];
   const activeIndexTab: IndexTab | null =
-    !favOnly && !watchedFilter && !daysFilter ? "all"
+    visitVideos ? null : !favOnly && !watchedFilter && !daysFilter ? "all"
     : favOnly && !watchedFilter && !daysFilter ? "fav"
     : !favOnly && watchedFilter === "unwatched" && !daysFilter ? "unwatched"
     : !favOnly && !watchedFilter && daysFilter === NEW_TAB_DAYS ? "new"
@@ -590,6 +595,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
   const selectIndexTab = (tab: IndexTab) => {
     setFavOnly(tab === "fav");
     setWatchedFilter(tab === "unwatched" ? "unwatched" : "");
+    setVisitVideos(undefined);
     setDaysFilter(tab === "new" ? NEW_TAB_DAYS : 0);
     setPage(1);
   };
@@ -896,6 +902,9 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
                   <Icon name="x" size={13} />
                 </button>
               )}
+              {visitVideos && <button type="button" className="chip chip-removable" onClick={() => { setVisitVideos(undefined); setPage(1); }} aria-label="지난 방문 필터 해제">
+                지난 방문 이후 새 영상{visitArtistName && " · " + visitArtistName} <Icon name="x" size={13} />
+              </button>}
               {daysFilter > 0 && <button type="button" className="chip chip-removable" onClick={() => { setDaysFilter(0); setPage(1); }} aria-label="기간 필터 해제">
                 최근 {daysFilter}일 <Icon name="x" size={13} />
               </button>}
@@ -1071,6 +1080,8 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
               {session && <HomePreferencesControl preferences={homePreferences} artists={facets?.persons ?? []} onSave={() => router.refresh()} />}
             </div>
           )}
+          {!browseArchive && !openComparison && session !== undefined &&
+            <VisitSummary owner={session?.id ?? GUEST_VISIT_OWNER} secretMode={Boolean(session?.secretMode)} />}
           {visibleSections.map(id => (
             <div key={id} className={homeStyles.section} data-home-section={id} data-rail-size={homePreferences.size}>
               {homeSections[id]}

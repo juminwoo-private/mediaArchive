@@ -61,6 +61,15 @@ export const exclusionLabels = {
 } as const;
 export type ExclusionReason = keyof typeof exclusionLabels;
 export type Exclusion = { reason: ExclusionReason; video?: Candidate };
+export type PreviewOutcome = "register" | "review" | "exclude";
+export type CollectionPreview = {
+  scanned: number;
+  addedToday: number;
+  liveAvailable?: boolean;
+  counts: Record<PreviewOutcome, number>;
+  reasons: Record<PreviewOutcome, Record<string, number>>;
+  sample: { video: Candidate; outcome: PreviewOutcome; reason: string }[];
+};
 export type RunReport = {
   id: string; startedAt: string; updatedAt: string; scanned: number; added: number; waiting: number;
   state: "running" | "completed" | "retry" | "interrupted"; note: string;

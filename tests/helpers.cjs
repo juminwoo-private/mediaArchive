@@ -8,6 +8,7 @@ function modules(stubs = {}) {
   function load(filename) {
     if (!path.extname(filename)) filename += fs.existsSync(filename + ".ts") ? ".ts" : ".tsx";
     if (cache.has(filename)) return cache.get(filename).exports;
+    if (filename.endsWith(".css")) return {};
     if (!/\.tsx?$/.test(filename)) return require(filename);
     const mod = new Module(filename, module); cache.set(filename, mod); mod.paths = module.paths;
     mod.require = name => Object.hasOwn(stubs, name) ? stubs[name] : name.startsWith("@/") ? load(path.join(root, name.slice(2))) : name.startsWith(".") ? load(path.resolve(path.dirname(filename), name)) : require(name);

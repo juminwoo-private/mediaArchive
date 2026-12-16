@@ -139,6 +139,18 @@
 
 .pager { justify-content: center; }
 
+.sceneSprite { position: absolute; inset: 0; background-repeat: no-repeat; }
+.sceneRemove:global(.continue-remove) {
+  inset: .35rem .35rem auto auto;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid #ffffff35;
+  border-radius: 50%;
+  background: #141320da;
+  color: white;
+  opacity: 1;
+}
+
 @media (hover: none), (pointer: coarse) {
   .cardSave { opacity: 1; }
   :global(.media-card:has(> .media-card-edit)) .cardSave { inset-block-start: 3.35rem; }

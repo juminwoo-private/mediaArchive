@@ -1,39 +1,26 @@
 "use client";
 
-import { useId, useRef, type PointerEvent, type ReactNode } from "react";
+import { useId, useRef, useSyncExternalStore, type ReactNode } from "react";
 import Icon from "@/components/Icon";
+import { gestureOptions, getGestureSnapshot, readGesturePreferences, setGesturePreference, subscribeToGesturePreferences } from "@/lib/player-gestures";
 
-export function usePlayerSwipe({ enabled, previous, next, minimize, controlInset = 58 }: {
-  enabled: boolean;
-  previous: () => void;
-  next: () => void;
-  minimize?: () => void;
-  controlInset?: number;
-}) {
-  const start = useRef<{ id: number; x: number; y: number } | null>(null);
-  return {
-    onPointerDown(event: PointerEvent<HTMLElement>) {
-      if (!enabled || event.pointerType !== "touch" || !event.isPrimary) return;
-      if ((event.target as Element).closest("button, a, input, select, [role=dialog]")) return;
-      const rect = event.currentTarget.getBoundingClientRect();
-      if (event.clientY > rect.bottom - controlInset) return;
-      start.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
-    },
-    onPointerUp(event: PointerEvent<HTMLElement>) {
-      const initial = start.current;
-      start.current = null;
-      if (!enabled || initial?.id !== event.pointerId) return;
-      const x = event.clientX - initial.x;
-      const y = event.clientY - initial.y;
-      if (Math.abs(x) >= 52 && Math.abs(x) > Math.abs(y) * 1.35) {
-        if (x < 0) next();
-        else previous();
-      } else if (y >= 64 && y > Math.abs(x) * 1.35) {
-        minimize?.();
-      }
-    },
-    onPointerCancel() { start.current = null; },
-  };
+export function PlayerGestureSettings() {
+  const snapshot = useSyncExternalStore(subscribeToGesturePreferences, getGestureSnapshot, () => null);
+  const preferences = readGesturePreferences(snapshot);
+  return <section className="card" aria-labelledby="player-gesture-title">
+    <header className="card-header">
+      <div>
+        <h2 className="card-title" id="player-gesture-title"><Icon name="settings" size={18} />모바일 재생 제스처</h2>
+        <p className="card-desc">이 브라우저에 저장됩니다. YouTube는 영상 아래 손잡이에서 제스처를 사용할 수 있습니다.</p>
+      </div>
+    </header>
+    <div className="card-body player-gesture-options">
+      {gestureOptions.map(([key, label]) => <label key={key}>
+        <input type="checkbox" checked={preferences[key]} onChange={event => setGesturePreference(key, event.target.checked)} />
+        {label}
+      </label>)}
+    </div>
+  </section>;
 }
 
 export function MobilePlayerSheet({ children, minimize }: { children: ReactNode; minimize?: () => void }) {

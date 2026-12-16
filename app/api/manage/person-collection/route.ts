@@ -1,7 +1,9 @@
 import { getSessionUser, unauthorized, forbidden, notFound, isAdmin } from "@/lib/api-auth";
 import { cleanName, matchKey } from "@/lib/media-db";
 import { prisma } from "@/lib/prisma";
-import { clearReviewQueue, restoreCleared, releaseExclusions, collectionOverview, collectionStatus, decideCandidates, excludedVideos, recoverExcluded, undoIgnored, runCollection, saveCollection, setCollectionEnabled, startPersonCollection } from "@/lib/person-collection";
+import { clearReviewQueue, restoreCleared, releaseExclusions, collectionOverview, collectionStatus, decideCandidates, excludedVideos, previewCollection, previewLiveCollection, recoverExcluded, undoIgnored, runCollection, saveCollection, setCollectionEnabled, startPersonCollection } from "@/lib/person-collection";
+import { DiscoveryError } from "@/lib/discovery";
+import { discoveryQuota, DiscoveryQuotaError } from "@/lib/discovery-quota";
 import { exclusionLabels, parseCollectionConfig, type ExclusionReason } from "@/lib/person-collection-shared";
 
 export const runtime = "nodejs";
@@ -25,7 +27,10 @@ export async function POST(request: Request) {
       Response.json({ error: "이미 등록된 인물입니다. 인물 목록에서 선택해 주세요." }, { status: 409 });
   }
   const personId = body?.personId;
-  if (!personId || typeof personId !== "string" || !await prisma.person.findUnique({ where: { id: personId }, select: { id: true } })) {
+  const person = typeof personId === "string" && personId
+    ? await prisma.person.findUnique({ where: { id: personId }, select: { id: true, name: true } })
+    : null;
+  if (!person) {
     return notFound("인물을 찾을 수 없습니다.");
   }
   const error = (message: string, status = 400) => Response.json({ error: message }, { status });
@@ -41,10 +46,27 @@ export async function POST(request: Request) {
   let undoToken = "";
   switch (body.action) {
     case "status": break;
+    case "preview":
+    case "previewLive":
     case "save": {
       let config;
       try { config = parseCollectionConfig(body.config); }
       catch (e) { return error((e as Error).message); }
+      if (body.action === "preview") {
+        const result = await previewCollection(person.id, person.name, config);
+        const liveAvailable = result.scanned === 0 && Boolean(process.env.YOUTUBE_API_KEY?.trim()) &&
+          (await discoveryQuota()).youtube.available;
+        return Response.json({ ...result, liveAvailable }, { headers: { "Cache-Control": "no-store" } });
+      }
+      if (body.action === "previewLive") {
+        try {
+          return Response.json(await previewLiveCollection(person.id, person.name, config), { headers: { "Cache-Control": "no-store" } });
+        } catch (cause) {
+          if (cause instanceof DiscoveryQuotaError) return error(cause.message, 429);
+          if (cause instanceof DiscoveryError) return error(cause.message, cause.status);
+          throw cause;
+        }
+      }
       await saveCollection(personId, user.id, config);
       if (config.enabled) startPersonCollection(true);
       notice = config.enabled ? "설정 저장 완료 · 검색 대기 중" : "설정 저장 완료 · 일시 정지 유지";

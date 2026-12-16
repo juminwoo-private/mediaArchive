@@ -13,6 +13,7 @@ import FileIntegrity from "@/components/FileIntegrity";
 import StorageInspection from "@/components/StorageInspection";
 import "@/app/storage-inspection.css";
 import ThemeStudio from "@/components/ThemeStudio";
+import { PlayerGestureSettings } from "@/components/MobilePlaybackControls";
 import { refreshDownloads } from "@/lib/use-downloads";
 
 type SaveMessage = { type: "success" | "error"; text: string };
@@ -170,6 +171,7 @@ export default function SettingsPage() {
       </div>
 
       <ThemeStudio />
+      <PlayerGestureSettings />
       {isAdmin && <form className="card" onSubmit={e => { e.preventDefault(); handleSave(); }}>
         <div className="card-header">
           <div>

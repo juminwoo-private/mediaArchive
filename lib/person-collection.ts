@@ -9,6 +9,7 @@ import {
   classify, excludesChannel, excludesTitle, collectionQuery, endOfDay, koreanDay, startOfDay, searchChanged, trackNames, type Candidate, type CollectionConfig, type CollectionStatus, type Exclusion, type ExclusionReason, type RunReport, type VideoFormat,
 } from "./person-collection-shared";
 import { searchBroadcastChannelWithYtDlp } from "./ytdlp-collection";
+import { evaluateCollectionPreview, type PreviewCandidate } from "./person-collection-preview";
 
 type Tx = Prisma.TransactionClient;
 type Cursor = {
@@ -313,13 +314,10 @@ export async function filterCollectionFormat(items: Candidate[], format: Collect
   return result;
 }
 
-async function searchPage(config: CollectionConfig, cursor: Cursor, name: string, personId: string) {
-  // Freeze the upper bound across pages, including when the server restarts.
-  const until = cursor.until ?? initialUpperBound(config);
-  const runUntil = cursor.runUntil ?? until;
+function collectionSearchParams(config: CollectionConfig, name: string, from: number, until: number) {
   const params: Record<string, string> = {
     part: "snippet", type: "video", order: "date", q: collectionQuery(config, name), maxResults: "50",
-    publishedAfter: iso(cursor.from - 1000), publishedBefore: iso(until),
+    publishedAfter: iso(from - 1000), publishedBefore: iso(until),
     regionCode: "KR", relevanceLanguage: "ko", videoEmbeddable: "true",
   };
   if (config.stage) {
@@ -327,6 +325,14 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
     if (songs.length === 1) params.q += " " + songs[0];
   }
   if (config.format === "shorts") params.videoDuration = "short";
+  return params;
+}
+
+async function searchPage(config: CollectionConfig, cursor: Cursor, name: string, personId: string) {
+  // Freeze the upper bound across pages, including when the server restarts.
+  const until = cursor.until ?? initialUpperBound(config);
+  const runUntil = cursor.runUntil ?? until;
+  const params = collectionSearchParams(config, name, cursor.from, until);
   if (cursor.token) params.pageToken = cursor.token;
   const page = await youtubeRequest<{ items?: {id: {videoId?: string}; snippet?: {publishedAt?: string; title?: string; channelTitle?: string}}[]; nextPageToken?: string }>("search", params);
   const pageItems = page.items ?? [];
@@ -489,7 +495,7 @@ async function classifyVideos(config: CollectionConfig, videos: YouTubeVideo[], 
   return candidates;
 }
 
-async function loadExistingStates(tx: Tx, ids: string[]) {
+async function loadExistingStates(tx: Tx, ids: string[], hasCollectionItems = true) {
   const alreadySaved = new Set<string>();
   const activeDownload = new Set<string>();
   if (!ids.length) return { alreadySaved, activeDownload };
@@ -499,7 +505,7 @@ async function loadExistingStates(tx: Tx, ids: string[]) {
   const [medias, jobs, prevSaved] = await Promise.all([
     tx.media.findMany({ where: { OR: idFilters }, select: { sourceUrl: true } }),
     tx.downloadJob.findMany({ where: { status: { in: ["QUEUED", "RUNNING"] }, OR: jobFilters }, select: { url: true } }),
-    tx.$queryRaw<{ videoId: string }[]>`SELECT DISTINCT videoId FROM PersonCollectionItem WHERE status='saved' AND videoId IN (${Prisma.join(ids)})`,
+    hasCollectionItems ? tx.$queryRaw<{ videoId: string }[]>`SELECT DISTINCT videoId FROM PersonCollectionItem WHERE status='saved' AND videoId IN (${Prisma.join(ids)})` : [],
   ]);
   for (const row of medias) {
     const vid = row.sourceUrl ? getYouTubeVideoId(row.sourceUrl) : null;
@@ -511,6 +517,110 @@ async function loadExistingStates(tx: Tx, ids: string[]) {
   }
   for (const row of prevSaved) alreadySaved.add(row.videoId);
   return { alreadySaved, activeDownload };
+}
+
+export async function previewCollection(personId: string, name: string, config: CollectionConfig) {
+  const now = Date.now();
+  return prisma.$transaction(async tx => {
+    const tables = await tx.$queryRaw<{ name: string }[]>`SELECT name FROM sqlite_master WHERE type='table'
+      AND name IN ('PersonCollectionRule', 'PersonCollectionItem', 'PersonCollectionExcluded', 'PersonCollectionReport')`;
+    if (tables.length !== 4) {
+      return evaluateCollectionPreview(config, name, [], { alreadySaved: new Set(), activeDownload: new Set(), addedToday: 0 }, now);
+    }
+
+    const [saved] = await tx.$queryRaw<{ config: string }[]>`SELECT config FROM PersonCollectionRule WHERE personId=${personId}`;
+    const clearsPending = !saved || searchChanged(JSON.parse(saved.config) as CollectionConfig, config);
+    type CachedRow = { videoId: string; payload: string; status?: string; reason?: ExclusionReason };
+    const items = await tx.$queryRaw<CachedRow[]>`SELECT videoId, status, payload FROM PersonCollectionItem
+      WHERE personId=${personId} AND payload!='' ORDER BY actionAt DESC, videoId LIMIT 50`;
+    const history = await tx.$queryRaw<CachedRow[]>`SELECT e.videoId, e.reason, e.payload
+      FROM PersonCollectionExcluded e JOIN (
+        SELECT id, updatedAt FROM PersonCollectionReport WHERE personId=${personId}
+        ORDER BY updatedAt DESC, id DESC LIMIT 10
+      ) r ON r.id=e.reportId
+      ORDER BY r.updatedAt DESC, e.videoId, e.reason LIMIT 100`;
+    const videos = new Map<string, PreviewCandidate>();
+    for (const { videoId, payload, reason } of [...items, ...history]) {
+      if (!/^[\w-]{11}$/.test(videoId) || videos.has(videoId)) continue;
+      try {
+        const { title, channel, publishedAt, duration, format, stage }: Candidate = JSON.parse(payload);
+        if (typeof title !== "string" || !title) continue;
+        videos.set(videoId, {
+          video: {
+            id: videoId, title, channel: typeof channel === "string" ? channel : "",
+            publishedAt: typeof publishedAt === "string" ? publishedAt : "",
+            duration: Number.isFinite(duration) ? duration : 0, format,
+            stage: typeof stage === "string" ? stage : undefined, reason: "",
+          },
+          reportReason: reason,
+        });
+      } catch { /* A historical report can lack recoverable metadata. */ }
+    }
+    const ids = [...videos.keys()];
+    const [today] = await tx.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*) AS n FROM PersonCollectionItem
+      WHERE personId=${personId} AND status='saved' AND actionAt>=${iso(startOfDay(koreanDay(now)))}`;
+    const existing = await loadExistingStates(tx, ids);
+    if (ids.length) {
+      const statuses = await tx.$queryRaw<{ videoId: string; status: string }[]>`SELECT videoId, status FROM PersonCollectionItem
+        WHERE personId=${personId} AND videoId IN (${Prisma.join(ids)})`;
+      for (const { videoId, status } of statuses) {
+        const entry = videos.get(videoId);
+        if (entry && !(status === "review" && clearsPending)) entry.status = status;
+      }
+    }
+    const candidates = [...videos.values()].sort((a, b) => b.video.publishedAt.localeCompare(a.video.publishedAt) || a.video.id.localeCompare(b.video.id));
+    return evaluateCollectionPreview(config, name, candidates, { ...existing, addedToday: Number(today.n) }, now);
+  });
+}
+
+export async function previewLiveCollection(personId: string, name: string, config: CollectionConfig) {
+  const cached = await previewCollection(personId, name, config);
+  if (cached.scanned) throw new DiscoveryError("이전 수집 후보가 있습니다. 수집 조건 미리 테스트를 다시 눌러 주세요.", 409);
+  const now = Date.now();
+  const from = startOfDay(config.since);
+  const until = initialUpperBound(config, now);
+  const params = collectionSearchParams(config, name, from, until);
+  const page = await youtubeRequest<{ items?: { id?: { videoId?: string }; snippet?: { title?: string; channelTitle?: string; publishedAt?: string } }[] }>("search", params);
+  const snippets = new Map<string, NonNullable<typeof page.items>[number]["snippet"]>();
+  for (const item of (page.items ?? []).slice(0, 50)) {
+    const id = item.id?.videoId;
+    if (id && /^[\w-]{11}$/.test(id)) snippets.set(id, item.snippet);
+  }
+  const ids = [...snippets.keys()];
+  if (!ids.length) return cached;
+  const details = await youtubeRequest<{ items?: (YouTubeVideo & { status?: { privacyStatus?: string; embeddable?: boolean } })[] }>("videos", {
+    part: "snippet,contentDetails,status", id: ids.join(","),
+  });
+  const available = new Map((details.items ?? [])
+    .filter(video => snippets.has(video.id) && video.status?.privacyStatus === "public" && video.status.embeddable && video.snippet)
+    .map(video => [video.id, video]));
+  const stages = config.stage ? await matchBroadcasts(config.stage, [...available.values()]) : undefined;
+  const candidates: PreviewCandidate[] = ids.map(id => {
+    const video = available.get(id);
+    if (!video) return { video: snippetCandidate(id, snippets.get(id)), reportReason: "unavailable" };
+    const live = video.snippet.liveBroadcastContent;
+    return {
+      video: {
+        ...snippetCandidate(id, video.snippet), stage: stages?.get(id),
+        duration: durationSeconds(video.contentDetails?.duration ?? ""),
+      },
+      description: video.snippet.description,
+      ...(stages && { stageVerified: stages.has(id) }),
+      ...((live === "upcoming" || live === "live") && { reportReason: "live" }),
+    };
+  });
+  return prisma.$transaction(async tx => {
+    const [collectionTable] = await tx.$queryRaw<{ name: string }[]>`SELECT name FROM sqlite_master
+      WHERE type='table' AND name='PersonCollectionItem'`;
+    const existing = await loadExistingStates(tx, ids, Boolean(collectionTable));
+    if (collectionTable) {
+      const statuses = await tx.$queryRaw<{ videoId: string; status: string }[]>`SELECT videoId, status FROM PersonCollectionItem
+        WHERE personId=${personId} AND videoId IN (${Prisma.join(ids)})`;
+      const statusById = new Map(statuses.map(row => [row.videoId, row.status]));
+      for (const candidate of candidates) candidate.status = statusById.get(candidate.video.id);
+    }
+    return evaluateCollectionPreview(config, name, candidates, { ...existing, addedToday: cached.addedToday }, now);
+  });
 }
 
 async function exists(tx: Tx, id: string) {

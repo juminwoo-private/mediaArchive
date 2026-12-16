@@ -37,6 +37,7 @@ const LINKS: NavLink[] = [
   { href: "/discover", label: "영상 탐색", icon: "search" },
   { href: "/assistant", label: "AI 큐레이터", icon: "sparkles" },
   { href: "/playlists", label: "재생목록", icon: "listVideo", access: "user" },
+  { href: "/history", label: "나의 시청", icon: "clock", access: "user", inUserMenu: true },
   { href: "/stats", label: "나의 리포트", icon: "barChart", access: "user", inUserMenu: true },
   { href: "/downloads", label: "다운로드", icon: "download", access: "user", inUserMenu: true },
   { href: "/manage", label: "분류 관리", icon: "tag", access: "admin", inUserMenu: true },

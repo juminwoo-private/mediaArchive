@@ -236,7 +236,11 @@ export async function loadPlayQueueWindow(options: {
 }
 
 function playbackBackLabel(href: string) {
-  if (href.startsWith("/history")) return new URLSearchParams(href.split("?")[1]).get("tab") === "later" ? "나중에 볼" : "시청 기록";
+  if (href.startsWith("/history")) {
+    const tab = new URLSearchParams(href.split("?")[1]).get("tab");
+    return tab === "scenes" ? "명장면" : tab === "later" ? "나중에 볼" : "시청 기록";
+  }
+  if (href.startsWith("/discover/stages")) return "무대 도감";
   if (href.startsWith("/playlists/")) return "재생목록으로";
   if (href.startsWith("/library")) return "보관함으로";
   return "둘러보기로";

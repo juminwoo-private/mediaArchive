@@ -9,6 +9,7 @@ import { getExternalPlaybackInfo } from "@/lib/external-media";
 import type { QueueWindowItem } from "@/lib/play-queue";
 import { findQueueStep, type QueueStep } from "@/lib/play-order";
 import { changeInstantQueue, instantQueueOwner, useInstantQueue } from "@/lib/use-instant-queue";
+import { createSleepTimerSession } from "@/lib/sleep-timer";
 
 /** 공통 플레이어에 올리는 영상: 내 파일·직링크(<video>) 또는 유튜브 링크 */
 type PlayerEntry =
@@ -70,6 +71,7 @@ export function useClearPersistentPlayer() {
 
 /** 페이지 전환 시 플레이어의 DOM을 유지하고, 원래 자리 또는 작은 창에 표시한다. */
 export function PersistentPlayerProvider({ children }: { children: React.ReactNode }) {
+  const [sleepTimer] = useState(createSleepTimerSession);
   const [entry, setEntry] = useState<PlayerEntry | null>(null);
   const [slot, setSlot] = useState<Slot | null>(null);
   const [generation, setGeneration] = useState(0);
@@ -223,14 +225,15 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
    * 유튜브 작은 창에서 다른 영상으로 (끝났을 때·이전/다음 버튼): 작은 창에서 바로 튼다.
    * 어느 영상으로 갈지는 findQueueStep (목록 끝이면 반대쪽 끝, 영상이 하나뿐인 목록이면 전체 목록, 작은 창에서 못 트는 외부 사이트는 건너뜀)
    */
-  const stepLinkInMini = useCallback(async (fromId: string, step: QueueStep, listQuery: string | undefined, trackProgress?: boolean) => {
+  const stepLinkInMini = useCallback(async (fromId: string, step: QueueStep, listQuery: string | undefined, trackProgress?: boolean, automatic = false) => {
     const item = step !== "prev" && takeQueuedNext(fromId);
     if (item) {
       showInMini(fromId, miniEntryFor(item, { items: [item], listQuery: listQuery ?? "", hasPrevBeyond: true, hasNextBeyond: true }, trackProgress));
       return;
     }
-    showInMini(fromId, await findQueueStep(listQuery ?? "", fromId, step, (item, queue) => miniEntryFor(item, queue, trackProgress)));
-  }, [showInMini, takeQueuedNext]);
+    const next = await findQueueStep(listQuery ?? "", fromId, step, (item, queue) => miniEntryFor(item, queue, trackProgress));
+    if (!automatic || !sleepTimer.blocksContinuation()) showInMini(fromId, next);
+  }, [showInMini, sleepTimer, takeQueuedNext]);
 
   useLayoutEffect(() => {
     const element = host.current;
@@ -306,17 +309,22 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
   }, []);
 
   const shown = entry && !comparing ? entry : null;
+  const hasPlayer = Boolean(shown);
+  useLayoutEffect(() => {
+    if (!hasPlayer) sleepTimer.reset();
+    return () => sleepTimer.reset();
+  }, [hasPlayer, sleepTimer]);
   const hasQueuedNext = pendingQueue.some(item => item.id !== (playback?.id ?? shown?.props.mediaId) && item.externalKind !== "external-page");
   const playerKey = shown ? `${shown.kind}:${shown.props.mediaId}:${generation}` : "";
   return <PlayerContext.Provider value={contextValue}>
     <PlaybackContext.Provider value={shown ? playback : null}>{children}</PlaybackContext.Provider>
     {shown && <div ref={host} className={`persistent-player${slot ? "" : " is-mini"}`}>
       {shown.kind === "local"
-        ? <VideoPlayer key={playerKey} {...shown.props} registerPip={registerPip} registerFullscreen={registerFullscreen} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
+        ? <VideoPlayer key={playerKey} {...shown.props} sleepTimer={sleepTimer} registerPip={registerPip} registerFullscreen={registerFullscreen} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
             onMinimize={slot ? minimize : undefined} onRestoreMini={restoreMini}
             hasQueuedNext={hasQueuedNext} takeQueuedNext={takeQueuedNext}
             onMiniLinkTarget={(fromId, item, queue) => playLinkInMini(fromId, item, queue, shown.props.trackProgress)} />
-        : <ExternalMediaPlayer key={playerKey} {...shown.props} registerPip={registerPip} registerFullscreen={registerFullscreen} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
+        : <ExternalMediaPlayer key={playerKey} {...shown.props} sleepTimer={sleepTimer} registerPip={registerPip} registerFullscreen={registerFullscreen} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
             onMinimize={slot ? minimize : undefined} onRestoreMini={restoreMini}
             hasQueuedNext={hasQueuedNext} onQueuedNext={() => {
               const item = takeQueuedNext(shown.props.mediaId);
@@ -325,7 +333,7 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
               else router.push(`/play/${encodeURIComponent(item.id)}?autoplay=1`);
               return true;
             }}
-            onMiniStep={step => void stepLinkInMini(shown.props.mediaId, step, shown.props.listQuery, shown.props.trackProgress)} />}
+            onMiniStep={(step, automatic) => void stepLinkInMini(shown.props.mediaId, step, shown.props.listQuery, shown.props.trackProgress, automatic)} />}
     </div>}
   </PlayerContext.Provider>;
 }

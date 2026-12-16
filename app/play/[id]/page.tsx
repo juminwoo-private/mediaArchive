@@ -364,6 +364,7 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
   const canConvertToLink = Boolean(fileExists && canEdit && getLinkConversionPlayback(media.sourceUrl));
   const canUpgrade = Boolean(!fileExists && canEdit && media.sourceUrl);
   const byline = [recordedDate, `조회 ${media.viewCount.toLocaleString()}회`].filter(Boolean).join(" · ");
+  const song = media.type === "VIDEO" && featuredMusic(media.title, media.memo).song;
   const playMeta = (
     <div className="play-meta">
       {media.person ? (
@@ -382,6 +383,12 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
         {resolution && <span className="meta-chip">{resolution}</span>}
         {media.fileSize ? <span className="meta-chip"><Icon name="hardDrive" size={13} />{formatFileSize(media.fileSize)}</span> : null}
         {!fileExists && <span className="meta-chip"><Icon name="link" size={13} />링크 스트리밍</span>}
+        {user && media.person && song && (
+          <Link className="meta-chip" prefetch={false} title={`${media.person.name} · ${song} 방송 무대 보기`}
+            href={`/discover/stages?${new URLSearchParams({ person: media.person.id, song })}`}>
+            <Icon name="calendar" size={13} />무대 도감
+          </Link>
+        )}
       </span>
     </div>
   );

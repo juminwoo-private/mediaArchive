@@ -3,16 +3,26 @@ import { prisma } from "@/lib/prisma";
 import { RESOLUTION_FILTERS, type LibraryFilter } from "@/lib/media-filter";
 import { compileMediaSearch } from "@/lib/korean-search";
 import { visibleMediaWhere } from "@/lib/media-visibility";
+import type { VisitVideoFilter } from "@/lib/visit-summary";
 import type { SessionUser } from "@/lib/api-auth";
 import { refreshLibrarySearch } from "@/lib/library-search";
 import { resolveMediaPath } from "@/lib/media-files";
 import { isNetworkPath } from "@/lib/media-storage";
 import { isExternalLinkPath } from "@/lib/external-media";
 
+export function visitVideosWhere({ since, until, artistId }: VisitVideoFilter): Prisma.MediaWhereInput {
+  return {
+    type: "VIDEO",
+    createdAt: { gt: new Date(since), lte: new Date(until) },
+    ...(artistId && { personId: artistId }),
+  };
+}
+
 export function libraryWhere(filter: LibraryFilter, user: SessionUser | null): Prisma.MediaWhereInput {
   const search = compileMediaSearch(filter.q);
   const watched = filter.watched || search.watched;
   const conditions: Prisma.MediaWhereInput[] = [visibleMediaWhere(user)];
+  if (filter.visitVideos) conditions.push(visitVideosWhere(filter.visitVideos));
   if (filter.person) conditions.push({ person: { name: filter.person } });
   if (filter.tag) conditions.push({ tags: { some: { tag: { name: filter.tag } } } });
   if (filter.days) conditions.push({ createdAt: { gte: new Date(Date.now() - filter.days * 86400_000) } });

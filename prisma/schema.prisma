@@ -27,6 +27,7 @@ model User {
   continueDismissals ContinueDismissal[]
   watchLater WatchLater[]
   watchShelfPreference WatchShelfPreference?
+  sceneBookmarks SceneBookmark[]
 }
 
 model Person {
@@ -146,6 +147,7 @@ model Media {
   importedSubtitles ImportedSubtitle[]
   continueDismissals ContinueDismissal[]
   watchLater WatchLater[]
+  sceneBookmarks SceneBookmark[]
 
   @@index([deletedAt, isHidden, createdAt])
   @@index([deletedAt, isHidden, type, createdAt])
@@ -311,6 +313,19 @@ model WatchShelfPreference {
   userId String @id
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   removeOnCompletion Boolean
+}
+
+model SceneBookmark {
+  userId  String
+  mediaId String
+  timeSec Float
+  savedAt BigInt
+  active  Boolean @default(true)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  media   Media   @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@id([userId, mediaId, timeSec])
+  @@index([userId, active, savedAt])
 }
 
 model WatchProgress {

@@ -1,6 +1,8 @@
 "use client";
 
-import { MobilePlayerSheet, usePlayerSwipe } from "@/components/MobilePlaybackControls";
+import { MobilePlayerSheet } from "@/components/MobilePlaybackControls";
+import { usePlayerGestures } from "@/components/usePlayerGestures";
+import { beginTemporaryPlaybackRate } from "@/lib/player-gestures";
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -9,6 +11,8 @@ import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
 import PlaybackTabs from "@/components/PlaybackTabs";
 import FocusModeButton from "@/components/FocusModeButton";
+import SleepTimerControl from "@/components/SleepTimerControl";
+import type { SleepTimerSession } from "@/lib/sleep-timer";
 import { AmbientLevelSelect, useAmbientLevel } from "@/components/PlayerCinema";
 import SceneBar from "@/components/SceneBar";
 import ChapterList from "@/components/ChapterList";
@@ -51,10 +55,11 @@ export interface ExternalMediaPlayerProps {
   /** 아래부터는 공통 플레이어(PersistentPlayer)가 넘긴다: 다른 화면으로 가면 작은 창으로 이어 재생 */
   mini?: boolean;
   onCloseMini?: () => void;
+  sleepTimer?: SleepTimerSession;
   pauseForShorts?: boolean;
   onPlaybackChange?: (id: string, playing: boolean, listQuery?: string) => void;
   /** 작은 창에서 다른 영상으로 (끝났을 때·이전/다음 버튼): 공통 플레이어가 그 영상을 작은 창에 올린다 */
-  onMiniStep?: (step: "next" | "prev" | "shuffle") => void;
+  onMiniStep?: (step: "next" | "prev" | "shuffle", automatic?: boolean) => void;
   hasQueuedNext?: boolean;
   onQueuedNext?: () => boolean;
   registerPip?: (action: (() => void) | null, active?: boolean) => void;
@@ -99,6 +104,7 @@ export default function ExternalMediaPlayer({
   listQuery,
   mini = false,
   onCloseMini,
+  sleepTimer,
   pauseForShorts = false,
   onPlaybackChange,
   onMiniStep,
@@ -114,6 +120,9 @@ export default function ExternalMediaPlayer({
   const router = useRouter();
   const toast = useToast();
   const hostRef = useRef<HTMLDivElement>(null);
+  const gripRef = useRef<HTMLDivElement>(null);
+  const gestureHeaderRef = useRef<HTMLDivElement>(null);
+  const miniTitleRef = useRef<HTMLButtonElement>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   // 화면 속 화면 창이 열려 있으면 그 창의 플레이어가 재생을 맡는다 (본 화면 플레이어는 멈춰 둠)
   const pipPlayerRef = useRef<YTPlayerInstance | null>(null);
@@ -154,6 +163,12 @@ export default function ExternalMediaPlayer({
   const [countdown, setCountdown] = useState<number | null>(null);
   /** 랜덤 재생으로 고른 다음 영상 (순차 재생이면 null이고 next를 씀) */
   const [shuffleNext, setShuffleNext] = useState<{ href: string; title: string } | null>(null);
+  useLayoutEffect(() => sleepTimer?.registerPlaybackStop(() => {
+    (pipPlayerRef.current ?? playerRef.current)?.pauseVideo?.();
+    setPlaying(false);
+    setCountdown(null);
+    setShuffleNext(null);
+  }), [sleepTimer]);
   const upNext = shuffleNext ?? next;
   const [markersList, setMarkersList] = useState<Marker[]>(markers);
   const [chaptersList, setChaptersList] = useState<Marker[]>(chapters);
@@ -224,13 +239,13 @@ export default function ExternalMediaPlayer({
   useEffect(() => {
     queueShuffleNextRef.current = async () => {
       const target = await pickShuffleTarget();
-      if (!target || playModeRef.current !== "shuffle") return;
+      if (!target || playModeRef.current !== "shuffle" || sleepTimer?.blocksContinuation()) return;
       // 고르는 사이 다른 화면으로 갔으면 작은 창에서 바로 넘어간다
-      if (miniRef.current) return onMiniStepRef.current?.("shuffle");
+      if (miniRef.current) return onMiniStepRef.current?.("shuffle", true);
       setShuffleNext(target);
       setCountdown(5);
     };
-  }, [pickShuffleTarget]);
+  }, [pickShuffleTarget, sleepTimer]);
 
   const pauseForShortsRef = useRef(pauseForShorts);
   useLayoutEffect(() => {
@@ -275,7 +290,7 @@ export default function ExternalMediaPlayer({
   const youtubeId = playback.kind === "youtube" ? playback.videoId : null;
   // 시작 위치·자동 재생은 처음 만들 때 한 번만 쓴다. 작은 창에서 재생 화면으로 돌아오면 저장된 위치·주소가 바뀌어 넘어오는데,
   // 그 값으로 플레이어를 다시 만들면 보던 곳에서 끊긴다. (startAt이 새로 오면 공통 플레이어가 key를 바꿔 새로 만든다)
-  const initialStartRef = useRef(Math.max(0, Math.floor(startAt ?? resumeFrom ?? 0)));
+  const initialStartRef = useRef(Math.max(0, startAt ?? Math.floor(resumeFrom ?? 0)));
   const initialAutoPlayRef = useRef(autoPlay);
 
   /**
@@ -319,7 +334,7 @@ export default function ExternalMediaPlayer({
           }
           if (!isActive()) return;
           if (pauseForShortsRef.current) event.target.pauseVideo();
-          else if (autoPlayOnce) event.target.playVideo();
+          else if (autoPlayOnce && !sleepTimer?.blocksContinuation()) event.target.playVideo();
         },
         onApiChange: event => {
           if (stopped || clearedOnApiChange) return;
@@ -338,12 +353,14 @@ export default function ExternalMediaPlayer({
             setPlaying(false);
             return;
           }
+          if (isPlaying && sleepTimer?.playbackStarted() === false) return;
           setPlaying(isPlaying);
           if (isPlaying) {
             if (viewingRef.current?.id !== mediaId) viewingRef.current = { id: mediaId, startedAt: Date.now() };
             if (!clearedOnFirstPlay) {
               clearedOnFirstPlay = true;
               clearYouTubeCaptions(event.target);
+              if (!Number.isInteger(startSeconds)) event.target.seekTo(startSeconds, true);
             }
             setCountdown(null);
             setShuffleNext(null);
@@ -353,6 +370,7 @@ export default function ExternalMediaPlayer({
             }
             clearPoll();
             pollTimer = window.setInterval(() => {
+              if (sleepTimer?.checkDeadline()) return;
               const time = event.target.getCurrentTime?.() ?? 0;
               setCurrentTime(time);
               if (Date.now() - lastSavedAtRef.current > PROGRESS_SAVE_INTERVAL_MS) {
@@ -367,6 +385,7 @@ export default function ExternalMediaPlayer({
               saveProgress(true);
             }
             if (state === (YT.PlayerState?.ENDED ?? 0)) {
+              if (sleepTimer?.trackEnded()) return;
               const mode = playModeRef.current;
               if (mode === "repeat" && !pauseForShortsRef.current) {
                 event.target.seekTo?.(0, true);
@@ -374,7 +393,7 @@ export default function ExternalMediaPlayer({
               } else if (!pauseForShortsRef.current && onQueuedNextRef.current?.()) {
                 return;
               } else if ((mode === "sequential" || mode === "shuffle") && miniRef.current) {
-                onMiniStepRef.current?.(mode === "shuffle" ? "shuffle" : "next");
+                onMiniStepRef.current?.(mode === "shuffle" ? "shuffle" : "next", true);
               } else if (mode === "sequential" && nextRef.current) {
                 setCountdown(5);
               } else if (mode === "shuffle") {
@@ -403,7 +422,7 @@ export default function ExternalMediaPlayer({
         }
       },
     };
-  }, [youtubeId, mediaId, saveProgress, setCountdown, setShuffleNext]);
+  }, [youtubeId, mediaId, saveProgress, setCountdown, setShuffleNext, sleepTimer]);
 
   // ── 화면 속 화면 (PC 크롬·엣지의 문서 화면 속 화면) ──────────────────────
   // 유튜브 iframe은 다른 창으로 옮기면 처음부터 다시 불러와지므로, 창에 플레이어를 새로 띄워 보던 시간부터 잇고 본 화면 플레이어는 멈춘다.
@@ -448,7 +467,7 @@ export default function ExternalMediaPlayer({
     function onClosed() {
       // 창이 닫힐 때는 창 안 플레이어가 이미 없을 수 있어 마지막으로 받은 시간·재생 상태를 쓴다
       const time = latestProgressRef.current.currentTime;
-      const resume = playingRef.current && !pauseForShortsRef.current;
+      const resume = playingRef.current && !pauseForShortsRef.current && !sleepTimer?.blocksContinuation();
       detach();
       setPip(null);
       const main = playerRef.current;
@@ -470,7 +489,7 @@ export default function ExternalMediaPlayer({
       .catch(() => { if (!detached) win.close(); });
     pipRef.current = { win, detach };
     setPip({ win, layer });
-  }, [createPlayer]);
+  }, [createPlayer, sleepTimer]);
 
   const togglePip = useCallback(() => {
     if (pipRef.current) {
@@ -604,19 +623,20 @@ export default function ExternalMediaPlayer({
     if (mini) {
       // 카운트다운 중에 다른 화면으로 갔으면 화면은 그대로 두고 작은 창에서 바로 넘어간다
       const timer = window.setTimeout(() => {
+        if (sleepTimer?.blocksContinuation()) return;
         setCountdown(null);
         setShuffleNext(null);
-        onMiniStepRef.current?.(shuffleNext ? "shuffle" : "next");
+        onMiniStepRef.current?.(shuffleNext ? "shuffle" : "next", true);
       }, 0);
       return () => window.clearTimeout(timer);
     }
     if (countdown <= 0) {
-      router.push(continuationHref(upNext.href));
+      if (!sleepTimer?.blocksContinuation()) router.push(continuationHref(upNext.href));
       return;
     }
     const timer = window.setTimeout(() => setCountdown(c => (c === null ? null : c - 1)), 1000);
     return () => window.clearTimeout(timer);
-  }, [countdown, upNext, router, mini, shuffleNext]);
+  }, [countdown, upNext, router, mini, shuffleNext, sleepTimer]);
 
   const getCurrentTime = useCallback(() => {
     return activePlayer()?.getCurrentTime?.() ?? currentTime;
@@ -697,7 +717,28 @@ export default function ExternalMediaPlayer({
   };
 
   const canSwipe = !mini && !pip && !showFallbackCard;
-  const mobileSwipe = usePlayerSwipe({ enabled: canSwipe, previous: goPrev, next: goNext, minimize: onMinimize, controlInset: 0 });
+  const trackGestures = {
+    mediaKey: mediaId,
+    previous: prev ? goPrev : undefined,
+    next: next || hasQueuedNext ? goNext : undefined,
+    minimize: onMinimize,
+  };
+  usePlayerGestures(gripRef, {
+    enabled: canSwipe,
+    ...trackGestures,
+    seek: delta => {
+      const player = playerRef.current;
+      const length = player?.getDuration?.();
+      if (player && length && Number.isFinite(length)) seekTo(Math.min(length, player.getCurrentTime() + delta));
+    },
+    hold: () => {
+      const player = playerRef.current;
+      if (!playing || !player?.getPlaybackRate || !player.setPlaybackRate || !player.getAvailablePlaybackRates?.().includes(2)) return;
+      return beginTemporaryPlaybackRate(player.getPlaybackRate.bind(player), player.setPlaybackRate.bind(player));
+    },
+  });
+  usePlayerGestures(gestureHeaderRef, { enabled: canSwipe && Boolean(header), ...trackGestures });
+  usePlayerGestures(miniTitleRef, { enabled: mini, mediaKey: mediaId, restore: returnToVideo });
 
   // 작은 창과 재생 화면을 오가도 유튜브 iframe이 다시 만들어지지 않도록 .stage는 늘 같은 자리에 두고, 그 뒤의 형제만 바꾼다
   return (
@@ -793,7 +834,7 @@ export default function ExternalMediaPlayer({
       </div>
 
       {!mini && !showFallbackCard && <div className={`external-mobile-playback ${styles.wideTouchControls}`}>
-        <div className="external-playback-grip" {...mobileSwipe} aria-hidden="true"><span /></div>
+        <div ref={gripRef} className="external-playback-grip" aria-hidden="true"><span /></div>
         <MobilePlayerSheet minimize={onMinimize}>
           <button type="button" className="btn btn-secondary" onClick={goPrev} disabled={!prev}>이전 영상</button>
           <button type="button" className="btn btn-primary" onClick={togglePlay}>{playing ? "일시 정지" : "재생"}</button>
@@ -804,7 +845,7 @@ export default function ExternalMediaPlayer({
 
       {mini ? (
         <div className="mini-player-controls" aria-label="재생 중인 영상">
-          <button type="button" className="mini-player-title" onClick={returnToVideo} title="재생 화면으로 돌아가기">
+          <button type="button" ref={miniTitleRef} className="mini-player-title" onClick={returnToVideo} title="재생 화면으로 돌아가기">
             <span className="sr-only">재생 화면으로 돌아가기 · </span>
             <span className="mini-player-title-text">{title}</span>
             <Icon name="maximize" size={20} />
@@ -815,6 +856,7 @@ export default function ExternalMediaPlayer({
           <button type="button" className="icon-btn mini-player-play" onClick={togglePlay} disabled={pauseForShorts || showFallbackCard} aria-label={playing ? "일시정지" : "재생"} title={pauseForShorts ? "쇼츠를 보는 동안 일시정지" : undefined}><Icon name={playing ? "pauseSolid" : "play"} size={18} /></button>
           <button type="button" className="icon-btn" onClick={() => onMiniStep?.(playMode === "shuffle" ? "shuffle" : "next")} disabled={pauseForShorts} aria-label="다음 곡 재생" title="다음 곡 재생"><Icon name="skipForwardSolid" size={18} /></button>
           <button type="button" className="icon-btn" onClick={() => { closingRef.current = true; saveProgress(true); onCloseMini?.(); }} aria-label="재생 종료"><Icon name="x" size={18} /></button>
+          {!showFallbackCard && sleepTimer && <SleepTimerControl session={sleepTimer} mini />}
         </div>
       ) : (<>
       <div className={styles.controlsBar} role="group" aria-label="재생 컨트롤">
@@ -900,6 +942,7 @@ export default function ExternalMediaPlayer({
 
         <div id={settingsId} className={styles.statusActions} data-open={settingsOpen}>
           {header && <div className={styles.mobileOnly}><FocusModeButton close={() => setSettingsOpen(false)} /></div>}
+          {!showFallbackCard && sleepTimer && <SleepTimerControl session={sleepTimer} />}
           {poster && (
             <div className={styles.mobileOnly}>
               <AmbientLevelSelect level={ambientLevel} />
@@ -944,7 +987,7 @@ export default function ExternalMediaPlayer({
         </span>
       </div>
 
-      {header && <div className={styles.header} data-swipe={canSwipe || undefined} {...mobileSwipe}>{header}</div>}
+      {header && <div className={styles.header} ref={gestureHeaderRef}>{header}</div>}
       <PlaybackTabs mediaId={mediaId} hasLyrics={Boolean(parsedLyrics.text)} hasScenes={hasScenes} setSettingsOpen={setSettingsOpen} />
 
       <div className={styles.scenePanels} data-play-panel="scenes">

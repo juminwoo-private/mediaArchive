@@ -41,15 +41,20 @@ export async function setArtistFollow(userId: string, personId: string, followin
   return true;
 }
 
-export async function newFollowedStages(user: SessionUser, since: Date) {
+export async function followedArtistIds(userId: string) {
   await ensureArtistFollowSchema();
   const follows = await prisma.$queryRaw<{ personId: string }[]>`
-    SELECT "personId" FROM "ArtistFollow" WHERE "userId" = ${user.id}
+    SELECT "personId" FROM "ArtistFollow" WHERE "userId" = ${userId}
   `;
-  if (!follows.length) return [];
+  return follows.map(follow => follow.personId);
+}
+
+export async function newFollowedStages(user: SessionUser, since: Date) {
+  const ids = await followedArtistIds(user.id);
+  if (!ids.length) return [];
   const where = { type: "VIDEO", createdAt: { gt: since }, AND: visibleMediaWhere(user) };
   return prisma.person.findMany({
-    where: { id: { in: follows.map(follow => follow.personId) }, medias: { some: where } },
+    where: { id: { in: ids }, medias: { some: where } },
     orderBy: [{ name: "asc" }, { id: "asc" }],
     select: {
       id: true, name: true,

@@ -48,6 +48,17 @@ test("history preserves selected date, tab and page when returning from playback
   }
 });
 
+test("scene and stage links preserve the artist and song after playing the next video", async () => {
+  const { loadPlayQueueWindow, searchParamsFromQueryString } = loadQueue();
+  for (const [href, label] of [["/history?tab=scenes&person=artist", "명장면"],
+    ["/discover/stages?" + new URLSearchParams({ person: "artist", song: "A & B" }), "무대 도감"]]) {
+    const first = await loadPlayQueueWindow({ currentId: "filtered-first", query: { return: href, t: "15" }, user: null });
+    const next = await loadPlayQueueWindow({ currentId: "filtered-next", query: searchParamsFromQueryString(first.listQuery), user: null });
+    assert.deepEqual(next.back, { href, label });
+    assert.equal(searchParamsFromQueryString(first.listQuery).t, undefined);
+  }
+});
+
 test("playback rejects return URLs outside the archive", async () => {
   const { loadPlayQueueWindow } = loadQueue();
   const loaded = await loadPlayQueueWindow({

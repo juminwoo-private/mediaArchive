@@ -5,6 +5,9 @@ export interface YTPlayerInstance {
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
   playVideo: () => void;
   pauseVideo: () => void;
+  getPlaybackRate?: () => number;
+  setPlaybackRate?: (rate: number) => void;
+  getAvailablePlaybackRates?: () => number[];
   setOption?: (module: string, option: string, value: unknown) => void;
   unloadModule?: (module: string) => void;
 }

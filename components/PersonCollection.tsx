@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import Icon from "@/components/Icon";
-import { suggestedAliases, collectionFormats, exclusionLabels, musicShows, showGroups, showIds, searchChanged as changedSearch, intervals, koreanDay, type Candidate, type CollectionFormat, type CollectionConfig, type CollectionStatus, type ExclusionReason, type RunReport } from "@/lib/person-collection-shared";
+import { suggestedAliases, collectionFormats, exclusionLabels, musicShows, showGroups, showIds, searchChanged as changedSearch, intervals, koreanDay, type Candidate, type CollectionFormat, type CollectionConfig, type CollectionPreview, type PreviewOutcome, type CollectionStatus, type ExclusionReason, type RunReport } from "@/lib/person-collection-shared";
 import styles from "./PersonCollection.module.css";
 
 const time = (value: string) => new Date(value).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" });
@@ -27,6 +27,35 @@ function ReviewVideo({ video }: { video: Candidate }) {
       <span>{video.title} ↗</span>
     </a>
   );
+}
+
+const previewLabels: Record<PreviewOutcome, string> = { register: "등록", review: "검토", exclude: "제외" };
+
+function PreviewResults({ result, live }: { result: CollectionPreview; live: boolean }) {
+  if (!result.scanned) return <p role="status">{live ? "YouTube 첫 페이지에서 찾은 영상이 없습니다." : "미리 테스트할 이전 수집 후보가 없습니다."}</p>;
+  return <div className={styles.previewResults}>
+    <p role="status">
+      {live ? "YouTube 첫 페이지" : "이전 수집"} 후보 {result.scanned}개 · 예상 등록 {result.counts.register}개 · 검토 {result.counts.review}개 · 제외 {result.counts.exclude}개
+    </p>
+    <p>오늘 이미 등록한 {result.addedToday}개를 일일 한도에 반영했습니다.</p>
+    <details open>
+      <summary>판정 사유 및 후보 예시</summary>
+      {(Object.keys(previewLabels) as PreviewOutcome[]).map(outcome => result.counts[outcome] > 0 && (
+        <section key={outcome} className={styles.previewGroup}>
+          <h3>{previewLabels[outcome]} {result.counts[outcome]}개</h3>
+          <p>{Object.entries(result.reasons[outcome]).map(([reason, count]) => reason + " " + count + "개").join(" · ")}</p>
+          <ul>
+            {result.sample.filter(entry => entry.outcome === outcome).map(({ video, reason }) => (
+              <li key={video.id} className={styles.candidate}>
+                <ReviewVideo video={video} />
+                <p>{[video.channel, reason].filter(Boolean).join(" · ")}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </details>
+  </div>;
 }
 
 type ExcludedPage = { videos: (Candidate & { recoverable: boolean })[]; more: boolean };
@@ -125,6 +154,25 @@ export default function PersonCollection({ person, close, changed }: {
   const [draft, setDraft] = useState<CollectionConfig>({
     format: "all", query: person.name, since: "", enabled: true, exclude: "", interval: 6, limit: 10, reviewOnly: false,
   });
+
+  const [preview, setPreview] = useState<{ key: string; result?: CollectionPreview; error?: string; live?: boolean }>();
+  const [previewBusy, setPreviewBusy] = useState<"preview" | "previewLive" | null>(null);
+  const draftKey = JSON.stringify([person.id, draft]);
+  const visiblePreview = preview?.key === draftKey ? preview : undefined;
+
+  async function previewDraft(action: "preview" | "previewLive") {
+    if (previewBusy) return;
+    setPreviewBusy(action);
+    setPreview(undefined);
+    try {
+      const result = await request<CollectionPreview>(person.id, action, { config: draft });
+      if (mountedRef.current) setPreview({ key: draftKey, result, live: action === "previewLive" });
+    } catch (error) {
+      if (mountedRef.current) setPreview({ key: draftKey, error: (error as Error).message });
+    } finally {
+      if (mountedRef.current) setPreviewBusy(null);
+    }
+  }
 
   const suggested = suggestedAliases(person.name);
   const saved = state?.config;
@@ -344,6 +392,34 @@ export default function PersonCollection({ person, close, changed }: {
                 </label>
               </div>
               <p>일반 보관함에 YouTube 링크로 추가합니다. 한도를 넘는 영상은 검토 목록으로 보냅니다.</p>
+              <section className={styles.preview}>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={Boolean(previewBusy)}
+                  onClick={event => { if (event.currentTarget.form?.reportValidity()) void previewDraft("preview"); }}>
+                  수집 조건 미리 테스트
+                </button>
+                <p>이전 후보와 최근 보고서 최대 10건을 현재 입력값으로 다시 판정합니다. YouTube 검색 한도를 쓰지 않습니다.</p>
+                <p>영상 설명과 최신 공개 상태는 표본에 없을 수 있어 실제 수집 결과와 다를 수 있습니다.</p>
+                {previewBusy && <p role="status">{previewBusy === "previewLive" ? "YouTube 첫 페이지를 조회하는 중…" : "수집 조건을 테스트하는 중…"}</p>}
+                {visiblePreview?.error && <p role="alert">{visiblePreview.error}</p>}
+                {visiblePreview?.result && <PreviewResults result={visiblePreview.result} live={Boolean(visiblePreview.live)} />}
+                {visiblePreview?.result?.liveAvailable && <>
+                  <p id="collection-live-preview-cost">
+                    공유 일일 검색 횟수에서 1회를 사용합니다. YouTube 검색 1페이지(최대 50개)를 조회하며,
+                    결과가 있으면 영상 상세를 한 번에 가져옵니다.
+                    {draft.stage && " 방송 채널 확인이 필요하면 채널 상세를 한 번 더 조회합니다."}
+                  </p>
+                  <button type="button" className="btn btn-secondary btn-sm" aria-describedby="collection-live-preview-cost"
+                    disabled={Boolean(previewBusy)}
+                    onClick={event => { if (event.currentTarget.form?.reportValidity()) void previewDraft("previewLive"); }}>
+                    YouTube 1페이지로 미리 테스트
+                  </button>
+                </>}
+                {visiblePreview?.result?.liveAvailable === false &&
+                  visiblePreview.result.scanned === 0 && !visiblePreview.live &&
+                  <p>YouTube API 키가 설정되어 있고 공유 검색 횟수가 남아 있으면 첫 페이지로 테스트할 수 있습니다.</p>}
+                {visiblePreview?.live && draft.format !== "all" &&
+                  <p>첫 페이지의 상세 정보로 유형을 확인할 수 없는 영상은 추가 확인이 필요한 후보로 표시합니다.</p>}
+              </section>
               {searchChanged && <p role="alert">검색 조건을 저장하면 미검토 후보를 초기화하고 기준일부터 다시 찾습니다. 등록한 영상과 제외 기록은 유지됩니다.</p>}
               {saved && <div className={styles.status}>
                 <button type="button" className="btn btn-secondary btn-sm" disabled={state.running || !saved.enabled || !!dirty || (!state.configured && !saved.stage) || (!state.quota.available && !saved.stage)}

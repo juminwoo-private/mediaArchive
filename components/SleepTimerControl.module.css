@@ -1,0 +1,35 @@
+.control > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.control > summary::-webkit-details-marker {
+  display: none;
+}
+
+.control[open], .mini {
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+}
+
+.remaining {
+  color: var(--primary-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.options {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.25rem 0;
+}
+
+.choices, .custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.custom input {
+  width: 6rem;
+}

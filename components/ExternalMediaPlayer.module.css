@@ -226,10 +226,6 @@
     order: -2;
   }
 
-  .header[data-swipe="true"] {
-    touch-action: none;
-  }
-
   .controlsBar {
     order: -1;
     gap: 4px;

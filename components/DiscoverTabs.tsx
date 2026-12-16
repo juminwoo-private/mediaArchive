@@ -9,6 +9,7 @@ const links = [
   { href: "/discover/archive", label: "보관함 탐색" },
   { href: "/discover/charts", label: "인기곡 연대기" },
   { href: "/discover/timeline", label: "보관함 연대기" },
+  { href: "/discover/stages", label: "무대 영상 도감" },
 ];
 
 export default function DiscoverTabs() {
