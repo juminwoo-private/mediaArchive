@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import Icon from "@/components/Icon";
 import { PlaylistCoverPhotos } from "@/components/PlaylistAlbumCover";
 import { useSession } from "@/app/providers";
-import { useToast } from "@/components/Toast";
+import { useToast, undoAction } from "@/components/Toast";
 
 interface PlaylistOption {
   id: string;
@@ -69,7 +69,12 @@ export default function AddToPlaylist({ mediaId }: { mediaId: string }) {
       ? { ...p, contains: !p.contains, count: p.count + (p.contains ? -1 : 1), covers: p.count === 1 && p.contains ? [] : p.covers }
       : p) ?? null);
     setBusyId(null);
-    toast(playlist.contains ? `"${playlist.name}"에서 뺐습니다.` : `"${playlist.name}"에 저장했습니다.`, "success");
+    if (playlist.contains) {
+      const { undo } = await res.json();
+      toast(`"${playlist.name}"에서 뺐습니다.`, "success", undoAction(toast, undo, () => {
+        void loadOptions(mediaId).then(updated => { if (updated) setPlaylists(updated); });
+      }));
+    } else toast(`"${playlist.name}"에 저장했습니다.`, "success");
     return true;
   };
 

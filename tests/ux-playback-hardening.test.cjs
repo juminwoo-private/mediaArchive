@@ -157,6 +157,7 @@ test("GET /api/settings queries allowlist only with no-store header and rejects 
 test("Nav exposes /versus and /settings to signed-out desktop users and hides mobile tabbar on /v/[id]", t => {
   const hooks = componentHooks(true);
   let currentPath = "/";
+  let currentSearch = "";
   const prevDocument = globalThis.document;
   const fakeBody = {};
   globalThis.document = { body: fakeBody };
@@ -169,7 +170,7 @@ test("Nav exposes /versus and /settings to signed-out desktop users and hides mo
     react: hooks.react,
     "react-dom": { createPortal: (content, container) => React.createElement("div", { "data-portal-target": container === fakeBody ? "body" : "other" }, content) },
     "@/app/providers": { useSession: () => null },
-    "next/navigation": { usePathname: () => currentPath, useRouter: () => ({ refresh() {} }) },
+    "next/navigation": { usePathname: () => currentPath, useSearchParams: () => new URLSearchParams(currentSearch), useRouter: () => ({ refresh() {} }) },
     "next/link": ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children),
     "@/components/Toast": { useToast: () => () => {} },
     "@/lib/use-downloads": { useDownloads: () => ({ active: 0 }), onDownloadDone: () => () => {} },
@@ -182,14 +183,23 @@ test("Nav exposes /versus and /settings to signed-out desktop users and hides mo
     "@/components/CommandPalette": () => null,
   })("components/Nav.tsx").default;
 
-  const homeTree = hooks.render(Nav);
+  const renderNav = () => {
+    const boundNav = hooks.render(Nav).props.children.type();
+    return hooks.render(boundNav.type, boundNav.props);
+  };
+  const homeTree = renderNav();
   const desktopHrefs = elements(homeTree, el => el.type === "nav" && el.props.className === "nav-desktop")
     .flatMap(nav => elements(nav, el => typeof el.props.href === "string").map(a => a.props.href));
   assert.ok(desktopHrefs.includes("/versus"), "signed-out desktop nav should include /versus");
   assert.ok(desktopHrefs.includes("/settings"), "signed-out desktop nav should include /settings");
   assert.equal(elements(homeTree, el => el.type === "nav" && el.props.className === "mobile-tabbar").length, 1);
 
+  currentPath = "/play/video";
+  currentSearch = "from=library";
+  const libraryTree = renderNav();
+  assert.ok(elements(libraryTree, el => el.props.href === "/library" && el.props["aria-current"] === "page").length > 0);
+
   currentPath = "/v/shared-video";
-  const sharedTree = hooks.render(Nav);
+  const sharedTree = renderNav();
   assert.equal(elements(sharedTree, el => el.type === "nav" && el.props.className === "mobile-tabbar").length, 0);
 });

@@ -1,5 +1,5 @@
 /** 빈 응답·HTML 오류 페이지가 JSON 파싱 오류로 표시되지 않게 한다. */
-export async function privacyRequest(url: string, method: "POST" | "PATCH", body: Record<string, boolean>): Promise<void> {
+export async function privacyRequest(url: string, method: "POST" | "PATCH", body: Record<string, boolean>): Promise<{ undo?: string }> {
   const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
@@ -9,4 +9,5 @@ export async function privacyRequest(url: string, method: "POST" | "PATCH", body
     throw new Error(typeof data?.error === "string" ? data.error : `${fallback} (HTTP ${res.status})`);
   }
   if (!data) throw new Error("서버 응답을 확인하지 못했습니다. 새로고침 후 영상의 숨기기 상태를 확인해 주세요.");
+  return data;
 }

@@ -1,5 +1,5 @@
 .dialog {
-  width: min(34rem, calc(100vw - 1rem));
+  width: min(42rem, calc(100vw - 1rem));
   max-height: 90dvh;
   margin: auto;
   padding: 0;
@@ -62,4 +62,18 @@
 .shows label { font-size: .8rem; word-break: keep-all; }
 @media (max-width: 540px) {
   .dialog { width: 100%; max-width: 100%; margin: auto auto 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+}
+
+.report { margin-block: .8rem; padding: .6rem; border: 1px solid var(--border); border-radius: var(--radius); }
+.report summary { cursor: pointer; font-weight: 650; color: var(--primary-text); }
+.reasonButtons, .paging { display: flex; flex-wrap: wrap; gap: .4rem; }
+.reasonButtons { margin-block: .45rem; }
+.reasonButtons [aria-pressed="true"] { border-color: var(--primary); color: var(--primary-text); }
+.paging { justify-content: flex-end; }
+.videoRow, .videoLink, .scroll .selectVideo { display: flex; align-items: center; gap: .55rem; }
+.videoLink { min-width: 0; line-height: 1.4; }
+.videoLink img { flex: none; object-fit: cover; border-radius: var(--radius); background: var(--surface-1); }
+.scroll :is(.checkbox, .selectVideo input) { flex: none; width: 1.2rem; height: 1.2rem; accent-color: var(--primary); }
+@media (max-width: 420px) {
+  .videoLink img { width: 88px; height: 50px; }
 }

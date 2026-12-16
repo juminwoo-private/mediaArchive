@@ -46,15 +46,17 @@ function consecutive(a: ChartEntry, b: ChartEntry, term: ChartTerm) {
 type TimelineProps = {
   data: ChartData;
   saved: Record<string, string>;
+  people: Record<string, string>;
   videos: Record<string, ChartVideo>;
   portraits: Record<string, ChartPortrait>;
   initialTerm: ChartTerm;
   initialDate?: string;
 };
 
-export default function MusicChartTimeline({ data: firstData, saved: firstSaved, videos, portraits, initialTerm, initialDate }: TimelineProps) {
+export default function MusicChartTimeline({ data: firstData, saved: firstSaved, people: firstPeople, videos, portraits, initialTerm, initialDate }: TimelineProps) {
   const [data, setData] = useState(firstData);
   const [saved, setSaved] = useState(firstSaved);
+  const [people, setPeople] = useState(firstPeople);
   const [term, setTerm] = useState(initialTerm);
   const [selection, setSelection] = useState(initialDate);
   const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
@@ -74,6 +76,7 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
   });
   const video = videos[musicKey(row)];
   const portrait = portraits[row.artist];
+  const personId = Object.hasOwn(people, row.artist) ? people[row.artist] : undefined;
   const canShowPortrait = portrait?.image && !failedImages.has(portrait.image);
   const highResVideo = video ? `https://i.ytimg.com/vi/${video.id}/maxresdefault.jpg` : undefined;
   const videoImage = [highResVideo, video?.image].find(image => image && !failedImages.has(image));
@@ -115,10 +118,11 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
       try {
         const response = await fetch("/api/discover/charts", { cache: "no-store", signal: controller.signal });
         if (!response.ok) throw new Error(String(response.status));
-        const next = await response.json() as { data: ChartData; saved: Record<string, string> };
+        const next = await response.json() as { data: ChartData; saved: Record<string, string>; people: Record<string, string> };
         if (!controller.signal.aborted) {
           setData(next.data);
           setSaved(next.saved);
+          setPeople(next.people);
           setConnectionFailed(false);
         }
       } catch {
@@ -217,7 +221,10 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
           <p className={styles.date}>{dateTitle}</p>
           {weekly && <p className={styles.dateRange}>{range}</p>}
           <h2 className={row.title.length > 14 ? styles.long : undefined}>{row.title}</h2>
-          <p className={styles.artist}>{row.artist}</p>
+          <p className={styles.artist}>
+            {personId ? <Link className={styles.artistLink} href={`/persons/${encodeURIComponent(personId)}`} prefetch={false}
+              aria-label={`${row.artist} 인물 허브 보기`}>{row.artist}<Icon name="chevronRight" size={16} /></Link> : row.artist}
+          </p>
           {end > start && <p className={styles.streak}>{end - start + 1}{weekly ? "주" : "개월"} 연속 1위</p>}
           <div className={styles.links}>
             <Link className="btn btn-ghost" href={"/discover/timeline?date=" + row.date.slice(0, 7)}>이달의 보관함</Link>

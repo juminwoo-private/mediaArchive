@@ -7,6 +7,7 @@ import Link from "next/link";
 import AddToPlaylist from "@/components/AddToPlaylist";
 import { AddToInstantQueue } from "@/components/InstantQueue";
 import FavoriteButton from "@/components/FavoriteButton";
+import WatchLaterButton from "@/components/WatchLaterButton";
 import Icon from "@/components/Icon";
 import PersonAvatar from "@/components/PersonAvatar";
 import PreviewVideo from "@/components/PreviewVideo";
@@ -165,6 +166,7 @@ interface MediaCardDetailsProps extends Pick<ReturnType<typeof useMediaCardDetai
     durationSec?: number | null;
     isExternal?: boolean;
     isFavorite?: boolean;
+    watchLater?: boolean;
     person?: { id?: string; name: string; profileImage?: string | null } | null;
   };
   playHref: string;
@@ -304,6 +306,7 @@ export default function MediaCardDetails({
         <div className={styles.detailActions}>
           <Link href={playHref} className="btn btn-primary btn-sm" onClick={close}><Icon name="play" size={14} /> 재생</Link>
           <FavoriteButton mediaId={media.id} initialFavorite={Boolean(media.isFavorite)} />
+          {media.watchLater !== undefined && <WatchLaterButton mediaId={media.id} initialSaved={media.watchLater} />}
           <AddToPlaylist mediaId={media.id} />
           <AddToInstantQueue id={media.id} />
         </div>

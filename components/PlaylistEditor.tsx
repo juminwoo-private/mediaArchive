@@ -5,7 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
-import { useToast } from "@/components/Toast";
+import { useToast, undoAction } from "@/components/Toast";
 import { formatDuration } from "@/lib/format-media";
 import PlaylistAddMedia from "@/components/PlaylistAddMedia";
 import { useCurrentPlayback } from "@/components/PersistentPlayer";
@@ -67,7 +67,7 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
       const data = await res?.json().catch(() => null);
       toast(data?.error ?? "요청을 처리하지 못했습니다.", "error");
     }
-    return Boolean(res?.ok);
+    return res?.ok ? res : null;
   };
 
   // 화면을 먼저 바꾸고, 저장에 실패하면 되돌린다
@@ -94,7 +94,17 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
     const ok = await request(`${itemsUrl}?mediaId=${encodeURIComponent(item.id)}`, { method: "DELETE" });
     if (!ok) return;
     setItems(list => list.filter(i => i.id !== item.id));
-    toast("재생목록에서 뺐습니다.", "success");
+    const { undo } = await ok.json();
+    const index = items.findIndex(i => i.id === item.id);
+    toast("재생목록에서 뺐습니다.", "success", undoAction(toast, undo, () => {
+      setItems(list => {
+        if (list.some(entry => entry.id === item.id)) return list;
+        const after = items.slice(index + 1).find(entry => list.some(i => i.id === entry.id));
+        const at = after ? list.findIndex(i => i.id === after.id) : Math.min(index, list.length);
+        return [...list.slice(0, at), item, ...list.slice(at)];
+      });
+      router.refresh();
+    }));
     router.refresh();
   };
 

@@ -1,8 +1,8 @@
 import { getSessionUser, unauthorized, forbidden, notFound, isAdmin } from "@/lib/api-auth";
 import { cleanName, matchKey } from "@/lib/media-db";
 import { prisma } from "@/lib/prisma";
-import { clearReviewQueue, restoreCleared, releaseExclusions, collectionOverview, collectionStatus, decideCandidate, runCollection, saveCollection, setCollectionEnabled, startPersonCollection } from "@/lib/person-collection";
-import { parseCollectionConfig } from "@/lib/person-collection-shared";
+import { clearReviewQueue, restoreCleared, releaseExclusions, collectionOverview, collectionStatus, decideCandidates, excludedVideos, recoverExcluded, undoIgnored, runCollection, saveCollection, setCollectionEnabled, startPersonCollection } from "@/lib/person-collection";
+import { exclusionLabels, parseCollectionConfig, type ExclusionReason } from "@/lib/person-collection-shared";
 
 export const runtime = "nodejs";
 
@@ -11,7 +11,7 @@ export async function POST(request: Request) {
   if (!user) return unauthorized();
   if (!isAdmin(user)) return forbidden();
   const body = await request.json().catch(() => null);
-  if (body?.action === "overview" || body?.action === "status") startPersonCollection();
+  if (body?.action === "overview") startPersonCollection();
   if (body?.action === "overview") return Response.json(await collectionOverview());
   if (body?.action === "create") {
     const name = typeof body.name === "string" ? cleanName(body.name) : "";
@@ -30,7 +30,15 @@ export async function POST(request: Request) {
   }
   const error = (message: string, status = 400) => Response.json({ error: message }, { status });
   const reviewQuery = typeof body.reviewQuery === "string" ? body.reviewQuery.trim().slice(0, 100) : "";
+  const reviewChannel = typeof body.reviewChannel === "string" ? body.reviewChannel.trim().slice(0, 300) : "";
+  const reviewReason = typeof body.reviewReason === "string" ? body.reviewReason.trim().slice(0, 100) : "";
+  const pageNumber = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 100_000 ? value : 0;
+  const idPattern = /^[\w-]{11}$/;
+  const tokenPattern = /^[a-f0-9-]{36}$/;
+  const validReport = typeof body.reportId === "string" && tokenPattern.test(body.reportId) &&
+    typeof body.reason === "string" && Object.hasOwn(exclusionLabels, body.reason);
   let notice = "";
+  let undoToken = "";
   switch (body.action) {
     case "status": break;
     case "save": {
@@ -68,7 +76,7 @@ export async function POST(request: Request) {
       break;
     }
     case "clearReviews": {
-      if (reviewQuery) return error("검색을 초기화한 뒤 목록을 비워 주세요.");
+      if (reviewQuery || reviewChannel || reviewReason) return error("검색을 초기화한 뒤 목록을 비워 주세요.");
       if (typeof body.reviewVersion !== "string" || !/^[a-f0-9]{64}$/.test(body.reviewVersion)) {
         return error("삭제할 검토 목록을 확인해 주세요.");
       }
@@ -77,15 +85,41 @@ export async function POST(request: Request) {
         : "검토 항목 " + removed + "개를 비웠습니다. 다시 복원할 수 있습니다.";
       break;
     }
+    case "excluded": {
+      if (!validReport) return error("수집 보고서와 제외 사유를 확인해 주세요.");
+      return Response.json(await excludedVideos(personId, body.reportId, body.reason as ExclusionReason, pageNumber(body.page)),
+        { headers: { "Cache-Control": "no-store" } });
+    }
+    case "recoverExcluded": {
+      if (!validReport || typeof body.videoId !== "string" || !idPattern.test(body.videoId)) return error("제외 영상 정보를 확인해 주세요.");
+      const recovered = await recoverExcluded(personId, body.reportId, body.reason as ExclusionReason, body.videoId);
+      if (!recovered) return error("이미 처리했거나 다시 검토할 수 없는 영상입니다.", 409);
+      notice = "제외 영상을 검토 목록으로 보냈습니다.";
+      break;
+    }
+    case "undoIgnore": {
+      if (typeof body.undoToken !== "string" || !tokenPattern.test(body.undoToken)) return error("실행 취소 요청을 확인해 주세요.");
+      const count = await undoIgnored(personId, body.undoToken);
+      notice = count ? `제외한 영상 ${count}개를 검토 목록에 복원했습니다.` : "복원할 수 있는 영상이 없습니다.";
+      break;
+    }
     case "approve":
     case "ignore": {
-      if (typeof body.videoId !== "string" || !/^[\w-]{11}$/.test(body.videoId)) return error("영상 ID가 올바르지 않습니다.");
-      const outcome = await decideCandidate(personId, body.videoId, body.action === "approve", user.id);
-      notice = outcome === "saved" ? "보관함에 등록했습니다." : outcome === "ignored" ? "후보에서 제외했습니다." :
-        outcome === "duplicate" ? "이미 처리된 영상이라 건너뛰었습니다." : "이미 처리된 후보입니다.";
+      const ids: unknown[] = Array.isArray(body.videoIds) ? body.videoIds : [body.videoId];
+      if (!ids.length || ids.length > 30 || !ids.every((id): id is string => typeof id === "string" && idPattern.test(id))) {
+        return error("올바른 영상 ID를 1~30개 선택해 주세요.");
+      }
+      const outcome = await decideCandidates(personId, [...new Set(ids)], body.action === "approve", user.id);
+      undoToken = outcome.undoToken;
+      notice = [
+        outcome.saved ? `등록 ${outcome.saved}개` : "",
+        outcome.ignored ? `제외 ${outcome.ignored}개` : "",
+        outcome.duplicate ? `중복 ${outcome.duplicate}개` : "",
+        outcome.missing ? `이미 처리 ${outcome.missing}개` : "",
+      ].filter(Boolean).join(" · ");
       break;
     }
     default: return error("지원하지 않는 요청입니다.");
   }
-  return Response.json({ ...await collectionStatus(personId, reviewQuery), notice }, { headers: { "Cache-Control": "no-store" } });
+  return Response.json({ ...await collectionStatus(personId, reviewQuery, reviewChannel, reviewReason, pageNumber(body.reviewPage), pageNumber(body.reportPage)), notice, undoToken }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import LoginLink from "@/components/LoginLink";
 import { useSession } from "@/app/providers";
 import { useToast } from "@/components/Toast";
 import Icon from "@/components/Icon";
@@ -312,10 +313,10 @@ export default function AddMedia() {
         <h1 className="empty-state-title">로그인이 필요합니다</h1>
         <p className="empty-state-desc">영상을 저장하려면 먼저 로그인해 주세요.</p>
         <div className="empty-state-actions">
-          <Link href="/login" className="btn btn-primary">
+          <LoginLink className="btn btn-primary">
             <Icon name="logIn" size={16} />
             로그인
-          </Link>
+          </LoginLink>
           <Link href="/register" className="btn btn-secondary">회원가입</Link>
         </div>
       </div>

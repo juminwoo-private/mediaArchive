@@ -43,7 +43,8 @@ export default function FavoriteButton({ mediaId, initialFavorite, variant = "bu
       if (!res.ok) throw new Error();
       const data = await res.json();
       setFavorite(data.favorite);
-      toast(data.favorite ? "즐겨찾기에 추가했습니다." : "즐겨찾기에서 뺐습니다.", "success");
+      toast(data.favorite ? "즐겨찾기에 추가했습니다." : "즐겨찾기에서 뺐습니다.", "success",
+        data.favorite ? undefined : { label: "실행 취소", run: () => void save(true, true) });
       // "즐겨찾기만 보기" 목록 등 서버에서 계산한 화면을 최신 상태로 (쇼츠 피드처럼 재셔플되면 안 되는 화면은 생략)
       if (refreshOnSuccess) router.refresh();
     } catch {

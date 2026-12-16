@@ -87,6 +87,8 @@
 .info h2.long { font-size: clamp(1.8rem, 3.3vw, 3.15rem); }
 .artist { margin: 0; font-size: clamp(1.05rem, 1.65vw, 1.45rem); color: var(--text-secondary); font-weight: 600; overflow-wrap: anywhere; }
 .streak { display: inline-block; margin: .65rem 0 0; padding: .15rem .55rem; border-radius: var(--radius-pill); background: var(--primary-soft); color: var(--primary-text); font-size: .78rem; font-weight: 650; }
+.artistLink { display: inline-flex; align-items: center; gap: .25rem; }
+.artistLink:hover, .artistLink:focus-visible { text-decoration: underline; }
 .links { gap: .5rem; margin-top: 1.45rem; }
 .links a { min-height: 2.7rem; }
 

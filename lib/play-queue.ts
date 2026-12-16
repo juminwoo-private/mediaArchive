@@ -5,6 +5,7 @@ import { getThumbnailSrc } from "@/lib/media-url";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { libraryOrderBy, libraryWhere } from "@/lib/library-query";
 import { refreshLibrarySearch } from "@/lib/library-search";
+import { libraryPagingQuery, playbackLibraryReturn, safePlaybackReturn } from "@/lib/library-navigation";
 import { EMPTY_FILTER, parseLibraryFilter, parseSearchQuery, toLibraryQuery, type SearchParamsRecord } from "@/lib/media-filter";
 
 export const QUEUE_WINDOW_RADIUS = 40;
@@ -136,6 +137,9 @@ export async function loadPlayQueueWindow(options: {
 }): Promise<LoadedPlayQueue> {
   const { currentId, edge, query, user } = options;
   const playlistId = typeof query.list === "string" ? query.list : "";
+  const savedReturn = safePlaybackReturn(query.return);
+  const libraryHref = playbackLibraryReturn(query);
+  let backHref = savedReturn ?? libraryHref;
 
   if (playlistId && user) {
     const playlist = await prisma.playlist.findUnique({
@@ -149,12 +153,14 @@ export async function loadPlayQueueWindow(options: {
       },
     });
     if (playlist && playlist.userId === user.id) {
+      const playlistHref = `/playlists/${encodeURIComponent(playlist.id)}`;
+      backHref = savedReturn ?? playlistHref;
       const rows = playlist.items.map(i => i.media);
       const foundIndex = currentId ? rows.findIndex(r => r.id === currentId) : -1;
       if (edge || foundIndex >= 0 || !currentId) {
         const center = edge === "end" ? Math.max(0, rows.length - 1) : edge === "start" ? 0 : Math.max(0, foundIndex);
         const sliced = sliceQueueWindow(rows, center);
-        const listQuery = `?list=${playlist.id}`;
+        const listQuery = `?${new URLSearchParams({ list: playlist.id, ...(savedReturn ? { return: savedReturn } : {}) })}`;
         return {
           prevMedia: foundIndex > 0 ? pickNeighbor(rows[foundIndex - 1]) : null,
           nextMedia: foundIndex >= 0 ? pickNeighbor(rows[foundIndex + 1]) : null,
@@ -166,7 +172,7 @@ export async function loadPlayQueueWindow(options: {
             hasNextBeyond: sliced.hasNextBeyond,
             total: sliced.total,
           },
-          back: { href: `/playlists/${playlist.id}`, label: "재생목록으로" },
+          back: { href: backHref, label: playbackBackLabel(backHref) },
           playlist: {
             id: playlist.id,
             name: playlist.name,
@@ -179,7 +185,8 @@ export async function loadPlayQueueWindow(options: {
     }
   }
 
-  let filter = parseLibraryFilter(query);
+  const sourceFilter = parseLibraryFilter(query);
+  let filter = sourceFilter;
   const queryRows = async (f: typeof filter) => {
     if (parseSearchQuery(f.q).length) await refreshLibrarySearch();
     return prisma.media.findMany({
@@ -198,7 +205,11 @@ export async function loadPlayQueueWindow(options: {
   }
 
   const fromLibrary = query.from === "library";
-  const listQuery = toLibraryQuery(filter, fromLibrary ? { from: "library" } : {});
+  const listQuery = toLibraryQuery(filter, {
+    ...(fromLibrary ? { from: "library" } : {}),
+    ...libraryPagingQuery(query.page, query.size),
+    ...(savedReturn || backHref !== libraryHref || filter !== sourceFilter ? { return: backHref } : {}),
+  });
   const center = edge === "end"
     ? Math.max(0, rows.length - 1)
     : edge === "start"
@@ -218,8 +229,15 @@ export async function loadPlayQueueWindow(options: {
       total: sliced.total,
     },
     back: {
-      href: `${fromLibrary ? "/library" : "/"}${toLibraryQuery(filter)}`,
-      label: fromLibrary ? "보관함으로" : "둘러보기로",
+      href: backHref,
+      label: playbackBackLabel(backHref),
     },
   };
+}
+
+function playbackBackLabel(href: string) {
+  if (href.startsWith("/history")) return new URLSearchParams(href.split("?")[1]).get("tab") === "later" ? "나중에 볼" : "시청 기록";
+  if (href.startsWith("/playlists/")) return "재생목록으로";
+  if (href.startsWith("/library")) return "보관함으로";
+  return "둘러보기로";
 }

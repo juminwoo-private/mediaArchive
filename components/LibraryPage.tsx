@@ -5,9 +5,9 @@ import StageSpread from "@/components/StageSpread";
 import { ensureOutfitSchema } from "@/lib/media-outfits";
 import { BINDER_PAGE_SIZE, parseLibraryFilter, toLibraryQuery, type SearchParamsRecord } from "@/lib/media-filter";
 import { getSessionUser } from "@/lib/api-auth";
-import { getUserMediaState, progressRatio, watchState } from "@/lib/library-data";
+import { getUserMediaState, progressRatio, recentWatchWhere, RESUME_MIN_SEC, watchState } from "@/lib/library-data";
 import { visibleMediaWhere } from "@/lib/media-visibility";
-import { buildHomeFeed, homeDaypart } from "@/lib/home-feed";
+import { archiveDay, buildHomeFeed, homeDaypart } from "@/lib/home-feed";
 import { getHomePreferences } from "@/lib/home-preferences-store";
 import { archiveBrowsePreferences, DEFAULT_HOME_PREFERENCES, type HomeSection } from "@/lib/home-preferences";
 import { getHomeMemories } from "@/lib/home-memory";
@@ -17,6 +17,7 @@ import { scenePreviewPoints } from "@/lib/highlight";
 import { ensureMarkerSchema } from "@/lib/media-markers";
 import { libraryItemDbSelect, queryLibrary, toLibraryItem } from "@/lib/library-query";
 import { getThumbnailSrc, personImageSrc } from "@/lib/media-url";
+import { getContinueDismissals, getVisibleWatchLaterIds, getWatchLaterAutoRemove } from "@/lib/watch-shelf";
 
 export const dynamic = "force-dynamic";
 
@@ -73,21 +74,29 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
   const homePreferences = browseArchive ? archiveBrowsePreferences(savedPreferences) : savedPreferences;
   const showSection = (section: HomeSection) => homePage && !homePreferences.hidden.includes(section);
   const historyQuery = {
-    orderBy: { updatedAt: "desc" as const },
+    orderBy: [{ updatedAt: "desc" as const }, { mediaId: "asc" as const }],
     take: Math.min(homePreferences.count, CONTINUE_WATCHING_LIMIT),
     include: { media: { select: libraryItemDbSelect } },
   };
-  const [homeMemories, resume] = await Promise.all([
+  const shelfUser = showSection("continue") ? user : null;
+  const recentWhere = { media: visibleMediaWhere(user), userId: user?.id, ...recentWatchWhere };
+  const [homeMemories, resume, recentlyWatched, savedIds, autoRemove] = await Promise.all([
     showSection("memories") ? getHomeMemories(user, now) : [],
-    user && showSection("continue") ? prisma.watchProgress.findMany({
+    shelfUser ? getContinueDismissals(shelfUser.id).then(dismissed => prisma.watchProgress.findMany({
       ...historyQuery,
-      where: { userId: user.id, completed: false, position: { gte: 15 }, duration: { gt: 0 }, media: visibleMediaWhere(user) },
-    }) : [],
+      where: {
+        userId: shelfUser.id, completed: false, position: { gte: RESUME_MIN_SEC }, duration: { gt: 0 },
+        media: visibleMediaWhere(shelfUser), mediaId: { notIn: dismissed },
+      },
+    })) : [],
+    shelfUser ? prisma.watchProgress.findMany({ ...historyQuery, where: recentWhere }) : [],
+    shelfUser ? getVisibleWatchLaterIds(shelfUser).then(ids => ids.slice(0, historyQuery.take)) : [],
+    shelfUser ? getWatchLaterAutoRemove(shelfUser.id) : false,
   ]);
-  const recentlyWatched = user && showSection("continue") && !resume.length ? await prisma.watchProgress.findMany({
-    ...historyQuery,
-    where: { userId: user.id, completed: true, media: visibleMediaWhere(user) },
+  const savedRows = savedIds.length ? await prisma.media.findMany({
+    where: { id: { in: savedIds }, AND: visibleMediaWhere(shelfUser) }, select: libraryItemDbSelect,
   }) : [];
+  const savedById = new Map(savedRows.map(m => [m.id, toLibraryItem(m)]));
 
   const pinnedArtist = showSection("person") && persons.find(person => person.id === homePreferences.artistId);
   const pinnedVideos = pinnedArtist ? await prisma.media.findMany({
@@ -103,9 +112,10 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
   const loadedIds = new Set([
     ...pageResult.items.map(item => item.id), ...media.map(item => item.id),
     ...pinnedVideos.map(item => item.id), ...resume.map(item => item.mediaId), ...recentlyWatched.map(item => item.mediaId),
+    ...savedIds,
     ...(stage ? [stage.id] : []),
   ]);
-  const homeState = await getUserMediaState(user?.id ?? null, { mediaIds: [...loadedIds] });
+  const homeState = await getUserMediaState(user?.id ?? null, { mediaIds: [...loadedIds], includeWatchLater: true });
   const feed = buildHomeFeed(media, homeState.favorites, homeState.progress, Boolean(user), now, homePreferences.count, homePreferences.hidden);
   const selected = stage ?? (showSection("hero") ? media.find(item => item.id === feed.featuredId) : undefined);
   const seeds = [...(filter.q ? pageResult.items : []), ...(selected ? [selected] : [])];
@@ -150,7 +160,7 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
   const alternatives = selected ? relatedStages(selected, comparisonPool) : [];
   const feedItems = [...new Map([...media, ...(stage ? [stage] : []), ...alternatives, ...pinnedVideos].map(item => [item.id, item])).values()];
   const [alternativeState, timings] = await Promise.all([
-    getUserMediaState(user?.id ?? null, { mediaIds: alternatives.filter(item => !loadedIds.has(item.id)).map(item => item.id) }),
+    getUserMediaState(user?.id ?? null, { mediaIds: alternatives.filter(item => !loadedIds.has(item.id)).map(item => item.id), includeWatchLater: true }),
     selected && alternatives.length ? prisma.media.findMany({
       where: { AND: [visibleMediaWhere(user), { id: { in: [selected.id, ...alternatives.map(item => item.id)] } }] },
       select: { id: true, lyrics: true, lyricsOffsetMs: true, markers: { select: { label: true, startSec: true, endSec: true } } },
@@ -163,9 +173,20 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
       isFavorite: homeState.favorites.has(m.id) || alternativeState.favorites.has(m.id),
       progress: progressRatio(progress),
       ...(user && { watchState: watchState(progress) }),
+      ...(user && m.type === "VIDEO" && { watchLater: homeState.watchLater.has(m.id) || alternativeState.watchLater.has(m.id) }),
     };
   };
-  const continueWatching = resume.map(p => ({ ...enrich(toLibraryItem(p.media)), position: p.position }));
+  const watchShelf = shelfUser ? {
+    items: {
+      continue: resume.map(p => ({ ...enrich(toLibraryItem(p.media)), position: p.position, updatedAt: p.updatedAt.toISOString() })),
+      recent: recentlyWatched.map(p => ({ ...enrich(toLibraryItem(p.media)), watchDate: archiveDay(p.updatedAt) })),
+      later: savedIds.flatMap(id => {
+        const row = savedById.get(id);
+        return row ? [enrich(row)] : [];
+      }),
+    },
+    autoRemove,
+  } : null;
   const timingById = new Map(timings.map(item => [item.id, prepareStageTiming(item)]));
   const previewPoints = selected ? scenePreviewPoints(selected.durationSec, selected.markers, Infinity) : [];
   const stageOptions = selected ? alternatives.map(item => ({
@@ -241,8 +262,7 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
         })),
         tags: tags.map(t => ({ name: t.name, count: t._count.medias })),
       }}
-      continueWatching={continueWatching}
-      recentlyWatched={recentlyWatched.map(item => enrich(toLibraryItem(item.media)))}
+      watchShelf={watchShelf}
       feed={feed}
       stageOptions={stageOptions}
       comparisons={comparisons}

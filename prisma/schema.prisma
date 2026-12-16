@@ -24,6 +24,9 @@ model User {
   savedViews    SavedLibraryView[]
   followedArtists ArtistFollow[]
   collectionRules PersonCollectionRule[]
+  continueDismissals ContinueDismissal[]
+  watchLater WatchLater[]
+  watchShelfPreference WatchShelfPreference?
 }
 
 model Person {
@@ -51,6 +54,28 @@ model PersonCollectionRule {
   leaseUntil String?
   note String
   items PersonCollectionItem[]
+  reports PersonCollectionReport[]
+}
+
+model PersonCollectionReport {
+  id String @id
+  personId String
+  rule PersonCollectionRule @relation(fields: [personId], references: [personId], onDelete: Cascade)
+  updatedAt String
+  payload String
+  excluded PersonCollectionExcluded[]
+
+  @@index([personId, updatedAt], map: "PersonCollectionReport_person_updated")
+}
+
+model PersonCollectionExcluded {
+  reportId String
+  report PersonCollectionReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  reason String
+  videoId String
+  payload String
+
+  @@id([reportId, reason, videoId])
 }
 
 model PersonCollectionItem {
@@ -119,6 +144,8 @@ model Media {
   reactions     MediaReaction[]
   searchFields  LibrarySearchField[]
   importedSubtitles ImportedSubtitle[]
+  continueDismissals ContinueDismissal[]
+  watchLater WatchLater[]
 
   @@index([deletedAt, isHidden, createdAt])
   @@index([deletedAt, isHidden, type, createdAt])
@@ -261,6 +288,31 @@ model Comment {
 }
 
 // 사용자별 이어보기 위치
+model ContinueDismissal {
+  userId String
+  mediaId String
+  dismissedAt BigInt
+  token String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  media Media @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  @@id([userId, mediaId])
+}
+
+model WatchLater {
+  userId String
+  mediaId String
+  savedAt BigInt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  media Media @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  @@id([userId, mediaId])
+}
+
+model WatchShelfPreference {
+  userId String @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  removeOnCompletion Boolean
+}
+
 model WatchProgress {
   userId    String
   mediaId   String

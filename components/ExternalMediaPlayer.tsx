@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
 import PlaybackTabs from "@/components/PlaybackTabs";
+import FocusModeButton from "@/components/FocusModeButton";
 import { AmbientLevelSelect, useAmbientLevel } from "@/components/PlayerCinema";
 import SceneBar from "@/components/SceneBar";
 import ChapterList from "@/components/ChapterList";
@@ -56,7 +57,8 @@ export interface ExternalMediaPlayerProps {
   onMiniStep?: (step: "next" | "prev" | "shuffle") => void;
   hasQueuedNext?: boolean;
   onQueuedNext?: () => boolean;
-  registerPip?: (action: (() => void) | null) => void;
+  registerPip?: (action: (() => void) | null, active?: boolean) => void;
+  registerFullscreen?: (action: (() => void) | null) => void;
   onMinimize?: () => void;
   onRestoreMini?: () => boolean;
   bookmarkUserId?: string;
@@ -103,6 +105,7 @@ export default function ExternalMediaPlayer({
   hasQueuedNext,
   onQueuedNext,
   registerPip,
+  registerFullscreen,
   onMinimize,
   onRestoreMini,
   bookmarkUserId,
@@ -116,6 +119,7 @@ export default function ExternalMediaPlayer({
   const pipPlayerRef = useRef<YTPlayerInstance | null>(null);
   const activePlayer = () => pipPlayerRef.current ?? playerRef.current;
   const lastSavedAtRef = useRef(0);
+  const viewingRef = useRef<{ id: string; startedAt: number } | null>(null);
   const latestProgressRef = useRef({ currentTime: startAt ?? resumeFrom ?? 0, duration: durationSec ?? 0 });
   const nextRef = useRef(next);
   useEffect(() => {
@@ -252,14 +256,15 @@ export default function ExternalMediaPlayer({
   }, [currentTime, duration]);
 
   const saveProgress = useCallback((useBeacon = false) => {
-    if (!trackProgress || playback.kind !== "youtube") return;
+    const viewing = viewingRef.current;
+    if (!trackProgress || playback.kind !== "youtube" || viewing?.id !== mediaId) return;
     const livePlayer = pipPlayerRef.current ?? playerRef.current;
     const pos = livePlayer?.getCurrentTime?.() ?? latestProgressRef.current.currentTime;
     const dur = livePlayer?.getDuration?.() || latestProgressRef.current.duration;
     if (!dur || !Number.isFinite(dur) || dur <= 0) return;
 
     lastSavedAtRef.current = Date.now();
-    const payload = JSON.stringify({ position: pos, duration: dur });
+    const payload = JSON.stringify({ position: pos, duration: dur, startedAt: viewing.startedAt });
     if (useBeacon && navigator.sendBeacon) {
       navigator.sendBeacon(`/api/progress/${mediaId}`, new Blob([payload], { type: "text/plain" }));
     } else {
@@ -335,6 +340,7 @@ export default function ExternalMediaPlayer({
           }
           setPlaying(isPlaying);
           if (isPlaying) {
+            if (viewingRef.current?.id !== mediaId) viewingRef.current = { id: mediaId, startedAt: Date.now() };
             if (!clearedOnFirstPlay) {
               clearedOnFirstPlay = true;
               clearYouTubeCaptions(event.target);
@@ -397,7 +403,7 @@ export default function ExternalMediaPlayer({
         }
       },
     };
-  }, [youtubeId, saveProgress, setCountdown, setShuffleNext]);
+  }, [youtubeId, mediaId, saveProgress, setCountdown, setShuffleNext]);
 
   // ── 화면 속 화면 (PC 크롬·엣지의 문서 화면 속 화면) ──────────────────────
   // 유튜브 iframe은 다른 창으로 옮기면 처음부터 다시 불러와지므로, 창에 플레이어를 새로 띄워 보던 시간부터 잇고 본 화면 플레이어는 멈춘다.
@@ -504,9 +510,20 @@ export default function ExternalMediaPlayer({
 
   useEffect(() => {
     if (!registerPip || mini || !pipSupported || playback.kind !== "youtube" || embedError) return;
-    registerPip(togglePip);
+    registerPip(togglePip, !!pip);
     return () => registerPip(null);
-  }, [registerPip, mini, pipSupported, playback.kind, embedError, togglePip]);
+  }, [registerPip, mini, pipSupported, playback.kind, embedError, togglePip, pip]);
+
+  useEffect(() => {
+    if (!registerFullscreen || mini || playback.kind !== "youtube" || embedError) return;
+    registerFullscreen(() => {
+      const host = hostRef.current;
+      const unavailable = () => toast("전체화면을 열 수 없습니다. YouTube 플레이어의 전체화면 버튼을 이용해 주세요.", "info");
+      if (!host?.requestFullscreen) return unavailable();
+      host.requestFullscreen().catch(unavailable);
+    });
+    return () => registerFullscreen(null);
+  }, [registerFullscreen, mini, playback.kind, embedError, toast]);
 
   // 이전 영상을 화면 속 화면으로 보던 중이면 그 창을 받아 이어 튼다 (본 화면 플레이어보다 먼저 받아야 본 화면이 자동 재생하지 않음)
   useEffect(() => {
@@ -671,7 +688,7 @@ export default function ExternalMediaPlayer({
   const showFallbackCard = playback.kind === "external-page" || Boolean(embedError);
   const externalHostname = playback.kind === "external-page" ? playback.hostname : "youtube.com";
   const hasScenes = !showFallbackCard || Boolean(parsedLyrics.text || canEditLyrics);
-  const hasMobileSettings = Boolean(poster || (!showFallbackCard && (shareScene || canShowPipButton || (canUpgrade && !header))));
+  const hasMobileSettings = Boolean(header || poster || (!showFallbackCard && (shareScene || canShowPipButton || canUpgrade)));
 
   const returnToVideo = () => {
     if (onRestoreMini?.()) return;
@@ -790,7 +807,8 @@ export default function ExternalMediaPlayer({
           <button type="button" className="mini-player-title" onClick={returnToVideo} title="재생 화면으로 돌아가기">
             <span className="sr-only">재생 화면으로 돌아가기 · </span>
             <span className="mini-player-title-text">{title}</span>
-            <Icon name="maximize" size={16} />
+            <Icon name="maximize" size={20} />
+            <span className="mini-restore-label">확대</span>
           </button>
           {/* 이전·다음도 화면은 그대로 두고 작은 창에서 바꿔 튼다 (내 파일 작은 창과 같게, 랜덤이면 다음은 무작위) */}
           <button type="button" className="icon-btn" onClick={() => onMiniStep?.("prev")} disabled={pauseForShorts} aria-label="이전 곡 재생" title="이전 곡 재생"><Icon name="skipBackSolid" size={18} /></button>
@@ -881,6 +899,7 @@ export default function ExternalMediaPlayer({
         </div>
 
         <div id={settingsId} className={styles.statusActions} data-open={settingsOpen}>
+          {header && <div className={styles.mobileOnly}><FocusModeButton close={() => setSettingsOpen(false)} /></div>}
           {poster && (
             <div className={styles.mobileOnly}>
               <AmbientLevelSelect level={ambientLevel} />

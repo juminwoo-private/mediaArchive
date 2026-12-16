@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
-import { normalizeText } from "@/lib/media-filter";
+import { searchKeys } from "@/lib/korean-search";
 
+const SEARCH_INDEX_VERSION = "ko-v1";
 let ready: Promise<void> | undefined;
 let refreshing: Promise<void> | undefined;
 
@@ -23,7 +24,10 @@ async function ensureSearchSchema() {
       ]),
     ];
     for (const [name, event, body] of triggers) await prisma.$executeRawUnsafe(`CREATE TRIGGER IF NOT EXISTS "library_search_${name}" ${event} BEGIN ${body} END`);
-    await prisma.$executeRawUnsafe('INSERT OR IGNORE INTO "LibrarySearchDirty" SELECT id FROM "Media" WHERE NOT EXISTS (SELECT 1 FROM "LibrarySearchField" WHERE mediaId="Media".id)');
+    await prisma.$executeRaw`INSERT OR IGNORE INTO "LibrarySearchDirty"
+      SELECT id FROM "Media" WHERE NOT EXISTS (
+        SELECT 1 FROM "LibrarySearchField" WHERE mediaId="Media".id AND slot=-2 AND text=${SEARCH_INDEX_VERSION}
+      )`;
   })().catch(error => { ready = undefined; throw error; });
   await ready;
 }
@@ -42,8 +46,17 @@ export async function refreshLibrarySearch() {
           tags: { select: { tag: { select: { name: true } } } }, markers: { select: { label: true } },
         } });
         await tx.librarySearchField.deleteMany({ where: { mediaId: { in: ids } } });
-        const data = media.flatMap(m => [...new Set([m.title, m.memo ?? "", m.person?.name ?? "", ...m.tags.map(t => t.tag.name), ...m.markers.map(marker => marker.label)].map(normalizeText))]
-          .map((text, slot) => ({ mediaId: m.id, slot, text })));
+        const data = media.flatMap(m => {
+          const fields = [m.title, m.memo ?? "", m.person?.name ?? "", ...m.tags.map(t => t.tag.name), ...m.markers.map(marker => marker.label)];
+          const keys = fields.flatMap(searchKeys);
+          const literal = [...new Set(keys.filter(key => key.kind === "text").map(key => key.text))];
+          const variants = [...new Set(keys.filter(key => key.kind !== "text").map(key => key.kind + ":" + key.text))];
+          return [
+            { mediaId: m.id, slot: -2, text: SEARCH_INDEX_VERSION },
+            ...literal.map((text, slot) => ({ mediaId: m.id, slot, text })),
+            ...variants.map((text, slot) => ({ mediaId: m.id, slot: -3 - slot, text })),
+          ];
+        });
         if (data.length) await tx.librarySearchField.createMany({ data });
         await tx.librarySearchDirty.deleteMany({ where: { mediaId: { in: ids } } });
         return dirty.length;

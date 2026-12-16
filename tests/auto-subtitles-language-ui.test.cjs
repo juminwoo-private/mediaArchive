@@ -9,6 +9,7 @@ function player(status, language, cueCount = 0, canEdit = true) {
   const auto = { status, language, active: false, untranslated: 0, cueCount, notice: "", summary: "", ranges: "", start() {}, stop() {}, refresh() {} };
   const load = modules({
     "./local-compact.css": {},
+    "./PlaybackRecovery.module.css": {},
     "@/components/PlaybackTabs": { __esModule: true, default: Empty },
     "next/navigation": { useRouter: () => ({ push() {} }) },
     "@/components/Icon": { __esModule: true, default: Empty },

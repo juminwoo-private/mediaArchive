@@ -37,10 +37,11 @@ interface MediaRowProps {
   title: string;
   items: React.ComponentProps<typeof MediaCard>["media"][];
   isNew?: (media: { createdAt: string | Date }) => boolean;
+  listQuery?: string;
 }
 
 /** 홈 가로 줄 (인물 모아보기·즐겨찾기·많이 본·아직 안 본). 마우스로 끌어 좌우 이동 */
-export default function MediaRow({ kind, title, items, isNew, compact = false }: MediaRowProps) {
+export default function MediaRow({ kind, title, items, isNew, compact = false, listQuery }: MediaRowProps) {
   const headingId = `row-${kind}`;
   const session = useSession();
   const availability = useMediaAvailability(
@@ -114,6 +115,7 @@ export default function MediaRow({ kind, title, items, isNew, compact = false }:
               variant={compact ? "home" : kind === "related" ? "library" : "feed"}
               isNew={isNew?.(media) ?? false}
               showAdded={kind === "latest"}
+              listQuery={listQuery}
             />
           </li>
         ))}

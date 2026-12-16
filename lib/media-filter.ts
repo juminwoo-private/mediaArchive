@@ -1,3 +1,8 @@
+import { compileMediaSearch, matchesSearchClauses } from "./korean-search";
+import type { SearchTerm } from "./korean-search";
+export { normalizeText, parseSearchQuery } from "./korean-search";
+export type { SearchTerm } from "./korean-search";
+
 // 라이브러리(홈) 목록과 재생 화면의 이전/다음 영상이 같은 검색·필터·정렬 규칙을 쓰도록 한 곳에 모은다.
 // 필터 상태는 주소(쿼리스트링)에 담아 뒤로 가기·새로고침·재생 화면 이동 후에도 유지한다.
 
@@ -149,46 +154,29 @@ export function toLibraryQuery(filter: LibraryFilter, extra: Record<string, stri
   return query ? `?${query}` : "";
 }
 
-export const normalizeText = (value: string) => value.normalize("NFC").toLowerCase();
-
-export interface SearchTerm {
-  /** 이 중 하나라도 들어 있으면 맞음 */
-  any: string[];
-  /** -단어: 들어 있으면 뺀다 */
-  exclude: boolean;
-}
-
-/**
- * 검색어 문법: 띄어 쓴 단어는 모두 들어 있어야 하고, a|b 는 둘 중 하나,
- * -단어 는 그 단어가 있는 영상을 빼며, "따옴표" 안은 띄어쓰기까지 그대로 찾는다.
- */
-export function parseSearchQuery(q: string): SearchTerm[] {
-  const terms: SearchTerm[] = [];
-  for (const [, minus, quoted, word] of normalizeText(q).matchAll(/(-?)(?:"([^"]*)"?|(\S+))/g)) {
-    const any = (quoted !== undefined ? [quoted] : word.split("|")).map(s => s.trim()).filter(Boolean);
-    if (any.length > 0) terms.push({ any, exclude: minus === "-" });
-  }
-  return terms;
-}
-
 const toTime = (value?: string | Date | null) => (value ? new Date(value).getTime() : 0);
 
 /** 검색어가 구간·챕터 이름에 맞으면 그 장면 (가장 앞선 것). 결과 카드에 "그 장면부터 재생"으로 보여 준다 */
-export function findMatchedMarker(markers: SceneMarker[] | undefined, terms: SearchTerm[]): SceneMarker | undefined {
-  const wanted = terms.filter(t => !t.exclude).flatMap(t => t.any);
-  if (!markers?.length || wanted.length === 0) return undefined;
-  return markers.find(m => wanted.some(text => normalizeText(m.label).includes(text)));
+export function findMatchedMarker(markers: SceneMarker[] | undefined, query: string | SearchTerm[]): SceneMarker | undefined {
+  if (!markers?.length) return undefined;
+  const clauses = typeof query === "string" ? compileMediaSearch(query).clauses :
+    query.map(term => ({ exclude: term.exclude, any: term.any.map(text => ({ kind: "text" as const, text })) }));
+  const wanted = clauses.filter(term => !term.exclude);
+  if (!wanted.length) return undefined;
+  return markers.find(marker => wanted.some(term => matchesSearchClauses([marker.label], [term])));
 }
 
 type SortField = "createdAt" | "viewCount" | "recordedAt" | "durationSec" | "fileSize" | "height";
 
 export function filterAndSortMedia<T extends FilterableMedia>(list: T[], filter: LibraryFilter): T[] {
-  const terms = parseSearchQuery(filter.q);
-  const res = RESOLUTION_FILTERS.find(r => r.value === filter.res);
+  const now = Date.now();
+  const search = compileMediaSearch(filter.q, { now });
+  const watched = filter.watched || search.watched;
+  const res = RESOLUTION_FILTERS.find(r => r.value === (filter.res || search.res));
   const filtered = list.filter(m => {
-    if (filter.days && toTime(m.createdAt) < Date.now() - filter.days * 86400_000) return false;
+    if (filter.days && toTime(m.createdAt) < now - filter.days * 86400_000) return false;
     if (filter.fav && !m.isFavorite) return false;
-    if (filter.watched && m.watchState !== filter.watched) return false;
+    if (watched && m.watchState !== watched) return false;
     if (res && !(m.height && m.height >= res.min && m.height <= res.max)) return false;
     if (filter.source) {
       const external = m.isExternal ?? !(m.filePath && m.filePath.trim());
@@ -197,12 +185,16 @@ export function filterAndSortMedia<T extends FilterableMedia>(list: T[], filter:
     }
     if (filter.person && m.person?.name !== filter.person) return false;
     if (filter.tag && !m.tags?.some(mt => mt.tag.name === filter.tag)) return false;
-    if (terms.length === 0) return true;
+    if (search.created) {
+      const created = toTime(m.createdAt);
+      if (!(created >= search.created.from.getTime() && created < search.created.until.getTime())) return false;
+    }
+    if (search.clauses.length === 0) return true;
     // 제목·인물·태그·메모·구간·챕터 이름 중 어디든 들어 있으면 맞음
     const fields = [
       m.title ?? "", m.person?.name ?? "", ...(m.tags?.map(mt => mt.tag.name) ?? []), m.memo ?? "", ...(m.markers?.map(mk => mk.label) ?? []),
-    ].map(normalizeText);
-    return terms.every(term => term.any.some(text => fields.some(field => field.includes(text))) !== term.exclude);
+    ];
+    return matchesSearchClauses(fields, search.clauses);
   });
 
   const [field, order] = filter.sort.split("_") as [SortField, "asc" | "desc"];

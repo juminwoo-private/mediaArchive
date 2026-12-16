@@ -26,6 +26,7 @@ export const trackNames = (input: string) => input.split(/[,，\n]/).map(s => s.
 
 export type CollectionConfig = {
   stage?: StageFilter;
+  excludeChannels?: string;
   format: CollectionFormat;
   since: string;
   until?: string;
@@ -40,6 +41,7 @@ export type CollectionConfig = {
 
 export type Candidate = {
   format?: VideoFormat;
+  override?: boolean;
   stage?: string;
   stageFilter?: StageFilter;
   id: string;
@@ -48,6 +50,21 @@ export type Candidate = {
   publishedAt: string;
   duration: number;
   reason: string;
+};
+
+export const exclusionLabels = {
+  duplicate: "중복 영상", ignored: "사용자가 제외한 영상", pending: "이미 검토 중",
+  downloading: "다운로드 중", shorts: "쇼츠 제외", video: "일반 영상 제외",
+  unknownFormat: "영상 유형 확인 실패", stage: "무대 조건 불일치", mismatch: "인물·검색어 불일치",
+  keyword: "제외 단어", channel: "제외 채널", date: "검색 기간 밖·날짜 미확인",
+  live: "라이브·공개 예정", unavailable: "정보 없음·볼 수 없는 영상",
+} as const;
+export type ExclusionReason = keyof typeof exclusionLabels;
+export type Exclusion = { reason: ExclusionReason; video?: Candidate };
+export type RunReport = {
+  id: string; startedAt: string; updatedAt: string; scanned: number; added: number; waiting: number;
+  state: "running" | "completed" | "retry" | "interrupted"; note: string;
+  exclusions: Partial<Record<ExclusionReason, number>>;
 };
 
 export type CollectionStatus = {
@@ -61,6 +78,15 @@ export type CollectionStatus = {
   cleared: number;
   ignored: number;
   reviewQuery: string;
+  reviewChannel: string;
+  reviewReason: string;
+  reviewPage: number;
+  reviewMatches: number;
+  channels: string[];
+  reasons: string[];
+  reports: RunReport[];
+  reportPage: number;
+  reportCount: number;
   registered: number;
   progress: { countFrom?: number; pages: number; scanned: number | null; added: number | null; more: boolean };
   quota: { used: number; limit: number; available: boolean };
@@ -107,6 +133,13 @@ export function parseCollectionConfig(input: unknown): CollectionConfig {
   const format = data.format === undefined ? "all" : data.format;
   if (format !== "all" && format !== "video" && format !== "shorts") throw new Error("영상 유형을 선택해 주세요.");
   const config: CollectionConfig = { format, since, ...(until ? { until } : {}), query, exclude: data.exclude.trim(), interval, limit, enabled, reviewOnly };
+  if (data.excludeChannels !== undefined) {
+    if (typeof data.excludeChannels !== "string" || data.excludeChannels.length > 300 || /[\x00-\x1f]/.test(data.excludeChannels)) {
+      throw new Error("제외 채널명은 쉼표로 구분해 300자 이내로 입력해 주세요.");
+    }
+    config.excludeChannels = trackNames(data.excludeChannels).join(", ");
+    if (config.excludeChannels.length > 300) throw new Error("제외 채널명은 300자 이내로 입력해 주세요.");
+  }
   if (data.aliases !== undefined) {
     if (typeof data.aliases !== "string" || data.aliases.length > 200 || /[\x00-\x1f|"]/.test(data.aliases)) {
       throw new Error("검색 별칭은 쉼표로 구분해 200자 이내로 입력해 주세요.");
@@ -140,13 +173,13 @@ export function parseCollectionConfig(input: unknown): CollectionConfig {
 
 export function searchChanged(prev: CollectionConfig, next: CollectionConfig) {
   return prev.since !== next.since || (prev.until ?? "") !== (next.until ?? "") ||
-    prev.query !== next.query || prev.aliases !== next.aliases || prev.exclude !== next.exclude ||
+    (prev.excludeChannels ?? "") !== (next.excludeChannels ?? "") || prev.query !== next.query || prev.aliases !== next.aliases || prev.exclude !== next.exclude ||
     (prev.format ?? "all") !== (next.format ?? "all") ||
     prev.stage?.tracks !== next.stage?.tracks || prev.stage?.shows.join() !== next.stage?.shows.join();
 }
 
 const normalize = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-const groups = [
+export const COLLECTION_ALIAS_GROUPS = [
   ["ITZY", "있지", "잇지"], ["ILLIT", "아일릿"], ["IVE", "아이브"],
   ["aespa", "에스파"], ["LE SSERAFIM", "르세라핌"],
 ];
@@ -157,7 +190,7 @@ function uniqueNames(names: string[]) {
 
 export function suggestedAliases(name: string) {
   const key = normalize(name);
-  return groups.find(group => group.some(item => normalize(item) === key))
+  return COLLECTION_ALIAS_GROUPS.find(group => group.some(item => normalize(item) === key))
     ?.filter(item => normalize(item) !== key).join(", ") ?? "";
 }
 
@@ -205,12 +238,22 @@ function mentions(value: string, item: string) {
   });
 }
 
+export function excludesChannel(config: CollectionConfig, channel: string) {
+  const key = channel.normalize("NFKC").trim().toLowerCase();
+  return !!key && trackNames(config.excludeChannels ?? "").some(item => item.normalize("NFKC").toLowerCase() === key);
+}
+
+export function excludesTitle(config: CollectionConfig, title: string) {
+  const text = normalize(title);
+  return config.exclude.split(",").map(normalize).some(word => word && text.includes(word));
+}
+
 export function classify(config: CollectionConfig, title: string, description: string, name: string, verifiedStage = false) {
   const text = normalize(title);
   const body = normalize(description);
   const person = normalize(name);
   const terms = config.query.split(" ").map(normalize).filter(Boolean);
-  if (config.exclude.split(",").map(normalize).some(word => word && text.includes(word))) return "skip";
+  if (excludesTitle(config, title)) return "skip";
   const { names, extra } = searchParts(config, name);
   if (names.length > 1 || verifiedStage) {
     const matched = names.filter(item => mentions(title, item));

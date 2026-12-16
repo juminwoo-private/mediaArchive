@@ -18,7 +18,7 @@ export default async function ManagePage() {
         <h1 className="empty-state-title">관리자 전용 화면입니다</h1>
         <p className="empty-state-desc">인물·태그 정리는 관리자만 할 수 있습니다.</p>
         <div className="empty-state-actions">
-          <Link href="/" className="btn btn-secondary">라이브러리로 이동</Link>
+          <Link href="/library" className="btn btn-secondary">보관함으로 이동</Link>
         </div>
       </div>
     );

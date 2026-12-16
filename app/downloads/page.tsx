@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import LoginLink from "@/components/LoginLink";
 import Icon from "@/components/Icon";
 import DownloadList from "@/components/DownloadList";
 import DownloadStorageStatus from "@/components/DownloadStorageStatus";
@@ -46,7 +47,7 @@ export default function DownloadsPage() {
         <h1 className="empty-state-title">로그인이 필요합니다</h1>
         <p className="empty-state-desc">다운로드 목록을 보려면 먼저 로그인해 주세요.</p>
         <div className="empty-state-actions">
-          <Link href="/login" className="btn btn-primary"><Icon name="logIn" size={16} />로그인</Link>
+          <LoginLink className="btn btn-primary"><Icon name="logIn" size={16} />로그인</LoginLink>
         </div>
       </div>
     );

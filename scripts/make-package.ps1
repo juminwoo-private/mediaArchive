@@ -192,6 +192,9 @@ if ($UseCurrentLibrary) {
     # rebuilds. The application recreates them after the schema update.
     node "$ProjectRoot\scripts\package-search-index.cjs" prepare "$dbPath"
     if ($LASTEXITCODE -ne 0) { throw "Preparing the package search index failed" }
+} else {
+    # SQLite schema probing on Windows can fail before Prisma creates a missing file.
+    New-Item -ItemType File -Path $dbPath -ErrorAction Stop | Out-Null
 }
 $previousDatabaseUrl = $env:DATABASE_URL
 # Use db push (not migrate deploy) — the base tables were created via db push,

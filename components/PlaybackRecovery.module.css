@@ -1,0 +1,31 @@
+.recovery {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: .5rem;
+  padding: .6rem;
+  background: rgb(0 0 0 / .86);
+  color: white;
+  text-align: center;
+  overflow: auto;
+}
+
+.recovery p {
+  margin: 0;
+  font-size: .875rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .25rem;
+}
+
+.actions a {
+  color: inherit;
+}

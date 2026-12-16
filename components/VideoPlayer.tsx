@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
@@ -11,6 +11,8 @@ import { useMiniPlayerAccent } from "@/components/useMiniPlayerAccent";
 import { AmbientLevelSelect, AmbientLight, useAmbientLevel } from "@/components/PlayerCinema";
 import { usePlayerSwipe } from "@/components/MobilePlaybackControls";
 import PlaybackTabs, { openPlaybackPanel } from "@/components/PlaybackTabs";
+import FocusModeButton from "@/components/FocusModeButton";
+import PlaybackRecovery, { fetchPlaybackAvailability, probePlaybackRecovery, type PlaybackRecoveryState } from "@/components/PlaybackRecovery";
 import "./local-compact.css";
 import SegmentMarkers, { type Marker } from "@/components/SegmentMarkers";
 import SceneBar from "@/components/SceneBar";
@@ -87,7 +89,8 @@ export interface VideoPlayerProps {
   onMiniLinkTarget?: (fromId: string, item: QueueWindowItem, queue: NonNullable<VideoPlayerProps["queue"]>) => void;
   hasQueuedNext?: boolean;
   takeQueuedNext?: (fromId: string) => QueueWindowItem | undefined;
-  registerPip?: (action: (() => void) | null) => void;
+  registerPip?: (action: (() => void) | null, active?: boolean) => void;
+  registerFullscreen?: (action: (() => void) | null) => void;
   onMinimize?: () => void;
   onRestoreMini?: () => boolean;
   /** 작은 창이 재생 목록 정보만으로 만든 플레이어 (가사·구간·챕터 없음). 재생 화면에 붙어 이 값이 빠지면 받은 값으로 맞춘다 */
@@ -232,7 +235,7 @@ const SHORTCUTS: [string, string][] = [
 // TypeScript 기본 타입에 아직 없는 Media Session 동작 (크롬 계열 자동 화면 속 화면)
 const ENTER_PIP_ACTION = "enterpictureinpicture" as string as MediaSessionAction;
 
-export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], hasSourceUrl = false, preview = null, bookmarkUserId, startAt, shareScene, lowQualityReady = false, originalQuality = "", outfits = NO_OUTFITS, isLocalVideo = true, outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, pauseForShorts = false, onPlaybackChange, onMiniLinkTarget, hasQueuedNext, takeQueuedNext, registerPip, onMinimize, onRestoreMini, queueOnly = false, header }: VideoPlayerProps) {
+export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], hasSourceUrl = false, preview = null, bookmarkUserId, startAt, shareScene, lowQualityReady = false, originalQuality = "", outfits = NO_OUTFITS, isLocalVideo = true, outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, pauseForShorts = false, onPlaybackChange, onMiniLinkTarget, hasQueuedNext, takeQueuedNext, registerPip, registerFullscreen, onMinimize, onRestoreMini, queueOnly = false, header }: VideoPlayerProps) {
   const router = useRouter();
   const frameRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<HTMLDivElement>(null);
@@ -286,6 +289,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   }
   const currentId = inPlace?.id ?? mediaId;
   const currentIdRef = useRef(mediaId);
+  const viewingRef = useRef<{ id: string; startedAt: number } | null>(null);
   useEffect(() => { currentIdRef.current = currentId; }, [currentId]);
   // 다음 영상을 서버에 물어보는 사이 재생 화면과 작은 창을 오갈 수 있어, 물어본 뒤에는 지금 값을 읽는다
   const miniRef = useRef(mini);
@@ -336,6 +340,15 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const videoSrc = inPlace
     ? (inPlace.directUrl ?? `/api/stream?id=${encodeURIComponent(inPlace.id)}&type=video${inPlace.low ? "&q=720" : ""}`)
     : quality === null ? undefined : useLow ? `${src}&q=720` : src;
+  const recoveryKey = `${currentId}\n${videoSrc ?? ""}`;
+  const [recovery, setRecovery] = useState<{ key: string; state: PlaybackRecoveryState } | null>(null);
+  const recoveryRequest = useRef<AbortController | null>(null);
+  const activeRecovery = recovery?.key === recoveryKey ? recovery.state : null;
+  if (recovery && recovery.key !== recoveryKey) setRecovery(null);
+  useLayoutEffect(() => () => {
+    recoveryRequest.current?.abort();
+    recoveryRequest.current = null;
+  }, [recoveryKey]);
   const currentPoster = inPlace ? liveQueue?.items.find(item => item.id === currentId)?.poster : poster;
   useMiniPlayerAccent(playerRef, videoRef, mini, currentId, videoSrc, currentPoster);
   const ambientLevel = useAmbientLevel();
@@ -424,16 +437,17 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   // ── 재생 위치 저장 ─────────────────────────────────────────────
   const saveProgress = useCallback((useBeacon = false) => {
     const video = videoRef.current;
-    if (!trackProgress || !video || !video.duration || !Number.isFinite(video.duration)) return;
-    const body = JSON.stringify({ position: video.currentTime, duration: video.duration });
-    lastSavedRef.current = Date.now();
     // 화면 밖에서 다른 영상으로 이어 트는 중이면 그 영상의 위치로 저장한다
     const id = currentIdRef.current;
+    const viewing = viewingRef.current;
+    if (!trackProgress || viewing?.id !== id || !video || !video.duration || !Number.isFinite(video.duration)) return;
+    const body = JSON.stringify({ position: video.currentTime, duration: video.duration, startedAt: viewing.startedAt });
+    lastSavedRef.current = Date.now();
     if (useBeacon && navigator.sendBeacon) {
       navigator.sendBeacon(`/api/progress/${id}`, new Blob([body], { type: "text/plain" }));
-    } else {
-      fetch(`/api/progress/${id}`, { method: "POST", body, keepalive: true }).catch(() => {});
+      return;
     }
+    return fetch(`/api/progress/${id}`, { method: "POST", body, keepalive: true }).catch(() => {});
   }, [trackProgress]);
 
   useEffect(() => {
@@ -584,18 +598,19 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   };
 
   // 플레이어 틀(넘기기 버튼 포함)을 전체 화면으로. 휴대폰에서는 브라우저 기본 전체 화면처럼 가로 영상이면 가로로 돌린다 (전체 화면을 나가면 풀림)
-  const enterFrameFullscreen = useCallback(() => {
-    frameRef.current?.requestFullscreen?.().then(() => {
-      const video = videoRef.current;
-      const orientation = screen.orientation as ScreenOrientation & { lock?: (type: string) => Promise<void> };
-      if (video && video.videoWidth > video.videoHeight && matchMedia("(pointer: coarse)").matches) orientation.lock?.("landscape").catch(() => {});
-    }).catch(() => {});
+  const enterFrameFullscreen = useCallback(async () => {
+    const frame = frameRef.current;
+    if (!frame?.requestFullscreen) return;
+    await frame.requestFullscreen();
+    const video = videoRef.current;
+    const orientation = screen.orientation as ScreenOrientation & { lock?: (type: string) => Promise<void> };
+    if (video && video.videoWidth > video.videoHeight && matchMedia("(pointer: coarse)").matches) orientation?.lock?.("landscape").catch(() => {});
   }, []);
 
   const toggleFullscreen = useCallback(() => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else if (pseudoFullscreen) setPseudoFullscreen(false);
-    else enterFrameFullscreen();
+    else enterFrameFullscreen().catch(() => {});
   }, [enterFrameFullscreen, pseudoFullscreen]);
 
   // 전체 화면의 앞뒤로 넘기기 버튼: 화면을 만지거나 마우스를 움직이면 보이고 2초 뒤 숨는다 (영상을 가리는 시간을 줄임)
@@ -615,7 +630,9 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     const onControls = event.target instanceof Element && event.target.closest(".player-fs-seek, .player-fs-exit");
     if (onControls || !fsControls) revealFsControls();
     else hideFsControls();
-    if (pseudoFullscreen && !document.fullscreenElement) enterFrameFullscreen();
+    if (!onControls && pseudoFullscreen && !document.fullscreenElement) {
+      enterFrameFullscreen().catch(() => { /* 전환이 거부되면 창 크기 전체 화면을 유지한다. */ });
+    }
   }, [fsControls, revealFsControls, hideFsControls, pseudoFullscreen, enterFrameFullscreen]);
   // 마우스는 움직일 때 보인다 (손가락은 누를 때만 — 누르며 살짝 움직여도 다시 켜지지 않게)
   const handleFsPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
@@ -633,10 +650,19 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   useEffect(() => () => { if (touchTimerRef.current) clearTimeout(touchTimerRef.current); }, []);
   const enterFullscreenByTouch = useCallback(() => {
     const video = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
-    if (frameRef.current?.requestFullscreen) enterFrameFullscreen();
-    else if (video?.webkitEnterFullscreen) video.webkitEnterFullscreen();
-    else { setPseudoFullscreen(true); revealFsControls(); }
+    const fillWindow = () => { setPseudoFullscreen(true); revealFsControls(); };
+    try {
+      if (frameRef.current?.requestFullscreen) enterFrameFullscreen().catch(fillWindow);
+      else if (video?.webkitEnterFullscreen) video.webkitEnterFullscreen();
+      else fillWindow();
+    } catch { fillWindow(); }
   }, [enterFrameFullscreen, revealFsControls]);
+
+  useEffect(() => {
+    if (!registerFullscreen || mini) return;
+    registerFullscreen(enterFullscreenByTouch);
+    return () => registerFullscreen(null);
+  }, [registerFullscreen, mini, enterFullscreenByTouch]);
 
   useEffect(() => {
     const onChange = () => {
@@ -762,9 +788,9 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
 
   useEffect(() => {
     if (!registerPip || !pipSupported || mini) return;
-    registerPip(togglePip);
+    registerPip(togglePip, pipActive);
     return () => registerPip(null);
-  }, [registerPip, pipSupported, mini, togglePip]);
+  }, [registerPip, pipSupported, mini, togglePip, pipActive]);
 
   // ── 화면을 벗어나면 자동으로 화면 속 화면 ──────────────────────
   // 브라우저는 클릭 없이 부른 requestPictureInPicture()를 막으므로 visibilitychange에서는 열 수 없다.
@@ -1038,10 +1064,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     const returnToPage = async () => {
       if (mini || returningRef.current || document.visibilityState !== "visible" || inPip(videoRef.current)) return;
       returningRef.current = true;
-      const v = videoRef.current;
-      if (trackProgress && v && Number.isFinite(v.duration) && v.duration > 0) {
-        await fetch(`/api/progress/${inPlace.id}`, { method: "POST", body: JSON.stringify({ position: v.currentTime, duration: v.duration }) }).catch(() => {});
-      }
+      await saveProgress();
       router.push(inPlace.href);
     };
     // 전체 화면을 막 나온 경우처럼 이미 화면에 보이고 화면 속 화면도 아니면 바로 옮긴다
@@ -1052,7 +1075,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       document.removeEventListener("visibilitychange", returnToPage);
       video?.removeEventListener("leavepictureinpicture", returnToPage);
     };
-  }, [inPlace, fsUi, router, trackProgress, mini]);
+  }, [inPlace, fsUi, router, saveProgress, mini]);
 
   // 장면 막대·챕터·가사에서 그 시각으로 옮긴다
   const seekTo = useCallback((seconds: number) => {
@@ -1177,6 +1200,11 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const handleLoadedMetadata = () => {
     const video = videoRef.current;
     if (!video) return;
+    if (activeRecovery || recoveryRequest.current) {
+      recoveryRequest.current?.abort();
+      recoveryRequest.current = null;
+      setRecovery(null);
+    }
     setArtworkSource(video.videoWidth === 0 ? videoSrc : undefined);
     setDuration(Number.isFinite(video.duration) ? video.duration : undefined);
     // 새 영상을 불러오면 재생 속도가 기본값으로 돌아가므로 다시 맞춘다
@@ -1208,7 +1236,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   // 다시 불러오는 중(readyState 0)에는 위치가 0으로 돌아가므로 기억하지 않는다
   const rememberPosition = () => {
     const video = videoRef.current;
-    if (video && video.readyState > 0 && positionRef.current.loaded) positionRef.current = { time: video.currentTime, playing: !video.paused, loaded: true };
+    if (video && !video.error && video.readyState > 0 && positionRef.current.loaded) positionRef.current = { time: video.currentTime, playing: !video.paused, loaded: true };
   };
 
   const handleTimeUpdate = () => {
@@ -1250,7 +1278,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const handleWaiting = () => {
     const video = videoRef.current;
     // 화면 밖에서 이어 트는 영상은 이 페이지 영상의 화질 판단과 섞지 않는다
-    if (!video || inPlace || useLow || quality !== "auto" || effectiveLowStatus === "unavailable" || video.currentTime < 1 || Date.now() - lastSeekRef.current < SEEK_GRACE_MS) return;
+    if (!video || activeRecovery || recoveryRequest.current || inPlace || useLow || quality !== "auto" || effectiveLowStatus === "unavailable" || video.currentTime < 1 || Date.now() - lastSeekRef.current < SEEK_GRACE_MS) return;
     const now = Date.now();
     stallsRef.current = [...stallsRef.current.filter(t => now - t < STALL_WINDOW_MS), now];
     if (stallsRef.current.length < STALLS_TO_DOWNGRADE || struggling) return;
@@ -1259,31 +1287,58 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   };
 
   // 원본을 이 기기에서 열 수 없으면(아이폰의 .mkv·AV1 등) 720p로
-  const handleError = async () => {
+  const applyCodecFallback = () => {
     // 화면 밖에서 이어 트는 영상: 720p 사본이 안 열리면 원본으로 한 번만 다시 시도한다
     if (inPlace) {
-      if (inPlace.low) {
-        positionRef.current = { time: videoRef.current?.currentTime || 0, playing: true, loaded: true };
-        setInPlace({ ...inPlace, low: false });
-      }
-      return;
+      if (!inPlace.low) return false;
+      setInPlace({ ...inPlace, low: false });
+      return true;
     }
-    // 저장 폴더(NAS)가 끊겼으면 /api/stream이 503으로 답한다: 720p로 바꿔도 소용없으므로 이유만 알린다
-    if (videoSrc?.startsWith("/api/stream")) {
-      const offline = await fetch(videoSrc, { headers: { Range: "bytes=0-0" }, cache: "no-store" })
-        .then(res => {
-          if (res.status === 503) return res.text();
-          void res.body?.cancel().catch(() => {});
-          return null;
-        }, () => null);
-      if (offline) {
-        setQualityNotice(offline);
-        return;
-      }
-    }
-    if (useLow || quality === "original" || effectiveLowStatus === "unavailable") return;
+    if (useLow || quality === "original" || effectiveLowStatus === "unavailable") return false;
     setStruggling(true);
     setQualityNotice(effectiveLowStatus === "ready" ? "이 기기에서 열 수 없는 형식이라 720p로 바꿉니다" : "이 기기에서 열 수 없는 형식이라 720p를 만드는 중입니다. 잠시 뒤 자동으로 재생됩니다");
+    return true;
+  };
+
+  const checkPlaybackRecovery = async (manual = false) => {
+    const video = videoRef.current;
+    if (!video || !videoSrc?.startsWith("/api/stream")) return;
+    if (recoveryRequest.current && !manual) return;
+    recoveryRequest.current?.abort();
+    const controller = new AbortController();
+    recoveryRequest.current = controller;
+    const showRecovery = (state: PlaybackRecoveryState) => setRecovery({ key: recoveryKey, state });
+    setResumeNotice(false);
+    showRecovery({ phase: "checking" });
+    const result = await probePlaybackRecovery(
+      signal => fetchPlaybackAvailability(currentId, signal),
+      controller.signal,
+      availability => showRecovery({ phase: "retrying", availability }),
+    );
+    if (!result || controller.signal.aborted || recoveryRequest.current !== controller || videoRef.current !== video) return;
+    recoveryRequest.current = null;
+    if (result.availability?.status !== "available") {
+      showRecovery({ phase: "stopped", availability: result.availability });
+    } else if (result.shouldReload || manual) {
+      stallsRef.current = [];
+      lastSeekRef.current = Date.now();
+      showRecovery({ phase: "reloading" });
+      video.load();
+    } else if (applyCodecFallback()) {
+      setRecovery(null);
+    } else {
+      showRecovery({ phase: "stopped", availability: result.availability });
+    }
+  };
+
+  const handleError = () => {
+    const video = videoRef.current;
+    if (!video?.error || video.error.code === 1 || !videoSrc?.startsWith("/api/stream")) return;
+    const position = positionRef.current;
+    if (!activeRecovery && position.loaded && Number.isFinite(video.currentTime) && video.currentTime > 0) {
+      positionRef.current = { ...position, time: video.currentTime };
+    }
+    void checkPlaybackRecovery();
   };
 
   const handleEnded = () => {
@@ -1379,10 +1434,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
 
   const returnToVideo = async () => {
     if (!inPlace && onRestoreMini?.()) return;
-    const video = videoRef.current;
-    if (inPlace && trackProgress && video && Number.isFinite(video.duration) && video.duration > 0) {
-      await fetch(`/api/progress/${inPlace.id}`, { method: "POST", body: JSON.stringify({ position: video.currentTime, duration: video.duration }) }).catch(() => {});
-    }
+    if (inPlace) await saveProgress();
     router.push(inPlace?.href ?? `/play/${mediaId}${listQuery ?? ""}`);
   };
 
@@ -1518,6 +1570,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           }}
           onEnded={handleEnded}
           onPlay={() => {
+            if (viewingRef.current?.id !== currentId) viewingRef.current = { id: currentId, startedAt: Date.now() };
             setPlaying(true);
             rememberPosition();
             setCountdown(null);
@@ -1589,6 +1642,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           </>
         )}
         {!inPlace && !docPip && (!mini || fsUi) && lyricsOverlay}
+        {activeRecovery && <PlaybackRecovery state={activeRecovery} onRetry={() => void checkPlaybackRecovery(true)} onNext={canSkipNext ? goNext : undefined} />}
         </div>
 
         {touchDevice && !fsUi && !mini && !docPip && (
@@ -1610,7 +1664,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           </div>
         )}
 
-        {qualityNotice && !resumeNotice && (
+        {qualityNotice && !resumeNotice && !activeRecovery && (
           <div className="player-notice" role="status">
             <Icon name="info" size={15} />
             {qualityNotice}
@@ -1677,7 +1731,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         <button type="button" className="mini-player-title" onClick={() => void returnToVideo()} title="재생 화면으로 돌아가기">
           <span className="sr-only">재생 화면으로 돌아가기 · </span>
           <span className="mini-player-title-text">{inPlace?.title ?? title}</span>
-          <Icon name="maximize" size={16} />
+          <Icon name="maximize" size={20} />
+          <span className="mini-restore-label">확대</span>
         </button>
         <button type="button" className="icon-btn" onClick={goPrevious} disabled={pauseForShorts || !previousTarget} aria-label={miniPreviousLabel} title={miniPreviousLabel}><Icon name="skipBackSolid" size={18} /></button>
         <button type="button" className="icon-btn mini-player-play" onClick={togglePlay} disabled={pauseForShorts} aria-label={playing ? "일시정지" : "재생"} title={pauseForShorts ? "쇼츠를 보는 동안 일시정지" : undefined}><Icon name={playing ? "pauseSolid" : "play"} size={18} /></button>
@@ -1694,6 +1749,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         <div className="player-toolbar-row" role="group" aria-label="재생">
           <span className="player-toolbar-label">{compactPlayer ? "재생 설정" : "재생"}</span>
           <div className="player-toolbar-actions">
+            {compactPlayer && header && <FocusModeButton close={() => setCompactSettingsOpen(false)} />}
             {!compactPlayer && <>
               <button type="button" className="btn btn-ghost btn-sm" onClick={goPrevious} disabled={!previousTarget}>
                 <Icon name="skipBack" size={15} />이전

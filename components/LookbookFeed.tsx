@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { artToneRef } from "@/components/ArtTone";
 import Icon from "@/components/Icon";
 import { OUTFIT_STATUS, type OutfitBounds, type OutfitProduct } from "@/lib/outfits-shared";
 import { displayTitle, formatDuration, formatMediaDate } from "@/lib/format-media";
@@ -50,7 +51,7 @@ function LookbookCard({ photo }: { photo: LookbookPhoto }) {
   }, [selected, hovered]);
 
   return (
-    <article className={styles.card} data-art-tone="lookbook">
+    <article ref={artToneRef} className={styles.card} data-art-tone="lookbook">
       <div
         ref={photoRef}
         className={styles.photo}

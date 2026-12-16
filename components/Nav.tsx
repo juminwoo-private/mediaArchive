@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "@/app/providers";
 import Icon, { type IconName } from "@/components/Icon";
 import { useToast } from "@/components/Toast";
@@ -14,6 +14,9 @@ import CommandPalette from "@/components/CommandPalette";
 import WorkCenter from "@/components/WorkCenter";
 import MobileShortcuts, { useMobileShortcuts } from "@/components/MobileShortcuts";
 import ThemeQuickSwitch from "@/components/ThemeQuickSwitch";
+
+import LoginLink from "@/components/LoginLink";
+import { activeNavHref } from "@/lib/nav-context";
 
 interface NavLink {
   href: string;
@@ -46,7 +49,7 @@ const roleLabel = (role: string) => (role === "ADMIN" ? "관리자" : "일반 �
 const TAB_HREFS = new Set(["/", "/shorts", "/library", "/playlists"]);
 const subscribeNothing = () => () => {};
 
-export default function Nav() {
+function NavContent({ search }: { search?: Pick<URLSearchParams, "get"> }) {
   const session = useSession();
   const pathname = usePathname();
   const onSharedVideo = pathname?.startsWith("/v/") ?? false;
@@ -181,7 +184,10 @@ export default function Nav() {
       });
   };
 
-  const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`));
+  const activeHref = activeNavHref(pathname, search);
+  const isActive = (href: string) => href === activeHref;
+  const profileIsActive = userMenuLinks.some(link => isActive(link.href));
+  const drawerIsActive = links.some(link => isActive(link.href)) && !tabLinks.some(link => isActive(link.href));
 
   const badge = (href: string) =>
     href === "/downloads" && activeDownloads > 0 ? (
@@ -216,6 +222,7 @@ export default function Nav() {
               <button
                 type="button"
                 className="nav-user-chip"
+                data-active={profileIsActive || undefined}
                 onClick={() => setMenuOpen(o => !o)}
                 aria-expanded={menuOpen}
                 aria-controls="user-menu"
@@ -267,10 +274,10 @@ export default function Nav() {
             </Link>
           </>
         ) : (
-          <Link href="/login" className="btn btn-primary">
+          <LoginLink className="btn btn-primary">
             <Icon name="logIn" size={17} />
             로그인
-          </Link>
+          </LoginLink>
         )}
       </nav>
       <div className="nav-quick-tools">
@@ -281,7 +288,7 @@ export default function Nav() {
         )}
         {session && <WorkCenter key={JSON.stringify(["work", session.id, session.secretMode])} />}
         <ThemeQuickSwitch />
-        <CommandPalette loggedIn={Boolean(session)} secretMode={Boolean(session?.secretMode)} key={JSON.stringify(["search", session?.id, session?.secretMode])} />
+        <CommandPalette loggedIn={Boolean(session)} admin={session?.role === "ADMIN"} secretMode={Boolean(session?.secretMode)} key={JSON.stringify(["search", session?.id, session?.secretMode])} />
       </div>
 
       {/* 모바일: 시크릿 상태는 헤더에, 메뉴는 하단 탭 바의 "메뉴" 탭에서 연다 */}
@@ -290,7 +297,12 @@ export default function Nav() {
       {/* 하단 탭 바도 헤더(backdrop-filter) 밖 body에 포털로 렌더링. 640px 이하에서만 보인다 */}
       {isClient && !onSharedVideo && createPortal(
         <nav className="mobile-tabbar" aria-label="하단 메뉴">
-          {tabLinks.map(link => (
+          {tabLinks.map(link => link.href === "/login" ? (
+            <LoginLink key={link.href} className="mobile-tab" aria-current={isActive(link.href) ? "page" : undefined}>
+              <Icon name={link.icon} size={21} />
+              <span>{link.label}</span>
+            </LoginLink>
+          ) : (
             <Link
               key={link.href}
               href={link.href}
@@ -305,6 +317,7 @@ export default function Nav() {
             ref={toggleRef}
             type="button"
             className="mobile-tab"
+            data-active={drawerIsActive || undefined}
             onClick={() => setOpen(o => !o)}
             aria-label={activeDownloads > 0 ? `메뉴 열기 (다운로드 ${activeDownloads}개 진행 중)` : "메뉴 열기"}
             aria-expanded={open}
@@ -374,10 +387,10 @@ export default function Nav() {
                 </Link>
               </>
             ) : (
-              <Link href="/login" className="btn btn-primary btn-lg btn-block nav-drawer-add" onClick={close}>
+              <LoginLink className="btn btn-primary btn-lg btn-block nav-drawer-add" onClick={close}>
                 <Icon name="logIn" size={18} />
                 로그인
-              </Link>
+              </LoginLink>
             )}
           </div>
         </>,
@@ -385,4 +398,13 @@ export default function Nav() {
       )}
     </>
   );
+}
+
+function NavWithSearch() {
+  const search = useSearchParams();
+  return <NavContent search={search} />;
+}
+
+export default function Nav() {
+  return <Suspense fallback={<NavContent />}><NavWithSearch /></Suspense>;
 }

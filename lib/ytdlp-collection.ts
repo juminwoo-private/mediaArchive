@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { findYtDlp } from "./downloader";
 import { hasPerformanceTitle, matchBroadcastsOffline, type BroadcastChannelTarget } from "./broadcast-stages";
-import { classify, collectionQuery, trackNames, type Candidate, type CollectionConfig } from "./person-collection-shared";
+import { classify, collectionQuery, excludesChannel, excludesTitle, trackNames, type Candidate, type CollectionConfig, type Exclusion, type ExclusionReason } from "./person-collection-shared";
 
 const execFileAsync = promisify(execFile);
 const SEARCH_TIMEOUT_MS = 30_000;
@@ -110,14 +110,24 @@ export async function searchBroadcastChannelWithYtDlp(options: {
   target: BroadcastChannelTarget;
   from: number;
   until: number;
-  skipIds?: Set<string>;
-}): Promise<{ scanned: number; candidates: Candidate[] }> {
+  skipIds?: Map<string, "duplicate" | "ignored">;
+}): Promise<{ scanned: number; candidates: Candidate[]; excluded: Exclusion[] }> {
   const { config, name, target, from, until, skipIds } = options;
-  if (!config.stage) return { scanned: 0, candidates: [] };
+  if (!config.stage) return { scanned: 0, candidates: [], excluded: [] };
 
   const queries = channelSearchQueries(config, name);
   const byId = new Map<string, YtDlpEntry>();
   let scanned = 0;
+  const excluded: Exclusion[] = [];
+  const channelName = (row: YtDlpEntry) => pickString(row.channel) || pickString(row.uploader) || (target.handle ? `@${target.handle}` : target.url);
+  const reject = (reason: ExclusionReason, row: YtDlpEntry, date = parseEntryTimestamp(row)) => {
+    const id = pickString(row.id);
+    const video: Candidate | undefined = /^[\w-]{11}$/.test(id) ? {
+      id, title: pickString(row.title).slice(0, 300) || id, channel: channelName(row),
+      publishedAt: date !== null && Number.isFinite(date) ? new Date(date).toISOString() : "", duration: 0, reason: "",
+    } : undefined;
+    excluded.push({ reason, video });
+  };
 
   for (const query of queries) {
     const searchUrl = `${target.url}/search?query=${encodeURIComponent(query)}`;
@@ -138,7 +148,8 @@ export async function searchBroadcastChannelWithYtDlp(options: {
     scanned += rows.length;
     for (const row of rows) {
       const id = pickString(row.id);
-      if (!/^[\w-]{11}$/.test(id) || byId.has(id)) continue;
+      if (!/^[\w-]{11}$/.test(id)) { reject("unavailable", row); continue; }
+      if (byId.has(id)) { reject("duplicate", row); continue; }
       byId.set(id, row);
     }
   }
@@ -146,25 +157,29 @@ export async function searchBroadcastChannelWithYtDlp(options: {
   const prelim: { id: string; title: string; channelId?: string; handle?: string; approxMs: number | null; row: YtDlpEntry }[] = [];
   for (const [id, row] of byId) {
     const liveStatus = pickString(row.live_status);
-    if (liveStatus === "is_live" || liveStatus === "is_upcoming") continue;
+    if (liveStatus === "is_live" || liveStatus === "is_upcoming") { reject("live", row); continue; }
     const title = pickString(row.title);
-    if (!title) continue;
+    if (!title) { reject("unavailable", row); continue; }
     const approxMs = parseEntryTimestamp(row);
-    if (approxMs !== null && approxMs < from - APPROX_DATE_BUFFER_MS) continue;
-    if (skipIds?.has(id)) continue;
+    if (approxMs !== null && approxMs < from - APPROX_DATE_BUFFER_MS) { reject("date", row); continue; }
+    const known = skipIds?.get(id);
+    if (known) { reject(known, row); continue; }
+    if (excludesChannel(config, channelName(row))) { reject("channel", row); continue; }
+    if (excludesTitle(config, title)) { reject("keyword", row); continue; }
 
     const channelId = pickString(row.channel_id) || pickString(row.playlist_channel_id) || target.channelId;
     const handle = pickString(row.uploader_id) || pickString(row.playlist_uploader_id) || target.handle;
     prelim.push({ id, title, channelId: channelId || undefined, handle: handle || undefined, approxMs, row });
   }
-  if (!prelim.length) return { scanned, candidates: [] };
+  if (!prelim.length) return { scanned, candidates: [], excluded };
 
   const stages = matchBroadcastsOffline(config.stage, prelim);
   const matched = prelim.filter(item => {
-    if (!stages.has(item.id)) return false;
-    return classify(config, item.title, "", name, true) !== "skip";
+    if (!stages.has(item.id)) { reject("stage", item.row); return false; }
+    if (classify(config, item.title, "", name, true) === "skip") { reject("mismatch", item.row); return false; }
+    return true;
   });
-  if (!matched.length) return { scanned, candidates: [] };
+  if (!matched.length) return { scanned, candidates: [], excluded };
 
   const details = new Map<string, YtDlpEntry>();
   for (let i = 0; i < matched.length; i += DETAIL_BATCH_SIZE) {
@@ -187,17 +202,18 @@ export async function searchBroadcastChannelWithYtDlp(options: {
       const liveStatus = pickString(detail.live_status);
       const availability = pickString(detail.availability);
       if (liveStatus === "is_live" || liveStatus === "is_upcoming" || BLOCKED_AVAILABILITY.has(availability)) {
+        reject(liveStatus === "is_live" || liveStatus === "is_upcoming" ? "live" : "unavailable", { ...item.row, ...detail });
         continue;
       }
     }
     const exactMs = detail ? parseEntryTimestamp(detail) : null;
     const date = exactMs ?? item.approxMs;
-    if (date === null || !Number.isFinite(date) || date < from || date >= until) continue;
+    if (date === null || !Number.isFinite(date) || date < from || date >= until) { reject("date", { ...item.row, ...detail }, date); continue; }
 
     const title = (detail ? pickString(detail.title) : "") || item.title;
     const stage = stages.get(item.id);
     const match = classify(config, title, "", name, Boolean(stage));
-    if (match === "skip") continue;
+    if (match === "skip") { reject(excludesTitle(config, title) ? "keyword" : "mismatch", { ...item.row, ...detail }, date); continue; }
 
     const rawDuration = detail?.duration ?? item.row.duration;
     const duration = typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration >= 0 ? Math.round(rawDuration) : 0;
@@ -206,6 +222,7 @@ export async function searchBroadcastChannelWithYtDlp(options: {
       || pickString(item.row.uploader)
       || (target.handle ? `@${target.handle}` : target.url);
 
+    if (excludesChannel(config, channel)) { reject("channel", { ...item.row, ...detail }, date); continue; }
     candidates.push({
       stage,
       stageFilter: config.stage,
@@ -224,5 +241,5 @@ export async function searchBroadcastChannelWithYtDlp(options: {
     });
   }
 
-  return { scanned, candidates };
+  return { scanned, candidates, excluded };
 }

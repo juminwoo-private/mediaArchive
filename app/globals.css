@@ -505,6 +505,12 @@ code {
   background: rgba(var(--ink-rgb), 0.07);
 }
 
+.nav-user-chip[data-active="true"] {
+  border-color: var(--border-hover);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
 .nav-user-menu {
   position: relative;
 }
@@ -7705,11 +7711,13 @@ a.play-person:hover {
     cursor: pointer;
   }
 
+  .mobile-tab[data-active="true"],
   .mobile-tab[aria-current="page"],
   .mobile-tab[aria-expanded="true"] {
     color: var(--foreground);
   }
 
+  .mobile-tab[data-active="true"] svg,
   .mobile-tab[aria-current="page"] svg {
     color: var(--primary-text);
   }

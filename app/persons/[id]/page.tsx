@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { cache, Suspense } from "react";
 import Link from "next/link";
+import { PersonHero } from "@/components/ArtTone";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser, isAdmin } from "@/lib/api-auth";
@@ -23,6 +24,11 @@ import ArtistFollowButton from "@/components/ArtistFollowButton";
 import AnniversaryBanner from "@/components/AnniversaryBanner";
 import PersonMediaShowcase from "@/components/PersonMediaShowcase";
 import { ensureMarkerSchema } from "@/lib/media-markers";
+import { readChartData } from "@/lib/music-charts";
+import { chartPersonMatches, personChartHref } from "@/lib/music-chart-person";
+import { ensureOutfitSchema } from "@/lib/media-outfits";
+import { lookbookMediaWhere } from "@/lib/lookbook-filter";
+import styles from "./PersonNavigation.module.css";
 
 export const dynamic = "force-dynamic";
 
@@ -87,8 +93,8 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
       .map(row => [row.personId, row._count._all]),
   );
   const topPeerIds = [...peerCountMap.keys()];
-  const [userState, rawPeers] = await Promise.all([
-    getUserMediaState(user?.id ?? null, { mediaIds: media.map(m => m.id) }),
+  const [userState, rawPeers, chartHref, lookbook] = await Promise.all([
+    getUserMediaState(user?.id ?? null, { mediaIds: media.map(m => m.id), includeWatchLater: true }),
     topPeerIds.length
       ? prisma.person.findMany({
           where: { id: { in: topPeerIds } },
@@ -105,6 +111,15 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
           },
         })
       : Promise.resolve([]),
+    user && media.length
+      ? readChartData().then(async data => personChartHref(data, await chartPersonMatches(data, user), id))
+      : null,
+    media.some(item => item.type === "VIDEO")
+      ? ensureOutfitSchema().then(() => prisma.mediaOutfit.findFirst({
+          where: { media: lookbookMediaWhere(user, id) },
+          select: { id: true },
+        }))
+      : null,
   ]);
   const otherPersons = rawPeers
     .map(peer => ({ ...peer, _count: { medias: peerCountMap.get(peer.id) ?? 0 } }))
@@ -132,6 +147,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
     tags: m.tags,
     _count: m._count,
     isFavorite: userState.favorites.has(m.id),
+    ...(user && m.type === "VIDEO" && { watchLater: userState.watchLater.has(m.id) }),
     progress: progressRatio(userState.progress.get(m.id)),
     ...(user && { watchState: watchState(userState.progress.get(m.id)) }),
   }));
@@ -163,12 +179,26 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
     userId: m.userId ?? null,
     isHidden: m.isHidden,
     isFavorite: m.isFavorite,
+    watchLater: m.watchLater,
     progress: m.progress,
     watchState: m.watchState,
     person: m.person,
     tags: m.tags,
     _count: m._count,
   }));
+
+  const chartLink = chartHref && (
+    <Link href={chartHref} className="btn btn-ghost btn-sm" prefetch={false}>
+      <Icon name="trophy" size={15} />
+      인기곡 연대기
+    </Link>
+  );
+  const lookbookLink = lookbook && (
+    <Link href={`/lookbook?${new URLSearchParams({ person: id })}`} className="btn btn-ghost btn-sm" prefetch={false}>
+      <Icon name="image" size={15} />
+      무대 룩북
+    </Link>
+  );
 
   return (
     <div className="person-page">
@@ -177,7 +207,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
         전체 보관함
       </Link>
       <AnniversaryBanner personName={person.name} matches={anniversaries} />
-      <header className="person-hero">
+      <PersonHero>
         <PersonAvatar
           person={person}
           className="avatar person-hero-avatar"
@@ -185,7 +215,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
         />
         <div className="person-hero-body">
           <h1 className="person-name">{person.name}</h1>
-          <div className="person-actions">
+          <div className={`person-actions ${styles.actions}`}>
             {query.albums !== "1" && <ArtistFollowButton personId={id} following={following} returnTo={`/persons/${encodeURIComponent(id)}`} />}
             {latest && (
               <Link href={`/play/${latest.id}${listQuery}`} className="btn btn-primary btn-sm">
@@ -211,10 +241,21 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
                 마인드맵 보기
               </Link>
             )}
-            <Link href={`/${listQuery}`} className="btn btn-ghost btn-sm">
+            <Link href={`/library${listQuery}`} className="btn btn-ghost btn-sm">
               <Icon name="search" size={15} />
               라이브러리에서 찾기
             </Link>
+            {chartLink && lookbookLink ? (
+              <details className={styles.more}>
+                <summary className="btn btn-ghost btn-sm" aria-label="인물 관련 페이지 더 보기" title="관련 페이지 더 보기">
+                  <Icon name="moreHorizontal" size={18} />
+                </summary>
+                <nav className={styles.links} aria-label="인물 관련 페이지">
+                  {chartLink}
+                  {lookbookLink}
+                </nav>
+              </details>
+            ) : chartLink || lookbookLink}
           </div>
           <dl className="person-kpi-strip" aria-label="인물 통계">
             <div>
@@ -236,7 +277,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
           </dl>
           {isAdmin(user) && <PersonPhotoEditor personId={person.id} hasPhoto={Boolean(person.profileImage)} />}
         </div>
-      </header>
+      </PersonHero>
 
       {otherPersons.length > 0 && (
         <section className="person-peers" aria-label="다른 인물 바로 보기">

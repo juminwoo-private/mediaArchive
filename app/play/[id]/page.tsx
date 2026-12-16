@@ -4,7 +4,8 @@ import { cache, Suspense } from "react";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import fs from "fs";
+import StorageRetry from "@/components/StorageRetry";
+import { playbackFileState } from "@/lib/playback-file";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getOutfits } from "@/lib/media-outfits";
@@ -14,7 +15,7 @@ import { getThumbnailSrc } from "@/lib/media-url";
 import { getExternalPlaybackInfo, getLinkConversionPlayback } from "@/lib/external-media";
 import { type SearchParamsRecord } from "@/lib/media-filter";
 import { listImportedSubtitleNumbers } from "@/lib/imported-subtitles";
-import { findSubtitleFilesAsync, resolveMediaPath } from "@/lib/media-files";
+import { findSubtitleFilesAsync } from "@/lib/media-files";
 import { getUserMediaState, resumePosition, watchState } from "@/lib/library-data";
 import { loadPlayQueueWindow, type QueueNeighbor } from "@/lib/play-queue";
 import { formatDuration, formatResolution, formatMediaDate } from "@/lib/format-media";
@@ -30,6 +31,7 @@ import InstantQueuePanel from "@/components/InstantQueue";
 import UpgradeToLocalButton from "@/components/UpgradeToLocalButton";
 import ConvertToLinkButton from "@/components/ConvertToLinkButton";
 import FavoriteButton from "@/components/FavoriteButton";
+import WatchLaterButton from "@/components/WatchLaterButton";
 import AddToPlaylist from "@/components/AddToPlaylist";
 import PlayMoreMenu from "@/components/PlayMoreMenu";
 import PlaybackTopTools from "@/components/PlaybackTopTools";
@@ -40,6 +42,7 @@ import { getPreviewInfo } from "@/lib/media-preview";
 import { hasLowQualityAsync } from "@/lib/media-transcode";
 import { autoSubtitleInfo, autoSubtitlesAvailable } from "@/lib/auto-subtitles";
 import { libraryItemDbSelect, toLibraryItem } from "@/lib/library-query";
+import { playbackLibraryReturn, safePlaybackReturn } from "@/lib/library-navigation";
 import { pickSimilarMedia } from "@/lib/similar-media";
 import PersonAvatar from "@/components/PersonAvatar";
 import MediaRow from "@/components/MediaRow";
@@ -111,6 +114,7 @@ type RelatedCandidate = Omit<LibraryMediaRow, "filePath"> & {
   isExternal: boolean;
   isNas: boolean;
   isFavorite: boolean;
+  watchLater?: boolean;
   watchState?: ReturnType<typeof watchState>;
 };
 type RelatedMediaData = {
@@ -153,10 +157,11 @@ async function loadRelatedMedia(media: PlayMediaRecord, user: SessionUser | null
     select: libraryItemDbSelect,
   }) : []));
   const rows = [...new Map(results.flat().map(row => [row.id, row])).values()];
-  const userState = await getUserMediaState(user?.id ?? null, { mediaIds: rows.map(row => row.id) });
+  const userState = await getUserMediaState(user?.id ?? null, { mediaIds: rows.map(row => row.id), includeWatchLater: true });
   const resolvedCandidates: RelatedCandidate[] = rows.map(toLibraryItem).map(m => ({
     ...m,
     isFavorite: userState.favorites.has(m.id),
+    ...(user && { watchLater: userState.watchLater.has(m.id) }),
     ...(user && { watchState: watchState(userState.progress.get(m.id)) }),
   }));
 
@@ -165,11 +170,13 @@ async function loadRelatedMedia(media: PlayMediaRecord, user: SessionUser | null
     ? relatedStages(media, resolvedCandidates.filter(item => item.type === "VIDEO" && !item.isExternal))[0]
     : undefined;
   const otherStageLabel = otherStage && (featuredMusic(otherStage.title, otherStage.memo).stage || otherStage.title);
-  const sameSong = song ? resolvedCandidates.filter(item => {
+  const samePersonSong = song ? resolvedCandidates.filter(item => {
     const title = featuredMusic(item.title, item.memo).song;
     return Boolean(media.personId && item.person?.id === media.personId && title && songKey(title) === songKey(song)
       && (!item.sourceUrl || item.sourceUrl !== media.sourceUrl));
-  }).slice(0, 6) : [];
+  }) : [];
+  const sameSong = [...new Map([...samePersonSong, ...relatedStages(media, resolvedCandidates)]
+    .map(item => [item.id, item])).values()].slice(0, 6);
   const dayLabel = formatMediaDate(media.recordedAt);
   const sameDay = dayLabel ? resolvedCandidates.filter(item => formatMediaDate(item.recordedAt) === dayLabel
     && !sameSong.some(stage => stage.id === item.id)).slice(0, 6) : [];
@@ -184,11 +191,13 @@ async function PlayRelatedInfo({
   mediaId,
   compareAt,
   recordedDate,
+  listQuery,
 }: {
   relatedPromise: Promise<RelatedMediaData>;
   mediaId: string;
   compareAt: number;
   recordedDate: string;
+  listQuery: string;
 }) {
   const { otherStage, otherStageLabel, sameSong, sameDay } = await relatedPromise;
   return (
@@ -204,7 +213,7 @@ async function PlayRelatedInfo({
         {[{ title: "같은 곡의 다른 무대", stages: sameSong }, { title: `${recordedDate} 촬영 무대`, stages: sameDay }].map(({ title, stages }) => stages.length > 0 && (
           <section key={title}>
             <h2>{title}</h2>
-            <ul>{stages.map(stage => <li key={stage.id}><Link href={`/play/${stage.id}`}>
+            <ul>{stages.map(stage => <li key={stage.id}><Link href={`/play/${stage.id}${listQuery}`}>
               {featuredMusic(stage.title, stage.memo).stage || stage.title}
               <Icon name="chevronRight" size={16} />
             </Link></li>)}</ul>
@@ -219,20 +228,34 @@ async function PlayRelatedNext({
   relatedPromise,
   artistName,
   hasNextMedia,
+  listQuery,
 }: {
   relatedPromise: Promise<RelatedMediaData>;
   artistName: string;
   hasNextMedia: boolean;
+  listQuery: string;
 }) {
   const { sameArtist, similarMedia } = await relatedPromise;
   return (
     <>
-      {sameArtist.length > 0 && <MediaRow kind="person" title={`${artistName}의 다른 영상`} items={sameArtist} />}
-      {similarMedia.length > 0 && <MediaRow kind="related" title="이어서 볼 만한 영상" items={similarMedia} />}
+      {sameArtist.length > 0 && <MediaRow kind="person" title={`${artistName}의 다른 영상`} items={sameArtist} listQuery={listQuery} />}
+      {similarMedia.length > 0 && <MediaRow kind="related" title="이어서 볼 만한 영상" items={similarMedia} listQuery={listQuery} />}
       {!hasNextMedia && !sameArtist.length && !similarMedia.length && (
         <p className="play-next-empty">이어서 추천할 영상이 없습니다.</p>
       )}
     </>
+  );
+}
+
+async function OtherStageLink({ relatedPromise, listQuery }: { relatedPromise: Promise<RelatedMediaData>; listQuery: string }) {
+  const { sameSong } = await relatedPromise;
+  const firstStage = sameSong[0];
+  if (!firstStage) return null;
+  const caption = featuredMusic(firstStage.title, firstStage.memo);
+  return (
+    <Link href={`/play/${firstStage.id}${listQuery}`} title={caption.stage || firstStage.title}>
+      <Icon name="listVideo" size={15} />같은 곡의 다른 무대
+    </Link>
   );
 }
 
@@ -268,34 +291,37 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
   if (!media) notFound();
 
   const canEdit = canEditMedia(user, media);
-  let fileExists = false;
-  if (media.filePath) {
-    try {
-      await fs.promises.access(resolveMediaPath(media.filePath));
-      fileExists = true;
-    } catch {
-      fileExists = false;
-    }
-  }
+  const fileState = await playbackFileState(media.filePath);
+  const fileExists = fileState === "available";
+  const offline = fileState === "unavailable";
 
   const externalInfo = !fileExists ? getExternalPlaybackInfo(media.sourceUrl) : null;
 
-  if (!fileExists && !externalInfo) {
+  if (offline || (!fileExists && !externalInfo)) {
+    const { nextMedia, listQuery } = await loadPlayQueueWindow({ currentId: id, query, user });
+    const returnHref = safePlaybackReturn(query.return) ?? playbackLibraryReturn(query);
+    const libraryHref = /^\/library(?:\?|$)/.test(returnHref) ? returnHref : "/library";
     return (
       <div className="empty-state">
         <div className="empty-state-icon is-danger">
           <Icon name="alertTriangle" size={28} />
         </div>
-        <h1 className="empty-state-title">파일을 찾을 수 없습니다</h1>
-        <p className="empty-state-desc">파일을 찾을 수 없고 원본 URL도 없습니다. 파일 경로를 확인해 주세요.</p>
+        <h1 className="empty-state-title">{offline ? "저장소에 연결할 수 없습니다" : "파일을 찾을 수 없습니다"}</h1>
+        <p className="empty-state-desc">{offline
+          ? "NAS 연결 상태와 폴더 접근 권한을 확인해 주세요. 연결되면 영상을 다시 엽니다."
+          : "파일이 이동되었거나 삭제되었을 수 있습니다. 저장 경로를 확인해 주세요."}</p>
         <div className="empty-state-actions">
+          {media.filePath && <StorageRetry key={JSON.stringify([id, offline])} mediaId={id} offline={offline} />}
+          {externalInfo && <a href={externalInfo.sourceUrl} className="btn btn-secondary" target="_blank" rel="noreferrer">원본으로 보기 ↗</a>}
+          {nextMedia && <Link href={`/play/${nextMedia.id}${listQuery}`} className="btn btn-secondary">다음 영상</Link>}
+          {user?.role === "ADMIN" && !offline && <Link className="btn btn-secondary" href="/settings#media-reconnect">옮긴 영상 다시 연결</Link>}
           {canEdit && (
             <Link href={`/edit/${media.id}`} className="btn btn-primary">
               <Icon name="pencil" size={16} />
               파일 경로 수정
             </Link>
           )}
-          <Link href="/" className="btn btn-secondary">라이브러리로 이동</Link>
+          <Link href={libraryHref} className="btn btn-secondary" data-play-list-return>라이브러리로 이동</Link>
         </div>
       </div>
     );
@@ -304,7 +330,7 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
   const relatedPromise = loadRelatedMedia(media, user, fileExists).catch(() => EMPTY_RELATED);
 
   const [userState, context, markers, outfits, lowQualityReady, legacySubtitleFiles, importedSubtitles] = await Promise.all([
-    getUserMediaState(user?.id ?? null, { mediaIds: [media.id] }),
+    getUserMediaState(user?.id ?? null, { mediaIds: [media.id], includeWatchLater: true }),
     loadPlayQueueWindow({ currentId: id, query, user }),
     getMarkers(media.id),
     getOutfits(media.id),
@@ -362,7 +388,7 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
 
   // 제목·인물·버튼 묶음: 플레이어가 영상·장면 막대 바로 아래(반응·챕터·착장 칸 위)에 그린다
   const playHeader = (
-    <section className="play-info" aria-label="영상 제목과 정보">
+    <section key={media.id} className="play-info" aria-label="영상 제목과 정보">
       <h1 className="play-title">{media.title}</h1>
       {media.isHidden && <p className="secret-media-notice"><Icon name="lock" size={16} />시크릿 영상 · 등록자와 관리자만 볼 수 있습니다</p>}
 
@@ -374,6 +400,7 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
         </div>
         <div className="play-actions">
           <FavoriteButton mediaId={media.id} initialFavorite={userState.favorites.has(media.id)} />
+          {user && media.type === "VIDEO" && <WatchLaterButton mediaId={media.id} initialSaved={userState.watchLater.has(media.id)} />}
           <AddToPlaylist mediaId={media.id} />
           {canUpgrade && externalInfo?.kind === "direct-video" && (
             <div className="play-desktop-upgrade">
@@ -391,6 +418,14 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
           />
         </div>
       </div>
+      <nav className="play-context-links" aria-label="관련 영상과 인물">
+        {media.type === "VIDEO" && <Suspense fallback={null}>
+          <OtherStageLink relatedPromise={relatedPromise} listQuery={listQuery} />
+        </Suspense>}
+        {media.person && <Link href={`/persons/${encodeURIComponent(media.person.id)}/mindmap`}>
+          <Icon name="mindmap" size={15} />{media.person.name} 마인드맵
+        </Link>}
+      </nav>
     </section>
   );
   // 링크 영상 플레이어(유튜브·그 밖의 외부 사이트)에 함께 넘기는 값
@@ -425,14 +460,20 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
 
       {/* 상단 네비게이션: 뒤로가기 및 이전/다음 영상 */}
       <div className="play-topbar">
-        <Link href={context.back.href} className="back-link">
+        <Link href={context.back.href} className="back-link" data-play-list-return>
           <Icon name="arrowLeft" size={17} />
-          {context.back.label}
+          <span>
+            {context.back.label}
+            {context.playlist && (
+              <span className="play-back-position">{context.playlist.position}/{context.playlist.total}</span>
+            )}
+          </span>
         </Link>
         {context.playlist && (
-          <span className="play-playlist-label">
+          <span className="play-playlist-label" title={context.playlist.name}>
             <Icon name="listVideo" size={15} />
-            {context.playlist.name} · {context.playlist.position}/{context.playlist.total}
+            <span className="play-playlist-name">{context.playlist.name}</span>
+            <span>· {context.playlist.position}/{context.playlist.total}</span>
           </span>
         )}
         <nav className="play-stepper" aria-label="이전·다음 영상">
@@ -532,6 +573,7 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
               mediaId={media.id}
               compareAt={startAt ?? highlightStart(media.durationSec)}
               recordedDate={recordedDate}
+              listQuery={listQuery}
             />
           </Suspense>
         </div>
@@ -546,6 +588,7 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
               relatedPromise={relatedPromise}
               artistName={media.person?.name ?? "이 아티스트"}
               hasNextMedia={Boolean(nextMedia)}
+              listQuery={listQuery}
             />
           </Suspense>
         </div>

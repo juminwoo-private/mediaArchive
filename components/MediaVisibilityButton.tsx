@@ -20,7 +20,10 @@ export default function MediaVisibilityButton({ mediaId, isHidden = false, leave
   const toggle = async () => {
     setBusy(true);
     try {
-      await privacyRequest(`/api/media/${mediaId}/visibility`, "PATCH", { isHidden: !isHidden });
+      const { undo } = await privacyRequest(`/api/media/${mediaId}/visibility`, "PATCH", { isHidden: !isHidden });
+      if (undo) {
+        try { sessionStorage.setItem("archive-hide-undo", JSON.stringify({ undo, expires: Date.now() + 15000 })); } catch {}
+      }
       try { localStorage.setItem("media-privacy-change", String(Date.now())); } catch {}
       if (leavePage && !isHidden) window.location.replace("/");
       else window.location.reload();

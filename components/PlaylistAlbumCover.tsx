@@ -3,6 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { artToneRef } from "@/components/ArtTone";
 import Icon from "@/components/Icon";
 import styles from "./PlaylistAlbumCover.module.css";
 
@@ -60,6 +61,7 @@ export default function PlaylistAlbumCover({ playlistId, href, name, smart, cove
   return (
     <>
       <Link
+        ref={artToneRef}
         href={href}
         className={`${styles.cover} playlist-cover`}
         data-preset={activePreset}

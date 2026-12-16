@@ -2,31 +2,30 @@
 
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
-import { frameHue } from "@/lib/frame-hue";
 
 const motion = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
-const zones = ".person-hero, .playlist-cover, [data-art-tone]";
-
-function tint(image: HTMLImageElement) {
-  const zone = image.closest<HTMLElement>(zones);
-  if (!zone || zone.dataset.artTone === "chart" || zone.querySelector("img") !== image || !image.naturalWidth) return;
-  const hue = frameHue(image);
-  if (hue === null) zone.style.removeProperty("--art-tone");
-  else zone.style.setProperty("--art-tone", "hsl(" + hue + " 68% 55%)");
-}
 
 type Visit = {
-  origin: string; destination: string; href: string; index: number;
-  top: number; rail: number; rect: DOMRect; src: string; time: number;
+  destination: string; href: string; index: number;
+  top: number; scrollY: number; rail: number; rect?: DOMRect; src: string; time: number;
 };
 
+const cardSelector = ".media-card, .media-table tbody tr";
+
+function locationKey(url: Pick<URL, "pathname" | "search" | "hash">) {
+  const query = new URLSearchParams(url.search);
+  query.sort();
+  const search = query.toString();
+  return url.pathname + (search ? "?" + search : "") + url.hash;
+}
+
 function matchingLinks(href: string) {
-  return Array.from(document.querySelectorAll<HTMLAnchorElement>("#main .media-card a[href]"))
+  return Array.from(document.querySelectorAll<HTMLAnchorElement>("#main .media-card a[href], #main .media-table tbody a[href]"))
     .filter(link => link.href === href && link.getClientRects().length);
 }
 
 function animateCover(visit: Visit, target: HTMLElement) {
-  if (!motion() || !visit.src || performance.now() - visit.time > 2500) return;
+  if (!motion() || !visit.src || !visit.rect || performance.now() - visit.time > 2500) return;
   const box = target.getBoundingClientRect();
   if (!box.width || box.bottom < 0 || box.top > innerHeight) return;
   const image = new Image();
@@ -46,52 +45,62 @@ function animateCover(visit: Visit, target: HTMLElement) {
 export default function ArchiveExperience() {
   const pathname = usePathname();
   const visits = useRef(new Map<string, Visit>());
-  const returning = useRef(false);
+  const returning = useRef<string | null>(null);
+  const playbackOrigin = useRef<string | null>(null);
   useEffect(() => {
-    const loaded = (e: Event) => { if (e.target instanceof HTMLImageElement) tint(e.target); };
     const remember = (e: MouseEvent) => {
       if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || !(e.target instanceof Element)) return;
-      returning.current = false;
       const clicked = e.target.closest<HTMLAnchorElement>("a[href]");
+      returning.current = null;
+      if (!clicked || clicked.origin !== location.origin || clicked.target && clicked.target !== "_self") return;
+      if (clicked.hasAttribute("data-play-list-return")) {
+        const destination = locationKey(clicked);
+        if (destination === playbackOrigin.current) returning.current = destination;
+        return;
+      }
       const dialog = clicked?.closest('[role="dialog"]');
       const owner = dialog?.id ? document.querySelector('[aria-controls="' + CSS.escape(dialog.id) + '"]') : null;
       const link = owner ? Array.from(owner.closest(".media-card")?.querySelectorAll("a") ?? []).find(a => a.href === clicked?.href)
-        : e.target.closest<HTMLAnchorElement>("#main .media-card a[href]");
-      const card = link?.closest<HTMLElement>(".media-card");
-      if (!link || !card || card.classList.contains("is-selectable") || !/^\/(play|persons)\//.test(link.pathname)) return;
-      const photo = card.querySelector<HTMLImageElement>(link.pathname.startsWith("/persons/") ? ".media-card-person img" : ".media-card-img");
-      const origin = location.href;
+        : clicked;
+      const card = link?.closest<HTMLElement>(cardSelector);
+      const opensPlay = clicked.pathname.startsWith("/play/");
+      const fromLibrary = location.pathname === "/" || location.pathname === "/library";
+      if (!location.pathname.startsWith("/play/")) playbackOrigin.current = null;
+      if (card?.classList.contains("is-selectable") || !clicked.closest("#main") && !owner) return;
+      if (!opensPlay && !(clicked.pathname.startsWith("/persons/") && card)) return;
+      if (!card && !(opensPlay && fromLibrary)) return;
+      const photo = card?.querySelector<HTMLImageElement>(clicked.pathname.startsWith("/persons/") ? ".media-card-person img" : ".media-card-img");
+      const origin = locationKey(location);
+      if (opensPlay && fromLibrary) playbackOrigin.current = origin;
       visits.current.delete(origin);
-      visits.current.set(origin, { origin, destination: link.pathname, href: link.href, index: matchingLinks(link.href).indexOf(link),
-        top: card.getBoundingClientRect().top, rail: card.closest(".media-row-list")?.scrollLeft ?? 0,
-        rect: (photo ?? card).getBoundingClientRect(), src: photo?.currentSrc ?? "", time: performance.now() });
+      visits.current.set(origin, {
+        destination: clicked.pathname, href: clicked.href, index: link ? matchingLinks(clicked.href).indexOf(link) : -1,
+        top: card?.getBoundingClientRect().top ?? 0, scrollY: window.scrollY,
+        rail: card?.closest(".media-row-list")?.scrollLeft ?? 0,
+        rect: (photo ?? card)?.getBoundingClientRect(), src: photo?.currentSrc ?? "", time: performance.now(),
+      });
       if (visits.current.size > 20) visits.current.delete(visits.current.keys().next().value!);
     };
-    const back = () => { returning.current = true; };
-    document.addEventListener("load", loaded, true);
+    const back = () => { returning.current = locationKey(location); };
     document.addEventListener("click", remember, true);
     window.addEventListener("popstate", back);
     return () => {
-      document.removeEventListener("load", loaded, true);
       document.removeEventListener("click", remember, true);
       window.removeEventListener("popstate", back);
     };
   }, []);
 
   useEffect(() => {
-    document.querySelectorAll(zones).forEach(zone => {
-      const image = zone.querySelector("img");
-      if (image?.complete) tint(image);
-    });
-    const restore = returning.current && visits.current.get(location.href);
-    returning.current = false;
+    const here = locationKey(location);
+    const restore = returning.current === here ? visits.current.get(here) : undefined;
+    returning.current = null;
     const last = Array.from(visits.current.values()).at(-1);
     if (!restore && last?.destination !== pathname) return;
     let timer = 0, attempts = 0;
     const check = () => {
       if (restore) {
         const link = matchingLinks(restore.href)[restore.index];
-        const card = link?.closest<HTMLElement>(".media-card");
+        const card = link?.closest<HTMLElement>(cardSelector);
         if (card) {
           card.closest(".media-row-list")?.scrollTo({ left: restore.rail, behavior: "instant" });
           window.scrollBy({ top: card.getBoundingClientRect().top - restore.top, behavior: "instant" });
@@ -99,11 +108,19 @@ export default function ArchiveExperience() {
             { outline: "3px solid transparent", outlineOffset: "6px" }], 1100);
           return;
         }
+        const library = document.querySelector("#main .library-page");
+        if ((restore.index < 0 || attempts >= 23) && library) {
+          const availableHeight = document.documentElement.scrollHeight - window.innerHeight;
+          if (availableHeight >= restore.scrollY || attempts >= 39) {
+            window.scrollTo({ top: restore.scrollY, behavior: "instant" });
+            return;
+          }
+        }
       } else if (last) {
         const target = document.querySelector<HTMLElement>(pathname.startsWith("/play/") ? ".persistent-player:not(.is-mini) .video-frame, #main .persistent-player-slot" : ".person-hero-avatar");
         if (target?.offsetWidth && target.offsetHeight) { animateCover(last, target); return; }
       }
-      if (++attempts < 24) timer = window.setTimeout(check, 80);
+      if (++attempts < (restore ? 40 : 24)) timer = window.setTimeout(check, 80);
     };
     const stop = () => { clearTimeout(timer); cancelAnimationFrame(frame); };
     const frame = requestAnimationFrame(check);

@@ -38,7 +38,49 @@ test("command search filters private and deleted rows before returning results o
       { playlistId: "owner-list", mediaId: "hidden", position: 0 },
       { playlistId: "owner-list", mediaId: "visible", position: 1 },
     ] });
-    const { searchCommands } = modules({ "@/lib/prisma": { prisma: db } })("lib/command-search.ts");
+    const load = modules({ "@/lib/prisma": { prisma: db } });
+    const { searchCommands } = load("lib/command-search.ts");
+    const { queryLibrary } = load("lib/library-query.ts");
+    const { EMPTY_FILTER } = load("lib/media-filter.ts");
+    const { compileMediaSearch } = load("lib/korean-search.ts");
+    const { loadPlayQueueWindow } = load("lib/play-queue.ts");
+
+    await db.person.createMany({ data: [
+      { id: "illit", name: "아일릿" }, { id: "fromis9", name: "fromis_9" }, { id: "itzy", name: "ITZY" },
+    ] });
+    const lastWeek = compileMediaSearch("지난주").created;
+    const inLastWeek = new Date(lastWeek.from.getTime() + 86400_000);
+    const beforeLastWeek = new Date(lastWeek.from.getTime() - 86400_000);
+    await db.media.createMany({ data: [
+      { id: "magnetic", title: "Magnetic", personId: "illit", height: 2160, createdAt: inLastWeek },
+      { id: "low-res", title: "Magnetic", personId: "illit", height: 1080, createdAt: beforeLastWeek },
+      { id: "we-go", title: "WE GO stage", personId: "fromis9", createdAt: lastWeek.until },
+      { id: "itzy-new", title: "무대", personId: "itzy", createdAt: lastWeek.until },
+      { id: "itzy-old", title: "라이브", personId: "itzy", createdAt: lastWeek.until },
+      { id: "live", title: "Live", createdAt: lastWeek.until },
+    ].map(media => ({ ...media, filePath: "fixture", type: "VIDEO", userId: owner.id })) });
+    await db.watchProgress.create({ data: {
+      userId: owner.id, mediaId: "itzy-old", position: 90, duration: 90, completed: true,
+    } });
+    // Rows written by the previous index version still need the new search keys.
+    await db.librarySearchField.create({ data: { mediaId: "magnetic", slot: 0, text: "magnetic" } });
+    for (const [q, expected] of [
+      ["ㅇㅇㄹ 4K", ["magnetic"]],
+      ["지난주 아일릿", ["magnetic"]],
+      ["최근 일주일 아일릿", ["magnetic"]],
+      ["ㅍㄹㅁㅅㄴㅇ 위고", ["we-go"]],
+      ['"we go"|워너비 -직캠', ["we-go"]],
+      ["안본 잇지", ["itzy-new"]],
+      ["아이브", []],
+    ]) {
+      const quick = await searchCommands(q, owner);
+      assert.deepEqual(quick.filter(result => result.kind === "media").map(result => result.href), expected.map(id => "/play/" + id), q);
+      const library = await queryLibrary({ ...EMPTY_FILTER, q }, owner);
+      assert.deepEqual(library.items.map(item => item.id), expected, q);
+    }
+    const queue = await loadPlayQueueWindow({ query: { q: "ILLIT 4K" }, user: owner });
+    assert.deepEqual(queue.queue.items.map(item => item.id), ["magnetic"]);
+    assert.deepEqual(await searchCommands("안본 잇지", null), []);
     const visitor = await searchCommands("아이유", null);
     assert.deepEqual(visitor.map(result => result.kind), ["person", "media", "tag"]);
     assert.ok(visitor.every(result => result.image.includes("id=visible")));

@@ -5,6 +5,8 @@ const { renderToStaticMarkup } = require("react-dom/server");
 const { modules } = require("./helpers.cjs");
 const load = modules({
   "./HomeArchive.module.css": new Proxy({}, { get: (_, k) => k === "__esModule" ? false : k }),
+  "./WatchShelf.module.css": {},
+  "@/app/providers": { useSession: () => ({ id: "test" }) },
   "@/components/Toast": { useToast: () => () => {} },
   "@/components/FavoriteButton": () => React.createElement("button", {className:"btn fav-btn"}, "즐겨찾기"),
   "@/components/PreviewVideo": () => null,
@@ -79,4 +81,19 @@ test("continue cards keep removal separate from the play link when metadata is m
   assert.match(cards, /1:01:07 남음/);
   assert.equal(cards.match(/<\/a><button[^>]*continue-remove/g)?.length, 2);
   assert.match(cards, /aria-label="기록 영상 이어보기 목록에서 지우기"/);
+});
+
+test("나의 시청은 이어보기가 있어도 최근 기록과 나중에 볼 목록을 제공한다", () => {
+  const shelf = render("WatchShelf", { items: {
+    continue: [{ id: "continue", title: "보던 영상", position: 30 }],
+    recent: [{ id: "recent", title: "최근 영상", watchDate: "2026-12-15", watchLater: false }],
+    later: [{ id: "later", title: "저장 영상", watchLater: true }],
+  }, autoRemove: false });
+  assert.match(shelf, />나의 시청<\/h2>/);
+  assert.match(shelf, /aria-pressed="true"[^>]*>이어보기/);
+  assert.match(shelf, /aria-pressed="false"[^>]*>최근 본/);
+  assert.match(shelf, /aria-pressed="false"[^>]*>나중에 볼/);
+  assert.match(shelf, /<time[^>]*dateTime="2026-12-15">2026-12-15<\/time>/i);
+  assert.equal(shelf.match(/class="[^"]*continue-remove/g)?.length, 1);
+  assert.match(shelf, /aria-label="나중에 볼 목록에서 빼기"/);
 });

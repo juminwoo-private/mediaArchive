@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getSessionUser, notFound, unauthorized } from "@/lib/api-auth";
 import { appendToPlaylist, findOwnPlaylist } from "@/lib/playlists";
 import { visibleMediaWhere } from "@/lib/media-visibility";
+import { rememberChange } from "@/lib/action-undo";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,11 @@ export async function DELETE(req: Request, { params }: Params) {
   const auth = await authorize(params);
   if ("error" in auth) return auth.error;
   const mediaId = new URL(req.url).searchParams.get("mediaId") ?? "";
-  await prisma.playlistItem.deleteMany({ where: { playlistId: auth.id, mediaId } });
-  return NextResponse.json({ ok: true });
+  const where = { playlistId_mediaId: { playlistId: auth.id, mediaId } };
+  const item = await prisma.$transaction(async tx => {
+    const current = await tx.playlistItem.findUnique({ where });
+    if (current) await tx.playlistItem.delete({ where });
+    return current;
+  });
+  return NextResponse.json({ ok: true, undo: item && rememberChange(auth.user.id, { kind: "playlist", item }) });
 }

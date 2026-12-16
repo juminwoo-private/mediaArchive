@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import LoginLink from "@/components/LoginLink";
 import { useSession } from "@/app/providers";
 import { useToast } from "@/components/Toast";
 import Icon from "@/components/Icon";
@@ -216,10 +216,10 @@ export default function CommentSection({ mediaId }: { mediaId: string }) {
       ) : session === null ? (
         <div className="card login-prompt">
           <span>댓글을 작성하려면 로그인하세요.</span>
-          <Link href="/login" className="btn btn-primary btn-sm">
+          <LoginLink className="btn btn-primary btn-sm">
             <Icon name="logIn" size={15} />
             로그인
-          </Link>
+          </LoginLink>
         </div>
       ) : null}
 

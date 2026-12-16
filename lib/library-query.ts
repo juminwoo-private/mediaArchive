@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { parseSearchQuery, RESOLUTION_FILTERS, type LibraryFilter } from "@/lib/media-filter";
+import { RESOLUTION_FILTERS, type LibraryFilter } from "@/lib/media-filter";
+import { compileMediaSearch } from "@/lib/korean-search";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import type { SessionUser } from "@/lib/api-auth";
 import { refreshLibrarySearch } from "@/lib/library-search";
@@ -9,22 +10,27 @@ import { isNetworkPath } from "@/lib/media-storage";
 import { isExternalLinkPath } from "@/lib/external-media";
 
 export function libraryWhere(filter: LibraryFilter, user: SessionUser | null): Prisma.MediaWhereInput {
+  const search = compileMediaSearch(filter.q);
+  const watched = filter.watched || search.watched;
   const conditions: Prisma.MediaWhereInput[] = [visibleMediaWhere(user)];
   if (filter.person) conditions.push({ person: { name: filter.person } });
   if (filter.tag) conditions.push({ tags: { some: { tag: { name: filter.tag } } } });
   if (filter.days) conditions.push({ createdAt: { gte: new Date(Date.now() - filter.days * 86400_000) } });
-  if ((filter.fav || filter.watched) && !user) conditions.push({ id: { in: [] } });
+  if (search.created) conditions.push({ createdAt: { gte: search.created.from, lt: search.created.until } });
+  if ((filter.fav || watched) && !user) conditions.push({ id: { in: [] } });
   if (filter.fav && user) conditions.push({ favorites: { some: { userId: user.id } } });
   const watching = { userId: user?.id, completed: false, position: { gte: 15 }, duration: { gt: 0 } };
-  if (filter.watched === "watching" && user) conditions.push({ watchProgress: { some: watching } });
-  if (filter.watched === "watched" && user) conditions.push({ watchProgress: { some: { userId: user.id, completed: true } } });
-  if (filter.watched === "unwatched" && user) conditions.push({ NOT: { watchProgress: { some: { userId: user.id, OR: [{ completed: true }, watching] } } } });
-  const res = RESOLUTION_FILTERS.find(r => r.value === filter.res);
+  if (watched === "watching" && user) conditions.push({ watchProgress: { some: watching } });
+  if (watched === "watched" && user) conditions.push({ watchProgress: { some: { userId: user.id, completed: true } } });
+  if (watched === "unwatched" && user) conditions.push({ NOT: { watchProgress: { some: { userId: user.id, OR: [{ completed: true }, watching] } } } });
+  const res = RESOLUTION_FILTERS.find(r => r.value === (filter.res || search.res));
   if (res) conditions.push({ height: { gte: res.min, ...(Number.isFinite(res.max) ? { lte: res.max } : {}) } });
   if (filter.source === "link") conditions.push({ filePath: "" });
   if (filter.source === "local") conditions.push({ NOT: { filePath: "" } });
-  for (const term of parseSearchQuery(filter.q).slice(0, 30)) {
-    const any = term.any.slice(0, 20).map(text => ({ text: { contains: text } }));
+  for (const term of search.clauses) {
+    const any = term.any.map(({ kind, text }) => kind === "text"
+      ? { slot: { gte: 0 }, text: { contains: text } }
+      : { slot: { lt: -2 }, text: { startsWith: kind + ":", contains: text } });
     const match: Prisma.MediaWhereInput = { searchFields: { some: { OR: any } } };
     conditions.push(term.exclude ? { NOT: match } : match);
   }
@@ -60,7 +66,7 @@ export function libraryOrderBy(sort: string): Prisma.MediaOrderByWithRelationInp
 }
 
 export async function queryLibrary(filter: LibraryFilter, user: SessionUser | null, page = 1, pageSize = 24) {
-  if (parseSearchQuery(filter.q).length) await refreshLibrarySearch();
+  if (compileMediaSearch(filter.q).clauses.length) await refreshLibrarySearch();
   const where = libraryWhere(filter, user);
   const orderBy = libraryOrderBy(filter.sort);
   const size = Math.min(120, Math.max(1, Math.floor(pageSize)));

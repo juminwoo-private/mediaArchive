@@ -1,6 +1,6 @@
 export const HOME_SECTIONS = [
   ["hero", "오늘의 한 장"],
-  ["continue", "이어서 보기"],
+  ["continue", "나의 시청"],
   ["latest", "새로 추가한 영상"],
   ["people", "인물별 보기"],
   ["curation", "오늘의 놀이"],

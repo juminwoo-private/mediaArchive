@@ -15,7 +15,8 @@ function load(filename) {
   mod._compile(ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, file);
   return mod.exports;
 }
-const { EMPTY_FILTER, filterAndSortMedia, findMatchedMarker, parseLibraryFilter, parseSearchQuery, toLibraryQuery } = load("lib/media-filter.ts");
+const { modules } = require("./helpers.cjs");
+const { EMPTY_FILTER, filterAndSortMedia, findMatchedMarker, parseLibraryFilter, parseSearchQuery, toLibraryQuery } = modules()("lib/media-filter.ts");
 const { pickSimilarMedia } = load("lib/similar-media.ts");
 const { parseUrlList } = load("lib/media-form.ts");
 
@@ -45,6 +46,33 @@ test("검색은 제목·인물·태그·메모 어디든 맞으면 되고, 모�
   assert.deepEqual(search("인터뷰|뮤비").sort(), ["뮤비", "인터뷰"].sort());
   assert.deepEqual(search("\"버전 아님\""), ["뮤비"]);
   assert.deepEqual(search("라이브 버전"), ["뮤비"]);
+});
+
+test("초성·별칭·곡명과 자연어 필터를 같은 검색어에서 조합한다", () => {
+  const { compileMediaSearch } = modules()("lib/korean-search.ts");
+  const now = Date.parse("2026-12-15T08:00:00Z");
+  const previous = compileMediaSearch("지난 주", { now }).created;
+  assert.equal(previous.from.toISOString(), "2026-12-08T08:00:00.000Z");
+  assert.equal(previous.until.toISOString(), "2026-12-15T08:00:00.000Z");
+  assert.deepEqual(compileMediaSearch("최근 일주일", { now }).created, previous);
+
+  const list = [
+    media("stage", { title: "WE GO 무대", person: { name: "fromis_9" } }),
+    media("magnetic", { title: "Magnetic", person: { name: "ILLIT" }, height: 2160 }),
+    media("tag", { tags: tags("프로미스나인"), memo: "직캠" }),
+    media("itzy", { person: { name: "ITZY" }, watchState: "unwatched" }),
+    media("itzy-watched", { person: { name: "있지" }, watchState: "watched" }),
+    media("live", { title: "Live" }),
+  ];
+  const search = q => ids(filterAndSortMedia(list, { ...EMPTY_FILTER, q }));
+  assert.deepEqual(search("ㅇㅇㄹ 4K"), ["magnetic"]);
+  assert.deepEqual(search("ㅍㄹㅁㅅㄴㅇ -직캠 위고"), ["stage"]);
+  assert.deepEqual(search('"위고"'), []);
+  assert.deepEqual(search('"WE GO"|마그네틱'), ["stage", "magnetic"]);
+  assert.deepEqual(search("안 본 잇지"), ["itzy"]);
+  assert.deepEqual(search("아이브"), []);
+  const markers = [{ label: "후렴 WE GO", startSec: 42 }];
+  assert.equal(findMatchedMarker(markers, "위고 4K"), markers[0]);
 });
 
 test("구간·챕터 이름도 검색되고, 맞은 장면 중 가장 앞선 것을 고른다 (빼기 단어는 장면 고르기에 쓰지 않음)", () => {

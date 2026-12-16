@@ -1,14 +1,15 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import Icon from "@/components/Icon";
-import { suggestedAliases, collectionFormats, musicShows, showGroups, showIds, searchChanged as changedSearch, intervals, koreanDay, type CollectionFormat, type CollectionConfig, type CollectionStatus } from "@/lib/person-collection-shared";
+import { suggestedAliases, collectionFormats, exclusionLabels, musicShows, showGroups, showIds, searchChanged as changedSearch, intervals, koreanDay, type Candidate, type CollectionFormat, type CollectionConfig, type CollectionStatus, type ExclusionReason, type RunReport } from "@/lib/person-collection-shared";
 import styles from "./PersonCollection.module.css";
 
 const time = (value: string) => new Date(value).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" });
-type Result = CollectionStatus & { notice: string };
+type Result = CollectionStatus & { notice: string; undoToken: string };
 
-async function request(personId: string, action: string, params = {}): Promise<Result> {
+async function request<T = Result>(personId: string, action: string, params = {}): Promise<T> {
   const res = await fetch("/api/manage/person-collection", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ personId, action, ...params }),
@@ -16,6 +17,94 @@ async function request(personId: string, action: string, params = {}): Promise<R
   const result = await res.json().catch(() => null);
   if (!res.ok || !result) throw new Error(result?.error || "수집 정보를 가져오지 못했습니다.");
   return result;
+}
+
+function ReviewVideo({ video }: { video: Candidate }) {
+  return (
+    <a className={styles.videoLink} href={"https://www.youtube.com/watch?v=" + video.id} target="_blank" rel="noreferrer">
+      <Image unoptimized loading="lazy" src={`https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`}
+        width={112} height={63} alt="" />
+      <span>{video.title} ↗</span>
+    </a>
+  );
+}
+
+type ExcludedPage = { videos: (Candidate & { recoverable: boolean })[]; more: boolean };
+
+function CollectionReports({ personId, reports, historyPage, historyCount, navigate, busy, recover }: {
+  personId: string; reports: RunReport[]; busy: boolean; historyPage: number; historyCount: number;
+  navigate: (page: number) => void;
+  recover: (reportId: string, reason: ExclusionReason, videoId: string) => Promise<boolean>;
+}) {
+  const [reportId, setReportId] = useState("");
+  const [reason, setReason] = useState<ExclusionReason | "">("");
+  const [page, setPage] = useState(0);
+  const [refresh, setRefresh] = useState(0);
+  const [loaded, setLoaded] = useState<{ key: string; result?: ExcludedPage; error?: string }>();
+  const report = reports.find(item => item.id === reportId) ?? reports[0];
+  const id = report?.id;
+  const key = `${id}/${reason}/${page}/${refresh}`;
+  const data = loaded?.key === key ? loaded : undefined;
+  const total = Object.values(report?.exclusions ?? {}).reduce((sum, count) => sum + count, 0);
+
+  useEffect(() => {
+    if (!id || !reason) return;
+    let active = true;
+    request<ExcludedPage>(personId, "excluded", { reportId: id, reason, page }).then(result => {
+      if (active) setLoaded({ key, result });
+    }).catch((error: Error) => {
+      if (active) setLoaded({ key, error: error.message });
+    });
+    return () => { active = false; };
+  }, [id, key, page, personId, reason, report?.updatedAt]);
+
+  if (!report) return null;
+  return (
+    <details className={styles.report} onToggle={e => { if (!e.currentTarget.open) setReason(""); }}>
+      <summary>자동 수집 보고서 · 제외 {total}건</summary>
+      <label>수집 실행
+        <select className="input-field" value={report.id} onChange={e => {
+          setReportId(e.target.value); setReason(""); setPage(0);
+        }}>
+          {reports.map(item => <option key={item.id} value={item.id}>{time(item.startedAt)}</option>)}
+        </select>
+      </label>
+      {historyCount > 30 && <div className={styles.paging}>
+        {historyPage > 0 && <button type="button" className="btn btn-ghost btn-sm"
+          onClick={() => { setReason(""); setPage(0); navigate(historyPage - 1); }}>최근 실행</button>}
+        {(historyPage + 1) * 30 < historyCount && <button type="button" className="btn btn-ghost btn-sm"
+          onClick={() => { setReason(""); setPage(0); navigate(historyPage + 1); }}>이전 실행</button>}
+      </div>}
+      <p>{({ completed: "완료", running: "다음 검색 단계 대기", retry: "재시도 대기", interrupted: "검색 조건 변경으로 종료" })[report.state]}
+        {" · "}검색 결과 {report.scanned}건 · 등록 {report.added}개 · 새 검토 {report.waiting}개</p>
+      {report.note && <p>{report.note}</p>}
+      <div className={styles.reasonButtons}>
+        {(Object.entries(report.exclusions) as [ExclusionReason, number][]).map(([value, count]) => (
+          <button key={value} type="button" className="btn btn-secondary btn-sm" aria-pressed={value === reason}
+            onClick={() => { setReason(value === reason ? "" : value); setPage(0); }}>{exclusionLabels[value]} {count}건</button>
+        ))}
+      </div>
+      {reason && <>
+        <h3>{exclusionLabels[reason]} 영상</h3>
+        <p>사유별 건수에는 같은 영상이 여러 번 검색되거나 영상 정보가 없는 결과도 포함됩니다.</p>
+        {!data && <p role="status">제외 영상을 불러오는 중…</p>}
+        {data?.error && <p role="alert">{data.error}</p>}
+        {data?.result?.videos.length === 0 && <p>표시할 영상 정보가 없습니다.</p>}
+        {data?.result?.videos.map(video => (
+          <div key={video.id} className={styles.candidate}>
+            <ReviewVideo video={video} />
+            <p>{[video.channel, Number.isFinite(Date.parse(video.publishedAt)) ? time(video.publishedAt) : ""].filter(Boolean).join(" · ")}</p>
+            {video.recoverable && <button type="button" className="btn btn-secondary btn-sm" disabled={busy}
+              onClick={async () => { if (await recover(report.id, reason, video.id)) setRefresh(value => value + 1); }}>검토로 복원</button>}
+          </div>
+        ))}
+        <div className={styles.paging}>
+          {page > 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPage(page - 1)}>이전</button>}
+          {data?.result?.more && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPage(page + 1)}>다음</button>}
+        </div>
+      </>}
+    </details>
+  );
 }
 
 export default function PersonCollection({ person, close, changed }: {
@@ -29,6 +118,8 @@ export default function PersonCollection({ person, close, changed }: {
   }, []);
   const [state, setState] = useState<Result>();
   const [reviewQuery, setReviewQuery] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [undoToken, setUndoToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<CollectionConfig>({
@@ -40,7 +131,14 @@ export default function PersonCollection({ person, close, changed }: {
   const searchChanged = saved && changedSearch(saved, draft);
   const dirty = saved ? searchChanged || saved.interval !== draft.interval || saved.limit !== draft.limit ||
     saved.reviewOnly !== draft.reviewOnly : !!(draft.since || draft.until || draft.stage || draft.aliases !== undefined || draft.query !== person.name ||
-      draft.exclude || draft.format !== "all" || draft.interval !== 6 || draft.limit !== 10 || draft.reviewOnly);
+      draft.exclude || draft.excludeChannels || draft.format !== "all" || draft.interval !== 6 || draft.limit !== 10 || draft.reviewOnly);
+
+  const selectedIds = state?.pending.filter(video => selected.includes(video.id)).map(video => video.id) ?? [];
+  const filters = {
+    reviewQuery: state?.reviewQuery ?? "", reviewChannel: state?.reviewChannel ?? "",
+    reviewReason: state?.reviewReason ?? "", reviewPage: state?.reviewPage ?? 0, reportPage: state?.reportPage ?? 0,
+  };
+  const filtered = !!(reviewQuery || filters.reviewQuery || filters.reviewChannel || filters.reviewReason);
 
   function tryClose() {
     if (busy || (dirty && !window.confirm("저장하지 않은 변경사항을 버리고 닫을까요?"))) return;
@@ -69,7 +167,8 @@ export default function PersonCollection({ person, close, changed }: {
     const refresh = async () => {
       if (!disposed && !document.hidden) {
         try {
-          const result = await request(person.id, "status", { reviewQuery: state.reviewQuery });
+          const result = await request(person.id, "status", { reviewQuery: state.reviewQuery, reviewChannel: state.reviewChannel,
+            reviewReason: state.reviewReason, reviewPage: state.reviewPage, reportPage: state.reportPage });
           if (disposed) return;
           setState({ ...result, notice: state.notice });
           return;
@@ -87,18 +186,23 @@ export default function PersonCollection({ person, close, changed }: {
     setBusy(true);
     try {
       const result = await request(person.id, action, {
-        reviewQuery: action === "approve" || action === "ignore" ? state?.reviewQuery : "", ...params,
+        ...filters, ...params,
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       setReviewQuery(result.reviewQuery ?? "");
       setState(result);
+      if (action === "status" || action === "save" || action === "clearReviews") setSelected([]);
+      else setSelected(current => current.filter(id => result.pending.some(video => video.id === id)));
+      if (result.undoToken || action === "undoIgnore") setUndoToken(result.undoToken);
       if (result.config && (action === "save" || !dirty)) setDraft(result.config);
       else if (result.config && (action === "pause" || action === "resume")) {
         setDraft(current => ({ ...current, enabled: result.config!.enabled }));
       }
       if (action !== "status") changed();
+      return true;
     } catch (e) {
       if (mountedRef.current) setError((e as Error).message);
+      return false;
     } finally {
       if (mountedRef.current) setBusy(false);
     }
@@ -130,6 +234,9 @@ export default function PersonCollection({ person, close, changed }: {
                 <span>오늘 YouTube 검색 {state.quota.used} / {state.quota.limit}회 (전체 공유)</span>
               </div>
               {state.note && <p>{state.note}</p>}
+              <CollectionReports personId={person.id} reports={state.reports} busy={busy}
+                historyPage={state.reportPage} historyCount={state.reportCount} navigate={reportPage => void act("status", { reportPage })}
+                recover={(reportId, reason, videoId) => act("recoverExcluded", { reportId, reason, videoId })} />
               {state.lastAt && <p>최근 확인 {time(state.lastAt)}</p>}
               {state.nextAt && !state.running && <p>다음 확인 {time(state.nextAt)} (한국 시간)</p>}
               <div className={styles.fields}>
@@ -220,6 +327,11 @@ export default function PersonCollection({ person, close, changed }: {
                 <input className="input-field" maxLength={200} placeholder="예) AI 커버, 리액션" value={draft.exclude}
                   onChange={e => setDraft({ ...draft, exclude: e.target.value })} />
               </label>
+              <label>제외할 채널명
+                <input className="input-field" maxLength={300} placeholder="채널명을 쉼표로 구분"
+                  value={draft.excludeChannels ?? ""} onChange={e => setDraft({ ...draft, excludeChannels: e.target.value })} />
+              </label>
+              <p>영상에 표시된 채널명과 정확히 일치하면 제외합니다.</p>
               <div className={styles.fields}>
                 <label>등록 방식
                   <select className="input-field" value={draft.reviewOnly ? "review" : "auto"} onChange={e => setDraft({ ...draft, reviewOnly: e.target.value === "review" })}>
@@ -257,10 +369,14 @@ export default function PersonCollection({ person, close, changed }: {
                   }}>제외 해제 · {state.ignored}개</button>}
                 </div>
               )}
+              {undoToken && <div className={styles.recovery} role="status">
+                <span>후보에서 제외했습니다.</span>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => act("undoIgnore", { undoToken })}>실행 취소</button>
+              </div>}
               {state.waiting > 0 && (
                 <div className={styles.status}>
                   <h3>등록 전 검토 · {state.waiting}개</h3>
-                  <button type="button" disabled={!!reviewQuery || !!state.reviewQuery} className="btn btn-danger-ghost btn-sm" onClick={() => {
+                  <button type="button" disabled={filtered} className="btn btn-danger-ghost btn-sm" onClick={() => {
                     const message = person.name + "의 검토 대기 항목 " + state.waiting + "개를 모두 비울까요?\n\n" +
                       "화면에 보이지 않는 항목도 포함됩니다. 비운 후보는 복원할 수 있으며 다음 검색에서 다시 나타날 수 있습니다. 보관함 영상은 유지됩니다.";
                     if (window.confirm(message)) void act("clearReviews", { reviewVersion: state.reviewVersion });
@@ -275,18 +391,49 @@ export default function PersonCollection({ person, close, changed }: {
                     onKeyDown={e => {
                       if (e.key === "Enter") {
                         e.preventDefault();
-                        if (!e.nativeEvent.isComposing) void act("status", { reviewQuery });
+                        if (!e.nativeEvent.isComposing) void act("status", { reviewQuery, reviewPage: 0 });
                       }
                     }} />
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => act("status", { reviewQuery })}>검색</button>
-                  {!!state.reviewQuery && <button type="button" className="icon-btn" aria-label="검토 검색 초기화"
-                    onClick={() => act("status")}><Icon name="x" size={16} /></button>}
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => act("status", { reviewQuery, reviewPage: 0 })}>검색</button>
+                  {filtered && <button type="button" className="icon-btn" aria-label="검토 검색과 필터 초기화"
+                    onClick={() => act("status", { reviewQuery: "", reviewChannel: "", reviewReason: "", reviewPage: 0 })}><Icon name="x" size={16} /></button>}
                 </div>
-                <p>{!state.pending.length ? "일치하는 후보가 없습니다." : "전체 검토 목록에서 검색합니다. 한 번에 최대 30개를 표시합니다."}</p>
+                <div className={styles.fields}>
+                  <label>채널
+                    <select className="input-field" value={state.reviewChannel}
+                      onChange={e => act("status", { reviewChannel: e.target.value, reviewPage: 0 })}>
+                      <option value="">모든 채널</option>
+                      {state.channels.map(channel => <option key={channel}>{channel}</option>)}
+                    </select>
+                  </label>
+                  <label>검토 사유
+                    <select className="input-field" value={state.reviewReason}
+                      onChange={e => act("status", { reviewReason: e.target.value, reviewPage: 0 })}>
+                      <option value="">모든 사유</option>
+                      {state.reasons.map(reason => <option key={reason}>{reason}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <p>{state.reviewMatches ? `검색 결과 ${state.reviewMatches}개` : "일치하는 후보가 없습니다."}</p>
+                {state.pending.length > 0 && <div className={styles.status}>
+                  <label className={styles.selectVideo}>
+                    <input type="checkbox" checked={selectedIds.length === state.pending.length}
+                      onChange={e => setSelected(e.target.checked ? state.pending.map(video => video.id) : [])} />
+                    이 페이지 전체 선택
+                  </label>
+                  {selectedIds.length > 0 && <div className={styles.reasonButtons}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => act("approve", { videoIds: selectedIds })}>{selectedIds.length}개 등록</button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => act("ignore", { videoIds: selectedIds })}>{selectedIds.length}개 제외</button>
+                  </div>}
+                </div>}
               </>}
               {state.pending.map(video => (
                 <div className={styles.candidate} key={video.id}>
-                  <a href={"https://www.youtube.com/watch?v=" + video.id} target="_blank" rel="noreferrer">{video.title} ↗</a>
+                  <div className={styles.videoRow}>
+                    <input type="checkbox" className={styles.checkbox} aria-label={video.title + " 선택"} checked={selectedIds.includes(video.id)}
+                      onChange={e => setSelected(current => e.target.checked ? [...current, video.id] : current.filter(id => id !== video.id))} />
+                    <ReviewVideo video={video} />
+                  </div>
                   {video.stage && <p>{video.stage}</p>}
                   <p>{video.format === "shorts" ? "쇼츠 · " : video.format === "video" ? "일반 영상 · " : ""}{video.channel} · {time(video.publishedAt)} · {video.reason}</p>
                   <div className={styles.status}>
@@ -295,6 +442,12 @@ export default function PersonCollection({ person, close, changed }: {
                   </div>
                 </div>
               ))}
+              <div className={styles.paging}>
+                {state.reviewPage > 0 && <button type="button" className="btn btn-ghost btn-sm"
+                  onClick={() => act("status", { reviewPage: state.reviewPage - 1 })}>이전</button>}
+                {(state.reviewPage + 1) * 30 < state.reviewMatches && <button type="button" className="btn btn-ghost btn-sm"
+                  onClick={() => act("status", { reviewPage: state.reviewPage + 1 })}>다음</button>}
+              </div>
             </fieldset>
           </div>
           <footer>

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import Icon from "@/components/Icon";
+import { loginDestination } from "@/lib/login-return";
 
 export default function Login() {
   const [username, setUsername] = useState("");
@@ -29,8 +30,7 @@ export default function Login() {
         else if (res.status === 400) setError("아이디와 비밀번호를 확인해 주세요.");
         else setError("로그인 요청을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
       } else {
-        const requested = new URLSearchParams(window.location.search).get("artist");
-        window.location.href = requested && /^\/persons\/[^/\\?#]+(?:[?#].*)?$/.test(requested) ? requested : "/";
+        window.location.replace(loginDestination(new URLSearchParams(window.location.search)));
       }
     } catch {
       setError("서버에 연결할 수 없습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.");

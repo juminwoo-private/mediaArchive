@@ -1,4 +1,5 @@
 import { moveToTrash } from "@/lib/trash-files";
+import { invalidateHide } from "@/lib/action-undo";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { canEditMedia, getSessionUser, notFound, unauthorized } from "@/lib/api-auth";
@@ -48,6 +49,7 @@ export async function POST(req: Request) {
         where: { id: { in: editableIds }, AND: [visibleMediaWhere(user), { isHidden: !isHidden }, ...(user.role === "ADMIN" ? [] : [{ userId: user.id }])] },
         data: { isHidden },
       });
+      for (const id of editableIds) invalidateHide(id);
       return NextResponse.json({ applied: result.count, skipped: new Set(ids).size - result.count });
     }
     case "addTags":

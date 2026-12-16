@@ -10,33 +10,53 @@ import { getThumbnailSrc } from "@/lib/media-url";
 import { featuredMusic } from "@/lib/featured-caption";
 import { displayTitle, formatDuration } from "@/lib/format-media";
 import { useDragScroll } from "@/lib/use-drag-scroll";
+import WatchLaterButton from "@/components/WatchLaterButton";
+import styles from "./WatchShelf.module.css";
 
-export interface ContinueItem {
+export interface WatchShelfItem {
   id: string;
   title: string;
   memo?: string | null;
   person?: { name: string } | null;
   thumbnailPath?: string | null;
   durationSec?: number | null;
-  position: number;
+  position?: number;
   progress?: number;
+  updatedAt?: string;
+  watchDate?: string;
+  watchLater?: boolean;
 }
 
-/** 홈 상단 "이어서 보기" — 보다 만 영상을 최근 순으로 보여준다 */
-export default function ContinueWatching({ items }: { items: ContinueItem[] }) {
+export type WatchShelfTab = "continue" | "recent" | "later";
+
+const EMPTY_LABELS: Record<WatchShelfTab, string> = {
+  continue: "이어볼 영상이 없습니다.",
+  recent: "이 기간에 본 영상이 없습니다.",
+  later: "나중에 볼 영상이 없습니다.",
+};
+
+export default function ContinueWatching({ items, mode = "continue", grid = false, returnTo }: {
+  items: WatchShelfItem[];
+  mode?: WatchShelfTab;
+  grid?: boolean;
+  returnTo?: string;
+}) {
   const router = useRouter();
   const toast = useToast();
-  const [removals, setRemovals] = useState(() => new Map<string, "pending" | "removed">());
+  const [removals, setRemovals] = useState(() => new Map<string, { pending: boolean; updatedAt?: string }>());
   const { dragging, handlers } = useDragScroll();
   const listRef = useRef<HTMLUListElement>(null);
   const listId = useId();
   const [edges, setEdges] = useState({ previous: false, next: false });
-  const visible = items.filter(item => removals.get(item.id) !== "removed");
+  const visible = items.filter(item => {
+    const removal = removals.get(item.id);
+    return mode !== "continue" || !removal || removal.pending || removal.updatedAt !== item.updatedAt;
+  });
   const visibleCount = visible.length;
 
   useEffect(() => {
     const list = listRef.current;
-    if (!list) return;
+    if (!list || grid) return;
     const update = () => {
       const previous = list.scrollLeft > 2;
       const next = list.scrollLeft + list.clientWidth < list.scrollWidth - 2;
@@ -50,7 +70,7 @@ export default function ContinueWatching({ items }: { items: ContinueItem[] }) {
       observer.disconnect();
       list.removeEventListener("scroll", update);
     };
-  }, [visibleCount]);
+  }, [visibleCount, grid]);
 
   const turnPage = (event: MouseEvent<HTMLButtonElement>) => {
     const direction = event.currentTarget.dataset.direction === "next" ? 1 : -1;
@@ -64,43 +84,56 @@ export default function ContinueWatching({ items }: { items: ContinueItem[] }) {
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     list.scrollTo({ left: list.scrollLeft + cards[index].left - viewport.left, behavior: reduceMotion ? "instant" : "smooth" });
   };
-  if (visible.length === 0) return null;
+  if (visible.length === 0) return <p className={styles.empty}>{EMPTY_LABELS[mode]}</p>;
 
-  const remove = async (id: string) => {
+  const remove = async ({ id, updatedAt }: WatchShelfItem) => {
     // Removing and reinserting a failed item moves the scroll snap point to the next card.
-    if (removals.has(id)) return;
-    setRemovals(prev => new Map(prev).set(id, "pending"));
-    const res = await fetch(`/api/progress/${id}`, { method: "DELETE" }).catch(() => null);
-    setRemovals(prev => {
-      const next = new Map(prev);
-      if (res?.ok) next.set(id, "removed");
-      else next.delete(id);
-      return next;
+    if (removals.get(id)?.pending) return;
+    setRemovals(prev => new Map(prev).set(id, { pending: true, updatedAt }));
+    const endpoint = `/api/progress/${encodeURIComponent(id)}/shelf`;
+    const forget = () => setRemovals(prev => {
+      const current = new Map(prev);
+      current.delete(id);
+      return current;
     });
-    if (!res?.ok) {
+    let token: string;
+    try {
+      const res = await fetch(endpoint, { method: "PUT" });
+      if (!res.ok) throw new Error();
+      ({ token } = await res.json());
+    } catch {
+      forget();
       toast("이어보기 목록에서 지우지 못했습니다.", "error");
       return;
     }
+    setRemovals(prev => new Map(prev).set(id, { pending: false, updatedAt }));
     router.refresh();
+    toast("이어보기 목록에서 숨겼습니다.", "info", {
+      label: "실행 취소",
+      run: async () => {
+        try {
+          const response = await fetch(endpoint, {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token }),
+          });
+          if (!response.ok) throw new Error();
+          forget();
+          router.refresh();
+        } catch {
+          toast("이어보기 목록을 복원하지 못했습니다.", "error");
+        }
+      },
+    });
   };
 
   return (
-    <section className="continue-section" aria-labelledby="continue-title">
-      <div className="collection-section-head">
-        <div className="section-head-stack">
-          <span className="section-kicker">CONTINUE WATCHING</span>
-          <h2 className="section-title" id="continue-title">
-            <Icon name="clock" size={18} />
-            이어서 보기
-          </h2>
-        </div>
-      </div>
       <div className="continue-shelf">
-        {(edges.previous || edges.next) && ([-1, 1] as const).map(direction => {
+        {!grid && (edges.previous || edges.next) && ([-1, 1] as const).map(direction => {
           const available = direction === 1 ? edges.next : edges.previous;
           return (
             <button key={direction} type="button" className={`icon-btn continue-turn ${direction === 1 ? "is-next" : "is-previous"}`}
-              aria-label={direction === 1 ? "이어서 보기 다음 카드" : "이어서 보기 이전 카드"} aria-controls={listId}
+              aria-label={direction === 1 ? "다음 카드" : "이전 카드"} aria-controls={listId}
               aria-disabled={!available} tabIndex={available ? 0 : -1}
               data-direction={direction === 1 ? "next" : "previous"} onClick={turnPage}>
               <Icon name={direction === 1 ? "chevronRight" : "chevronLeft"} size={20} />
@@ -110,22 +143,23 @@ export default function ContinueWatching({ items }: { items: ContinueItem[] }) {
         <ul
           id={listId}
           ref={listRef}
-          className={`continue-list${dragging ? " is-dragging" : ""}`}
+          className={grid ? styles.grid : `continue-list ${styles.rail}${dragging ? " is-dragging" : ""}`}
           data-fade-left={edges.previous ? "true" : undefined}
           data-fade-right={edges.next ? "true" : undefined}
-          {...handlers}
+          {...(!grid && handlers)}
         >
           {visible.map(item => {
             const thumb = getThumbnailSrc(item.id, item.thumbnailPath);
-            const resumeTime = formatDuration(item.position);
-            const remaining = item.durationSec ? formatDuration(Math.max(0, item.durationSec - item.position)) : "";
+            const position = item.position ?? 0;
+            const resumeTime = mode === "continue" ? formatDuration(position) : "";
+            const remaining = mode === "continue" && item.durationSec ? formatDuration(Math.max(0, item.durationSec - position)) : "";
             const progress = Math.round(Math.max(0, Math.min(1, item.progress ?? 0)) * 100);
             const { song, stage } = featuredMusic(item.title, item.memo);
             const title = displayTitle(item.title);
             const context = song ? [item.person?.name, stage !== title ? stage : ""].filter(Boolean).join(" · ") : "";
             return (
               <li key={item.id} className="continue-card">
-                <Link href={`/play/${item.id}`} className="continue-link">
+                <Link href={`/play/${item.id}${returnTo ? "?" + new URLSearchParams({ return: returnTo }) : ""}`} className="continue-link">
                   <span className="continue-thumb">
                     {thumb ? <Image src={thumb} alt="" fill unoptimized /> : (
                       <span className="thumb-placeholder"><Icon name="film" size={22} strokeWidth={1.5} /></span>
@@ -133,9 +167,9 @@ export default function ContinueWatching({ items }: { items: ContinueItem[] }) {
                     {resumeTime && <span className="continue-resume">
                       <Icon name="play" size={12} /> {resumeTime}부터
                     </span>}
-                    <span className="media-card-progress" aria-hidden="true">
+                    {mode === "continue" && <span className="media-card-progress" aria-hidden="true">
                       <span style={{ width: `${progress}%` }} />
-                    </span>
+                    </span>}
                   </span>
                   <span className="continue-text">
                     <span className="continue-heading" title={title}>
@@ -145,23 +179,23 @@ export default function ContinueWatching({ items }: { items: ContinueItem[] }) {
                     {remaining && <span className="continue-meta">
                       <Icon name="clock" size={13} /> {remaining} 남음
                     </span>}
+                    {mode === "recent" && item.watchDate && <time className="continue-meta" dateTime={item.watchDate}>{item.watchDate}</time>}
                   </span>
                 </Link>
-                <button
+                {mode === "continue" ? <button
                   type="button"
                   className="icon-btn icon-btn-sm continue-remove"
-                  disabled={removals.get(item.id) === "pending"}
-                  onClick={() => remove(item.id)}
+                  disabled={Boolean(removals.get(item.id)?.pending)}
+                  onClick={() => remove(item)}
                   aria-label={`${item.title} 이어보기 목록에서 지우기`}
                   title="목록에서 지우기"
                 >
                   <Icon name="x" size={16} />
-                </button>
+                </button> : item.watchLater !== undefined && <WatchLaterButton mediaId={item.id} initialSaved={item.watchLater} card />}
               </li>
             );
           })}
         </ul>
       </div>
-    </section>
   );
 }

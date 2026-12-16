@@ -35,6 +35,8 @@ type Register = (entry: PlayerEntry, slot: Slot) => () => void;
 interface PlayerContextValue {
   minimize: () => void;
   togglePip: () => boolean;
+  pipActive: boolean;
+  enterFullscreen: () => boolean;
   register: Register;
   updateEntry: (entry: PlayerEntry) => void;
   clear: (mediaIds?: readonly string[]) => ((convertedIds?: readonly string[]) => void) | undefined;
@@ -51,6 +53,11 @@ export function useCurrentPlayback() {
 
 export function usePlayerPip() {
   return useContext(PlayerContext)?.togglePip;
+}
+
+export function usePlayerDisplay() {
+  const player = useContext(PlayerContext);
+  return { pipActive: player?.pipActive ?? false, enterFullscreen: player?.enterFullscreen };
 }
 
 export function useMinimizePlayer() {
@@ -173,15 +180,28 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
     return true;
   }, [minimizedId]);
   const pipAction = useRef<(() => void) | null>(null);
-  const registerPip = useCallback((action: (() => void) | null) => {
+  const [pipActive, setPipActive] = useState(false);
+  const registerPip = useCallback((action: (() => void) | null, active = false) => {
     pipAction.current = action;
+    setPipActive(active);
+  }, []);
+  const fullscreenAction = useRef<(() => void) | null>(null);
+  const registerFullscreen = useCallback((action: (() => void) | null) => {
+    fullscreenAction.current = action;
+  }, []);
+  const enterFullscreen = useCallback(() => {
+    if (!slotRef.current || !fullscreenAction.current) return false;
+    fullscreenAction.current();
+    return true;
   }, []);
   const togglePip = useCallback(() => {
     if (!slotRef.current || !pipAction.current) return false;
     pipAction.current();
     return true;
   }, []);
-  const contextValue = useMemo<PlayerContextValue>(() => ({ register, updateEntry, clear, minimizedId, restoreMini, minimize, togglePip }), [register, updateEntry, clear, minimizedId, restoreMini, minimize, togglePip]);
+  const contextValue = useMemo<PlayerContextValue>(() => ({
+    register, updateEntry, clear, minimizedId, restoreMini, minimize, togglePip, pipActive, enterFullscreen,
+  }), [register, updateEntry, clear, minimizedId, restoreMini, minimize, togglePip, pipActive, enterFullscreen]);
   const updatePlayback = useCallback((id: string, playing: boolean, listQuery?: string) => {
     activeId.current = id;
     setPlayback({ id, playing, listQuery });
@@ -292,11 +312,11 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
     <PlaybackContext.Provider value={shown ? playback : null}>{children}</PlaybackContext.Provider>
     {shown && <div ref={host} className={`persistent-player${slot ? "" : " is-mini"}`}>
       {shown.kind === "local"
-        ? <VideoPlayer key={playerKey} {...shown.props} registerPip={registerPip} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
+        ? <VideoPlayer key={playerKey} {...shown.props} registerPip={registerPip} registerFullscreen={registerFullscreen} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
             onMinimize={slot ? minimize : undefined} onRestoreMini={restoreMini}
             hasQueuedNext={hasQueuedNext} takeQueuedNext={takeQueuedNext}
             onMiniLinkTarget={(fromId, item, queue) => playLinkInMini(fromId, item, queue, shown.props.trackProgress)} />
-        : <ExternalMediaPlayer key={playerKey} {...shown.props} registerPip={registerPip} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
+        : <ExternalMediaPlayer key={playerKey} {...shown.props} registerPip={registerPip} registerFullscreen={registerFullscreen} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
             onMinimize={slot ? minimize : undefined} onRestoreMini={restoreMini}
             hasQueuedNext={hasQueuedNext} onQueuedNext={() => {
               const item = takeQueuedNext(shown.props.mediaId);

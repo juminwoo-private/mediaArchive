@@ -3,12 +3,13 @@
 import { useCallback, useState, useMemo, useEffect, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import LoginLink from "@/components/LoginLink";
 import Image from "next/image";
 import MediaCard from "@/components/MediaCard";
 import BlindPackGacha, { type GachaItem } from "@/components/BlindPackGacha";
 import ColorMoodExplorer from "@/components/ColorMoodExplorer";
 import BinderView from "@/components/BinderView";
-import ContinueWatching, { type ContinueItem } from "@/components/ContinueWatching";
+import WatchShelf from "@/components/WatchShelf";
 import PersonStories, { type PersonStory } from "@/components/PersonStories";
 import PersonThumbnail from "@/components/PersonThumbnail";
 import HomeHero from "@/components/HomeHero";
@@ -25,7 +26,7 @@ import type { MindmapMediaItem } from "@/lib/mindmap-layout";
 import { useSession } from "@/app/providers";
 import { useNewSince } from "@/lib/use-new-since";
 import type { HomeFeed } from "@/lib/home-feed";
-import { BINDER_PAGE_SIZE, DEFAULT_SORT, SORT_OPTIONS, RESOLUTION_FILTERS, SOURCE_FILTERS, WATCH_STATES, filterAndSortMedia, findMatchedMarker, parseLibraryFilter, parseSearchQuery, toLibraryQuery, type LibraryFilter, type ResolutionFilter, type SceneMarker, type SortValue, type SourceFilter, type WatchState } from "@/lib/media-filter";
+import { BINDER_PAGE_SIZE, DEFAULT_SORT, SORT_OPTIONS, RESOLUTION_FILTERS, SOURCE_FILTERS, WATCH_STATES, filterAndSortMedia, findMatchedMarker, parseLibraryFilter, toLibraryQuery, type LibraryFilter, type ResolutionFilter, type SceneMarker, type SortValue, type SourceFilter, type WatchState } from "@/lib/media-filter";
 import { useSavedFilters } from "@/lib/saved-filters";
 import { GRID_SIZES, PAGE_SIZES, VIEW_MODES, useLibraryView, type LibraryView } from "@/lib/library-view";
 import { getThumbnailSrc, personImageSrc } from "@/lib/media-url";
@@ -34,6 +35,7 @@ import HomeMemories from "@/components/HomeMemories";
 import type { HomeMemory } from "@/lib/home-memory";
 import { DEFAULT_HOME_PREFERENCES, type HomePreferences, type HomeSection } from "@/lib/home-preferences";
 import { useMediaAvailability, type UnavailableMedia } from "@/lib/use-media-availability";
+import { libraryPagingQuery } from "@/lib/library-navigation";
 import homeStyles from "./HomeArchive.module.css";
 
 const VISIBLE_FILTER_CHIPS = 8;
@@ -156,6 +158,7 @@ interface MediaItem {
   width?: number | null;
   height?: number | null;
   isFavorite?: boolean;
+  watchLater?: boolean;
   progress?: number;
   watchState?: WatchState;
   userId?: string | null;
@@ -220,7 +223,7 @@ function FilterRow({ label, icon, items, selected, onSelect, expanded = false, o
 
 interface MediaGridProps {
   browseArchive?: boolean;
-  recentlyWatched?: MediaItem[];
+  watchShelf?: React.ComponentProps<typeof WatchShelf> | null;
   homePreferences?: HomePreferences;
   homeMemories?: HomeMemory[];
   featuredPeriod?: string | null;
@@ -237,8 +240,6 @@ interface MediaGridProps {
   feedMedia?: MediaItem[];
   mode?: "discover" | "library";
   initialMedia: MediaItem[];
-  /** 로그인 사용자가 보다 만 영상 (최근 순) */
-  continueWatching: ContinueItem[];
   /** 서버에서 고른 오늘의 추천 + 가로 줄 (영상 id) */
   feed: HomeFeed;
   /** 주소(쿼리스트링)에서 읽은 초기 검색·필터·정렬 */
@@ -246,7 +247,7 @@ interface MediaGridProps {
   initialPage: number;
 }
 
-export default function MediaGrid({ initialMedia, continueWatching, recentlyWatched = [], browseArchive = false, feed, initialFilter, initialPage, mode = "discover", serverPaging, facets, feedMedia, stageOptions = [], comparisons = [], openComparison = false, initialComparison, encoreTicket, stageSpread, gachaPool = [], lookbookTeaser = null, homePreferences = DEFAULT_HOME_PREFERENCES, homeMemories = [], featuredPeriod }: MediaGridProps) {
+export default function MediaGrid({ initialMedia, watchShelf, browseArchive = false, feed, initialFilter, initialPage, mode = "discover", serverPaging, facets, feedMedia, stageOptions = [], comparisons = [], openComparison = false, initialComparison, encoreTicket, stageSpread, gachaPool = [], lookbookTeaser = null, homePreferences = DEFAULT_HOME_PREFERENCES, homeMemories = [], featuredPeriod }: MediaGridProps) {
   const router = useRouter();
   const [navigating, startTransition] = useTransition();
   const feedSource = feedMedia ?? initialMedia;
@@ -298,7 +299,7 @@ export default function MediaGrid({ initialMedia, continueWatching, recentlyWatc
   const pageSize = binder ? BINDER_PAGE_SIZE : serverPageSize ?? view.pageSize;
   const activeDensity = DENSITY_PRESETS.find(preset => preset.view.mode === viewMode && preset.view.pageSize === pageSize &&
     (!("size" in preset.view) || preset.view.size === view.size))?.id ?? "";
-  const serverQuery = toLibraryQuery(initialFilter, { ...(initialPage > 1 ? { page: String(initialPage) } : {}), ...(serverPaging && serverPaging.pageSize !== 24 ? { size: String(serverPaging.pageSize) } : {}) });
+  const serverQuery = toLibraryQuery(initialFilter, libraryPagingQuery(initialPage, serverPaging?.pageSize));
   const [lastServerQuery, setLastServerQuery] = useState(serverQuery);
   const [requestedQueries, setRequestedQueries] = useState<string[]>([]);
 
@@ -410,20 +411,22 @@ export default function MediaGrid({ initialMedia, continueWatching, recentlyWatc
     [sortedMedia, newSince],
   );
   // 검색어가 구간·챕터 이름과 맞으면 결과에 그 장면을 함께 보여 준다
-  const searchTerms = useMemo(() => parseSearchQuery(filter.q), [filter.q]);
-  const matchedMarker = (media: { markers?: SceneMarker[] }) => findMatchedMarker(media.markers, searchTerms);
+  const matchedMarker = (media: { markers?: SceneMarker[] }) => findMatchedMarker(media.markers, filter.q);
 
   const totalPages = Math.max(1, Math.ceil((serverPaging?.total ?? sortedMedia.length) / pageSize));
   const currentPage = Math.min(page, totalPages);
 
   // 재생 화면으로 넘기는 목록 조건 (이전/다음 영상, "목록으로" 복귀에 사용)
   const filterQuery = toLibraryQuery(filter);
-  const listQuery = toLibraryQuery(filter, mode === "library" ? { from: "library" } : {});
+  const listQuery = toLibraryQuery(filter, {
+    ...(mode === "library" ? { from: "library" } : {}),
+    ...libraryPagingQuery(currentPage, pageSize),
+  });
 
   const isServerPaged = Boolean(serverPaging);
   // 현재 조건을 주소에 반영해 뒤로 가기·새로고침 시에도 유지 (히스토리는 쌓지 않음)
   useEffect(() => {
-    const query = toLibraryQuery(filter, { ...(currentPage > 1 ? { page: String(currentPage) } : {}), ...(pageSize !== 24 ? { size: String(pageSize) } : {}) });
+    const query = toLibraryQuery(filter, libraryPagingQuery(currentPage, pageSize));
     const stage = new URLSearchParams(window.location.search).get("stage");
     if (mode === "discover" && stage && stage === feed.featuredId && !query) return;
     const url = window.location.pathname + query;
@@ -566,7 +569,7 @@ export default function MediaGrid({ initialMedia, continueWatching, recentlyWatc
   const showFeed = mode === "discover" && !isEmptyLibrary && !isFiltered && sortBy === DEFAULT_SORT && currentPage === 1 && !selectMode;
   const sectionIsVisible = (id: HomeSection) => (id === "hero" && Boolean(initialComparison)) || !homePreferences.hidden.includes(id);
   const mediaToCheck = showFeed
-    ? rows.filter(row => sectionIsVisible(row.kind)).flatMap(row => row.items.slice(0, homePreferences.count)).concat(recentlyWatched)
+    ? rows.filter(row => sectionIsVisible(row.kind)).flatMap(row => row.items.slice(0, homePreferences.count))
     : viewMode === "table" || mindmapMode ? [] : paged;
   const availability = useMediaAvailability(mediaToCheck.filter(item => !item.isExternal).map(item => item.id), session ? `${session.id}:${Boolean(session.secretMode)}` : undefined);
   const withAvailability = (media: MediaItem) => availability[media.id] ? { ...media, ...availability[media.id] } : media;
@@ -641,13 +644,7 @@ export default function MediaGrid({ initialMedia, continueWatching, recentlyWatc
         {encoreTicket}
       </div>
     ),
-    continue: (continueWatching.length > 0 || recentlyWatched.length > 0) && (
-      <div id="continue-watching">
-        {continueWatching.length
-          ? <ContinueWatching items={continueWatching.slice(0, homePreferences.count)} />
-          : <MediaRow compact kind="recent" title="최근 본 영상" items={recentlyWatched.map(withAvailability)} />}
-      </div>
-    ),
+    continue: session && watchShelf && <WatchShelf key={`${session.id}:${Boolean(session.secretMode)}`} {...watchShelf} />,
     memories: homeMemories.length > 0 && <HomeMemories items={homeMemories.slice(0, homePreferences.count)} />,
     curation: (
       <section className="mz-curation-section" id="archive-curation" aria-labelledby="archive-curation-title">
@@ -723,9 +720,7 @@ export default function MediaGrid({ initialMedia, continueWatching, recentlyWatc
 
   const visibleSections = homePreferences.order.filter(id => sectionIsVisible(id) && homeSections[id]);
   const shortcuts: Partial<Record<HomeSection, [href: string, label: string, short: string]>> = {
-    continue: continueWatching.length
-      ? ["#continue-watching", "이어서 보기", "이어보기"]
-      : ["#continue-watching", "최근 본 영상", "최근 본"],
+    continue: ["#continue-watching", "나의 시청", "나의 시청"],
     latest: ["#new-videos", "새 영상", "새 영상"],
     people: ["#browse-people", "인물별 보기", "인물"],
     curation: ["#archive-curation", "오늘의 놀이", "놀이"],
@@ -762,6 +757,7 @@ export default function MediaGrid({ initialMedia, continueWatching, recentlyWatc
             className="input-field"
             placeholder={showFeed ? "영상·인물 검색" : "제목, 인물, 태그, 메모 검색"}
             aria-label="미디어 검색"
+            title="검색 예시 · ㅇㅇㄹ · 아일릿 4K · 지난주 · 안본 잇지"
             aria-describedby={search.trim() ? "library-search-hint" : undefined}
             value={search}
             onChange={e => handleSearch(e.target.value)}
@@ -1088,7 +1084,7 @@ export default function MediaGrid({ initialMedia, continueWatching, recentlyWatc
             <aside className="discovery-save-note">
               <Icon name="heart" size={20} />
               <div><h2>좋아하는 순간을 다시 만나는 방법.</h2><p>로그인하면 즐겨찾기와 재생목록에 담고, 보던 영상도 이어볼 수 있어요.</p></div>
-              <Link href="/login" className="btn btn-primary">로그인하고 저장하기</Link>
+              <LoginLink className="btn btn-primary">로그인하고 저장하기</LoginLink>
             </aside>
           )}
         </>
@@ -1186,10 +1182,10 @@ export default function MediaGrid({ initialMedia, continueWatching, recentlyWatc
                 <Link href="/" className="btn btn-secondary">추천 영상 둘러보기</Link>
               </>
             ) : session === null ? (
-              <Link href="/login" className="btn btn-primary btn-lg">
+              <LoginLink className="btn btn-primary btn-lg">
                 <Icon name="logIn" size={18} />
                 로그인하고 시작하기
-              </Link>
+              </LoginLink>
             ) : (
               <Link href="/add" className="btn btn-primary btn-lg">
                 <Icon name="plus" size={18} strokeWidth={2.5} />

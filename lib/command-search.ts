@@ -1,8 +1,10 @@
 import type { Prisma } from "@prisma/client";
 import type { SessionUser } from "@/lib/api-auth";
 import type { CommandResult } from "@/lib/command-search-shared";
-import { matchesSceneLabel } from "@/lib/highlight";
-import { hasHangul, romanMatchKey } from "@/lib/korean-romanize";
+import { compileMediaSearch, matchesSearchClauses } from "@/lib/korean-search";
+import { libraryWhere } from "@/lib/library-query";
+import { refreshLibrarySearch } from "@/lib/library-search";
+import { EMPTY_FILTER } from "@/lib/media-filter";
 import { getThumbnailSrc, personImageSrc } from "@/lib/media-url";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { prisma } from "@/lib/prisma";
@@ -21,28 +23,20 @@ function preview(media?: { id: string; thumbnailPath: string | null; type: strin
     (media.type === "IMAGE" ? `/api/stream?${new URLSearchParams({ id: media.id })}` : null);
 }
 
-function matches(label: string, query: string) {
-  if (matchesSceneLabel(label, query)) return true;
-  const foldedQuery = romanMatchKey(query);
-  return Boolean(/^[a-z][a-z0-9 .'-]*$/i.test(query) && foldedQuery && hasHangul(label) &&
-    romanMatchKey(label).includes(foldedQuery));
-}
-
-function mergeMatches<T extends { id: string }>(direct: T[], fallback: T[], match: (row: T) => boolean) {
-  const unique = new Map([...direct, ...fallback.filter(match)].map(row => [row.id, row]));
-  return [...unique.values()].slice(0, GROUP_LIMIT);
-}
-
 export async function searchCommands(query: string, user: SessionUser | null): Promise<CommandResult[]> {
   const visible = visibleMediaWhere(user);
   const tagOnly = query.startsWith("#");
   const rawTerm = query.replace(/^#\s*/, "").normalize("NFC").trim();
   const term = rawTerm.toLowerCase();
   if (!term) return [];
+  const search = compileMediaSearch(rawTerm, { naturalFilters: !tagOnly });
+  const { clauses } = search;
+  const hasFacets = Boolean(search.res || search.watched || search.created);
   const upperTerm = rawTerm.toUpperCase();
   const nonAsciiCase = /[^\u0000-\u007f]/.test(rawTerm) && upperTerm !== term;
+  const simple = !/[-"|]|\s/.test(term) && clauses.length === 1 && clauses[0].any[0]?.text === term;
   const nameFilter = { contains: term } satisfies Prisma.StringFilter;
-  const useFallback = nonAsciiCase || /^[ㄱ-ㅎ\u1100-\u1112\s]+$/u.test(term) || /^[a-z][a-z0-9 .'-]*$/i.test(term);
+  const matches = (label: string) => matchesSearchClauses([label], clauses);
 
   async function people(): Promise<CommandResult[]> {
     const visiblePeople = { medias: { some: visible } };
@@ -55,9 +49,9 @@ export async function searchCommands(query: string, user: SessionUser | null): P
     const whereDirect = nonAsciiCase
       ? { ...visiblePeople, OR: [{ name: { contains: term } }, { name: { contains: rawTerm } }, { name: { contains: upperTerm } }] }
       : { ...visiblePeople, name: nameFilter };
-    const direct = await prisma.person.findMany({ ...options, where: whereDirect, take: GROUP_LIMIT });
+    const direct = simple ? (await prisma.person.findMany({ ...options, where: whereDirect, take: GROUP_LIMIT })).filter(row => matches(row.name)) : [];
     let extra: typeof direct = [];
-    if (useFallback && direct.length < GROUP_LIMIT) {
+    if (direct.length < GROUP_LIMIT) {
       const directIds = new Set(direct.map(row => row.id));
       const candidates = await prisma.person.findMany({
         select: { id: true, name: true },
@@ -66,7 +60,7 @@ export async function searchCommands(query: string, user: SessionUser | null): P
         take: FALLBACK_LIMIT,
       });
       const hitIds = candidates
-        .filter(row => !directIds.has(row.id) && matches(row.name, term))
+        .filter(row => !directIds.has(row.id) && matches(row.name))
         .slice(0, GROUP_LIMIT - direct.length)
         .map(row => row.id);
       if (hitIds.length) {
@@ -83,27 +77,11 @@ export async function searchCommands(query: string, user: SessionUser | null): P
       select: { ...previewFields, title: true, person: { select: { name: true } } },
       orderBy: newest,
     } satisfies Prisma.MediaFindManyArgs;
-    const whereDirect = nonAsciiCase
-      ? {
-          AND: [
-            visible,
-            {
-              OR: [
-                { title: { contains: term } },
-                { title: { contains: rawTerm } },
-                { title: { contains: upperTerm } },
-                { person: { name: { contains: term } } },
-                { person: { name: { contains: rawTerm } } },
-                { person: { name: { contains: upperTerm } } },
-              ],
-            },
-          ],
-        }
-      : { AND: [visible, { OR: [{ title: nameFilter }, { person: { name: nameFilter } }] }] };
-    const direct = await prisma.media.findMany({ ...options, where: whereDirect, take: GROUP_LIMIT });
-    const fallback = useFallback && direct.length < GROUP_LIMIT ?
-      await prisma.media.findMany({ ...options, where: visible, take: FALLBACK_LIMIT }) : [];
-    return mergeMatches(direct, fallback, row => matches(row.title, term) || matches(row.person?.name ?? "", term)).map(row => ({
+    if (search.clauses.length) await refreshLibrarySearch();
+    const rows = await prisma.media.findMany({
+      ...options, where: libraryWhere({ ...EMPTY_FILTER, q: rawTerm }, user), take: GROUP_LIMIT,
+    });
+    return rows.map(row => ({
       kind: "media", label: row.title, href: `/play/${row.id}`, image: preview(row), detail: row.person?.name ?? (row.type === "IMAGE" ? "사진" : "영상"),
     }));
   }
@@ -119,9 +97,9 @@ export async function searchCommands(query: string, user: SessionUser | null): P
     const whereDirect = nonAsciiCase
       ? { userId, OR: [{ name: { contains: term } }, { name: { contains: rawTerm } }] }
       : { userId, name: nameFilter };
-    const direct = await prisma.playlist.findMany({ ...options, where: whereDirect, take: GROUP_LIMIT });
+    const direct = simple ? (await prisma.playlist.findMany({ ...options, where: whereDirect, take: GROUP_LIMIT })).filter(row => matches(row.name)) : [];
     let extra: typeof direct = [];
-    if (useFallback && direct.length < GROUP_LIMIT) {
+    if (direct.length < GROUP_LIMIT) {
       const directIds = new Set(direct.map(row => row.id));
       const candidates = await prisma.playlist.findMany({
         select: { id: true, name: true },
@@ -130,7 +108,7 @@ export async function searchCommands(query: string, user: SessionUser | null): P
         take: FALLBACK_LIMIT,
       });
       const hitIds = candidates
-        .filter(row => !directIds.has(row.id) && matches(row.name, term))
+        .filter(row => !directIds.has(row.id) && matches(row.name))
         .slice(0, GROUP_LIMIT - direct.length)
         .map(row => row.id);
       if (hitIds.length) {
@@ -154,9 +132,9 @@ export async function searchCommands(query: string, user: SessionUser | null): P
     const whereDirect = nonAsciiCase
       ? { ...visibleTags, OR: [{ name: { contains: term } }, { name: { contains: rawTerm } }] }
       : { ...visibleTags, name: nameFilter };
-    const direct = await prisma.tag.findMany({ ...options, where: whereDirect, take: GROUP_LIMIT });
+    const direct = simple ? (await prisma.tag.findMany({ ...options, where: whereDirect, take: GROUP_LIMIT })).filter(row => matches(row.name)) : [];
     let extra: typeof direct = [];
-    if (useFallback && direct.length < GROUP_LIMIT) {
+    if (direct.length < GROUP_LIMIT) {
       const directIds = new Set(direct.map(row => row.id));
       const candidates = await prisma.tag.findMany({
         select: { id: true, name: true },
@@ -165,7 +143,7 @@ export async function searchCommands(query: string, user: SessionUser | null): P
         take: FALLBACK_LIMIT,
       });
       const hitIds = candidates
-        .filter(row => !directIds.has(row.id) && matches(row.name, term))
+        .filter(row => !directIds.has(row.id) && matches(row.name))
         .slice(0, GROUP_LIMIT - direct.length)
         .map(row => row.id);
       if (hitIds.length) {
@@ -177,7 +155,9 @@ export async function searchCommands(query: string, user: SessionUser | null): P
     }));
   }
 
-  if (tagOnly) return tags();
+  if (!clauses.length && !hasFacets) return [];
+  if (tagOnly) return clauses.length ? tags() : [];
+  if (hasFacets) return media();
   const groups = await Promise.all([people(), media(), user ? playlists(user.id) : [], tags()]);
   return groups.flat();
 }

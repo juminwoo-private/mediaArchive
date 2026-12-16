@@ -49,7 +49,7 @@ function elements(tree, predicate) {
   return [...(predicate(tree) ? [tree] : []), ...elements(tree.props.children, predicate)];
 }
 
-test("이어보기 삭제 응답 전에는 카드를 유지하고 실패하면 그 자리에서 다시 시도한다", async t => {
+test("이어보기 숨김 응답 전에는 카드를 유지하고 실행 취소로 목록을 복원한다", async t => {
   const hooks = componentHooks();
   const refresh = t.mock.fn();
   const toast = t.mock.fn();
@@ -57,6 +57,8 @@ test("이어보기 삭제 응답 전에는 카드를 유지하고 실패하면 �
     react: hooks.react,
     "next/navigation": { useRouter: () => ({ refresh }) },
     "@/components/Toast": { useToast: () => toast },
+    "@/components/WatchLaterButton": { default: () => null, __esModule: true },
+    "./WatchShelf.module.css": {},
   })("components/ContinueWatching").default;
   const items = ["a", "b"].map(id => ({ id, title: id, position: 15 }));
   const controls = () => elements(hooks.render(ContinueWatching, { items }),
@@ -66,7 +68,7 @@ test("이어보기 삭제 응답 전에는 카드를 유지하고 실패하면 �
 
   const first = controls()[0].onClick();
   assert.deepEqual(controls().map(b => b.disabled), [true, false]);
-  assert.deepEqual(request.mock.calls[0].arguments, ["/api/progress/a", { method: "DELETE" }]);
+  assert.deepEqual(request.mock.calls[0].arguments, ["/api/progress/a/shelf", { method: "PUT" }]);
   finish({ ok: false });
   await first;
   assert.deepEqual(controls().map(b => b.disabled), [false, false]);
@@ -74,10 +76,20 @@ test("이어보기 삭제 응답 전에는 카드를 유지하고 실패하면 �
   assert.equal(refresh.mock.callCount(), 0);
 
   const retry = controls()[0].onClick();
-  finish({ ok: true });
+  finish({ ok: true, json: async () => ({ token: "hide-a" }) });
   await retry;
   assert.deepEqual(controls().map(b => b["aria-label"]), ["b 이어보기 목록에서 지우기"]);
   assert.equal(refresh.mock.callCount(), 1);
+  const undo = toast.mock.calls[1].arguments[2];
+  assert.equal(undo.label, "실행 취소");
+  const restoring = undo.run();
+  assert.deepEqual(request.mock.calls[2].arguments, ["/api/progress/a/shelf", {
+    method: "DELETE", headers: { "Content-Type": "application/json" }, body: '{"token":"hide-a"}',
+  }]);
+  finish({ ok: true });
+  await restoring;
+  assert.deepEqual(controls().map(b => b["aria-label"]), ["a 이어보기 목록에서 지우기", "b 이어보기 목록에서 지우기"]);
+  assert.equal(refresh.mock.callCount(), 2);
 });
 
 test("음악 파일의 화면 속 화면에서 같은 창으로 이전·다음 곡을 넘긴다", async t => {
@@ -111,6 +123,7 @@ test("음악 파일의 화면 속 화면에서 같은 창으로 이전·다음 �
   const Player = modules({
     react: hooks.react,
     "./local-compact.css": {},
+    "./PlaybackRecovery.module.css": {},
     "@/components/PlaybackTabs": { __esModule: true, default: noop },
     "react-dom": { createPortal: (content, layer) => React.createElement("div", { layer }, content) },
     "next/navigation": { useRouter: () => ({ push: href => navigations.push(href) }) },
@@ -175,6 +188,7 @@ test("모바일 로컬 플레이어는 한 줄의 재생 버튼과 접히는 설
         getSnapshot.name === "isCompactPlayer" ? compact : getServerSnapshot(),
     },
     "./local-compact.css": {},
+    "./PlaybackRecovery.module.css": {},
     "next/navigation": { useRouter: () => ({ push() {} }) },
     "@/components/PlaybackTabs": { __esModule: true, default: PlaybackTabs },
     "@/components/useAutoSubtitles": { useAutoSubtitles: () => ({ cueCount: 0 }) },
@@ -352,7 +366,7 @@ test("로그인 및 시크릿 모드에서 작업 센터와 검색의 키가 겹
   const Nav = modules({
     react: hooks.react,
     "@/app/providers": { useSession: () => session },
-    "next/navigation": { usePathname: () => "/library", useRouter: () => ({}) },
+    "next/navigation": { usePathname: () => "/library", useSearchParams: () => new URLSearchParams(), useRouter: () => ({}) },
     "@/components/Toast": { useToast: () => () => {} },
     "@/lib/use-downloads": { useDownloads: () => ({ active: 0 }) },
     "@/components/MobileShortcuts": { useMobileShortcuts: () => ({ tabs: [] }) },
@@ -364,7 +378,9 @@ test("로그인 및 시크릿 모드에서 작업 센터와 검색의 키가 겹
     "@/components/CommandPalette": () => null,
   })("components/Nav.tsx").default;
   function keys() {
-    const bar = elements(hooks.render(Nav), el => el.props.className === "nav-quick-tools")[0];
+    const boundNav = hooks.render(Nav).props.children.type();
+    const tree = hooks.render(boundNav.type, boundNav.props);
+    const bar = elements(tree, el => el.props.className === "nav-quick-tools")[0];
     const result = bar.props.children.filter(el => el?.key != null).map(el => el.key);
     assert.equal(result.length, 2);
     assert.equal(new Set(result).size, 2);
@@ -430,4 +446,77 @@ test("재생 탭을 바꾸면 설정이 닫히고 새 영상은 다음 영상부
   props.hasScenes = false;
   assert.equal(render().props["data-panel"], "next");
   assert.equal(elements(render(), el => el.props.children === "가사·장면").length, 0);
+});
+test("저장소가 다시 연결되면 미니 플레이어에서 이전 위치와 재생 상태를 복원한다", async t => {
+  const hooks = componentHooks();
+  const noop = () => null;
+  const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  for (const [name, value] of Object.entries({ document: page, window: new EventTarget() })) {
+    const previous = Object.getOwnPropertyDescriptor(global, name);
+    Object.defineProperty(global, name, { configurable: true, value });
+    t.after(() => { if (previous) Object.defineProperty(global, name, previous); else delete global[name]; });
+  }
+  const recovery = modules({ "./PlaybackRecovery.module.css": {} })("components/PlaybackRecovery.tsx");
+  const Player = modules({
+    react: hooks.react,
+    "./local-compact.css": {},
+    "@/components/PlaybackRecovery": {
+      __esModule: true,
+      ...recovery,
+      probePlaybackRecovery: (probe, signal, onRetry) => recovery.probePlaybackRecovery(probe, signal, onRetry, async () => {}),
+    },
+    "next/navigation": { useRouter: () => ({ push() {} }) },
+    "@/components/PlaybackTabs": { __esModule: true, default: noop },
+    "@/components/useMiniPlayerAccent": { useMiniPlayerAccent: noop },
+    "@/components/useAutoSubtitles": { useAutoSubtitles: () => ({ cueCount: 0 }) },
+    "@/components/ReactionBar": { ReactionBar: noop, ReactionOverlay: noop, useMediaReactions: () => ({ floating: [], buckets: [] }) },
+    ...Object.fromEntries(["Icon", "LyricsPanel", "MiniPlayerLyrics", "SegmentMarkers", "SceneBar", "ChapterList", "OutfitPanel", "TranscriptPanel", "ShareSceneButton", "FourCutExporter"].map(name => [`@/components/${name}`, noop])),
+  })("components/VideoPlayer.tsx").default;
+  let probes = 0;
+  t.mock.method(global, "fetch", async url => {
+    assert.equal(url, "/api/media/nas/availability");
+    const status = ++probes % 2 ? "unavailable" : "available";
+    return { ok: true, json: async () => ({ status, canReconnect: false }) };
+  });
+  let notifyLoaded;
+  const video = Object.assign(new EventTarget(), {
+    ownerDocument: page, duration: 120, currentTime: 0, readyState: 1, paused: true, error: null,
+    setAttribute() {},
+    async play() { this.paused = false; },
+    pause() { this.paused = true; },
+    load() {
+      this.currentTime = 0;
+      this.readyState = 0;
+      this.paused = true;
+      this.error = null;
+      notifyLoaded();
+    },
+  });
+  const render = () => {
+    const tree = hooks.render(Player, { mediaId: "nas", src: "/api/stream?id=nas&type=video", isLocalVideo: false, mini: true });
+    const props = elements(tree, el => el.type === "video")[0].props;
+    props.ref.current = video;
+    return props;
+  };
+
+  render();
+  hooks.commit();
+  render().onLoadedMetadata();
+  for (const playing of [true, false]) {
+    video.currentTime = 42;
+    video.paused = !playing;
+    const player = render();
+    if (playing) player.onPlay();
+    else player.onPause();
+    const restored = new Promise(resolve => { notifyLoaded = resolve; });
+    video.error = { code: 2 };
+    video.paused = true;
+    player.onError();
+    await restored;
+    video.readyState = 1;
+    render().onLoadedMetadata();
+    assert.equal(video.currentTime, 42);
+    assert.equal(video.paused, !playing);
+  }
+  assert.equal(probes, 4);
 });

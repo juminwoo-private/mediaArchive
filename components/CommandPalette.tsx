@@ -11,7 +11,7 @@ interface Command {
   label: string;
   href: string;
   icon: IconName;
-  account?: boolean;
+  access?: "user" | "admin";
   detail?: string;
   image?: string | null;
   kind?: CommandResultKind;
@@ -19,17 +19,21 @@ interface Command {
 }
 
 const PAGES: Command[] = [
+  { label: "홈", href: "/", icon: "home" },
   { label: "보관함", href: "/library", icon: "photoCards" },
   { label: "쇼츠", href: "/shorts", icon: "verticalVideo" },
   { label: "무대 룩북", href: "/lookbook", icon: "image" },
   { label: "15초 무대 VS", href: "/versus", icon: "zap" },
-  { label: "재생목록", href: "/playlists", icon: "listVideo", account: true },
+  { label: "재생목록", href: "/playlists", icon: "listVideo", access: "user" },
   { label: "AI 큐레이터", href: "/assistant", icon: "sparkles" },
   { label: "영상 탐색", href: "/discover", icon: "search" },
-  { label: "보관함 연대기", href: "/discover/timeline", icon: "calendar", account: true },
-  { label: "인기곡 연대기", href: "/discover/charts", icon: "disc", account: true },
-  { label: "나의 리포트", href: "/stats", icon: "barChart", account: true },
-  { label: "영상 추가", href: "/add", icon: "plus", account: true },
+  { label: "보관함 탐색", href: "/discover/archive", icon: "photoCards" },
+  { label: "보관함 연대기", href: "/discover/timeline", icon: "calendar", access: "user" },
+  { label: "인기곡 연대기", href: "/discover/charts", icon: "disc", access: "user" },
+  { label: "나의 리포트", href: "/stats", icon: "barChart", access: "user" },
+  { label: "다운로드", href: "/downloads", icon: "download", access: "user" },
+  { label: "분류 관리", href: "/manage", icon: "tag", access: "admin" },
+  { label: "영상 추가", href: "/add", icon: "plus", access: "user" },
   { label: "설정", href: "/settings", icon: "settings" },
 ];
 const OPEN_MODAL = 'dialog[open]:modal, [role="dialog"][aria-modal="true"]';
@@ -41,7 +45,7 @@ const RESULT_TYPES: Record<CommandResultKind, { icon: IconName; label: string }>
   tag: { icon: "tag", label: "태그" },
 };
 
-export default function CommandPalette({ loggedIn, secretMode }: { loggedIn: boolean; secretMode: boolean }) {
+export default function CommandPalette({ loggedIn, admin, secretMode }: { loggedIn: boolean; admin: boolean; secretMode: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
   const onSharedVideo = pathname?.startsWith("/v/") ?? false;
@@ -59,7 +63,8 @@ export default function CommandPalette({ loggedIn, secretMode }: { loggedIn: boo
   const lowerText = text.toLowerCase();
   const currentSearch = !composing && search?.query === text ? search : null;
   const live: Command[] = currentSearch?.results.map(result => ({ ...result, icon: RESULT_TYPES[result.kind].icon })) ?? [];
-  const matchedPages = PAGES.filter(page => (!page.account || loggedIn) && page.label.toLowerCase().includes(lowerText));
+  const matchedPages = PAGES.filter(page => (!page.access || (loggedIn && (page.access !== "admin" || admin))) && page.label.toLowerCase().includes(lowerText));
+  const matchCount = live.length + matchedPages.length;
   const results: Command[] = text ? [
     ...live,
     ...matchedPages,
@@ -180,7 +185,7 @@ export default function CommandPalette({ loggedIn, secretMode }: { loggedIn: boo
               <button className="icon-btn" type="button" onClick={() => dialog.current?.close()} aria-label="빠른 검색 닫기"><Icon name="x" size={18} /></button>
             </div>
             <p className="command-status" role="status">
-              {searchable && (!currentSearch ? "검색 중…" : currentSearch.failed ? "빠른 검색을 불러오지 못했습니다." : !live.length ? "일치하는 항목이 없습니다." : `${live.length}개 항목`)}
+              {searchable && (!currentSearch ? "검색 중…" : currentSearch.failed ? "빠른 검색을 불러오지 못했습니다." : !matchCount ? "일치하는 항목이 없습니다." : `${matchCount}개 항목`)}
             </p>
             <ul className="command-results" id="command-results" role="listbox" aria-label="검색 및 이동">
               {results.map((command, index) => (

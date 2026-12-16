@@ -67,8 +67,10 @@ test("영상 유형은 기존 규칙에서 전체이며 짧은 일반 영상과 
   assert.equal(calls.length,0);
   const shorts = await filterCollectionFormat(items,"shorts");
   assert.deepEqual(shorts.map(item=>item.id),["aaaaaaaaaaa"]);
-  const regular = await filterCollectionFormat(items,"video");
+  const exclusions = [];
+  const regular = await filterCollectionFormat(items,"video",exclusions);
   assert.deepEqual(regular.map(item=>item.id),["bbbbbbbbbbb","ccccccccccc"]);
+  assert.deepEqual(exclusions.map(entry => [entry.reason,entry.video.id]), [["shorts","aaaaaaaaaaa"],["unknownFormat","ddddddddddd"]]);
   assert.equal(calls.length,6);
   assert.ok(calls.every(call => call.options.method === "HEAD" && call.options.redirect === "manual"));
 });
@@ -257,8 +259,32 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
   assert.equal(media.filePath,"");
   assert.equal(media.userId,owner.id);
   await db.media.delete({where:{id:media.id}});
-  await post("ignore",{videoId:"ddddddddddd"});
-  await post("approve",{videoId:"fffffffffff"});
+  const firstReport = status.reports[0];
+  assert.equal(firstReport.state, "running");
+  assert.deepEqual(firstReport.exclusions, { date: 1, keyword: 1, duplicate: 1 });
+  const recordLookups = calls.length;
+  user = { role: "USER" };
+  assert.equal((await post("excluded", { reportId: firstReport.id, reason: "keyword" })).status, 403);
+  user = owner;
+  const keyword = await post("excluded", { reportId: firstReport.id, reason: "keyword" }).then(r => r.json());
+  assert.deepEqual(keyword.videos.map(v => v.id), ["ccccccccccc"]);
+  assert.equal(keyword.videos[0].recoverable, true);
+  const isolated = await post("excluded", { personId: created.id, reportId: firstReport.id, reason: "keyword" }).then(r => r.json());
+  assert.deepEqual(isolated.videos, []);
+  const recovered = await post("recoverExcluded", { reportId: firstReport.id, reason: "keyword", videoId: "ccccccccccc" }).then(r => r.json());
+  assert.ok(recovered.pending.some(v => v.id === "ccccccccccc" && v.override));
+  const filteredRows = await post("status", { reviewChannel: keyword.videos[0].channel, reviewReason: "제외 해제 · 재검토" }).then(r => r.json());
+  assert.deepEqual(filteredRows.pending.map(v => v.id), ["ccccccccccc"]);
+  const batch = await post("ignore", { videoIds: ["ddddddddddd", "ccccccccccc", "ccccccccccc", "bbbbbbbbbbb"] }).then(r => r.json());
+  assert.match(batch.notice, /제외 2개.*이미 처리 1개/);
+  assert.equal(batch.waiting, 1);
+  const undone = await post("undoIgnore", { undoToken: batch.undoToken }).then(r => r.json());
+  assert.equal(undone.waiting, 3);
+  await post("ignore", { videoIds: ["ddddddddddd", "ccccccccccc"] });
+  await db.$executeRaw`DELETE FROM PersonCollectionItem WHERE personId=${id} AND videoId='ccccccccccc'`;
+  assert.equal(calls.length, recordLookups);
+  const approved = await post("approve", { videoIds: ["fffffffffff", "bbbbbbbbbbb"] }).then(r => r.json());
+  assert.match(approved.notice, /등록 1개.*이미 처리 1개/);
   await post("approve",{videoId:"fffffffffff"});
   token=undefined;
   fail=true;
@@ -271,6 +297,10 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
   const done=await collect.collectionStatus(id);
   assert.equal(done.progress.pages,2);
   assert.equal(done.progress.scanned,12);
+  assert.equal(done.reports[0].id, firstReport.id);
+  assert.equal(done.reports[0].state, "completed");
+  assert.equal(done.reports[0].scanned, 12);
+  assert.deepEqual(done.reports[0].exclusions, { date: 2, keyword: 2, duplicate: 4, ignored: 1 });
   assert.equal(done.progress.more,false);
   assert.ok(Math.abs(Date.parse(done.nextAt)-Date.parse(done.lastAt)-6*3600_000)<1000);
   assert.equal((await collect.collectionStatus(id)).waiting,0);
@@ -392,7 +422,7 @@ test("수집 권한과 기간 조회, 페이지 재개, 영구 제외 및 승인
   assert.equal(cleared.registered,queue.registered);
   assert.equal((await collect.collectionStatus(created.id)).waiting,1);
   assert.ok(await db.media.findUnique({where:{id:savedStage.id}}));
-  const [excluded]=await db.$queryRaw`SELECT COUNT(*) AS n FROM PersonCollectionItem WHERE personId=${id} AND status='ignored' AND payload=''`;
+  const [excluded]=await db.$queryRaw`SELECT COUNT(*) AS n FROM PersonCollectionItem WHERE personId=${id} AND status='ignored' AND json_extract(payload,'$.undoToken') IS NOT NULL`;
   assert.equal(Number(excluded.n),1);
   assert.equal(cleared.cleared,426);
   const restored=await post("restoreCleared").then(r=>r.json());
@@ -707,14 +737,16 @@ test("시작일과 종료일 기간을 지정해 수집하면 해당 구간만 �
 
   const inRange = video("inrange0001", "아일릿 - It's Me", "2026-05-01T10:00:00.000Z");
   const outOfRange = video("outrange001", "아일릿 - 이후 영상", "2026-07-02T00:00:00.000Z");
-  const byId = new Map([[inRange.id, inRange], [outOfRange.id, outOfRange]]);
+  const channelMatch = video("badchannel1", "아일릿 - 리믹스", "2026-05-01T10:00:00.000Z");
+  channelMatch.snippet.channelTitle = "제외된 채널";
+  const byId = new Map([inRange, outOfRange, channelMatch].map(v => [v.id, v]));
   const searchCalls = [];
   global.fetch = async input => {
     const url = new URL(input);
     if (url.pathname.endsWith("/search")) {
       searchCalls.push(url.searchParams);
       return Response.json({
-        items: [inRange, outOfRange].map(v => ({ id: { videoId: v.id }, snippet: { publishedAt: v.snippet.publishedAt } })),
+        items: [...byId.values()].map(v => ({ id: { videoId: v.id }, snippet: { publishedAt: v.snippet.publishedAt } })),
       });
     }
     assert.ok(url.pathname.endsWith("/videos"));
@@ -730,7 +762,7 @@ test("시작일과 종료일 기간을 지정해 수집하면 해당 구간만 �
   t.mock.method(collect, "startPersonCollection", () => {});
 
   await collect.saveCollection(person.id, owner.id, {
-    enabled: true, query: "아일릿", since: "2026-04-26", until: "2026-06-30", exclude: "", limit: 50, interval: 6, reviewOnly: false,
+    enabled: true, query: "아일릿", since: "2026-04-26", until: "2026-06-30", exclude: "", excludeChannels: "제외된 채널", limit: 50, interval: 6, reviewOnly: false,
   });
 
   assert.equal(await collect.runCollection(person.id, true), true);
@@ -742,6 +774,8 @@ test("시작일과 종료일 기간을 지정해 수집하면 해당 구간만 �
   assert.equal(status.config.enabled, false);
   assert.equal(status.nextAt, null);
   assert.match(status.note, /지정 기간 검색 완료/);
+  assert.deepEqual(status.reports[0].exclusions, { date: 1, channel: 1 });
+  assert.equal((await collect.excludedVideos(person.id, status.reports[0].id, "channel", 0)).videos[0].id, channelMatch.id);
   assert.ok(await db.media.findFirst({ where: { sourceUrl: { contains: inRange.id } } }));
   assert.equal(await db.media.findFirst({ where: { sourceUrl: { contains: outOfRange.id } } }), null);
 });

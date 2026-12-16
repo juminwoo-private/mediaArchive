@@ -6,7 +6,7 @@ import { getYouTubeVideoId } from "@/lib/media-url";
 import { DiscoveryError, durationSeconds, youtubeRequest, type YouTubeVideo } from "./discovery";
 import { DiscoveryQuotaError, discoveryQuota, nextQuotaReset } from "./discovery-quota";
 import {
-  classify, collectionQuery, endOfDay, koreanDay, startOfDay, searchChanged, trackNames, type Candidate, type CollectionConfig, type CollectionStatus, type VideoFormat,
+  classify, excludesChannel, excludesTitle, collectionQuery, endOfDay, koreanDay, startOfDay, searchChanged, trackNames, type Candidate, type CollectionConfig, type CollectionStatus, type Exclusion, type ExclusionReason, type RunReport, type VideoFormat,
 } from "./person-collection-shared";
 import { searchBroadcastChannelWithYtDlp } from "./ytdlp-collection";
 
@@ -16,6 +16,7 @@ type Cursor = {
   windowScanned?: number; boundary?: number;
   ytdlp?: { index: number; total: number };
   filterVersion?: number; rechecked?: boolean;
+  reportId?: string; reportRetry?: boolean;
   pages?: number; scanned?: number; added?: number; countFrom?: number;
 };
 type Rule = {
@@ -50,6 +51,17 @@ async function createTables() {
 ON "PersonCollectionItem"("personId", "status", "actionAt")`;
   await prisma.$executeRaw`CREATE INDEX IF NOT EXISTS "PersonCollectionItem_videoId_status_idx"
 ON "PersonCollectionItem"("videoId", "status")`;
+  await prisma.$executeRaw`CREATE TABLE IF NOT EXISTS "PersonCollectionReport" (
+    "id" TEXT NOT NULL PRIMARY KEY, "personId" TEXT NOT NULL REFERENCES "PersonCollectionRule"("personId") ON DELETE CASCADE ON UPDATE CASCADE,
+    "updatedAt" TEXT NOT NULL, "payload" TEXT NOT NULL
+  )`;
+  await prisma.$executeRaw`CREATE INDEX IF NOT EXISTS "PersonCollectionReport_person_updated"
+    ON "PersonCollectionReport"("personId","updatedAt")`;
+  await prisma.$executeRaw`CREATE TABLE IF NOT EXISTS "PersonCollectionExcluded" (
+    "reportId" TEXT NOT NULL REFERENCES "PersonCollectionReport"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    "reason" TEXT NOT NULL, "videoId" TEXT NOT NULL, "payload" TEXT NOT NULL,
+    PRIMARY KEY ("reportId","reason","videoId")
+  )`;
 }
 function ensureTables() {
   return ready ??= createTables().catch(error => { ready = undefined; throw error; });
@@ -57,14 +69,14 @@ function ensureTables() {
 
 // Legacy workers and restored lists may contain unverified results. Keep them
 // recoverable without counting, approving or deduplicating them as current hits.
-const matchesRule = Prisma.sql`EXISTS (
+const matchesRule = Prisma.sql`(coalesce(json_extract(nullif(payload,''),'$.override'),0)=1 OR EXISTS (
   SELECT 1 FROM PersonCollectionRule r WHERE r.personId=PersonCollectionItem.personId
     AND (coalesce(json_extract(r.config,'$.format'),'all')='all'
-      OR json_extract(payload,'$.format')=json_extract(r.config,'$.format'))
+      OR json_extract(nullif(payload,''),'$.format')=json_extract(r.config,'$.format'))
     AND (json_extract(r.config,'$.stage') IS NULL OR (
-      json_extract(payload,'$.stage') IS NOT NULL
-      AND json_extract(payload,'$.stageFilter')=json_extract(r.config,'$.stage')))
-)`;
+      json_extract(nullif(payload,''),'$.stage') IS NOT NULL
+      AND json_extract(nullif(payload,''),'$.stageFilter')=json_extract(r.config,'$.stage')))
+))`;
 
 export async function collectionOverview() {
   await ensureTables();
@@ -101,12 +113,11 @@ export async function restoreCleared(personId: string) {
     if (!rule) return 0;
     let sinceIso = "";
     let untilIso = "";
-    let excludes: string[] = [];
+    let config: CollectionConfig | undefined;
     try {
-      const parsed = JSON.parse(rule.config) as CollectionConfig;
-      sinceIso = iso(startOfDay(parsed.since));
-      untilIso = parsed.until ? iso(endOfDay(parsed.until)) : "";
-      excludes = parsed.exclude.split(",").map(s => s.normalize("NFC").toLowerCase().trim()).filter(Boolean);
+      config = JSON.parse(rule.config) as CollectionConfig;
+      sinceIso = iso(startOfDay(config.since));
+      untilIso = config.until ? iso(endOfDay(config.until)) : "";
     } catch {
       // 설정 파싱이 불가능하면 기존 규칙 조건만으로 복원
     }
@@ -115,13 +126,12 @@ export async function restoreCleared(personId: string) {
     const validIds = rows
       .filter(row => {
         try {
-          const data = JSON.parse(row.payload) as { publishedAt?: string; title?: string };
+          const data = JSON.parse(row.payload) as Partial<Candidate>;
+          if (data.override) return true;
           if (sinceIso && typeof data.publishedAt === "string" && data.publishedAt < sinceIso) return false;
           if (untilIso && typeof data.publishedAt === "string" && data.publishedAt >= untilIso) return false;
-          if (excludes.length && typeof data.title === "string") {
-            const lowerTitle = data.title.normalize("NFC").toLowerCase();
-            if (excludes.some(word => lowerTitle.includes(word))) return false;
-          }
+          if (config && typeof data.title === "string" && excludesTitle(config, data.title)) return false;
+          if (config && typeof data.channel === "string" && excludesChannel(config, data.channel)) return false;
           return true;
         } catch {
           return false;
@@ -144,6 +154,7 @@ export async function releaseExclusions(personId: string, expected: number) {
     const removed = await tx.$executeRaw`UPDATE PersonCollectionItem SET status='released' WHERE personId=${personId} AND status='ignored'
       AND (SELECT COUNT(*) FROM PersonCollectionItem WHERE personId=${personId} AND status='ignored')=${expected}`;
     if (!removed) return false;
+    await interruptReport(tx, personId, JSON.parse(rule.cursor), "제외 해제로 기준일부터 다시 검색");
     const cursor = JSON.stringify({ from: startOfDay(config.since) });
     const note = config.enabled ? "기준일부터 다시 검색 대기 중" : "일시 정지됨 · 재개 시 기준일부터 다시 검색";
     await tx.$executeRaw`UPDATE PersonCollectionRule SET cursor=${cursor},lease=NULL,leaseUntil=NULL,
@@ -152,20 +163,34 @@ export async function releaseExclusions(personId: string, expected: number) {
   });
 }
 
-export async function collectionStatus(personId: string, reviewQuery = ""): Promise<CollectionStatus> {
+export async function collectionStatus(personId: string, reviewQuery = "", reviewChannel = "", reviewReason = "", reviewPage = 0, reportPage = 0): Promise<CollectionStatus> {
   await ensureTables();
-  const { rule, snapshot, pending, counts } = await prisma.$transaction(async tx => ({
-    rule: (await tx.$queryRaw<Rule[]>`SELECT * FROM PersonCollectionRule WHERE personId=${personId}`)[0],
-    counts: await tx.$queryRaw<{status: string; total: bigint}[]>`
+  const review = Prisma.sql`FROM PersonCollectionItem WHERE personId=${personId} AND status='review' AND ${matchesRule}`;
+  const filtered = Prisma.sql`${review}
+    AND (${reviewQuery}='' OR instr(lower(json_extract(payload,'$.title')),lower(${reviewQuery}))>0
+      OR instr(lower(json_extract(payload,'$.channel')),lower(${reviewQuery}))>0)
+    AND (${reviewChannel}='' OR json_extract(payload,'$.channel')=${reviewChannel})
+    AND (${reviewReason}='' OR json_extract(payload,'$.reason')=${reviewReason})`;
+  const { rule, snapshot, pending, counts, channels, reasons, reports, matches, page, historyPage, reportCount } = await prisma.$transaction(async tx => {
+    const rule = (await tx.$queryRaw<Rule[]>`SELECT * FROM PersonCollectionRule WHERE personId=${personId}`)[0];
+    const counts = await tx.$queryRaw<{status: string; total: bigint}[]>`
       SELECT status, COUNT(*) AS total FROM PersonCollectionItem WHERE personId=${personId}
-        AND (status NOT IN ('review','cleared') OR ${matchesRule}) GROUP BY status`,
-    snapshot: await reviewSnapshot(tx, personId),
-    pending: await tx.$queryRaw<{payload: string}[]>`
-      SELECT payload FROM PersonCollectionItem WHERE personId=${personId} AND status='review' AND ${matchesRule}
-        AND (${reviewQuery}='' OR instr(lower(json_extract(payload,'$.title')),lower(${reviewQuery}))>0
-          OR instr(lower(json_extract(payload,'$.channel')),lower(${reviewQuery}))>0)
-      ORDER BY actionAt DESC,videoId LIMIT 30`,
-  }));
+        AND (status NOT IN ('review','cleared') OR ${matchesRule}) GROUP BY status`;
+    const [{ total }] = await tx.$queryRaw<{ total: bigint }[]>`SELECT COUNT(*) AS total ${filtered}`;
+    const matches = Number(total);
+    const page = Math.min(reviewPage, Math.max(0, Math.ceil(matches / 30) - 1));
+    const [reportTotal] = await tx.$queryRaw<{ total: bigint }[]>`SELECT COUNT(*) AS total FROM PersonCollectionReport WHERE personId=${personId}`;
+    const reportCount = Number(reportTotal.total);
+    const historyPage = Math.min(reportPage, Math.max(0, Math.ceil(reportCount / 30) - 1));
+    return {
+      rule, counts, matches, page, reportCount, historyPage, snapshot: await reviewSnapshot(tx, personId),
+      pending: await tx.$queryRaw<{payload: string}[]>`SELECT payload ${filtered} ORDER BY actionAt DESC,videoId LIMIT 30 OFFSET ${page * 30}`,
+      channels: await tx.$queryRaw<{value: string}[]>`SELECT DISTINCT json_extract(payload,'$.channel') AS value ${review} ORDER BY value`,
+      reasons: await tx.$queryRaw<{value: string}[]>`SELECT DISTINCT json_extract(payload,'$.reason') AS value ${review} ORDER BY value`,
+      reports: await tx.$queryRaw<{payload: string}[]>`SELECT payload FROM PersonCollectionReport WHERE personId=${personId}
+        ORDER BY updatedAt DESC,id LIMIT 30 OFFSET ${historyPage * 30}`,
+    };
+  });
   const cursor: Partial<Cursor> = rule ? JSON.parse(rule.cursor) : {};
   const { used, limit, available } = (await discoveryQuota()).youtube;
   const count = (status: string) => Number(counts.find(row => row.status === status)?.total ?? 0);
@@ -174,11 +199,50 @@ export async function collectionStatus(personId: string, reviewQuery = ""): Prom
     lastAt: rule?.lastAt ?? null, nextAt: rule?.nextAt ?? null,
     running: Boolean(rule?.leaseUntil && rule.leaseUntil > iso()),
     pending: pending.map(row => JSON.parse(row.payload)), ...snapshot,
-    cleared: count("cleared"), ignored: count("ignored"), reviewQuery,
+    cleared: count("cleared"), ignored: count("ignored"), reviewQuery, reviewChannel, reviewReason,
+    reviewPage: page, reviewMatches: matches, channels: channels.map(row => row.value).filter(Boolean),
+    reasons: reasons.map(row => row.value).filter(Boolean), reports: reports.map(row => JSON.parse(row.payload)),
+    reportPage: historyPage, reportCount,
     progress: { countFrom: cursor.countFrom, pages: cursor.pages ?? 0, scanned: cursor.scanned ?? null, added: cursor.added ?? null, more: hasMore(cursor) },
     quota: { used, limit, available },
     registered: count("saved"), configured: Boolean(process.env.YOUTUBE_API_KEY?.trim()),
   };
+}
+
+export async function excludedVideos(personId: string, reportId: string, reason: ExclusionReason, page: number) {
+  await ensureTables();
+  const rows = await prisma.$queryRaw<{ payload: string; recoverable: bigint }[]>`
+    SELECT e.payload, (i.status IS NULL OR i.status IN ('cleared','released','ignored')) AS recoverable
+    FROM PersonCollectionExcluded e JOIN PersonCollectionReport r ON e.reportId=r.id
+    LEFT JOIN PersonCollectionItem i ON i.personId=r.personId AND i.videoId=e.videoId
+    WHERE r.personId=${personId} AND e.reportId=${reportId} AND e.reason=${reason}
+    ORDER BY e.videoId LIMIT 31 OFFSET ${page * 30}`;
+  return {
+    more: rows.length > 30,
+    videos: rows.slice(0, 30).map(row => {
+      const video: Candidate = JSON.parse(row.payload);
+      return { ...video, recoverable: Boolean(row.recoverable && video.publishedAt &&
+        !["duplicate", "pending", "downloading", "live", "unavailable"].includes(reason)) };
+    }),
+  };
+}
+
+export async function recoverExcluded(personId: string, reportId: string, reason: ExclusionReason, videoId: string) {
+  if (["duplicate", "pending", "downloading", "live", "unavailable"].includes(reason)) return false;
+  await ensureTables();
+  return prisma.$transaction(async tx => {
+    const [item] = await tx.$queryRaw<{payload: string}[]>`SELECT e.payload FROM PersonCollectionExcluded e
+      JOIN PersonCollectionReport r ON r.id=e.reportId
+      WHERE r.personId=${personId} AND e.reportId=${reportId} AND e.reason=${reason} AND e.videoId=${videoId}`;
+    if (!item) return false;
+    const video: Candidate = JSON.parse(item.payload);
+    if (!Number.isFinite(Date.parse(video.publishedAt)) || await exists(tx, videoId)) return false;
+    const payload = JSON.stringify({ ...video, override: true, reason: "제외 해제 · 재검토" });
+    return Boolean(await tx.$executeRaw`INSERT INTO PersonCollectionItem(personId,videoId,status,payload,actionAt)
+      VALUES(${personId},${videoId},'review',${payload},${iso()})
+      ON CONFLICT(personId,videoId) DO UPDATE SET status='review',payload=excluded.payload,actionAt=excluded.actionAt
+      WHERE PersonCollectionItem.status IN ('cleared','released','ignored')`);
+  });
 }
 
 // A pause must never write a stale form over a more recently saved search.
@@ -203,7 +267,10 @@ export async function saveCollection(personId: string, ownerId: string, config: 
     const prev: CollectionConfig | undefined = old && JSON.parse(old.config);
     const reset = !prev || searchChanged(prev, config);
     const cursor = reset ? JSON.stringify({ from: startOfDay(config.since) }) : old.cursor;
-    if (reset) await tx.$executeRaw`DELETE FROM PersonCollectionItem WHERE personId=${personId} AND status='review'`;
+    if (reset) {
+      if (old) await interruptReport(tx, personId, JSON.parse(old.cursor), "검색 설정 변경");
+      await tx.$executeRaw`DELETE FROM PersonCollectionItem WHERE personId=${personId} AND status='review'`;
+    }
     await tx.$executeRaw`INSERT INTO PersonCollectionRule(personId,ownerId,config,cursor,nextAt,lastAt,note)
       VALUES(${personId},${ownerId},${JSON.stringify(config)},${cursor},${config.enabled ? iso() : null},
         ${reset ? null : old.lastAt},${config.enabled ? "검색 대기 중" : "일시 정지됨"})
@@ -231,7 +298,7 @@ async function detectFormat(item: Candidate): Promise<VideoFormat> {
   return "unknown";
 }
 
-export async function filterCollectionFormat(items: Candidate[], format: CollectionConfig["format"]) {
+export async function filterCollectionFormat(items: Candidate[], format: CollectionConfig["format"], excluded?: Exclusion[]) {
   if (!format || format === "all") return items;
   const result: Candidate[] = [];
   for (let i = 0; i < items.length; i += 4) {
@@ -240,6 +307,7 @@ export async function filterCollectionFormat(items: Candidate[], format: Collect
     for (const [index, item] of batch.entries()) {
       const type = types[index];
       if (type === format) result.push({ ...item, format: type });
+      else excluded?.push({ reason: type === "unknown" ? "unknownFormat" : type, video: { ...item, format: type } });
     }
   }
   return result;
@@ -260,7 +328,7 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
   }
   if (config.format === "shorts") params.videoDuration = "short";
   if (cursor.token) params.pageToken = cursor.token;
-  const page = await youtubeRequest<{ items?: {id: {videoId?: string}; snippet?: {publishedAt?: string}}[]; nextPageToken?: string }>("search", params);
+  const page = await youtubeRequest<{ items?: {id: {videoId?: string}; snippet?: {publishedAt?: string; title?: string; channelTitle?: string}}[]; nextPageToken?: string }>("search", params);
   const pageItems = page.items ?? [];
   const pageTimestamps = new Map<string, number>();
   const recordPageTimestamp = (videoId?: string, publishedAt?: string) => {
@@ -277,14 +345,23 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
   const batches = [ids];
   if (config.stage && !cursor.rechecked) {
     const filter = config.stage;
-    const prior = await prisma.$queryRaw<{videoId:string; title:string}[]>`SELECT videoId, json_extract(payload,'$.title') AS title
+    const prior = await prisma.$queryRaw<{videoId:string; title:string}[]>`SELECT videoId, json_extract(nullif(payload,''),'$.title') AS title
       FROM PersonCollectionItem WHERE personId=${personId} AND status='cleared'
-      AND json_extract(payload,'$.publishedAt') >= ${iso(startOfDay(config.since))}
+      AND json_extract(nullif(payload,''),'$.publishedAt') >= ${iso(startOfDay(config.since))}
       ORDER BY actionAt DESC`;
     const extra = prior.filter(row => row.title && possibleShows(filter, row.title).length &&
       /^[\w-]{11}$/.test(row.videoId) && !ids.includes(row.videoId)).slice(0, 50).map(row => row.videoId);
     if (extra.length) batches.unshift(extra);
   }
+  const excluded: Exclusion[] = [];
+  const observed = new Set<string>();
+  for (const item of pageItems) {
+    const id = item.id?.videoId;
+    if (!id || !/^[\w-]{11}$/.test(id)) { excluded.push({ reason: "unavailable" }); continue; }
+    if (observed.has(id)) excluded.push({ reason: "duplicate", video: snippetCandidate(id, item.snippet) });
+    observed.add(id);
+  }
+  const snippets = new Map(pageItems.map(item => [item.id?.videoId, item.snippet]));
   const candidates: Candidate[] = [];
   for (const batch of batches) {
     if (!batch.length) continue;
@@ -297,7 +374,11 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
     if (!cached) {
       for (const video of videos) recordPageTimestamp(video.id, video.snippet.publishedAt);
     }
-    candidates.push(...await classifyVideos(config, videos, name, cached ? startOfDay(config.since) : cursor.from, until));
+    const returned = new Set(videos.map(video => video.id));
+    for (const id of batch) {
+      if (!returned.has(id)) excluded.push({ reason: "unavailable", video: snippetCandidate(id, snippets.get(id)) });
+    }
+    candidates.push(...await classifyVideos(config, videos, name, cached ? startOfDay(config.since) : cursor.from, until, excluded));
   }
   const pageDates = [...pageTimestamps.values()].sort((a, b) => a - b);
   const pageMedian = pageDates.length ? pageDates[Math.floor(pageDates.length / 2)] : undefined;
@@ -324,7 +405,7 @@ async function searchPage(config: CollectionConfig, cursor: Cursor, name: string
   next.scanned = (continuing ? cursor.scanned ?? 0 : 0) + pageItems.length;
   next.added = continuing ? cursor.added ?? 0 : 0;
   next.rechecked = !!config.stage;
-  return { next, candidates, runUntil };
+  return { next, candidates, runUntil, excluded };
 }
 
 async function searchYtDlpStep(config: CollectionConfig, cursor: Cursor, name: string, personId: string) {
@@ -334,11 +415,12 @@ async function searchYtDlpStep(config: CollectionConfig, cursor: Cursor, name: s
   const continuing = hasMore(cursor);
   let scanned = 0;
   let candidates: Candidate[] = [];
+  let excluded: Exclusion[] = [];
 
   if (index < targets.length) {
-    const known = await prisma.$queryRaw<{ videoId: string }[]>`SELECT videoId FROM PersonCollectionItem
+    const known = await prisma.$queryRaw<{ videoId: string; status: string }[]>`SELECT videoId, status FROM PersonCollectionItem
       WHERE personId=${personId} AND status IN ('saved','ignored','duplicate')`;
-    const skipIds = new Set(known.map(row => row.videoId));
+    const skipIds = new Map(known.map(row => [row.videoId, row.status === "ignored" ? "ignored" : "duplicate"] as const));
     const result = await searchBroadcastChannelWithYtDlp({
       config,
       name,
@@ -349,6 +431,7 @@ async function searchYtDlpStep(config: CollectionConfig, cursor: Cursor, name: s
     });
     scanned = result.scanned;
     candidates = result.candidates;
+    excluded = result.excluded ?? [];
   }
 
   const next: Cursor = index + 1 < targets.length
@@ -366,28 +449,42 @@ async function searchYtDlpStep(config: CollectionConfig, cursor: Cursor, name: s
     candidates,
     runUntil,
     source: "ytdlp" as const,
+    excluded,
     channelProgress: { done: Math.min(index + 1, targets.length), total: targets.length },
   };
 }
 
-async function classifyVideos(config: CollectionConfig, videos: YouTubeVideo[], name: string, from: number, until: number) {
+function snippetCandidate(id: string, snippet?: { title?: string; channelTitle?: string; publishedAt?: string }): Candidate {
+  return {
+    id, title: snippet?.title?.slice(0, 300) || id, channel: snippet?.channelTitle ?? "",
+    publishedAt: snippet?.publishedAt ?? "", duration: 0, reason: "",
+  };
+}
+
+async function classifyVideos(config: CollectionConfig, videos: YouTubeVideo[], name: string, from: number, until: number, excluded: Exclusion[]) {
   const stages = config.stage ? await matchBroadcasts(config.stage, videos) : null;
   const candidates: Candidate[] = [];
   for (const video of videos) {
     const { title, description, publishedAt, channelTitle, liveBroadcastContent } = video.snippet;
     const date = Date.parse(publishedAt);
-    if (!Number.isFinite(date) || date < from || date >= until ||
-        liveBroadcastContent === "upcoming" || liveBroadcastContent === "live") continue;
     const stage = stages?.get(video.id);
-    if (stages && !stage) continue;
-    const match = classify(config, title, description ?? "", name, !!stage);
-    if (match === "skip") continue;
-    candidates.push({
-      stage, stageFilter: config.stage, id: video.id, title: title.slice(0, 300), channel: channelTitle, publishedAt: iso(date),
+    const candidate: Candidate = {
+      ...snippetCandidate(video.id, video.snippet), stage, stageFilter: config.stage,
       duration: durationSeconds(video.contentDetails?.duration ?? ""),
-      reason: config.reviewOnly ? "승인 후 등록" : match === "review" ? "인물 확인 필요" :
-        config.stage && !config.stage.tracks && !hasPerformanceTitle(title) ? "무대 여부 확인 필요" : "",
-    });
+    };
+    const match = classify(config, title, description ?? "", name, !!stage);
+    let reason: ExclusionReason | undefined;
+    if (!Number.isFinite(date) || date < from || date >= until) reason = "date";
+    else if (liveBroadcastContent === "upcoming" || liveBroadcastContent === "live") reason = "live";
+    else if (excludesChannel(config, channelTitle)) reason = "channel";
+    else if (excludesTitle(config, title)) reason = "keyword";
+    else if (stages && !stage) reason = "stage";
+    else if (match === "skip") reason = "mismatch";
+    if (reason) { excluded.push({ reason, video: candidate }); continue; }
+    candidate.publishedAt = iso(date);
+    candidate.reason = config.reviewOnly ? "승인 후 등록" : match === "review" ? "인물 확인 필요" :
+      config.stage && !config.stage.tracks && !hasPerformanceTitle(title) ? "무대 여부 확인 필요" : "";
+    candidates.push(candidate);
   }
   return candidates;
 }
@@ -433,19 +530,83 @@ async function addLink(tx: Tx, video: Candidate, personId: string, userId: strin
   } });
 }
 
-export async function decideCandidate(personId: string, videoId: string, approve: boolean, userId: string) {
+export async function decideCandidates(personId: string, ids: string[], approve: boolean, userId: string) {
   await ensureTables();
   return prisma.$transaction(async tx => {
-    const [item] = await tx.$queryRaw<{payload: string}[]>`
-      SELECT payload FROM PersonCollectionItem WHERE personId=${personId} AND videoId=${videoId} AND status='review' AND ${matchesRule}`;
-    if (!item) return "missing";
-    const duplicate = approve && await exists(tx, videoId);
-    const status = !approve ? "ignored" : duplicate ? "duplicate" : "saved";
-    if (status === "saved") await addLink(tx, JSON.parse(item.payload), personId, userId);
-    await tx.$executeRaw`UPDATE PersonCollectionItem SET status=${status},actionAt=${iso()},payload=''
-      WHERE personId=${personId} AND videoId=${videoId}`;
-    return status;
+    const items = await tx.$queryRaw<{videoId: string; payload: string}[]>`
+      SELECT videoId,payload FROM PersonCollectionItem WHERE personId=${personId}
+      AND videoId IN (${Prisma.join(ids)}) AND status='review' AND ${matchesRule}`;
+    const { alreadySaved, activeDownload } = approve
+      ? await loadExistingStates(tx, items.map(item => item.videoId))
+      : { alreadySaved: new Set<string>(), activeDownload: new Set<string>() };
+    const outcomes = { saved: 0, ignored: 0, duplicate: 0, missing: ids.length - items.length, undoToken: "" };
+    const actionAt = iso();
+    const undoToken = approve ? "" : randomUUID();
+    const [rule] = approve ? [] : await tx.$queryRaw<{ config: string }[]>`SELECT config FROM PersonCollectionRule WHERE personId=${personId}`;
+    for (const item of items) {
+      const duplicate = alreadySaved.has(item.videoId) || activeDownload.has(item.videoId);
+      const status = !approve ? "ignored" : duplicate ? "duplicate" : "saved";
+      const payload = JSON.parse(item.payload) as Candidate;
+      if (status === "saved") await addLink(tx, payload, personId, userId);
+      await tx.$executeRaw`UPDATE PersonCollectionItem SET status=${status},actionAt=${actionAt},
+        payload=${approve ? "" : JSON.stringify({ ...payload, undoToken, undoConfig: rule?.config })}
+        WHERE personId=${personId} AND videoId=${item.videoId}`;
+      outcomes[status]++;
+    }
+    if (outcomes.ignored) outcomes.undoToken = undoToken;
+    return outcomes;
+  }, { timeout: 20000 });
+}
+
+export async function decideCandidate(personId: string, videoId: string, approve: boolean, userId: string) {
+  const outcome = await decideCandidates(personId, [videoId], approve, userId);
+  return outcome.saved ? "saved" : outcome.ignored ? "ignored" : outcome.duplicate ? "duplicate" : "missing";
+}
+
+export async function undoIgnored(personId: string, token: string) {
+  await ensureTables();
+  return prisma.$transaction(async tx => {
+    const [rule] = await tx.$queryRaw<{ config: string }[]>`SELECT config FROM PersonCollectionRule WHERE personId=${personId}`;
+    const [receipt] = await tx.$queryRaw<{ config: string }[]>`SELECT json_extract(payload,'$.undoConfig') AS config
+      FROM PersonCollectionItem WHERE personId=${personId} AND status='ignored'
+      AND json_extract(nullif(payload,''),'$.undoToken')=${token} LIMIT 1`;
+    if (!rule || !receipt?.config || searchChanged(JSON.parse(receipt.config), JSON.parse(rule.config))) return 0;
+    return tx.$executeRaw`UPDATE PersonCollectionItem SET status='review',actionAt=${iso()},
+      payload=json_remove(payload,'$.undoToken','$.undoConfig')
+      WHERE personId=${personId} AND status='ignored' AND json_extract(nullif(payload,''),'$.undoToken')=${token}
+        AND ${matchesRule}`;
   });
+}
+
+async function updateReport(tx: Tx, personId: string, reportId: string, startedAt: string, state: RunReport["state"],
+  note: string, scanned = 0, added = 0, waiting = 0, excluded: Exclusion[] = []) {
+  const [old] = await tx.$queryRaw<{payload: string}[]>`SELECT payload FROM PersonCollectionReport WHERE id=${reportId}`;
+  const report: RunReport = old ? JSON.parse(old.payload) : {
+    id: reportId, startedAt, updatedAt: startedAt, state, note, scanned: 0, added: 0, waiting: 0, exclusions: {},
+  };
+  Object.assign(report, { state, note, updatedAt: iso(), scanned: report.scanned + scanned,
+    added: report.added + added, waiting: report.waiting + waiting });
+  const videos = new Map<string, { reason: ExclusionReason; video: Candidate }>();
+  for (const entry of excluded) {
+    report.exclusions[entry.reason] = (report.exclusions[entry.reason] ?? 0) + 1;
+    if (entry.video) videos.set(entry.reason + ":" + entry.video.id, { reason: entry.reason, video: entry.video });
+  }
+  await tx.$executeRaw`INSERT INTO PersonCollectionReport(id,personId,updatedAt,payload)
+    VALUES(${reportId},${personId},${report.updatedAt},${JSON.stringify(report)})
+    ON CONFLICT(id) DO UPDATE SET updatedAt=excluded.updatedAt,payload=excluded.payload`;
+  const entries = [...videos.values()];
+  for (let i = 0; i < entries.length; i += 100) {
+    const values = entries.slice(i, i + 100).map(({ reason, video }) => Prisma.sql`(${reportId},${reason},${video.id},${JSON.stringify(video)})`);
+    await tx.$executeRaw`INSERT INTO PersonCollectionExcluded(reportId,reason,videoId,payload) VALUES ${Prisma.join(values)}
+      ON CONFLICT(reportId,reason,videoId) DO UPDATE SET payload=excluded.payload
+      WHERE json_extract(PersonCollectionExcluded.payload,'$.publishedAt')='' AND json_extract(excluded.payload,'$.publishedAt')!=''`;
+  }
+}
+
+async function interruptReport(tx: Tx, personId: string, cursor: Cursor, note: string) {
+  if (cursor.reportId && (hasMore(cursor) || cursor.reportRetry)) {
+    await updateReport(tx, personId, cursor.reportId, iso(), "interrupted", note);
+  }
 }
 
 export async function runCollection(personId: string, force = false) {
@@ -460,6 +621,7 @@ export async function runCollection(personId: string, force = false) {
   if (!rule) return false;
   let config: CollectionConfig | null = null;
   let cursor: Cursor = { from: 0 };
+  let reportId: string = randomUUID();
   try {
     config = JSON.parse(rule.config) as CollectionConfig;
     const previous: Cursor = JSON.parse(rule.cursor);
@@ -477,13 +639,14 @@ export async function runCollection(personId: string, force = false) {
     // Page tokens belong to one query. Re-scan legacy rules once when their
     // default aliases expand, including completed and currently paused rules.
     if (previous.aliasQuery !== aliasQuery || (config.stage && previous.filterVersion !== 2)) {
-      cursor = { from: startOfDay(config.since), aliasQuery };
+      cursor = { from: startOfDay(config.since), aliasQuery, filterVersion: 2 };
     }
+    reportId = (hasMore(cursor) || cursor.reportRetry) && cursor.reportId ? cursor.reportId : reportId;
     const canYtDlp = Boolean(config.stage);
     const quotaBefore = (await discoveryQuota()).youtube;
     let step:
-      | { next: Cursor; candidates: Candidate[]; runUntil: number; source: "api"; channelProgress: null }
-      | { next: Cursor; candidates: Candidate[]; runUntil: number; source: "ytdlp"; channelProgress: { done: number; total: number } };
+      | { next: Cursor; candidates: Candidate[]; excluded: Exclusion[]; runUntil: number; source: "api"; channelProgress: null }
+      | { next: Cursor; candidates: Candidate[]; excluded: Exclusion[]; runUntil: number; source: "ytdlp"; channelProgress: { done: number; total: number } };
     if (canYtDlp && (cursor.ytdlp != null || !quotaBefore.available)) {
       step = await searchYtDlpStep(config, cursor, person.name, personId);
     } else {
@@ -505,7 +668,7 @@ export async function runCollection(personId: string, force = false) {
     next.aliasQuery = aliasQuery;
     // The daily overlap may include items already registered, dismissed or awaiting review.
     const seen = found.length && config.format && config.format !== "all"
-      ? await prisma.$queryRaw<{ videoId: string }[]>`SELECT videoId FROM PersonCollectionItem
+      ? await prisma.$queryRaw<{ videoId: string; status: string }[]>`SELECT videoId,status FROM PersonCollectionItem
           WHERE personId=${personId} AND status NOT IN ('cleared','released')
             AND (status!='review' OR ${matchesRule}) AND videoId IN (${Prisma.join(found.map(item => item.id))})`
       : [];
@@ -526,7 +689,17 @@ export async function runCollection(personId: string, force = false) {
         aliasQuery,
       };
     }
-    const candidates = await filterCollectionFormat(found.filter(item => !seen.some(row => row.videoId === item.id)), config.format);
+    next.reportId = reportId;
+    const exclusions = step.excluded;
+    const seenById = new Map(seen.map(row => [row.videoId, row.status]));
+    const statusReason = (status: string | undefined): ExclusionReason =>
+      status === "ignored" ? "ignored" : status === "review" ? "pending" : "duplicate";
+    const unchecked = found.filter(video => {
+      const status = seenById.get(video.id);
+      if (status) exclusions.push({ reason: statusReason(status), video });
+      return !status;
+    });
+    const candidates = await filterCollectionFormat(unchecked, config.format, exclusions);
     const currentConfig = config;
     await prisma.$transaction(async tx => {
       // A pause or edit while fetching invalidates this lease before any link is saved.
@@ -541,7 +714,7 @@ export async function runCollection(personId: string, force = false) {
       const reviewAgain = new Set(released.map(row => row.videoId));
       const { alreadySaved, activeDownload } = await loadExistingStates(tx, candidates.map(item => item.id));
       for (const video of candidates) {
-        if (activeDownload.has(video.id)) continue;
+        if (activeDownload.has(video.id)) { exclusions.push({ reason: "downloading", video }); continue; }
         if (reviewAgain.has(video.id)) video.reason = "제외 해제 · 재검토";
         if (Number(today.n) + added >= currentConfig.limit && !video.reason) video.reason = "일일 자동 등록 수 초과";
         const inserted = await tx.$executeRaw`INSERT INTO PersonCollectionItem(personId,videoId,status,payload,actionAt)
@@ -549,8 +722,14 @@ export async function runCollection(personId: string, force = false) {
           ON CONFLICT(personId,videoId) DO UPDATE SET status='review',payload=excluded.payload,actionAt=excluded.actionAt
           WHERE PersonCollectionItem.status IN ('cleared','released')
              OR (PersonCollectionItem.status='review' AND NOT ${matchesRule})`;
-        if (!inserted) continue;
+        if (!inserted) {
+          const [existing] = await tx.$queryRaw<{status: string}[]>`SELECT status FROM PersonCollectionItem
+            WHERE personId=${personId} AND videoId=${video.id}`;
+          exclusions.push({ reason: statusReason(existing?.status), video });
+          continue;
+        }
         const duplicate = alreadySaved.has(video.id);
+        if (duplicate) exclusions.push({ reason: "duplicate", video });
         if (!duplicate && video.reason) { waiting++; continue; }
         if (!duplicate) { await addLink(tx, video, personId, rule.ownerId); added++; alreadySaved.add(video.id); }
         await tx.$executeRaw`UPDATE PersonCollectionItem SET status=${duplicate ? "duplicate" : "saved"},payload=''
@@ -567,6 +746,9 @@ export async function runCollection(personId: string, force = false) {
           : "최근 페이지 등록 " + added + "개 · 검토 " + waiting + "개" +
             (apiExhausted ? " · 일일 한도 초기화 후 자동 재개" : hasMore(next) ? " · 다음 페이지 대기 중" : doneSuffix);
       const nextAt = apiExhausted ? nextQuotaReset() : Date.now() + (hasMore(next) ? pageDelay : currentConfig.interval * hour);
+      const stepScanned = (step.next.scanned ?? 0) - (hasMore(cursor) ? cursor.scanned ?? 0 : 0);
+      await updateReport(tx, personId, reportId, now, apiExhausted ? "retry" : hasMore(next) ? "running" : "completed",
+        note, stepScanned, added, waiting, exclusions);
       const updatedConfig = completedFixedRange ? JSON.stringify({ ...currentConfig, enabled: false }) : rule.config;
       await tx.$executeRaw`UPDATE PersonCollectionRule SET config=${updatedConfig},cursor=${JSON.stringify({ ...next, filterVersion: 2 })},note=${note},lastAt=${iso()},
         nextAt=${completedFixedRange ? null : iso(nextAt)},lease=NULL,leaseUntil=NULL WHERE lease=${lease}`;
@@ -593,9 +775,16 @@ export async function runCollection(personId: string, force = false) {
       : error instanceof DiscoveryError || error instanceof DiscoveryQuotaError
         ? error.message
         : "수집 실패 · 다음 확인 때 재시도합니다.";
-    await prisma.$executeRaw`UPDATE PersonCollectionRule SET note=${note},lease=NULL,leaseUntil=NULL,
-      cursor=${expired ? JSON.stringify({from:cursor.from, until:cursor.until, runUntil:cursor.runUntil, filterVersion: 2, aliasQuery:cursor.aliasQuery, rechecked:cursor.rechecked}) : rule.cursor},
-      nextAt=${iso(exhausted ? nextQuotaReset() : Date.now() + (expired ? 60_000 : hour))} WHERE lease=${lease}`.catch(() => {});
+    await prisma.$transaction(async tx => {
+      const retryCursor = expired
+        ? { from:cursor.from, until:cursor.until, runUntil:cursor.runUntil, filterVersion: 2, aliasQuery:cursor.aliasQuery,
+            rechecked:cursor.rechecked, pages:cursor.pages, scanned:cursor.scanned, added:cursor.added, reportId, reportRetry: true }
+        : { ...cursor, reportId, reportRetry: true };
+      const changed = await tx.$executeRaw`UPDATE PersonCollectionRule SET note=${note},lease=NULL,leaseUntil=NULL,
+        cursor=${JSON.stringify(retryCursor)},
+        nextAt=${iso(exhausted ? nextQuotaReset() : Date.now() + (expired ? 60_000 : hour))} WHERE lease=${lease}`;
+      if (changed) await updateReport(tx, personId, reportId, now, "retry", note);
+    }).catch(() => {});
   }
   return true;
 }

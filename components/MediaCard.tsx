@@ -8,6 +8,7 @@ import { useSession } from "@/app/providers";
 import Icon from "@/components/Icon";
 import FavoriteButton from "@/components/FavoriteButton";
 import WatchedButton from "@/components/WatchedButton";
+import WatchLaterButton from "@/components/WatchLaterButton";
 import { getThumbnailSrc } from "@/lib/media-url";
 import { useQualityCover } from "@/lib/use-quality-cover";
 import type { UnavailableMedia } from "@/lib/use-media-availability";
@@ -50,6 +51,7 @@ interface MediaCardProps {
     width?: number | null;
     height?: number | null;
     isFavorite?: boolean;
+    watchLater?: boolean;
     /** 시청 진행률(0~1). 이어볼 영상에만 있음 */
     progress?: number;
     /** 로그인 사용자의 시청 상태. 있으면 "다 봄" 버튼을 보여 준다 */
@@ -358,6 +360,9 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
           <FavoriteButton mediaId={media.id} initialFavorite={Boolean(media.isFavorite)} variant="card" />
           {!inFeed && management}
         </>
+      )}
+      {!selectMode && media.watchLater !== undefined && (
+        <WatchLaterButton mediaId={media.id} initialSaved={media.watchLater} card />
       )}
 
       <div className="media-card-body">

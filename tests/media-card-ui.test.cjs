@@ -13,6 +13,7 @@ function recordHover(render) {
   };
 }
 const load = modules({
+  "./WatchShelf.module.css": {},
   "react/jsx-runtime": { ...runtime, jsx: recordHover(runtime.jsx), jsxs: recordHover(runtime.jsxs) },
   "next/link": ({ children, ...props }) => createElement("a", props, children),
   "next/navigation": { useRouter: () => ({ refresh() {} }) },
