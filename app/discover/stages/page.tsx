@@ -92,7 +92,7 @@ export default async function StageGuide({ searchParams }: { searchParams: Promi
     }
   }
 
-  return <section className={styles.guide}>
+  return <section data-stage-guide="" className={styles.guide}>
     <header className={styles.hero}>
       <div className={styles.title}><Icon name="calendar" size={26} /><h1>무대 영상 도감</h1></div>
       <p>가수만 선택하면 전체 곡의 무대를 볼 수 있습니다. 곡을 선택하거나 직접 입력해 범위를 좁혀보세요.</p>

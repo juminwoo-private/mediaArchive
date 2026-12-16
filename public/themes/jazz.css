@@ -42,3 +42,32 @@
 }
 [data-theme="jazz"] .header { border-bottom: 3px double var(--border-strong); }
 [data-theme="jazz"] .media-card-thumb { outline: 1px solid var(--border-strong); outline-offset: -1px; }
+
+:root[data-theme="jazz"] {
+  --archive-mark: url("/themes/jazz-mark.svg");
+  --archive-trim: linear-gradient(90deg, #a37535, #ffebbd, #ad7532, #e4bd78);
+  --time-paper: #0b201c;
+  --time-ink: #ffe29e;
+  --time-edge: #d2a464;
+}
+
+[data-theme="jazz"] .home-hero .home-hero-card {
+  border: 1px solid var(--brass);
+  background: #102a22;
+  box-shadow: inset 0 0 0 4px #102a22, inset 0 0 0 5px #e1bc7770, 0 8px 22px #050b0980;
+}
+[data-theme="jazz"] .home-hero .home-hero-card::before {
+  background: repeating-linear-gradient(90deg, transparent 0 9px, #59370a66 9px 10px), var(--archive-trim);
+  border-radius: 2px;
+}
+[data-theme="jazz"] .home-hero[data-record] .home-hero-sleeve::before {
+  border-color: var(--brass);
+  box-shadow: 0 0 0 4px #081a15, 0 0 0 5px #edcd8488, 5px 10px 19px #0009;
+}
+[data-theme="jazz"] .story-photo { outline: 1px solid #e1bc77a6; outline-offset: -5px; }
+[data-theme="jazz"] .play-title { font-family: Georgia, "Batang", "AppleMyungjo", serif; }
+[data-theme="jazz"] a[data-encore-ticket] > span:first-child {
+  background: #172521;
+  color: var(--brass);
+  border-inline-end: 3px double #e1bc7799;
+}

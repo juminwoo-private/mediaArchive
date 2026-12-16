@@ -1,120 +1,122 @@
 "use client";
 
-import { useRef, useState } from "react";
-import Icon from "./Icon";
+import Image from "next/image";
+import { useEffect, useRef, useState } from "react";
+import { makePoster, type PosterColor, type PosterStyle } from "@/lib/recap-poster";
 import type { RecapData } from "@/lib/stats-recap";
 import styles from "./StatsRecap.module.css";
 
-type Template = "story" | "receipt";
-
-/** Local fonts and text only: exports work offline and never taint the canvas. */
-export async function renderRecapCanvas(data: RecapData, template: Template) {
-  await document.fonts.ready;
-  const canvas = document.createElement("canvas");
-  const story = template === "story";
-  canvas.width = story ? 1080 : 900;
-  canvas.height = story ? 1920 : 1400;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("이미지를 만들 수 없는 브라우저입니다.");
-  const family = getComputedStyle(document.body).fontFamily || '"Malgun Gothic", sans-serif';
-  const mono = `ui-monospace, Consolas, ${family}`;
-  const ink = story ? "#f8f4ee" : "#23212b";
-  const muted = story ? "#c7c2d3" : "#57515f";
-  const left = story ? 84 : 78;
-  const width = canvas.width - left * 2;
-  ctx.fillStyle = story ? "#171320" : "#e7e1d6";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  if (story) {
-    const glow = ctx.createRadialGradient(960, 100, 0, 960, 100, 1000);
-    glow.addColorStop(0, "#5c254a"); glow.addColorStop(1, "#171320");
-    ctx.fillStyle = glow; ctx.fillRect(0, 0, canvas.width, 1100);
-  } else {
-    ctx.fillStyle = "#fffdf6"; ctx.fillRect(38, 30, 824, 1330);
-    // Small cut edges keep the receipt silhouette without an image asset.
-    ctx.fillStyle = "#e7e1d6";
-    for (let x = 38; x < 862; x += 28) {
-      ctx.beginPath(); ctx.moveTo(x, 1360); ctx.lineTo(x + 14, 1347); ctx.lineTo(x + 28, 1360); ctx.fill();
-    }
-  }
-  const text = (value: string, x: number, y: number, size: number, color = ink, weight = 500, max = width, font = family) => {
-    ctx.font = `${weight} ${size}px ${font}`;
-    ctx.fillStyle = color;
-    let label = value;
-    if (ctx.measureText(label).width > max) {
-      const chars = Array.from(label);
-      while (chars.length && ctx.measureText(`${chars.join("")}…`).width > max) chars.pop();
-      label = `${chars.join("")}…`;
-    }
-    ctx.fillText(label, x, y);
-  };
-  const line = (y: number) => {
-    ctx.strokeStyle = story ? "#65576c" : "#9e9588";
-    ctx.setLineDash(story ? [] : [9, 9]);
-    ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(canvas.width - left, y); ctx.stroke(); ctx.setLineDash([]);
-  };
-  text(story ? "MY MONTH / MEDIA ARCHIVE" : "MEDIA ARCHIVE / RECEIPT", left, story ? 140 : 110, story ? 28 : 24, muted, 500, width, mono);
-  text(data.month.replace("-", " / "), left, story ? 250 : 190, story ? 68 : 46, ink, 800, width, mono);
-  text(`${data.username}님의 취향 기록`, left, story ? 340 : 255, story ? 40 : 30, ink, 600);
-  line(story ? 400 : 300);
-  text("이번 달 모은 장면", left, story ? 490 : 365, story ? 32 : 28, muted);
-  text(`${data.monthlyCount.toLocaleString()}편`, left, story ? 680 : 455, story ? 156 : 76, ink, 800);
-  text(`연속 방문 ${data.streak}일`, left, story ? 780 : 525, story ? 38 : 30, ink, 600, width, story ? family : mono);
-  text(`가장 많이 본 시간 · ${data.peakPeriod ?? "기록 없음"}`, left, story ? 845 : 580, story ? 30 : 26, muted);
-  line(story ? 920 : 625);
-  text("최애 TOP 3", left, story ? 1010 : 690, story ? 36 : 28, muted, 700);
-  for (let i = 0; i < 3; i++) {
-    const person = data.topPersons[i];
-    const y = (story ? 1110 : 765) + i * (story ? 105 : 78);
-    text(`0${i + 1}`, left, y, story ? 30 : 24, muted, 500, 70, mono);
-    text(person?.name ?? "아직 발견하는 중", left + 85, y, story ? 40 : 30, ink, 600, width - 225);
-    const count = person ? `${person.count}편` : "—";
-    ctx.textAlign = "right";
-    text(count, canvas.width - left, y, story ? 32 : 26, muted, 500, 130, mono);
-    ctx.textAlign = "left";
-  }
-  line(story ? 1400 : 990);
-  text("이번 달의 나", left, story ? 1490 : 1050, story ? 30 : 24, muted);
-  data.badges.slice(0, 2).forEach((badge, i) => text(badge, left, (story ? 1570 : 1110) + i * (story ? 64 : 50), story ? 40 : 30, ink, 700));
-  text(`발행 ${data.generatedDate}`, left, story ? 1790 : 1260, story ? 26 : 22, muted, 500, width, mono);
-  text("다음 달에도, 좋아하는 장면에서 만나요.", left, story ? 1845 : 1300, story ? 28 : 23, muted);
-  return canvas;
-}
+type Preview = {
+  file: File;
+  url: string;
+  photoSize: string | null;
+  inset: boolean;
+  canShare: boolean;
+};
 
 export default function StatsRecapExporter({ data }: { data: RecapData }) {
-  const [busy, setBusy] = useState<Template | null>(null);
+  const [style, setStyle] = useState<PosterStyle>("story");
+  const [color, setColor] = useState<PosterColor>("violet");
+  const [signed, setSigned] = useState(false);
+  const [cover, setCover] = useState("auto");
   const [message, setMessage] = useState("");
-  const exporting = useRef(false);
-  async function download(template: Template) {
-    if (exporting.current || !data.monthlyCount) return;
-    exporting.current = true; setBusy(template); setMessage("한글 폰트와 이미지를 준비하고 있어요…");
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<{ key: string; data: RecapData; preview?: Preview }>();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const key = JSON.stringify([style, color, cover, signed, retry]);
+  const current = result?.key === key && result.data === data ? result : null;
+  const preview = current?.preview;
+  const story = style === "story";
+
+  useEffect(() => () => {
+    if (cover.startsWith("blob:")) URL.revokeObjectURL(cover);
+  }, [cover]);
+
+  useEffect(() => {
+    if (!data.monthlyCount) return;
+    const controller = new AbortController();
+    makePoster(data, style, color, cover, signed, controller.signal).then(({ blob, photoSize, inset }) => {
+      if (controller.signal.aborted) return;
+      const file = new File([blob], "wrapped-" + data.month + "-" + style + ".png", { type: blob.type });
+      const url = URL.createObjectURL(file);
+      const canShare = !!navigator.canShare?.({ files: [file] });
+      setResult({ key, data, preview: { file, url, photoSize, inset, canShare } });
+    }).catch(() => {
+      if (!controller.signal.aborted) setResult({ key, data });
+    });
+    return () => controller.abort();
+  }, [data, key, style, color, cover, signed]);
+
+  // Keep the previous file valid until its replacement is ready, even on rapid toggles.
+  useEffect(() => () => {
+    if (result?.preview) URL.revokeObjectURL(result.preview.url);
+  }, [result]);
+
+  async function share(file: File) {
+    setMessage("");
     try {
-      const canvas = await renderRecapCanvas(data, template);
-      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("이미지 저장에 실패했어요.")), "image/png"));
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url; link.download = `media-recap-${data.month}${template === "receipt" ? "-receipt" : ""}.png`;
-      document.body.append(link); link.click(); link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      setMessage("PNG 저장을 시작했어요. 다운로드 폴더를 확인해 주세요.");
+      await navigator.share({ files: [file] });
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "이미지를 저장하지 못했어요. 다시 시도해 주세요.");
-    } finally { exporting.current = false; setBusy(null); }
+      if (!(error instanceof Error && error.name === "AbortError")) setMessage("공유할 수 없어요. PNG로 저장한 뒤 공유해 주세요.");
+    }
   }
+
+  const image = preview && <Image alt="월간 랩드 미리보기" unoptimized src={preview.url}
+    width={story ? 1080 : 900} height={story ? 1920 : 1400} />;
   return (
-    <section className={`card ${styles.recap}`} aria-labelledby="stats-recap-title">
-      <div className={styles.heading}><h2 className="section-title" id="stats-recap-title">나의 월간 랩드</h2><span className={styles.eyebrow}>{data.month} / RECAP</span></div>
-      <p className={styles.description}>{data.monthlyCount ? "좋아한 순간을 한 장에 담아 간직해요." : "이번 달 첫 영상을 보고 나만의 리포트를 만들어 보세요."}</p>
-      <div className={styles.summary}>
-        <div className={styles.metric}><span>이번 달 시청</span><strong>{data.monthlyCount}편</strong></div>
-        <div className={styles.metric}><span>연속 방문</span><strong>{data.streak}일</strong></div>
-        <div className={styles.metric}><span>나의 시청 시간대</span><strong>{data.peakPeriod ?? "기록 없음"}</strong></div>
-      </div>
-      {!!data.badges.length && <div className={styles.badges} aria-label="팬덤 칭호">{data.badges.map(badge => <span className={styles.badge} key={badge}>{badge}</span>)}</div>}
-      <div className={styles.actions}>
-        <button className="btn btn-primary" type="button" disabled={!data.monthlyCount || busy !== null} onClick={() => download("story")}><Icon name="download" size={16} />{busy === "story" ? "만드는 중…" : "9:16 스토리 PNG 저장"}</button>
-        <button className="btn btn-secondary" type="button" disabled={!data.monthlyCount || busy !== null} onClick={() => download("receipt")}><Icon name="download" size={16} />{busy === "receipt" ? "만드는 중…" : "영수증 PNG 저장"}</button>
-      </div>
-      <p className={styles.status} role="status">{message || (!data.monthlyCount ? "이번 달 시청 기록이 생기면 저장할 수 있어요." : "스토리 1080 × 1920 · 영수증 900 × 1400")}</p>
+    <section className={styles.panel} aria-label="나의 월간 랩드">
+      <div className={styles.head}><h2>나의 월간 랩드</h2><small>{story ? "1080 × 1920" : "900 × 1400"} PNG</small></div>
+      {data.monthlyCount ? <>
+        <div className={styles.editor} onChange={() => setMessage("")}>
+          <button type="button" className={styles.preview} onClick={() => dialog.current?.showModal()} disabled={!preview}>
+            {image}<span>{preview ? "크게 보기" : current ? "생성 실패" : "제작 중…"}</span>
+          </button>
+          <div className={styles.options}>
+            <div className={styles.pair} role="group" aria-label="포스터 종류">
+              <button aria-pressed={story} onClick={() => setStyle("story")}>스토리</button>
+              <button aria-pressed={!story} onClick={() => setStyle("ticket")}>공연 티켓</button>
+            </div>
+            <div className={styles.pair} role="group" aria-label="포스터 색상">
+              <button aria-pressed={color === "violet"} onClick={() => setColor("violet")}><i />보랏빛</button>
+              <button aria-pressed={color === "sunset"} onClick={() => setColor("sunset")}><i />노을</button>
+            </div>
+            <select value={cover} aria-label="표지 이미지" onChange={e => setCover(e.target.value)}>
+              <option value="auto">자동 표지</option>
+              {data.covers.map((url, i) => <option key={url} value={url}>보관함 사진 {i + 1}</option>)}
+              <option value="vinyl">레코드판</option>
+              {cover.startsWith("blob:") && <option value={cover}>내 사진</option>}
+            </select>
+            <input hidden type="file" ref={input} accept="image/jpeg,image/png,image/webp" onChange={e => {
+              const file = e.target.files?.[0];
+              if (file) setCover(URL.createObjectURL(file));
+              e.target.value = "";
+            }} />
+            <button className="btn btn-secondary" onClick={() => input.current?.click()}>사진 직접 선택</button>
+            <label><input type="checkbox" checked={signed} onChange={e => setSigned(e.target.checked)} />계정명 표시</label>
+          </div>
+        </div>
+        <div className={styles.actions}>
+          {preview ? <>
+            <a className="btn btn-primary" download={preview.file.name} href={preview.url}>PNG 저장</a>
+            {preview.canShare && <button className="btn btn-secondary" onClick={() => share(preview.file)}>공유하기</button>}
+          </> : <button className="btn btn-primary" disabled={!current} onClick={() => setRetry(retry + 1)}>
+            {current ? "다시 만들기" : "이미지 만드는 중…"}
+          </button>}
+        </div>
+        <p className={styles.note} role="status">
+          {message || (current && !preview ? "이미지를 만들지 못했어요." :
+            preview?.photoSize ? <>원본 {preview.photoSize}px · {preview.inset ? "작은 사진은 확대하지 않고 레코드판에 담았어요." : "사진 비율 유지"}</> :
+            preview && cover !== "vinyl" ? "사용할 수 있는 사진이 없어 레코드판으로 만들었어요." :
+            "직접 선택한 사진은 이 기기에서만 처리해요.")}
+          {cover.startsWith("blob:") && preview?.photoSize && " 내 사진은 이 기기에서만 처리해요."}
+          {data.hiddenExcluded && " 숨김 영상은 제외했어요."}
+        </p>
+        <dialog className={styles.dialog} aria-label="월간 랩드 크게 보기" ref={dialog}>
+          {image}
+          <button className="btn btn-secondary" onClick={() => dialog.current?.close()}>닫기</button>
+        </dialog>
+      </> : <p className={styles.empty}>{data.hiddenExcluded ? "숨김 영상을 제외하면 이번 달 기록이 없어요." : "이번 달 첫 영상을 보면 포스터를 만들 수 있어요."}</p>}
     </section>
   );
 }

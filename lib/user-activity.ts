@@ -35,7 +35,7 @@ export function ensureActivitySchema(): Promise<void> {
   return ready;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+
 
 /** 서버 기준 날짜 "2026-10-06" */
 export const dayKey = (d: Date) =>
@@ -52,12 +52,15 @@ export async function getVisitStreak(userId: string): Promise<number> {
 }
 
 /** 오늘 포함 최근 7일 동안 쇼츠로 본 영상 수·시간(분) */
-export async function getShortsWeek(userId: string, visibleMedia: object) {
+export async function getShortsWeek(userId: string, visibleMedia: object, now = new Date()) {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
   const rows = await prisma.shortsWatch.findMany({
-    where: { userId, day: { gte: dayKey(new Date(Date.now() - 6 * DAY_MS)) }, media: visibleMedia },
-    select: { mediaId: true, sec: true },
+    where: { userId, day: { gte: dayKey(start), lte: dayKey(now) }, media: visibleMedia },
+    select: { mediaId: true, sec: true, day: true },
+    orderBy: [{ day: "desc" }, { mediaId: "asc" }],
   });
   return {
+    rows,
     count: new Set(rows.map(r => r.mediaId)).size,
     minutes: Math.round(rows.reduce((sum, r) => sum + r.sec, 0) / 60),
   };

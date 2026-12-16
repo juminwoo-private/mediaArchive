@@ -86,6 +86,10 @@ test("applyTheme and themeBootScript sync --accent and meta[name=theme-color] wi
     arcade: "#0f1326",
     inlay: "#0b111b",
     sea: "#cbf0ff",
+    christmas: "#f9f5e9",
+    seollal: "#faf4e6",
+    pokemon: "#ffda45",
+    quest: "#15152e",
   };
   const prevDocument = globalThis.document;
   try {

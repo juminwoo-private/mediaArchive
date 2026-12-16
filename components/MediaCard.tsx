@@ -279,6 +279,8 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
     <article
       ref={detailsAnchor}
       className={`media-card ${styles.card}${inFeed ? ` ${styles.feed}` : ""}${borderless ? ` ${styles.borderless}` : ""}${rank !== undefined ? ` ${styles.ranked}` : ""}${selectMode ? " is-selectable" : ""}${selected ? " is-selected" : ""}${navigating ? ` ${styles.navigating}` : ""}`}
+      data-watch-state={media.watchState}
+      data-favorite={compact && media.isFavorite ? true : undefined}
       data-compact-card={compact || undefined}
       data-album-edge={albumEdge}
       data-vertical={showVertical ? "" : undefined}

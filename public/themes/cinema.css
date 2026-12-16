@@ -32,3 +32,49 @@
 [data-theme="cinema"] .persistent-player:not(.is-mini) .video-frame {
   box-shadow: 0 0 4rem color-mix(in srgb, var(--mini-player-accent, var(--primary)) 30%, transparent);
 }
+
+:root[data-theme="cinema"] {
+  --archive-mark: url("/themes/cinema-mark.svg");
+  --archive-trim: repeating-linear-gradient(90deg, #ffd696 0 5px, #251d38 5px 11px);
+  --time-paper: #1b1729;
+  --time-ink: #ffe7ad;
+  --film-perforations: linear-gradient(90deg, transparent 25%, #ead7b5a6 25% 75%, transparent 75%);
+}
+
+[data-theme="cinema"] .home-hero {
+  background:
+    var(--film-perforations) center top 4px / 18px 5px repeat-x,
+    var(--film-perforations) center bottom 4px / 18px 5px repeat-x,
+    conic-gradient(from 140deg at 28% 0%, #dfd0ff14, transparent 19deg 318deg, #dfd0ff14),
+    radial-gradient(ellipse at 70% 0, #422c50, #161422 70%);
+  border-color: #6e5366;
+  box-shadow: inset 0 13px #100f19, inset 0 -13px #100f19, 0 12px 32px -14px #000;
+}
+[data-theme="cinema"] .home-hero .home-hero-card::before { display: none; }
+[data-theme="cinema"] .home-hero .home-hero-card {
+  background: #11111b;
+  border-color: #846682;
+  box-shadow: 0 0 0 3px #0009, 0 0 35px #df95fb30;
+}
+[data-theme="cinema"] .home-hero .home-hero-eyebrow {
+  color: #ffe3ad;
+  border-color: #dfbd85;
+  background: #59233c;
+  box-shadow: inset 0 0 0 2px #39182b;
+  transform: none;
+}
+[data-theme="cinema"] .section-kicker { color: #ffda9a; letter-spacing: .15em; }
+[data-theme="cinema"] .story-photo::before {
+  content: "";
+  position: absolute;
+  inset: 3px 0 auto;
+  height: 4px;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--film-perforations) center / 12px 4px repeat-x;
+}
+[data-theme="cinema"] a[data-encore-ticket] > span:first-child {
+  border-inline-end: 2px dashed #daac73;
+  background: #452337;
+  color: #ffdfae;
+}

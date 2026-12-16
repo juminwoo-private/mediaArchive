@@ -236,6 +236,7 @@ export async function loadPlayQueueWindow(options: {
 }
 
 function playbackBackLabel(href: string) {
+  if (href.startsWith("/stats")) return "리포트로";
   if (href.startsWith("/history")) {
     const tab = new URLSearchParams(href.split("?")[1]).get("tab");
     return tab === "scenes" ? "명장면" : tab === "later" ? "나중에 볼" : "시청 기록";

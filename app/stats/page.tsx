@@ -7,45 +7,125 @@ import { getThumbnailSrc, personImageSrc } from "@/lib/media-url";
 import Icon from "@/components/Icon";
 import PersonThumbnail from "@/components/PersonThumbnail";
 import LoginRequired from "@/components/LoginRequired";
+import StatsDisclosure from "@/components/StatsDisclosure";
 import WatchHeatmap from "@/components/WatchHeatmap";
 import StatsRecapExporter from "@/components/StatsRecapExporter";
 import FavoriteFourCard from "@/components/FavoriteFourCard";
-import { aggregateRecap } from "@/lib/stats-recap";
+import styles from "@/components/StatsRecap.module.css";
+import { formatDuration } from "@/lib/format-media";
+import { aggregateRecap, dateKey } from "@/lib/stats-recap";
 import { ensureActivitySchema, getShortsWeek, getVisitStreak } from "@/lib/user-activity";
 
 export const metadata: Metadata = { title: "나의 리포트" };
 export const dynamic = "force-dynamic";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const TOP_PERSONS = 3;
 
 interface PersonRank {
+  id: string;
   name: string;
   count: number;
   photo: string | null;
   thumbnail: string | null;
 }
 
-export default async function StatsPage() {
+export default async function StatsPage({ searchParams }: {
+  searchParams: Promise<{ detail?: "day" | "month" | "week" | "artist" | "shorts"; artist?: string; date?: string; page?: string }>;
+}) {
   const user = await getSessionUser();
   if (!user) return <LoginRequired description="나의 시청 리포트를 보려면 먼저 로그인해 주세요." />;
 
   const now = new Date();
-  const weekAgo = new Date(now.getTime() - 7 * DAY_MS);
+  const weekAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
   const visible = visibleMediaWhere(user);
   await ensureActivitySchema();
 
-  const [progress, favoriteCount, playlistCount, streak, shorts, favRows, fallbackMedia] = await Promise.all([
+  const [progress, shorts, streak] = await Promise.all([
     prisma.watchProgress.findMany({
       where: { userId: user.id, media: visible },
-      orderBy: { updatedAt: "desc" },
-      include: { media: { select: { id: true, thumbnailPath: true, person: { select: { id: true, name: true, profileImage: true } } } } },
+      orderBy: [{ updatedAt: "desc" }, { mediaId: "asc" }],
+      include: { media: { select: { id: true, isHidden: true, thumbnailPath: true, person: { select: { id: true, name: true, profileImage: true } } } } },
     }),
+    getShortsWeek(user.id, visible, now),
+    getVisitStreak(user.id),
+  ]);
+
+  const month = progress.filter(p => p.updatedAt >= monthStart && p.updatedAt <= now);
+  const week = progress.filter(p => p.updatedAt >= weekAgo && p.updatedAt <= now);
+  const minutes = (rows: typeof progress) => Math.round(rows.reduce((sum, p) => sum + (p.completed ? p.duration : p.position), 0) / 60);
+  const completedCount = progress.filter(p => p.completed).length;
+  const recap = aggregateRecap(progress, now, streak);
+
+  function rankPeople(rows: typeof progress) {
+    const ranks = new Map<string, PersonRank>();
+    for (const p of rows) {
+      const person = p.media.person;
+      if (!person) continue;
+      const rank = ranks.get(person.id) ?? { id: person.id, name: person.name, count: 0, photo: personImageSrc(person), thumbnail: null };
+      rank.thumbnail ??= getThumbnailSrc(p.media.id, p.media.thumbnailPath);
+      rank.count++;
+      ranks.set(person.id, rank);
+    }
+    return [...ranks.values()].sort((a, b) => b.count - a.count).slice(0, TOP_PERSONS);
+  }
+  const topPersons = rankPeople(month);
+  const query = await searchParams;
+  const artist = topPersons.find(p => p.id === query.artist);
+  const day = typeof query.date === "string" && Object.hasOwn(recap.dailyCounts, query.date) ? query.date : "";
+  const titles = { month: "이번 달 시청", week: "최근 7일 시청", shorts: "최근 7일 쇼츠",
+    day: day && day + " 시청", artist: artist ? artist.name + " · 이번 달" : "" };
+  const detail = query.detail;
+  if (typeof detail === "string" && Object.hasOwn(titles, detail) && titles[detail]) {
+    const selected = detail === "week" ? week : detail === "day" ? progress.filter(p => dateKey(p.updatedAt) === day && p.updatedAt <= now)
+      : detail === "artist" ? month.filter(p => p.media.person?.id === artist?.id) : month;
+    const byShort = new Map<string, { day: string; seconds: number }>();
+    for (const r of shorts.rows) {
+      const item = byShort.get(r.mediaId) ?? { day: r.day, seconds: 0 };
+      item.seconds += r.sec;
+      byShort.set(r.mediaId, item);
+    }
+    const total = detail === "shorts" ? byShort.size : selected.length;
+    const pages = Math.max(1, Math.ceil(total / 12));
+    const page = Math.max(1, Math.min(pages, Math.floor(Number(query.page)) || 1));
+    const offset = 12 * (page - 1);
+    const ids = detail === "shorts" ? [...byShort.keys()].slice(offset, offset + 12) : selected.slice(offset, offset + 12).map(p => p.media.id);
+    const films = await prisma.media.findMany({
+      where: { AND: [visible, { id: { in: ids } }] },
+      select: { id: true, title: true, thumbnailPath: true },
+    });
+    const path = (n: number) => "/stats?" + new URLSearchParams({ detail, page: String(n),
+      ...(detail === "day" ? { date: day } : {}), ...(detail === "artist" && artist ? { artist: artist.id } : {}) });
+    return <div className={styles.report}>
+      <Link href="/stats" className="btn btn-ghost btn-sm"><Icon name="arrowLeft" size={16} />나의 리포트</Link>
+      <h1 className="page-title">{titles[detail]} · {total}편</h1>
+      {artist && detail === "artist" && <Link className={styles.more} href={`/persons/${encodeURIComponent(artist.id)}`}>인물 허브에서 전체 영상 보기 →</Link>}
+      <div className={styles.panel}>
+        {ids.map((id, i) => {
+          const media = films.find(item => item.id === id);
+          if (!media) return null;
+          const short = detail === "shorts" ? byShort.get(id) : null;
+          const p = selected[offset + i];
+          return <Link key={id} prefetch={false} className={styles.film} href={`/play/${encodeURIComponent(id)}?return=${encodeURIComponent(path(page))}`}>
+            <PersonThumbnail person={{ name: media.title, photo: null, thumbnail: getThumbnailSrc(id, media.thumbnailPath) }} className={styles.thumb} />
+            <span><strong>{media.title}</strong><small>{short ? `${short.day} · 총 ${formatDuration(short.seconds)} 시청` :
+              `${dateKey(p.updatedAt)} · ${p.completed ? "시청 완료" : formatDuration(p.position) + " 지점"}`}</small></span>
+            <Icon name="play" size={16} />
+          </Link>;
+        })}
+        {!total && <p className={styles.empty}>이 기간에 시청한 영상이 없어요. <Link href={detail === "shorts" ? "/shorts" : "/library"}>영상 찾기 →</Link></p>}
+      </div>
+      {pages > 1 && <nav className={styles.pager} aria-label="시청 영상 페이지">
+        {page > 1 && <Link className="btn btn-secondary" href={path(page-1)}>이전</Link>}
+        {page} / {pages}
+        {page < pages && <Link className="btn btn-secondary" href={path(page+1)}>다음</Link>}
+      </nav>}
+    </div>;
+  }
+
+  const [favoriteCount, playlistCount, favRows, fallbackMedia] = await Promise.all([
     prisma.favorite.count({ where: { userId: user.id, media: visible } }),
     prisma.playlist.count({ where: { userId: user.id } }),
-    getVisitStreak(user.id),
-    getShortsWeek(user.id, visible),
     prisma.favorite.findMany({
       where: { userId: user.id, media: visible },
       orderBy: { createdAt: "desc" },
@@ -66,91 +146,67 @@ export default async function StatsPage() {
     ]),
   ).values()].slice(0, 36);
 
-  // 시청 시간은 따로 기록하지 않으므로 "마지막 재생 위치(다 봤으면 길이)"로 어림한다
-  const week = progress.filter(p => p.updatedAt >= weekAgo);
-  const weekMinutes = Math.round(week.reduce((sum, p) => sum + (p.completed ? p.duration : p.position), 0) / 60);
-  const completedCount = progress.filter(p => p.completed).length;
-  const recap = aggregateRecap(progress, now, streak);
-
-  // 이번 달 가장 많이 본 인물 (최근 본 순으로 돌기 때문에 표지는 가장 최근 본 영상)
-  const ranks = new Map<string, PersonRank>();
-  for (const p of progress) {
-    const person = p.media.person;
-    if (!person || p.updatedAt < monthStart) continue;
-    const rank = ranks.get(person.id) ?? { name: person.name, count: 0, photo: personImageSrc(person), thumbnail: null };
-    rank.thumbnail ??= getThumbnailSrc(p.media.id, p.media.thumbnailPath);
-    rank.count++;
-    ranks.set(person.id, rank);
-  }
-  const topPersons = [...ranks.values()].sort((a, b) => b.count - a.count).slice(0, TOP_PERSONS);
+  // Recompute the entire export from non-hidden items, including rankings and artwork.
+  const shareProgress = progress.some(p => p.media.isHidden) ? progress.filter(p => !p.media.isHidden) : progress;
+  const shareMonth = month.filter(p => !p.media.isHidden);
+  const shareTop = rankPeople(shareMonth);
+  const lead = shareTop[0];
+  const covers = [...new Set([lead?.photo, ...shareMonth
+    .filter(p => !lead || p.media.person?.id === lead.id)
+    .map(p => getThumbnailSrc(p.media.id, p.media.thumbnailPath))]
+    .filter((url): url is string => !!url && url.startsWith("/")))].slice(0, 6);
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - streak + 1);
+  const stats = [
+    ["month", "이번 달", month.length, minutes(month)],
+    ["week", "최근 7일", week.length, minutes(week)],
+    ["shorts", "쇼츠 7일", shorts.count, shorts.minutes],
+  ] as const;
 
   return (
-    <div className="stats-page">
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">나의 리포트</h1>
-          <p className="page-subtitle">{user.username}님의 {now.getMonth() + 1}월 시청 기록</p>
+    <div className={`stats-page ${styles.report}`}>
+      <header className={styles.head}>
+        <h1 className="page-title">나의 리포트</h1>
+        <span>{recap.month.replace("-", ". ")}</span>
+      </header>
+      <section className={styles.panel} aria-label="시청 요약">
+        <div className={styles.summary}>
+          {stats.map(([key, label, value, time]) => <Link href={`/stats?detail=${key}`} key={key} prefetch={false}>
+            <span>{label}<Icon name="chevronRight" size={12} /></span>
+            <strong>{value.toLocaleString()}<small>편</small></strong>
+            <small>{!value ? "기록 없음" : !time ? "1분 미만" : `약 ${time.toLocaleString()}분`}</small>
+          </Link>)}
         </div>
-      </div>
-
-      <div className="stats-grid">
-        <div className="stats-card is-highlight">
-          <span className="stats-label"><Icon name="clock" size={15} />이번 주</span>
-          <strong className="stats-value">{week.length}<small>편</small></strong>
-          <span className="stats-sub">약 {weekMinutes.toLocaleString()}분 시청</span>
-        </div>
-        <div className="stats-card is-streak">
-          <span className="stats-label"><Icon name="flame" size={15} />연속 방문</span>
-          <strong className="stats-value">{streak}<small>일</small></strong>
-          <span className="stats-sub">{streak >= 7 ? "일주일 넘게 매일 왔어요!" : "내일도 들러서 기록을 이어가요"}</span>
-        </div>
-        <div className="stats-card">
-          <span className="stats-label"><Icon name="smartphone" size={15} />쇼츠 이번 주</span>
-          <strong className="stats-value">{shorts.count}<small>편</small></strong>
-          <span className="stats-sub">
-            {shorts.minutes > 0 ? `약 ${shorts.minutes.toLocaleString()}분 넘겨 봄` : shorts.count > 0 ? "1분 미만 넘겨 봄" : "아직 기록이 없어요"}
-          </span>
-        </div>
-        <div className="stats-card">
-          <span className="stats-label"><Icon name="checkCircle" size={15} />끝까지 본 영상</span>
-          <strong className="stats-value">{completedCount}<small>편</small></strong>
-          <span className="stats-sub">지금까지 본 영상 {progress.length}편</span>
-        </div>
-        <div className="stats-card">
-          <span className="stats-label"><Icon name="heart" size={15} />모아 둔 영상</span>
-          <strong className="stats-value">{favoriteCount}<small>개</small></strong>
-          <span className="stats-sub">재생목록 {playlistCount}개</span>
-        </div>
-      </div>
-
-      <StatsRecapExporter data={{ ...recap, username: user.username, streak, topPersons: topPersons.map(({ name, count }) => ({ name, count })) }} />
-      <FavoriteFourCard userId={user.id} username={user.username} candidates={fav4Candidates} />
-      <WatchHeatmap dailyCounts={recap.dailyCounts} />
-
-      <section className="card stats-top" aria-labelledby="stats-top-title">
-        <h2 className="section-title" id="stats-top-title">
-          <Icon name="sparkles" size={18} />
-          이번 달 최애 TOP {TOP_PERSONS}
-        </h2>
-        {topPersons.length === 0 ? (
-          <p className="stats-empty">이번 달에 본 영상이 아직 없어요. <Link href="/shorts">쇼츠</Link>로 가볍게 시작해 보세요.</p>
-        ) : (
-          <ol className="stats-rank-list">
-            {topPersons.map((person, index) => (
-              <li key={person.name}>
-                <Link href={`/?person=${encodeURIComponent(person.name)}`} className="stats-rank">
-                  <span className="stats-rank-no">{index + 1}</span>
-                  <PersonThumbnail person={person} className="stats-rank-avatar" />
-                  <span className="stats-rank-name">{person.name}</span>
-                  <span className="stats-rank-count">{person.count}편</span>
-                </Link>
-              </li>
-            ))}
-          </ol>
-        )}
+        <StatsDisclosure className={styles.totals}>
+          <summary><span>연속 방문 <b>{streak}일</b></span><span>다 본 영상 <b>{completedCount}편</b></span><Icon name="chevronDown" size={15} /></summary>
+          <p>{dateKey(start)}부터 오늘까지 연속 방문 · 누적 시청 {progress.length}편</p>
+          {recap.peakPeriod && <p>이번 달에는 {recap.activeDays}일 동안 주로 {recap.peakPeriod}에 시청했어요. {recap.badges.join(" · ")}</p>}
+          <div className={styles.quick}>
+            <Link href="/history">시청 기록</Link><Link href="/library?watched=watched">다 본 영상 {completedCount}</Link>
+            <Link href="/library?fav=1">즐겨찾기 {favoriteCount}</Link><Link href="/playlists">재생목록 {playlistCount}</Link>
+          </div>
+        </StatsDisclosure>
       </section>
-
-      <p className="stats-note">시청 편수와 잔디는 영상별 마지막 재생 기록을 서버 날짜 기준으로 집계하며, 같은 영상을 다시 보면 마지막 시청 날짜로 이동합니다. 시간대는 이번 달 마지막 재생 시각을 6시간씩 나눠 집계합니다(새벽 0–6시, 오전 6–12시, 오후 12–18시, 심야 18–24시). 시청 시간은 마지막 재생 위치를 기준으로 어림한 값입니다. 연속 방문과 쇼츠 기록은 이 계정으로 접속한 모든 기기를 합친 값입니다.</p>
+      {topPersons.length > 0 && <section className={styles.panel} aria-label="이번 달 최애 순위">
+        <div className={styles.head}><h2>이번 달 최애</h2><small>인물별 시청 영상</small></div>
+        {topPersons.map((person,i) => <Link className={styles.artist} key={person.id} prefetch={false} href={`/stats?detail=artist&artist=${encodeURIComponent(person.id)}`}>
+          <b>{i+1}</b><PersonThumbnail person={person} className={styles.avatar} />
+          <strong>{person.name}</strong><span>{person.count}편</span><Icon name="chevronRight" size={14} />
+        </Link>)}
+      </section>}
+      <StatsRecapExporter data={{ ...(shareProgress === progress ? recap : aggregateRecap(shareProgress, now, streak)), username: user.username, streak, covers, hiddenExcluded: shareMonth.length !== month.length,
+        monthlyMinutes: minutes(shareMonth), topPersons: shareTop.map(({ name, count }) => ({ name, count })) }} />
+      <StatsDisclosure className={styles.fold}>
+        <summary>날짜별 시청 기록 · 5주 <Icon name="chevronDown" size={16} /></summary>
+        <WatchHeatmap dailyCounts={recap.dailyCounts} />
+      </StatsDisclosure>
+      <StatsDisclosure className={styles.fold}>
+        <summary>최애 네컷 만들기 <Icon name="chevronDown" size={16} /></summary>
+        <FavoriteFourCard userId={user.id} username={user.username} candidates={fav4Candidates} />
+      </StatsDisclosure>
+      <StatsDisclosure className={styles.fold}>
+        <summary>집계 기준 <Icon name="chevronDown" size={16} /></summary>
+        <p>영상별 마지막 재생 기록을 서버 날짜 기준으로 집계합니다. 같은 영상을 다시 보면 마지막 날짜로 이동합니다. 시간은 마지막 위치(완료 시 전체 길이)로 추정하며 쇼츠는 별도 합산합니다. 시간대는 0시부터 6시간 간격입니다. 랩드에서는 숨김 영상을 제외합니다.</p>
+      </StatsDisclosure>
     </div>
   );
 }

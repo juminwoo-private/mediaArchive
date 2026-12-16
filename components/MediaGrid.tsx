@@ -14,6 +14,7 @@ import PersonStories, { type PersonStory } from "@/components/PersonStories";
 import PersonThumbnail from "@/components/PersonThumbnail";
 import HomeHero from "@/components/HomeHero";
 import FollowedStages from "@/components/FollowedStages";
+import QuestJournal from "@/components/QuestJournal";
 import VisitSummary from "@/components/VisitSummary";
 import type { StageOption } from "@/lib/stage-preview";
 import SubtitleSearch from "@/components/SubtitleSearch";
@@ -1079,6 +1080,9 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
               </Link>
               {session && <HomePreferencesControl preferences={homePreferences} artists={facets?.persons ?? []} onSave={() => router.refresh()} />}
             </div>
+          )}
+          {!browseArchive && !openComparison && session && (
+            <QuestJournal key={JSON.stringify(["quest", session.id, session.secretMode])} refreshOn={feedSource} />
           )}
           {!browseArchive && !openComparison && session !== undefined &&
             <VisitSummary owner={session?.id ?? GUEST_VISIT_OWNER} secretMode={Boolean(session?.secretMode)} />}

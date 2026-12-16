@@ -130,3 +130,25 @@
     --sea-copy-light: linear-gradient(transparent, #e7faffb8 48%, transparent 76%);
   }
 }
+
+:root[data-theme="sea"] {
+  --archive-mark: url("/themes/sea-mark.svg");
+  --archive-trim: repeating-linear-gradient(120deg, #ee7560 0 8px, white 8px 16px, #137eca 16px 24px, white 24px 32px);
+  --time-paper: #fffdf7;
+  --time-ink: #074777;
+  --time-edge: #36779f;
+}
+
+[data-theme="sea"] .home-hero .home-hero-card::before {
+  background: var(--archive-trim);
+  opacity: .88;
+}
+[data-theme="sea"] .home-hero .home-hero-eyebrow {
+  border-radius: 3px;
+  border: 1px dashed #3980b2;
+  box-shadow: 0 0 0 3px #fff;
+}
+[data-theme="sea"] .media-card-duration { border-radius: 1rem; }
+[data-theme="sea"] .media-card-progress > span { background: linear-gradient(90deg, #16a9bf, #85f4ea); }
+[data-theme="sea"] .story .story-new { background: #a73525; color: white; }
+[data-theme="sea"] .play-info { border-color: #90c8df; }

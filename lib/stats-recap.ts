@@ -6,6 +6,10 @@ export interface RecapProgress {
 export interface RecapData {
   month: string;
   username: string;
+  covers: string[];
+  hiddenExcluded: boolean;
+  activeDays: number;
+  monthlyMinutes: number;
   monthlyCount: number;
   streak: number;
   topPersons: { name: string; count: number }[];
@@ -14,7 +18,7 @@ export interface RecapData {
   generatedDate: string;
 }
 
-function dateKey(date: Date) {
+export function dateKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
@@ -45,6 +49,7 @@ export function aggregateRecap(progress: RecapProgress[], now: Date, streak: num
   return {
     dailyCounts,
     monthlyCount: monthly.length,
+    activeDays: new Set(monthly.map(row => dateKey(row.updatedAt))).size,
     peakPeriod,
     badges: badges.slice(0, 2),
     month: dateKey(now).slice(0, 7),

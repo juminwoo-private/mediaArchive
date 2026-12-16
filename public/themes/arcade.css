@@ -143,3 +143,37 @@
   30% { rotate: -10deg; }
   70% { rotate: 8deg; }
 }
+
+:root[data-theme="arcade"] {
+  --archive-mark: url("/themes/arcade-mark.svg");
+  --archive-trim: repeating-linear-gradient(90deg, #ff7168 0 12px, #10142a 12px 14px, #ffc962 14px 26px, #10142a 26px 28px, #65efdb 28px 40px, #10142a 40px 42px);
+  --time-paper: #090c24;
+  --time-ink: var(--arcade-mint);
+}
+
+[data-theme="arcade"] .home-hero[data-record] .home-hero-sleeve::before {
+  background:
+    radial-gradient(circle, #ffe597 0 6%, #b9651a 7% 10%, #f4aa31 11% 51%, #ffe599 52% 54%, transparent 55%),
+    repeating-conic-gradient(#f5a328 0 5deg, #ffe9a7 5deg 10deg);
+  box-shadow: inset 0 0 0 4px #9a5119, 2px 4px #090b14;
+}
+[data-theme="arcade"] .story-photo {
+  outline: 1px solid #92d1fbab;
+  outline-offset: -4px;
+}
+[data-theme="arcade"] .story-overlay .story-count {
+  color: var(--arcade-mint);
+  font-family: var(--pixel-font);
+}
+[data-theme="arcade"] .story .story-new {
+  background: #ffce64;
+  color: #10142a;
+  box-shadow: 2px 2px #b5354c;
+  border-radius: 0;
+}
+[data-theme="arcade"] .play-info { border-color: #ba9355; }
+[data-theme="arcade"] a[data-encore-ticket] > span:first-child {
+  background: #151632;
+  color: var(--arcade-gold);
+  border-inline-end: 2px dotted var(--arcade-gold);
+}

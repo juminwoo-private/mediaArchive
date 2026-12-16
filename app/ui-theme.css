@@ -2,7 +2,7 @@
   --brand-gradient: linear-gradient(145deg, color-mix(in srgb, rgb(var(--primary-rgb)) 75%, white), rgb(var(--primary-rgb)));
 }
 
-:root:is([data-theme="cinema"], [data-theme="blueprint"], [data-theme="jazz"], [data-theme="arcade"], [data-theme="inlay"]) {
+:root:is([data-theme="cinema"], [data-theme="blueprint"], [data-theme="jazz"], [data-theme="arcade"], [data-theme="inlay"], [data-theme="quest"]) {
   color-scheme: dark;
   --background: #0d0e12;
   --bg-rgb: 13, 14, 18;
@@ -38,7 +38,7 @@
   background-size: 16px 16px, 100% 100%;
 }
 
-:is([data-theme="cinema"], [data-theme="blueprint"], [data-theme="jazz"], [data-theme="arcade"], [data-theme="inlay"]) .continue-resume {
+:is([data-theme="cinema"], [data-theme="blueprint"], [data-theme="jazz"], [data-theme="arcade"], [data-theme="inlay"], [data-theme="quest"]) .continue-resume {
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 20%);
 }
 
@@ -82,7 +82,7 @@
 .theme-gallery .theme-sample { flex: none; width: 2.5rem; height: 2.5rem; border-radius: 8px; }
 
 /* Leave room for the artist name and the two existing state badges. */
-:is([data-theme="inlay"], [data-theme="sea"]) .discovery-home .story {
+:is([data-theme="inlay"], [data-theme="sea"], [data-theme="christmas"], [data-theme="seollal"], [data-theme="pokemon"]) .discovery-home .story {
   align-items: center;
   width: clamp(4.25rem, 10vw, 6.5rem);
   aspect-ratio: auto;
@@ -93,12 +93,12 @@
   box-shadow: none;
 }
 
-:is([data-theme="inlay"], [data-theme="sea"]) .discovery-home .story:is(:hover, :focus-visible, [aria-pressed="true"]) {
+:is([data-theme="inlay"], [data-theme="sea"], [data-theme="christmas"], [data-theme="seollal"], [data-theme="pokemon"]) .discovery-home .story:is(:hover, :focus-visible, [aria-pressed="true"]) {
   border-color: var(--primary-text);
   box-shadow: none;
 }
 
-:is([data-theme="inlay"], [data-theme="sea"]) .discovery-home .story-photo {
+:is([data-theme="inlay"], [data-theme="sea"], [data-theme="christmas"], [data-theme="seollal"], [data-theme="pokemon"]) .discovery-home .story-photo {
   isolation: isolate;
   width: clamp(3.2rem, 8vw, 5rem);
   height: auto;
@@ -109,17 +109,17 @@
   background: linear-gradient(var(--surface-2), var(--surface-2)) padding-box, var(--portrait-ring) border-box;
 }
 
-:is([data-theme="inlay"], [data-theme="sea"]) .discovery-home .story-photo img {
+:is([data-theme="inlay"], [data-theme="sea"], [data-theme="christmas"], [data-theme="seollal"], [data-theme="pokemon"]) .discovery-home .story-photo img {
   border-radius: inherit;
   clip-path: circle(47%);
 }
 
-:is([data-theme="inlay"], [data-theme="sea"]) .discovery-home .story-initial {
+:is([data-theme="inlay"], [data-theme="sea"], [data-theme="christmas"], [data-theme="seollal"], [data-theme="pokemon"]) .discovery-home .story-initial {
   padding-bottom: 0;
   color: var(--primary-text);
 }
 
-:is([data-theme="inlay"], [data-theme="sea"]) .discovery-home .story-overlay {
+:is([data-theme="inlay"], [data-theme="sea"], [data-theme="christmas"], [data-theme="seollal"], [data-theme="pokemon"]) .discovery-home .story-overlay {
   inset: calc(100% + .15rem) auto auto 50%;
   width: calc(100% + 1rem);
   grid-template-columns: minmax(0, 1fr);
@@ -130,22 +130,22 @@
   text-align: center;
 }
 
-:is([data-theme="inlay"], [data-theme="sea"]) .discovery-home .story-name {
+:is([data-theme="inlay"], [data-theme="sea"], [data-theme="christmas"], [data-theme="seollal"], [data-theme="pokemon"]) .discovery-home .story-name {
   color: var(--foreground);
   text-shadow: none;
 }
 
-:is([data-theme="inlay"], [data-theme="sea"]) .discovery-home .story-new {
+:is([data-theme="inlay"], [data-theme="sea"], [data-theme="christmas"], [data-theme="seollal"], [data-theme="pokemon"]) .discovery-home .story-new {
   top: 0;
   left: -.25rem;
 }
 
-:is([data-theme="inlay"], [data-theme="sea"]) .discovery-home .story-selected {
+:is([data-theme="inlay"], [data-theme="sea"], [data-theme="christmas"], [data-theme="seollal"], [data-theme="pokemon"]) .discovery-home .story-selected {
   top: 0;
   right: -.25rem;
 }
 
-:is([data-theme="inlay"], [data-theme="sea"]) .discovery-home .story-count {
+:is([data-theme="inlay"], [data-theme="sea"], [data-theme="christmas"], [data-theme="seollal"], [data-theme="pokemon"]) .discovery-home .story-count {
   color: var(--text-secondary);
 }
 
@@ -157,7 +157,7 @@
   font-display: swap;
 }
 
-:root:is([data-theme="pixel"], [data-theme="arcade"]) {
+:root:is([data-theme="pixel"], [data-theme="arcade"], [data-theme="quest"]) {
   --pixel-font: "Galmuri11", var(--font-sans, sans-serif);
 }
 
@@ -177,4 +177,113 @@
   position: absolute;
   inset: 0;
   background: repeating-linear-gradient(90deg, transparent 0 9px, #15192d 9px 11px);
+}
+
+:root[data-theme="cream"] {
+  --archive-mark: url("/themes/cream-mark.svg");
+  --archive-trim: repeating-linear-gradient(90deg, #ce9283 0 9px, #ffedd2 9px 13px);
+  --time-paper: #fff7e5;
+  --time-ink: #613a32;
+  --time-edge: #cdab92;
+}
+
+[data-theme="cream"] .home-hero {
+  background:
+    repeating-linear-gradient(90deg, #ce998526 0 9px, transparent 9px 18px) top / 100% 10px no-repeat,
+    repeating-linear-gradient(0deg, #ce998526 0 5px, transparent 5px 10px) top / 100% 10px no-repeat,
+    radial-gradient(#956d5518 .9px, transparent 1px) 0 0 / 16px 16px,
+    linear-gradient(110deg, #fffdf6, #faede2);
+  border-color: #d8ba9e;
+  outline: 1px dashed #b57b5d77;
+  outline-offset: -7px;
+}
+[data-theme="cream"] .home-hero .home-hero-card::before {
+  background: repeating-linear-gradient(45deg, #df9e89cc 0 6px, #ffded0cc 6px 12px);
+}
+[data-theme="cream"] .story:not([aria-pressed="true"]) {
+  box-shadow: 1px 3px 4px #4c321827;
+  border-color: #d6b49b;
+}
+[data-theme="cream"] .home-hero .home-hero-eyebrow {
+  border-style: dashed;
+  border-color: #bf785c;
+  box-shadow: 2px 2px #eed2b9;
+}
+[data-theme="cream"] a[data-encore-ticket] > span:first-child {
+  background: #f7e5d7;
+  border-inline-end: 1px dashed #b57b5d;
+  color: #6c3b2b;
+}
+
+/* Keep the artwork out of the title, photo and playback controls. */
+:root[data-theme]:not([data-theme="pokemon"]) .home-hero-eyebrow {
+  position: relative;
+}
+
+@media (min-width: 901px) {
+  :root[data-theme]:not([data-theme="pokemon"]) .home-hero-eyebrow::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    left: calc(100% + .9rem);
+    bottom: -.25rem;
+    width: clamp(2.75rem, 4.3vw, 3.6rem);
+    aspect-ratio: 1;
+    background: var(--archive-mark) center / contain no-repeat;
+    filter: drop-shadow(0 2px 1px #16172229);
+    transform: rotate(7deg);
+  }
+}
+
+@media (max-width: 900px) {
+  :root[data-theme]:not([data-theme="pokemon"]) .home-hero-stamp-star {
+    color: transparent;
+    text-shadow: none;
+    background: var(--archive-mark) center / contain no-repeat;
+    width: 1.15rem;
+    height: 1.15rem;
+    flex: none;
+  }
+}
+
+:root[data-theme]:not([data-theme="pokemon"]) .play-info {
+  background: var(--archive-trim, none) left top / 100% 3px no-repeat, var(--surface-1);
+}
+
+:root[data-theme]:not([data-theme="pokemon"]) :is(.media-card-duration, .home-mobile-duration) {
+  background: var(--time-paper, #000c);
+  color: var(--time-ink, white);
+  box-shadow: 0 0 0 1px var(--time-edge, #ffffff50);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Horizontal trim stays below the names on full-bleed portrait cards. */
+:root:is([data-theme="cream"], [data-theme="cinema"], [data-theme="y2k"], [data-theme="press"],
+         [data-theme="blueprint"], [data-theme="jazz"], [data-theme="pixel"], [data-theme="arcade"]) .story-overlay {
+  background: var(--archive-trim, none) bottom / 100% 3px no-repeat,
+    linear-gradient(180deg, transparent, #101424ed 88%);
+}
+
+:root:is([data-theme="inlay"], [data-theme="sea"], [data-theme="christmas"], [data-theme="seollal"])
+.discovery-home .story-photo::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  bottom: -2px;
+  right: -2px;
+  width: 31%;
+  aspect-ratio: 1;
+  background: var(--archive-mark) center / contain no-repeat;
+  filter: drop-shadow(0 1px 1px #1a253f45);
+}
+
+:root:is([data-theme="cream"], [data-theme="cinema"], [data-theme="y2k"], [data-theme="press"],
+         [data-theme="blueprint"], [data-theme="jazz"], [data-theme="sea"], [data-theme="christmas"]) .brand-logo-icon {
+  background: var(--archive-mark) center / 90% no-repeat var(--mark-paper, transparent);
+  box-shadow: none;
+}
+
+:root:is([data-theme="cream"], [data-theme="cinema"], [data-theme="y2k"], [data-theme="press"],
+         [data-theme="blueprint"], [data-theme="jazz"], [data-theme="sea"], [data-theme="christmas"]) .brand-logo-icon svg {
+  visibility: hidden;
 }

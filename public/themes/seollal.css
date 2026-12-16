@@ -1,0 +1,109 @@
+:root[data-theme="seollal"] {
+  --background: #faf4e6;
+  --bg-rgb: 250, 244, 230;
+  --foreground: #203453;
+  --ink-rgb: 32, 52, 83;
+  --surface-1: #fffdf5;
+  --surface-rgb: 255, 253, 245;
+  --surface-2: #f5f1e6;
+  --surface-3: #e6decb;
+  --text-secondary: #435468;
+  --muted: #576170;
+  --placeholder: #60636b;
+  --media-bg: #e8ede6;
+  --border: #dcd3bd;
+  --border-strong: #b8a884;
+  --border-hover: #897344;
+  --card-paper: var(--surface-1);
+  --card-edge: #d9ccab;
+  --card-shadow: 0 5px 15px -10px #38301550;
+  --card-shadow-hover: 0 10px 20px -10px #38301555;
+  --portrait-ring: conic-gradient(#bf422f, #e4b148, #fff5d6, #339187, #20375a, #bf422f);
+  --saekdong: repeating-linear-gradient(90deg, #24537d 0 16px, #f4c45e 16px 32px, #cb4634 32px 48px, #fff8de 48px 64px, #203450 64px 80px, #378379 80px 96px);
+  --dawn: url("/themes/seollal-dawn.svg") right bottom / auto 100% no-repeat;
+}
+
+[data-theme="seollal"] body {
+  background:
+    repeating-linear-gradient(32deg, #9b764508 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(97deg, #fff6 0 1px, transparent 1px 4px),
+    linear-gradient(#f8e5cd, transparent 34rem), var(--background);
+}
+
+[data-theme="seollal"] .header {
+  background: linear-gradient(#fffaf0, #fffaf0) padding-box, var(--saekdong) border-box;
+  border-bottom: 3px solid transparent;
+}
+
+[data-theme="seollal"] .brand-logo-icon {
+  background: url("/themes/seollal-pouch.svg") center / 95% no-repeat #20375a;
+  box-shadow: inset 0 0 0 1px #b59756;
+}
+
+[data-theme="seollal"] .brand-logo-icon svg { visibility: hidden; }
+
+[data-theme="seollal"] :is(.brand-name, .section-title, .home-hero-title) {
+  font-family: "Batang", "AppleMyungjo", "Noto Serif KR", serif;
+}
+
+[data-theme="seollal"] :is(.home-hero, [data-mindmap-stage]) {
+  background:
+    linear-gradient(90deg, #fff9eb 30%, #fff9ebed 66%, #fff9eb40 92%),
+    var(--dawn), #ffeed2;
+  border-color: #bea169;
+  box-shadow: inset 0 0 0 4px #fffaf0, inset 0 0 0 5px #be914e80, var(--card-shadow);
+}
+
+[data-theme="seollal"] .home-hero .home-hero-card {
+  border-color: #fffaf0;
+  box-shadow: 0 0 0 1px #c9ad71, 0 8px 16px #2437542b;
+}
+
+[data-theme="seollal"] .home-hero-card::before { background: var(--saekdong); }
+[data-theme="seollal"] .home-hero-title-mark { background: none; }
+
+[data-theme="seollal"] .home-hero .home-hero-eyebrow {
+  background: #a83426;
+  border-color: #a83426;
+  color: #fff9df;
+  box-shadow: inset 0 0 0 1px #fff3cc;
+  border-radius: 4px;
+}
+
+[data-theme="seollal"] .home-hero-actions .btn-secondary:not([aria-expanded="true"]) {
+  background-color: var(--surface-1);
+}
+
+[data-theme="seollal"] a[data-encore-ticket] {
+  border-top: 3px solid transparent;
+  background: linear-gradient(#fffdf5, #fff8e6) padding-box, var(--saekdong) border-box;
+}
+
+@media (max-width: 900px) {
+  [data-theme="seollal"] .home-hero {
+    background: linear-gradient(#fff9ebd9, #fff9ebe8), var(--dawn), #ffeed2;
+  }
+}
+
+:root[data-theme="seollal"] {
+  --archive-mark: url("/themes/seollal-mark.svg");
+  --archive-trim: var(--saekdong);
+  --time-paper: #a83426;
+  --time-ink: #fff9df;
+}
+
+[data-theme="seollal"] .home-hero .home-hero-card::before {
+  background: var(--saekdong);
+  transform: translateX(-50%);
+  box-shadow: 0 1px 0 #aa7d3a;
+}
+[data-theme="seollal"] .home-hero[data-record] .home-hero-sleeve::before {
+  background:
+    radial-gradient(circle closest-side, #f6d593 0 4%, #223151 5% 30%, #f6d593 31% 33%, transparent 34%),
+    repeating-conic-gradient(#ffffff30 0 1deg, transparent 1deg 15deg),
+    linear-gradient(#ae392e 0 50%, #24578f 50%);
+  box-shadow: 0 0 0 2px #d1a568;
+}
+[data-theme="seollal"] .story .story-new { background: #20375a; color: #fff1cd; }
+[data-theme="seollal"] .play-title { font-family: "Batang", "AppleMyungjo", "Noto Serif KR", serif; }
+[data-theme="seollal"] .media-card-progress > span { background: var(--saekdong); }

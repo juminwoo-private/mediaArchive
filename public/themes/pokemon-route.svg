@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 150">
+  <defs>
+    <g id="tree">
+      <path d="M-4 0V-21H4V0Z" fill="#63725c"/>
+      <path d="M0-68L-15-39H-9L-21-21H-15L-24-9Q0-3 24-9L15-21H21L9-39H15Z" fill="#389b83"/>
+      <path d="M0-68L-15-39H-9L-21-21H-15L-24-9L0-14L-7-24L0-28L-3-41L3-41Z" fill="#74c885"/>
+    </g>
+    <g id="cloud" fill="#fff">
+      <rect width="102" height="13" rx="7"/><circle cx="32" r="13"/><circle cx="55" cy="-6" r="20"/><circle cx="76" r="10"/>
+    </g>
+  </defs>
+  <use href="#cloud" x="42" y="61"/><use href="#cloud" x="409" y="39"/>
+  <path d="M0 121Q60 113 94 92T168 85L242 116Q334 130 415 81Q471 39 512 83Q550 121 600 121V150H0" fill="#8bcec9"/>
+  <path d="M0 133Q81 114 156 118Q227 123 291 104Q372 77 421 112Q460 141 557 128L600 133V150H0Z" fill="#9bda85"/>
+  <use href="#tree" x="61" y="139"/><use href="#tree" transform="translate(87 142) scale(.63)"/>
+  <use href="#tree" transform="translate(497 140) scale(.72)"/><use href="#tree" transform="translate(538 143) scale(1.25)"/>
+  <use href="#tree" transform="translate(566 149) scale(.83)"/>
+  <path d="M0 138Q60 126 175 139T370 136Q486 120 600 138V150H0Z" fill="#65bd78"/>
+  <path d="M270 150Q300 124 390 122Q456 120 407 106Q489 123 408 126Q355 130 340 150" fill="#ffdf94"/>
+  <path d="M20 143l-4-6 7 3 5-7-2 10M160 146l-6-7 8 3 6-5-2 9M447 142l-5-6 8 3 4-6-1 9" fill="#328c66"/>
+</svg>

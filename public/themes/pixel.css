@@ -134,3 +134,33 @@
   }
   [data-theme="pixel"] .header .brand-name { letter-spacing: -.04em; }
 }
+
+:root[data-theme="pixel"] {
+  --archive-mark: url("/themes/pixel-mark.svg");
+  --archive-trim: repeating-linear-gradient(90deg, #ff90bd 0 8px, #fff9ed 8px 16px, #c6f382 16px 24px);
+  --time-paper: var(--foreground);
+  --time-ink: var(--pixel-lime);
+}
+
+[data-theme="pixel"] .story-photo {
+  outline: 2px solid #fff4de;
+  outline-offset: -4px;
+}
+[data-theme="pixel"] .story .story-new {
+  background: #c6f382;
+  color: #233049;
+  border-radius: 0;
+  box-shadow: 2px 2px #233049;
+}
+[data-theme="pixel"] .home-hero[data-record] .home-hero-sleeve::before {
+  background:
+    radial-gradient(circle, #fffdf5 0 8%, #233049 9% 12%, #ff90bd 13% 36%, #233049 37% 39%, transparent 40%),
+    repeating-conic-gradient(#c6f382 0 15deg, #e7fcad 15deg 30deg);
+  box-shadow: 2px 3px #233049;
+}
+[data-theme="pixel"] .play-info { border-color: #233049; }
+[data-theme="pixel"] a[data-encore-ticket] > span:first-child {
+  border-inline-end: 2px dashed #233049;
+  background: #c6f382;
+  color: #233049;
+}

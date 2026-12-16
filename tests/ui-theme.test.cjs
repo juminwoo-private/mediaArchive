@@ -27,6 +27,10 @@ test("all saved themes boot before hydration and preserve custom settings", () =
 });
 
 test("테마 기본 강조색은 전환을 따르고 직접 지정한 체리는 유지된다", () => {
+  assert.equal(boot({ themeMode: "christmas" }).vars["--primary-rgb"], "179, 38, 64");
+  assert.equal(boot({ themeMode: "seollal" }).vars["--primary-rgb"], "174, 56, 44");
+  assert.equal(boot({ themeMode: "pokemon" }).vars["--primary-rgb"], "36, 83, 183");
+  assert.equal(boot({ themeMode: "quest" }).vars["--primary-rgb"], "255, 210, 119");
   const inlay = sanitize({ ...DEFAULT_THEME, themeMode: "inlay" });
   const sea = sanitize({ ...inlay, themeMode: "sea" });
   assert.equal(boot(inlay).vars["--primary-rgb"], "139, 237, 216");
@@ -78,12 +82,33 @@ function light(rgb) {
     .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
 }
 test("accent text remains readable across the new palettes", () => {
-  for (const [themeMode, surface] of Object.entries({ press: [255,218,69], blueprint: [30,60,91], jazz: [38,66,59], pixel: [255,171,191], arcade: [46,48,88], inlay: [36,50,68], sea: [203,240,255] })) {
+  for (const [themeMode, surface] of Object.entries({ press: [255,218,69], blueprint: [30,60,91], jazz: [38,66,59], pixel: [255,171,191], arcade: [46,48,88], inlay: [36,50,68], sea: [203,240,255], christmas: [218,230,218], seollal: [230,222,203], pokemon: [255,218,69], quest: [59,52,89] })) {
     for (const accentHex of [...ACCENTS.map(pair => pair[1]), "#000000", "#ffffff"]) {
       const { vars } = boot({ themeMode, accentHex });
       const a = light(surface);
       const b = light(vars["--primary-text"].match(/\d+/g).map(Number));
       assert.ok((Math.max(a,b) + .05) / (Math.min(a,b) + .05) >= 4.5, themeMode + accentHex);
     }
+  }
+});
+
+test("테마 미리보기와 장식은 모두 로컬 SVG 파일을 가리키고 렌더링된다", async () => {
+  const sharp = require("sharp");
+  const assets = new Set();
+  for (const { value, preview } of THEMES) {
+    const file = value === "cream" ? "../app/ui-theme.css" : "../public/themes/" + value + ".css";
+    const source = fs.readFileSync(path.join(__dirname, file), "utf8") + "\n" + preview;
+    for (const [, url] of source.matchAll(/url\(["']?(\/themes\/[^"')]+\.svg)["']?\)/g)) assets.add(url);
+    if (value !== "pokemon") {
+      assert.ok(source.includes(`--archive-mark: url("/themes/${value}-mark.svg")`), value);
+      for (const token of ["--archive-trim", "--time-paper", "--time-ink"]) {
+        assert.ok(source.includes(token + ":"), value + " " + token);
+      }
+    }
+  }
+  for (const url of assets) {
+    const { data, info } = await sharp(path.join(__dirname, "../public", url))
+      .resize(48, 48, { fit: "inside" }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    assert.ok(data.some((byte, index) => index % info.channels === info.channels - 1 && byte > 0), url);
   }
 });

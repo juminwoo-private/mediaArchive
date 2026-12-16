@@ -163,13 +163,23 @@ export default function SceneBar({ duration, currentTime, chapters, segments, pr
         {chapters.map(c => (
           <span key={c.id} className="scene-chapter" style={{ left: percent(c.startSec, duration) }} />
         ))}
-        {segments.map(s => (
-          <span
-            key={s.id}
-            className="scene-segment"
-            style={{ left: percent(s.startSec, duration), width: `max(4px, ${percent(s.endSec - s.startSec, duration)})` }}
-          />
-        ))}
+        {segments.map(s => {
+          // 파일 교체 등으로 저장한 구간이 현재 영상보다 길어도 막대 밖으로 그리지 않는다.
+          if (s.startSec >= duration || s.endSec <= 0) return null;
+          const start = Math.max(0, s.startSec);
+          const left = percent(start, duration);
+          return (
+            <span
+              key={s.id}
+              className="scene-segment"
+              style={{
+                left,
+                width: `max(4px, ${percent(s.endSec - start, duration)})`,
+                maxWidth: `calc(100% - ${left})`,
+              }}
+            />
+          );
+        })}
         {outfits.map(o => (
           <span
             key={o.id}

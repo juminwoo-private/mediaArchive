@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 120">
+  <defs>
+    <g id="fir">
+      <path fill="currentColor" d="M0 0-16 34l8-2-16 27 11-2-18 30h62L13 57l11 2L8 32l8 2Z"/>
+      <path fill="#fffdf5" d="M0 0-12 26l9-5 5 4 4-3 6 4ZM-8 32l-12 21 13-9 9 6 6-4 12 7L8 32l9 15-10-6-6 4-8-6-7 7Z"/>
+    </g>
+  </defs>
+  <path fill="#c3d8c9" d="M0 90Q60 90 130 65T290 68T480 90V120H0Z"/>
+  <g color="#80ab96">
+    <use href="#fir" transform="translate(46 42) scale(.7)"/><use href="#fir" transform="translate(157 25) scale(.8)"/>
+    <use href="#fir" transform="translate(207 45) scale(.5)"/><use href="#fir" transform="translate(350 42) scale(.6)"/>
+  </g>
+  <path fill="#fffef7" d="M0 98Q110 69 228 93T480 98V120H0Z"/>
+  <g color="#356e59">
+    <use href="#fir" transform="translate(92 9)"/><use href="#fir" transform="translate(126 47) scale(.65)"/>
+    <use href="#fir" transform="translate(402 22) scale(.95)"/>
+  </g>
+  <path fill="#d59732" d="m92 0 3 7 8 1-6 5 2 8-7-4-7 4 2-8-6-5 8-1Z"/>
+  <g fill="#fbd786"><circle cx="90" cy="42" r="3"/><circle cx="101" cy="63" r="3"/><circle cx="79" cy="77" r="3"/></g>
+  <path fill="#edf4eb" d="M0 108Q110 80 228 104T480 108V120H0Z"/>
+</svg>

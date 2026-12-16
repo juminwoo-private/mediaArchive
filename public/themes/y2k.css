@@ -51,3 +51,36 @@
   font-weight: 800;
   letter-spacing: 0.05em;
 }
+
+:root[data-theme="y2k"] {
+  --archive-mark: url("/themes/y2k-mark.svg");
+  --archive-trim: linear-gradient(112deg, #789de5, #d6ffff, #c09aec, #ffe2fb, #91b3ea);
+  --time-paper: linear-gradient(#f8ffff, #c4d6ff);
+  --time-ink: #1e305a;
+}
+
+[data-theme="y2k"] .home-hero[data-record] .home-hero-sleeve::before {
+  background:
+    radial-gradient(circle closest-side, #435578 0 10%, #ffffffa8 11% 20%, #6476ad 21%, transparent 22% 95%, #fff 96%),
+    repeating-radial-gradient(circle closest-side, transparent 0 2px, #f9fdff60 2px 3px),
+    conic-gradient(#a2b0d4, #d9eeff, #8cece8, #e4c7f7, white, #95a5c7, #f6cdf4, #bae8ff, #a2b0d4);
+}
+[data-theme="y2k"] .home-hero .home-hero-card {
+  background: linear-gradient(130deg, #e5f8ff, white 24%, #cedbf2 46%, #fceafa 74%, #d2d9ff);
+  border-color: #96a4be;
+  box-shadow: inset 0 0 0 2px white, 0 8px 25px #46669740;
+}
+[data-theme="y2k"] .home-hero .home-hero-card::before {
+  background: var(--archive-trim);
+  border-radius: 1rem;
+}
+[data-theme="y2k"] .home-hero .home-hero-eyebrow {
+  background: linear-gradient(#fff, #edf4ff 48%, #c9d6f2 50%, #eff9ff);
+  color: #2c3e71;
+  border-color: #8494bd;
+  border-radius: 3rem;
+  transform: none;
+  box-shadow: inset 0 0 2px white, 0 2px 3px #34436e30;
+}
+[data-theme="y2k"] .story-photo { outline: 2px solid #d9e5ff; outline-offset: -2px; }
+[data-theme="y2k"] :is(.media-card-duration, .home-mobile-duration) { border-radius: 1rem; font-family: Consolas, monospace; }

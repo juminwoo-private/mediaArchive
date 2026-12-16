@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<defs>
+  <linearGradient id="shell" x2=".85" y2="1"><stop stop-color="#f9d1e4"/><stop offset=".28" stop-color="#8be7dc"/><stop offset=".56" stop-color="#fdf4cf"/><stop offset=".8" stop-color="#aeaceb"/><stop offset="1" stop-color="#6bc4c0"/></linearGradient>
+  <g id="wing" fill="url(#shell)" stroke="#102126" stroke-width="2">
+    <path d="M48 54C46 24 15 8 6 13Q1 16 8 32C4 40 20 56 48 54Z"/>
+    <path d="M47 55Q18 46 14 64Q8 78 21 77Q21 91 36 82Q46 81 47 55Z"/>
+    <path d="M47 52Q24 39 8 20M14 32l15 2-3-12M47 56Q29 65 23 76M35 63l-8-8" fill="none"/>
+    <ellipse cx="23" cy="44" rx="5" ry="3" fill="#163436"/>
+    <circle cx="33" cy="73" r="4" fill="#264259"/>
+  </g>
+</defs>
+<use href="#wing"/><use href="#wing" transform="translate(100) scale(-1 1)"/>
+<path d="M50 46Q48 23 36 17M50 46Q52 23 64 17" stroke="#aee7ce" fill="none" stroke-width="2"/>
+<ellipse cx="50" cy="55" rx="3" ry="20" fill="#efdaa6"/>
+</svg>

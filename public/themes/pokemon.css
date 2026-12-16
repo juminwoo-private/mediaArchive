@@ -1,0 +1,203 @@
+:root[data-theme="pokemon"] {
+  --background: #f3f7ff;
+  --bg-rgb: 243, 247, 255;
+  --surface-1: #fff;
+  --surface-rgb: 255, 255, 255;
+  --surface-2: #eef4ff;
+  --surface-3: #dfeaff;
+  --foreground: #192942;
+  --ink-rgb: 25, 41, 66;
+  --text-secondary: #384e70;
+  --muted: #4d6080;
+  --placeholder: #50617c;
+  --media-bg: #e5eeff;
+  --border: #c6d3ea;
+  --border-strong: #8aa0c2;
+  --border-hover: #47669b;
+  --card-paper: #fff;
+  --card-edge: #b8cce7;
+  --card-shadow: 0 3px 0 #213d661c;
+  --card-shadow-hover: 0 4px 0 #2453b74d;
+  --portrait-ring: linear-gradient(#ef3840 45%, #192942 45% 55%, #fff 55% 94%, #a0aec4);
+  --poke-starters: url("/themes/pokemon-starters.svg");
+  --poke-route: url("/themes/pokemon-route.svg") center bottom / auto clamp(5rem, 11vw, 10rem) repeat-x;
+  --poke-yellow: #ffda45;
+  --poke-ball: url("/themes/pokemon-ball.svg");
+}
+
+[data-theme="pokemon"] body {
+  background:
+    radial-gradient(#26467510 1px, transparent 1.5px) 0 0 / 15px 15px,
+    radial-gradient(circle at 0 15rem, #85cafa33, transparent 36rem),
+    linear-gradient(#dcecff, transparent 32rem), var(--background);
+}
+
+[data-theme="pokemon"] .header {
+  background:
+    repeating-linear-gradient(115deg, transparent 0 14px, #fff2 14px 16px),
+    var(--poke-yellow);
+  border-bottom-color: var(--foreground);
+  box-shadow: 0 2px 0 var(--foreground);
+}
+
+[data-theme="pokemon"] .brand-logo-icon {
+  background: url("/themes/pokemon-pikachu.svg") center / 96% no-repeat;
+  box-shadow: none;
+}
+
+[data-theme="pokemon"] .brand-logo-icon svg { visibility: hidden; }
+[data-theme="pokemon"] .brand-name { font-weight: 900; }
+
+[data-theme="pokemon"] :is(.home-hero, [data-mindmap-stage]) {
+  background:
+    linear-gradient(180deg, #effaff88 0%, #fffdf5c9 70%, transparent 92%),
+    var(--poke-route),
+    var(--poke-ball) right -3rem center / auto 118% no-repeat,
+    #a8ddff;
+  border-color: var(--foreground);
+  box-shadow: inset 0 0 0 4px #fff9, 0 3px 0 var(--foreground);
+}
+
+[data-theme="pokemon"] .home-hero .home-hero-card {
+  border-color: white;
+  box-shadow: 0 0 0 2px var(--foreground), 0 5px 0 var(--foreground);
+}
+
+[data-theme="pokemon"] .home-hero[data-record] .home-hero-sleeve::before {
+  background: var(--poke-ball) center / contain no-repeat;
+  border: 0;
+  transition: none;
+  transform: translateY(-50%);
+}
+
+/* The top tab borrows the blue lens and indicator lights of a Pokédex. */
+[data-theme="pokemon"] .home-hero .home-hero-card::before {
+  background:
+    radial-gradient(circle at 12% 32%, white 0 2%, transparent 3%),
+    radial-gradient(circle at 14% 50%, #46d5ff 0 7%, #2468a5 8% 9%, white 10% 12%, transparent 13%),
+    radial-gradient(circle at 38% 50%, #ff9f93 0 4%, transparent 5%),
+    radial-gradient(circle at 53% 50%, #fff170 0 4%, transparent 5%),
+    radial-gradient(circle at 68% 50%, #65ffae 0 4%, transparent 5%),
+    #d82f40;
+  box-shadow: 0 0 0 1.5px #192942;
+  border-radius: 8px 8px 4px 4px;
+  transform: translateX(-50%);
+  width: min(45%, 6rem);
+}
+
+[data-theme="pokemon"] .home-hero .home-hero-eyebrow {
+  position: relative;
+  background: var(--foreground);
+  color: var(--poke-yellow);
+  border-color: var(--foreground);
+  box-shadow: none;
+  border-radius: 2rem;
+}
+
+[data-theme="pokemon"] .home-hero-title-mark { background: none; }
+
+[data-theme="pokemon"] .home-hero-actions .btn-secondary:not([aria-expanded="true"]) {
+  background-color: white;
+}
+
+[data-theme="pokemon"] a[data-encore-ticket] {
+  background: linear-gradient(white, white) padding-box,
+    linear-gradient(#ed3940 45%, #192942 45% 55%, #a0aec4 55%) border-box;
+  border: 2px solid transparent;
+}
+
+[data-theme="pokemon"] a[data-encore-ticket] > span:first-child {
+  background: #f0f5ff;
+}
+
+[data-theme="pokemon"] a[data-encore-ticket] > span:first-child > svg {
+  color: transparent;
+  background: var(--poke-ball) center / contain no-repeat;
+}
+
+@media (max-width: 640px) {
+  [data-theme="pokemon"] .home-hero {
+    background:
+      linear-gradient(#fff8 0%, #f3faffea 72%, #fff3 100%),
+      url("/themes/pokemon-route.svg") center bottom / auto 4rem repeat-x,
+      #a8ddff;
+  }
+}
+
+[data-theme="pokemon"] .home-hero-stamp-star {
+  background: var(--poke-ball) center / contain no-repeat;
+  color: transparent;
+  width: 1rem;
+  height: 1rem;
+}
+
+@media (min-width: 901px) {
+  [data-theme="pokemon"] .home-hero-eyebrow::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    left: calc(100% + 1rem);
+    bottom: -4px;
+    width: clamp(7.5rem, 12vw, 11rem);
+    aspect-ratio: 3;
+    background: var(--poke-starters) center / contain no-repeat;
+    filter: drop-shadow(0 2px white) drop-shadow(0 2px 1px #25437730);
+  }
+}
+
+[data-theme="pokemon"] .discovery-home #row-latest { --starter: left; }
+[data-theme="pokemon"] .discovery-home .story-section .section-title { --starter: center; }
+[data-theme="pokemon"] .discovery-home #archive-curation-title { --starter: right; }
+
+[data-theme="pokemon"] :is(#row-latest, .story-section .section-title, #archive-curation-title) > svg {
+  display: none;
+}
+
+[data-theme="pokemon"] :is(#row-latest, .story-section .section-title, #archive-curation-title)::before {
+  content: "";
+  flex: none;
+  width: 1.35em;
+  height: 1.35em;
+  background: var(--poke-starters) var(--starter, center) center / 300% 100% no-repeat;
+}
+
+[data-theme="pokemon"] .discovery-home .story-photo::after {
+  content: "";
+  position: absolute;
+  right: -3%;
+  bottom: 0;
+  width: 29%;
+  aspect-ratio: 1;
+  background: var(--poke-ball) center / contain no-repeat;
+  pointer-events: none;
+  filter: drop-shadow(0 1px white);
+}
+
+[data-theme="pokemon"] .media-card:not(.is-selected, .is-selectable) .media-card-duration {
+  background: #142944ed;
+  color: white;
+  border-radius: 5px;
+  box-shadow: inset 3px 0 var(--poke-yellow);
+  padding-inline-start: .55rem;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="pokemon"] .media-card-progress {
+  height: 5px;
+  background: #182c47dc;
+}
+
+[data-theme="pokemon"] .media-card-progress > span {
+  background: repeating-linear-gradient(90deg, transparent 0 11px, #19294266 11px 12px), #60f5a5;
+}
+
+[data-theme="pokemon"] .media-card:not(.is-selected, .is-selectable):is(:hover, :focus-within) {
+  border-color: #2453b7;
+  box-shadow: inset 0 0 0 2px #ffda45, var(--card-shadow-hover);
+}
+
+[data-theme="pokemon"] [data-mindmap-center] {
+  background: white;
+  color: var(--foreground);
+  box-shadow: 0 0 0 3px #192942, 0 -6px 0 3px #ed3940, 0 6px 0 3px white;
+}

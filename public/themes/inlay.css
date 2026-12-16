@@ -150,3 +150,32 @@
     --inlay-floral-width: 3.25rem;
   }
 }
+
+:root[data-theme="inlay"] {
+  --archive-mark: url("/themes/inlay-mark.svg");
+  --archive-trim: var(--inlay-foil);
+  --time-paper: #0b111b;
+  --time-ink: #b4fbeb;
+}
+
+[data-theme="inlay"] .home-hero .home-hero-card::before {
+  background: var(--inlay-foil);
+  border: 1px solid #132531;
+  border-radius: 50%;
+  width: 15%;
+}
+[data-theme="inlay"] .home-hero[data-record] .home-hero-sleeve::before {
+  background:
+    repeating-radial-gradient(circle closest-side, transparent 0 4px, #c1f9d64a 4px 5px),
+    radial-gradient(circle closest-side, #e3ddf8 0 8%, #21414c 9% 93%, transparent 94%),
+    var(--inlay-foil);
+  box-shadow: 0 0 0 1px #b6ebe1;
+}
+[data-theme="inlay"] .play-title { font-family: var(--inlay-serif); }
+[data-theme="inlay"] .media-card-thumb { outline: 1px solid #a4e6d857; outline-offset: -1px; }
+[data-theme="inlay"] .media-card-progress > span { background: var(--inlay-foil); }
+[data-theme="inlay"] a[data-encore-ticket] > span:first-child {
+  color: var(--inlay-mint);
+  border-inline-end: 1px solid #a1dfce72;
+  background: #0d2129;
+}

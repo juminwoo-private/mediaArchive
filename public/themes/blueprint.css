@@ -42,3 +42,39 @@
   background-repeat: no-repeat;
 }
 [data-theme="blueprint"] .header { border-bottom: 1px dashed var(--border-strong); }
+
+:root[data-theme="blueprint"] {
+  --archive-mark: url("/themes/blueprint-mark.svg");
+  --archive-trim: repeating-linear-gradient(90deg, #88e5ff 0 1px, #18466e 1px 7px);
+  --time-paper: #081a34;
+  --time-ink: #88e5ff;
+  --mark-paper: #0e2c52;
+}
+
+[data-theme="blueprint"] .home-hero .home-hero-card {
+  background: #092545;
+  border-color: #89d8f4;
+  box-shadow: 0 0 0 4px #092545, 0 0 0 5px #88e5ff77;
+}
+[data-theme="blueprint"] .home-hero .home-hero-card::before {
+  background: var(--archive-trim) bottom / 100% 40% no-repeat,
+    repeating-linear-gradient(90deg, var(--draft-line) 0 1px, #164474 1px 35px);
+  border: 1px solid var(--draft-line);
+  transform: translateX(-50%);
+}
+[data-theme="blueprint"] .home-hero[data-record] .home-hero-sleeve::before {
+  background:
+    radial-gradient(circle, #88e5ff 0 4%, transparent 5% 22%, #88e5ff 23%, transparent 24%),
+    repeating-conic-gradient(#88e5ff 0 1deg, #0d304e 1deg 10deg);
+  border: 3px double var(--draft-line);
+  box-shadow: inset 0 0 0 6px #0d304e, 0 0 0 2px #0d304e;
+}
+[data-theme="blueprint"] .story-photo::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 5px;
+  border: 1px dashed #b6f3ff91;
+  border-radius: inherit;
+}
+[data-theme="blueprint"] :is(.play-title, .story-count) { font-variant-numeric: tabular-nums; }

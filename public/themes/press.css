@@ -52,3 +52,38 @@
 }
 [data-theme="press"] .library-toolbar { border-color: var(--foreground); }
 [data-theme="press"] .btn-primary { box-shadow: 2px 2px var(--foreground); }
+
+:root[data-theme="press"] {
+  --archive-mark: url("/themes/press-mark.svg");
+  --archive-trim: repeating-linear-gradient(120deg, #1d1c26 0 6px, #ffda45 6px 12px);
+  --time-paper: #ffda45;
+  --time-ink: #1d1c26;
+  --time-edge: #1d1c26;
+}
+
+[data-theme="press"] .home-hero .home-hero-card::before {
+  background: var(--archive-trim);
+  box-shadow: 2px 2px #1d1c26;
+}
+[data-theme="press"] .home-hero .home-hero-eyebrow {
+  color: #fffdf5;
+  background: var(--foreground);
+  border-color: var(--foreground);
+  box-shadow: 3px 3px #ff785f;
+  border-radius: 0;
+}
+[data-theme="press"] .story-list li:nth-child(even) .story-overlay { --archive-trim: repeating-linear-gradient(120deg, #1d1c26 0 6px, #ff785f 6px 12px); }
+[data-theme="press"] .story-overlay .story-count { color: #ffe387; }
+[data-theme="press"] :is(.media-card-duration, .home-mobile-duration) {
+  font-weight: 900;
+  border-radius: 1px;
+}
+[data-theme="press"] .play-info {
+  border-color: var(--foreground);
+  box-shadow: inset -4px 0 #ff785f;
+}
+[data-theme="press"] a[data-encore-ticket] > span:first-child {
+  background: #ffda45;
+  color: var(--foreground);
+  border-inline-end: 2px dashed;
+}

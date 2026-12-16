@@ -1,0 +1,424 @@
+:root[data-theme="quest"] {
+  --background: #15152e;
+  --bg-rgb: 21, 21, 46;
+  --surface-1: #23213f;
+  --surface-rgb: 35, 33, 63;
+  --surface-2: #302c50;
+  --surface-3: #3b3459;
+  --foreground: #fff4d7;
+  --ink-rgb: 255, 244, 215;
+  --text-secondary: #e1d9f4;
+  --muted: #bbb4d4;
+  --placeholder: #ada8c9;
+  --border: #544b75;
+  --border-strong: #88769d;
+  --border-hover: #ffcf78;
+  --media-bg: #111128;
+  --card-paper: var(--surface-1);
+  --card-edge: #82719a;
+  --card-shadow: inset 0 1px #ffffff14, 0 3px #0c0b21;
+  --card-shadow-hover: 0 0 0 1px #ffc96d, 0 4px #0c0b21;
+  --shadow-sm: 0 2px 0 #0c0b21;
+  --shadow: 0 4px 0 #0c0b21, 0 8px 14px #08061d55;
+  --shadow-lg: 0 12px 40px #05041899;
+  --radius-xs: 2px;
+  --radius-sm: 5px;
+  --radius: 6px;
+  --radius-lg: 9px;
+  --radius-xl: 10px;
+  --gold: #ffd277;
+  --ether: #74f4d6;
+  --archive-mark: url("/themes/quest-mark.svg");
+  --archive-trim: linear-gradient(90deg,#87502f,#ffc856 12%,#fff6bd 28%,#ba763a 52%,#ffe2a0 78%,#aa663a);
+  --time-paper: #14112c;
+  --time-ink: #ffdf96;
+  --time-edge: #dcaf62;
+  --castle: url("/themes/quest-kingdom.svg");
+  --quest-frame: inset 0 0 0 2px #171329, inset 0 0 0 3px #8c683f, 0 3px 0 #0b0a1a;
+  --quest-stars: radial-gradient(#ffe2a169 1px, transparent 1.4px) 0 0 / 109px 87px,
+    radial-gradient(#b4acf34f 1px, transparent 1.4px) 31px 13px / 73px 101px;
+}
+
+[data-theme="quest"] body {
+  background: var(--quest-stars), radial-gradient(ellipse 75% 44rem at 35% -5%, #413568, transparent), var(--background);
+}
+
+[data-theme="quest"] :is(.brand-name, .page-title, .section-title, .home-hero-title, .home-hero-eyebrow,
+  .person-name, .stats-value, .media-card-duration, .quest-journal summary, [data-stage-guide] h1) {
+  font-family: var(--pixel-font);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+[data-theme="quest"] :is(.header, .mobile-tabbar) {
+  background: linear-gradient(#272543, #18172e);
+  border-color: #c5944e;
+  box-shadow: inset 0 -2px #100e22, 0 2px #0d0c20;
+}
+[data-theme="quest"] .brand-logo-icon {
+  background: var(--archive-mark) center / contain no-repeat;
+  box-shadow: none;
+}
+[data-theme="quest"] .brand-logo-icon svg { visibility: hidden; }
+[data-theme="quest"] :is(.brand-name, .person-name, .section-title, .page-title) {
+  text-shadow: 0 2px #753949, 1px 3px #100e23;
+}
+[data-theme="quest"] :is(.brand-accent, .section-kicker, .home-hero-title, .stats-value) { color: var(--gold); }
+[data-theme="quest"] .nav-pill { background: #141329; border-color: #625680; }
+[data-theme="quest"] :is(.nav-link-btn, .mobile-tab)[aria-current="page"] {
+  background: linear-gradient(#493453, #302339);
+  color: var(--gold);
+  box-shadow: inset 0 -3px #f2bb61, inset 0 1px #eabe6438;
+}
+[data-theme="quest"] .mobile-tab[aria-current="page"] svg { color: var(--gold); }
+[data-theme="quest"] :is(.nav-user-dropdown, .nav-drawer, dialog:not([data-mindmap-stage])) {
+  border-color: #cca467;
+  box-shadow: var(--quest-frame), var(--shadow-lg);
+}
+[data-theme="quest"] :is(.nav-user-chip .avatar, .nav-drawer-user .avatar) {
+  background: #513864;
+  color: #fff4cc;
+  box-shadow: inset 0 0 0 2px #edbb6d;
+}
+[data-theme="quest"] .btn-primary:not(:disabled) {
+  background: linear-gradient(#ffffff15, transparent 49%, #0001 50%), var(--primary);
+  box-shadow: inset 0 1px #fff4, inset 0 -2px #170c344f, 0 2px #0b0a18;
+  border-color: #f2c673;
+}
+[data-theme="quest"] .btn-primary:hover:not(:disabled) { background-color: var(--primary-hover); }
+[data-theme="quest"] :is(.btn-secondary, .input-field):not(:focus-visible, [aria-pressed="true"]) {
+  box-shadow: inset 0 2px #10102775, 0 1px #73689445;
+}
+
+/* The ledger is native details/summary. No floating panels over the media. */
+[data-theme="quest"] .quest-journal {
+  margin-bottom: .8rem;
+  background: linear-gradient(110deg, #3b294b, #212040 45%, #182039);
+  border: 1px solid #d3a05d;
+  border-radius: 7px;
+  box-shadow: var(--quest-frame);
+  color: var(--foreground);
+}
+[data-theme="quest"] .quest-journal summary {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  gap: clamp(.45rem, 1.5vw, 1rem);
+  padding: .3rem .85rem;
+  cursor: pointer;
+  list-style: none;
+}
+[data-theme="quest"] .quest-journal summary::-webkit-details-marker { display: none; }
+[data-theme="quest"] .quest-journal summary:focus-visible { outline: 2px solid var(--ether); outline-offset: 3px; }
+[data-theme="quest"] .quest-avatar {
+  width: 2.3rem;
+  flex: none;
+  aspect-ratio: 1;
+  background: var(--archive-mark) center / contain no-repeat;
+}
+[data-theme="quest"] .quest-rank { color: var(--gold); font-size: .93rem; }
+[data-theme="quest"] .quest-xp {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  color: var(--ether);
+  font-size: .82rem;
+  white-space: nowrap;
+}
+[data-theme="quest"] .quest-meter {
+  display: block;
+  width: min(100%, 16rem);
+  height: 10px;
+  background: #0d0d26;
+  box-shadow: 0 0 0 1px #736193;
+  border: 2px solid #0d0d26;
+}
+[data-theme="quest"] .quest-meter > span,
+[data-theme="quest"] .media-card-progress > span {
+  display: block;
+  height: 100%;
+  background: repeating-linear-gradient(90deg, transparent 0 10px, #15203575 10px 12px),
+    linear-gradient(#a6ffea 0 36%, #3ad9b3 36%);
+}
+[data-theme="quest"] .quest-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  margin-left: auto;
+  color: var(--gold);
+  font-size: .9rem;
+}
+[data-theme="quest"] .quest-toggle::before {
+  content: "";
+  width: 1.4rem;
+  aspect-ratio: 1;
+  background: url("/themes/quest-book.svg") center / contain no-repeat;
+}
+[data-theme="quest"] .quest-journal[open] summary svg { transform: rotate(180deg); }
+[data-theme="quest"] .quest-pages {
+  padding: .8rem;
+  margin: 0 .4rem .4rem;
+  background: #171531;
+  border-top: 1px dashed #9e815b;
+  font-size: .9rem;
+}
+[data-theme="quest"] .quest-pages small { color: var(--muted); font-size: .81rem; }
+[data-theme="quest"] .quest-pages small a { color: var(--gold); text-decoration: underline; }
+[data-theme="quest"] .quest-journey {
+  position: relative;
+  margin-top: .65rem;
+  --map-height: clamp(6rem, 14vw, 9rem);
+  height: var(--map-height);
+  border: 1px solid #746193;
+  border-radius: 5px;
+  background:
+    linear-gradient(90deg, #191934 0%, transparent 30%) right bottom / calc(var(--map-height) * 2.6667) 100% no-repeat,
+    var(--castle) right bottom / auto 100% no-repeat,
+    var(--quest-stars), #191934;
+}
+[data-theme="quest"] .quest-journey::before, [data-theme="quest"] .quest-journey::after {
+  content: "";
+  position: absolute;
+  bottom: .5rem;
+  width: 2rem;
+  aspect-ratio: 1;
+}
+[data-theme="quest"] .quest-journey::before {
+  left: .3rem;
+  background: url("/themes/quest-camp.svg") center / contain no-repeat;
+}
+[data-theme="quest"] .quest-journey::after {
+  right: .3rem;
+  background: url("/themes/quest-crown.svg") center / contain no-repeat;
+}
+[data-theme="quest"] .quest-path {
+  position: absolute;
+  inset: auto 3.4rem .6rem;
+  height: 2px;
+  background: repeating-linear-gradient(90deg,#ffde9f 0 5px,transparent 5px 9px);
+}
+[data-theme="quest"] .quest-path span {
+  position: absolute;
+  bottom: 3px;
+  translate: -50% 0;
+  width: 2.5rem;
+  aspect-ratio: 1;
+  background: var(--archive-mark) center / contain no-repeat;
+  filter: drop-shadow(0 2px #0d091b);
+}
+[data-theme="quest"] .quest-links {
+  margin: .7rem 0;
+  display: grid;
+  gap: .55rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+}
+[data-theme="quest"] .quest-links a {
+  font-size: .83rem;
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: center;
+  column-gap: .6rem;
+  padding: .65rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  color: var(--text-secondary);
+}
+[data-theme="quest"] .quest-links a::before {
+  content: "";
+  grid-row: 1 / 3;
+  aspect-ratio: 1;
+  background: var(--item) center / contain no-repeat;
+}
+[data-theme="quest"] .quest-links a span { color: var(--gold); font-weight: 800; }
+[data-theme="quest"] .quest-links a:is(:hover, :focus-visible) { border-color: var(--gold); }
+[data-theme="quest"] .quest-links a:nth-child(1) { --item: url("/themes/quest-crown.svg"); }
+[data-theme="quest"] .quest-links a:nth-child(2) { --item: url("/themes/quest-chest.svg"); }
+[data-theme="quest"] .quest-links a:nth-child(3) { --item: url("/themes/quest-camp.svg"); }
+[data-theme="quest"] .quest-links a:nth-child(4) { --item: url("/themes/quest-map.svg"); }
+[data-theme="quest"] .quest-links a:nth-child(5) { --item: url("/themes/quest-scroll.svg"); }
+
+/* Midnight kingdom: the brightest part of the panorama stays behind the sleeve. */
+[data-theme="quest"] .home-hero {
+  background: linear-gradient(90deg, #15132de8 0%, #17132fd4 43%, #15132d2b 72%, transparent),
+    var(--castle) right bottom / cover no-repeat #17132f;
+  border-color: #d5aa63;
+  box-shadow: var(--quest-frame);
+}
+[data-theme="quest"] .home-hero .home-hero-card {
+  background: #1b1832;
+  border-color: #e4be79;
+  box-shadow: inset 0 0 0 3px #423455, 0 0 0 3px #100c23, 0 6px 14px #0b061caf;
+}
+[data-theme="quest"] .home-hero .home-hero-card::before {
+  background: url("/themes/quest-gem.svg") center / contain no-repeat;
+  transform: translateX(-50%);
+}
+[data-theme="quest"] .home-hero[data-record] .home-hero-sleeve::before {
+  background: radial-gradient(circle, #16142e 21%, transparent 22% 57%, #ffdd89 58% 60%, transparent 61%),
+    repeating-conic-gradient(#53437e 0 14deg, #c39262 14deg 15deg);
+  border: 3px double #ffd678;
+  box-shadow: inset 0 0 0 6px #1e193d, 0 0 16px #db9d5766;
+}
+[data-theme="quest"] .home-hero .home-hero-eyebrow {
+  background: #812943;
+  color: #ffe298;
+  border-color: #f6c171;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 2px #571c34, 0 2px #100d23;
+  transform: none;
+}
+[data-theme="quest"] .home-hero-title { text-shadow: 0 3px #772d3b, 0 5px #100c22; }
+[data-theme="quest"] .home-hero-title-mark { background: none; }
+[data-theme="quest"] .home-hero-body { text-shadow: 0 1px 3px #100c23; }
+[data-theme="quest"] .home-hero-actions { text-shadow: none; }
+[data-theme="quest"] .home-hero-actions .btn-primary:not(:disabled) {
+  background: linear-gradient(#fce3a5 0 12%, #ffd277 12% 52%, #efae50 52%);
+  color: #321934;
+  border-color: #ffdf9a;
+  box-shadow: inset 0 0 0 2px #924829, 0 3px #100b20;
+  font-family: var(--pixel-font);
+}
+[data-theme="quest"] .home-hero-actions .btn-primary:hover { filter: brightness(1.08); }
+[data-theme="quest"] a[data-encore-ticket] {
+  background: #241e3f;
+  border: 1px dashed #c89c60;
+}
+[data-theme="quest"] a[data-encore-ticket] > span:first-child {
+  color: var(--gold);
+  background: #382648;
+  border-color: #937454;
+}
+
+/* Keep the original section names, replace only their decorative icons. */
+[data-theme="quest"] [data-home-section] .section-title { --item: url("/themes/quest-scroll.svg"); }
+[data-theme="quest"] [data-home-section="continue"] .section-title { --item: url("/themes/quest-camp.svg"); }
+[data-theme="quest"] [data-home-section="latest"] .section-title { --item: url("/themes/quest-map.svg"); }
+[data-theme="quest"] [data-home-section="people"] .section-title { --item: var(--archive-mark); }
+[data-theme="quest"] [data-home-section="curation"] .section-title { --item: url("/themes/quest-potion.svg"); }
+[data-theme="quest"] [data-home-section="favorites"] .section-title { --item: url("/themes/quest-chest.svg"); }
+[data-theme="quest"] [data-home-section="popular"] .section-title { --item: url("/themes/quest-crown.svg"); }
+[data-theme="quest"] [data-home-section] .section-title > svg,
+[data-theme="quest"] [data-stage-guide] header > div:first-child > svg {
+  background: var(--item, url("/themes/quest-book.svg")) center / contain no-repeat;
+  color: transparent;
+  stroke: transparent;
+  transform: scale(1.18);
+}
+[data-theme="quest"] .section-kicker {
+  font-family: var(--pixel-font);
+  letter-spacing: .09em;
+  color: var(--ether);
+}
+[data-theme="quest"] :is(.media-card, .continue-card, .mz-feature-tile, .stats-card, .card) {
+  background-color: var(--surface-1);
+  border-color: var(--card-edge);
+  box-shadow: var(--card-shadow);
+}
+[data-theme="quest"] .media-card:not(.is-selectable, .is-selected) {
+  background-image: linear-gradient(145deg, #43355977, transparent 56%);
+}
+[data-theme="quest"] .media-card:not(.is-selectable, .is-selected):is(:hover,:focus-within) {
+  border-color: var(--gold);
+  box-shadow: var(--card-shadow-hover);
+}
+[data-theme="quest"] .media-card[data-watch-state="watched"]:not(.is-selectable, .is-selected) {
+  border-color: #50c6b1;
+}
+[data-theme="quest"] .media-card[data-watch-state="watched"] .media-card-duration {
+  --time-ink: #81ffdb;
+  --time-edge: #46c2ad;
+}
+[data-theme="quest"] .media-card:is([data-favorite], :has(.media-card-fav.is-active)):not(.is-selectable, .is-selected) {
+  border-color: #ffc95e;
+  background-image: radial-gradient(ellipse at top right, #87442c66, transparent 75%);
+}
+[data-theme="quest"] :is(.fav-btn, .media-card-fav).is-active {
+  color: #ffdb80;
+  background: #892744;
+  box-shadow: inset 0 0 0 1px #ffd27c;
+}
+[data-theme="quest"] .media-card .media-card-fav.is-active { opacity: 1; transform: none; }
+[data-theme="quest"] .media-card-progress { background: #080a21; height: 5px; }
+[data-theme="quest"] .continue-resume { background: #153c38; color: #afffe7; }
+[data-theme="quest"] .media-card-watch-state[data-state="watched"] { color: var(--ether); background: #113b3c; }
+[data-theme="quest"] .library-toolbar { background: #1c1936; border-color: #8c7090; }
+[data-theme="quest"] .chip[aria-pressed="true"] { color: var(--gold); background: #4e2947; border-color: #ebbf6d; }
+
+[data-theme="quest"] .discovery-home .story {
+  border-radius: 6px;
+  border-color: #cfab65;
+  box-shadow: 0 3px 0 #100c20;
+}
+[data-theme="quest"] .story-photo::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 3px;
+  background:
+    linear-gradient(135deg, #ffda80 7px, transparent 7px),
+    linear-gradient(225deg, #ffda80 7px, transparent 7px),
+    linear-gradient(45deg, #ffda80 7px, transparent 7px),
+    linear-gradient(315deg, #ffda80 7px, transparent 7px);
+  border: 1px solid #ffd27788;
+  z-index: 2;
+}
+[data-theme="quest"] .discovery-home .story:is(:focus-visible,[aria-pressed="true"]) {
+  outline: 2px solid var(--ether);
+  outline-offset: 2px;
+}
+[data-theme="quest"] .story-overlay { background: linear-gradient(transparent, #16112af5 52%); }
+[data-theme="quest"] .story-overlay .story-count { color: var(--gold); }
+[data-theme="quest"] .story .story-new { background: #952340; color: #ffe09b; box-shadow: 0 0 0 1px #ffce72; }
+[data-theme="quest"] :is(.person-hero, [data-stage-guide] > header) {
+  background: linear-gradient(90deg, #201d3dfc, #201d3de0 53%, #17113188), var(--castle) right bottom / cover no-repeat;
+  border: 1px solid #c9a564;
+  box-shadow: var(--quest-frame);
+}
+[data-theme="quest"] :is(.person-hero-avatar, .person-peer-avatar, [data-mindmap-avatar]) {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px #151126, 0 0 0 3px #b78950;
+}
+[data-theme="quest"] .person-kpi-strip { border-color: #937353; }
+[data-theme="quest"] [data-mindmap-stage] {
+  background: linear-gradient(#17142daa, #15142f99), var(--castle) right bottom / cover no-repeat;
+  border-color: #c6a263;
+}
+[data-theme="quest"] [data-mindmap-center] { background: #622842; color: #ffdf91; border-color: #ffd277; }
+[data-theme="quest"] :is([data-stage-guide] table, .stats-card.is-highlight) { border-color: #a8855d; }
+[data-theme="quest"] [data-stage-guide] th { background: #312747; color: var(--gold); }
+[data-theme="quest"] .play-info { border-color: #ae865c; }
+[data-theme="quest"] .scene-played { background: #52d9cb; }
+[data-theme="quest"] .scene-head { background: #ffcf66; box-shadow: 0 0 0 2px #46203a, 0 0 0 3px #ffce6a; }
+[data-theme="quest"] .mini-player-controls { background: #1f1c37; }
+[data-theme="quest"] .persistent-player:not(.is-mini) .video-frame:not(:fullscreen, .is-pseudo-fullscreen) {
+  box-shadow: 0 0 0 1px #b78b4e, 0 0 0 3px #171329, 0 5px 18px #09082299;
+}
+[data-theme="quest"] .player-next-overlay { border-color: #e7ba78; }
+[data-theme="quest"] .lyrics-line.is-active { color: var(--gold); background: #413050; box-shadow: inset 3px 0 var(--gold); }
+
+@media (max-width: 768px) {
+  [data-theme="quest"] .quest-rank > span { display: none; }
+  [data-theme="quest"] .quest-journal summary { padding-inline: .55rem; gap: .4rem; min-height: 44px; }
+  [data-theme="quest"] .quest-avatar { width: 1.75rem; }
+  [data-theme="quest"] .quest-toggle { font-size: .81rem; white-space: nowrap; }
+  [data-theme="quest"] .quest-xp { display: grid; gap: .25rem; font-size: .73rem; }
+  [data-theme="quest"] .quest-meter { width: 100%; height: 7px; border-width: 1px; }
+  [data-theme="quest"] .quest-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  [data-theme="quest"] .quest-links a { grid-template-columns: 1.35rem minmax(0, 1fr); column-gap: .35rem; padding: .5rem; }
+  [data-theme="quest"] .quest-links a:last-child { grid-column: 1 / -1; }
+  [data-theme="quest"] .home-hero {
+    background: linear-gradient(90deg,#18163133,#181631d9 51%,#181631dc), var(--castle) 87% bottom / cover no-repeat;
+  }
+  [data-theme="quest"] .home-hero .home-hero-title { line-height: 1.42; text-shadow: 0 2px #592739; }
+  [data-theme="quest"] .home-hero-actions .btn-secondary { background: #272141; }
+}
+@media (max-width: 420px) {
+  [data-theme="quest"] .quest-toggle::before { display: none; }
+  [data-theme="quest"] .quest-journal summary { flex-wrap: wrap; }
+  [data-theme="quest"] .quest-xp { min-width: 4.8rem; }
+  [data-theme="quest"] .quest-links a { font-size: .8rem; }
+}
+

@@ -17,7 +17,7 @@ export function playbackLibraryReturn(query: SearchParamsRecord) {
 export function safePlaybackReturn(value: unknown): string | undefined {
   if (typeof value !== "string") return;
   const path = value.split("?")[0];
-  if (path === "/" || path === "/library" || path === "/history" || path === "/discover/stages" || /^\/playlists\/[a-z0-9_-]+$/i.test(path)) {
+  if (path === "/" || path === "/library" || path === "/stats" || path === "/history" || path === "/discover/stages" || /^\/playlists\/[a-z0-9_-]+$/i.test(path)) {
     return value;
   }
 }

@@ -1,0 +1,105 @@
+:root[data-theme="christmas"] {
+  --background: #f9f5e9;
+  --bg-rgb: 249, 245, 233;
+  --surface-1: #fffdf7;
+  --surface-rgb: 255, 253, 247;
+  --surface-2: #eff4eb;
+  --surface-3: #dae6da;
+  --foreground: #143c32;
+  --ink-rgb: 20, 60, 50;
+  --text-secondary: #415b51;
+  --muted: #53665d;
+  --placeholder: #5d6b60;
+  --media-bg: #e4ebe1;
+  --border: #d7d4bf;
+  --border-strong: #a9b5a2;
+  --border-hover: #748e7a;
+  --card-paper: var(--surface-1);
+  --card-edge: #dbd4ba;
+  --card-shadow: 0 5px 16px -10px #2a483743;
+  --card-shadow-hover: 0 9px 24px -11px #2a483760;
+  --portrait-ring: linear-gradient(135deg, #b32640 10%, #efd37f 45%, #196048 77%);
+  --xmas-ribbon: repeating-linear-gradient(120deg, #a81f38 0 9px, #fff8e6 9px 12px, #185440 12px 21px, #e5bc6b 21px 24px);
+  --xmas-snow: radial-gradient(circle at 16px 22px, white 0 2px, transparent 2.5px),
+    radial-gradient(circle at 66px 50px, #fffef7 0 1.4px, transparent 2px);
+}
+
+[data-theme="christmas"] body {
+  background: var(--xmas-snow), linear-gradient(#dae6da, transparent 42rem), var(--background);
+  background-size: 113px 89px, 79px 93px, auto, auto;
+}
+
+[data-theme="christmas"] .header {
+  background: linear-gradient(#fffdf7fa, #fffdf7fa) padding-box, var(--xmas-ribbon) border-box;
+  border-bottom: 3px solid transparent;
+}
+
+[data-theme="christmas"] .brand-logo-icon {
+  background: #15513f;
+  color: #ffe3a4;
+  box-shadow: inset 0 0 0 2px #15513f, inset 0 0 0 3px #e5bc6b;
+}
+
+[data-theme="christmas"] :is(.home-hero, [data-mindmap-stage]) {
+  background:
+    url("/themes/christmas.svg") right 1rem top / clamp(5rem, 11vw, 10rem) auto no-repeat,
+    url("/themes/christmas-forest.svg") center bottom / auto 6rem repeat-x,
+    radial-gradient(circle at 16px 22px, #fff 1.6px, transparent 2px) 0 0 / 77px 69px,
+    linear-gradient(115deg, #fffaf0, #e2efe6);
+  border-color: #c4a865;
+  box-shadow: inset 0 0 0 4px #fffdf7, inset 0 0 0 5px #c4a86580, var(--card-shadow);
+}
+
+[data-theme="christmas"] .home-hero .home-hero-card {
+  border-color: #fffdf6;
+  box-shadow: 0 0 0 1px #c8ae75, 0 8px 18px #1c3d332e;
+}
+
+[data-theme="christmas"] .home-hero-card::before {
+  background: var(--xmas-ribbon);
+}
+
+[data-theme="christmas"] .home-hero .home-hero-eyebrow {
+  background: #15513f;
+  color: #fff1c9;
+  border-color: #c7a04f;
+  box-shadow: none;
+}
+
+[data-theme="christmas"] .home-hero-title-mark { background: none; }
+[data-theme="christmas"] .home-hero-actions .btn-secondary:not([aria-expanded="true"]) {
+  background-color: var(--surface-1);
+}
+
+[data-theme="christmas"] a[data-encore-ticket] {
+  border-top: 3px solid transparent;
+  background: linear-gradient(#fffdf7, #fffaf0) padding-box, var(--xmas-ribbon) border-box;
+}
+
+@media (max-width: 900px) {
+  [data-theme="christmas"] .home-hero {
+    background:
+      url("/themes/christmas-forest.svg") left bottom / auto 3rem repeat-x,
+      radial-gradient(circle at 16px 22px, #fff 1.6px, transparent 2px) 0 0 / 67px 59px,
+      linear-gradient(115deg, #fffaf0, #e2efe6);
+  }
+}
+
+:root[data-theme="christmas"] {
+  --archive-mark: url("/themes/christmas-mark.svg");
+  --archive-trim: var(--xmas-ribbon);
+  --time-paper: #114838;
+  --time-ink: #fff0bd;
+}
+
+[data-theme="christmas"] .home-hero[data-record] .home-hero-sleeve::before {
+  background:
+    radial-gradient(circle closest-side, #e4b350 0 5%, #ab2639 6% 29%, #ffe8aa 30% 32%, transparent 33%),
+    repeating-radial-gradient(circle closest-side, #11392f 0 3px, #236049 3px 5px);
+  box-shadow: 0 0 0 2px #e6bc6d, 0 0 0 4px #174331;
+}
+[data-theme="christmas"] .story .story-new { background: #a22039; color: white; }
+[data-theme="christmas"] .media-card-progress > span { background: repeating-linear-gradient(115deg, #ffe9c0 0 6px, #d02845 6px 12px); }
+[data-theme="christmas"] .section-kicker { color: #9e2534; }
+[data-theme="christmas"] .play-title { font-family: Georgia, "Batang", "AppleMyungjo", serif; }
+[data-theme="christmas"] .home-hero .home-hero-card::before { background: var(--xmas-ribbon); }
