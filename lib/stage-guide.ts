@@ -79,6 +79,8 @@ export function stageSongVariants(value: string): string[] {
 }
 
 export function stageSongsMatch(a: string, b: string): boolean {
+  const exact = stageSongKey(stageSong(a));
+  if (/^[\p{L}\p{N}]$/u.test(exact) && exact === stageSongKey(stageSong(b))) return true;
   const ka = stageSongVariants(a);
   if (!ka.length) return false;
   const kb = new Set(stageSongVariants(b));
@@ -99,6 +101,42 @@ export function pickPreferredStageSong(candidates: readonly string[]): string {
   })[0];
 }
 
+type StageDateRange = { from?: string; to?: string };
+
+function inStageDateRange(date: string, range?: StageDateRange) {
+  return (!range?.from || date >= range.from) && (!range?.to || date <= range.to);
+}
+
+export function stageSongSelection(
+  appearances: StageAppearance[],
+  otherSongs: string[],
+  requested: string,
+  range?: StageDateRange,
+) {
+  const groups: string[][] = [];
+  for (const value of [...appearances.map(episode => episode.song), ...otherSongs, requested]) {
+    const clean = stageSong(value);
+    if (!clean) continue;
+    const group = groups.find(members => members.some(existing => stageSongsMatch(existing, clean)));
+    if (!group) groups.push([clean]);
+    else if (!group.includes(clean)) group.push(clean);
+  }
+
+  const findGroup = (song: string) => groups.find(members => members.some(member => stageSongsMatch(member, song)));
+  const options = groups.map(group => pickPreferredStageSong(group)).sort((a, b) => a.localeCompare(b, "ko"));
+  const explicit = requested ? findGroup(requested) : undefined;
+  const bestEpisode = appearances.filter(episode => inStageDateRange(episode.date, range))
+    .sort((a, b) => Number(Boolean(b.mediaId)) - Number(Boolean(a.mediaId))
+      || b.date.localeCompare(a.date) || a.song.localeCompare(b.song, "ko"))[0];
+  const preferred = explicit ?? (bestEpisode ? findGroup(bestEpisode.song) : undefined);
+  // A group's preferred label can be a different alias from the actual episode.
+  const label = preferred ? pickPreferredStageSong(preferred) : "";
+  const selected = explicit ? requested : bestEpisode?.song;
+  const song = selected && !stageSongsMatch(label, selected) ? selected : label || options[0] || "";
+  if (song && !options.includes(song)) options.push(song);
+  return { options, song };
+}
+
 function namedStage(label: string) {
   const show = showIds.find(id => label.startsWith(`${musicShows[id]} · `));
   if (!show) return null;
@@ -107,6 +145,8 @@ function namedStage(label: string) {
 }
 
 export function archivedStageMetadata(media: { title: string; memo: string | null }, personName?: string) {
+  const title = media.title.normalize("NFKC");
+  if (/\.zip(?:$|[^\p{L}\p{N}])|챌린지|모음집?|\b(?:challenge|compilation)\b/iu.test(title)) return { show: undefined, song: "" };
   const memo = media.memo ?? "";
   const collectionLabel = memo.match(/^음악방송 · (.+)$/m)?.[1];
   const stored = collectionLabel ? namedStage(collectionLabel) : null;
@@ -154,12 +194,11 @@ export function guideEvidenceUrl(input: unknown) {
 }
 
 const day = 86_400_000;
-export function stageWeeks(appearances: StageAppearance[], song: string, range?: { from?: string; to?: string }) {
+export function stageWeeks(appearances: StageAppearance[], song: string, range?: StageDateRange) {
   const episodes = new Map<string, StageCell>();
   for (const episode of appearances) {
     if (!stageSongsMatch(episode.song, song)) continue;
-    if (range?.from && episode.date < range.from) continue;
-    if (range?.to && episode.date > range.to) continue;
+    if (!inStageDateRange(episode.date, range)) continue;
     const key = `${episode.show}:${episode.date}`;
     const previous = episodes.get(key);
     if (!previous || (!previous.mediaId && episode.mediaId)) {

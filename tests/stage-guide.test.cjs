@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 const { modules } = require("./helpers.cjs");
 
 const load = modules();
-const { archivedAppearance, archivedStageMetadata, collectedAppearance, guideEvidenceUrl, stageDate, stageWeeks } = load("lib/stage-guide.ts");
+const { archivedAppearance, archivedStageMetadata, collectedAppearance, guideEvidenceUrl, stageDate, stageSongSelection, stageSongsMatch, stageWeeks } = load("lib/stage-guide.ts");
+const { possibleShows } = load("lib/broadcast-stages.ts");
 const { musicShows } = load("lib/person-collection-shared.ts");
 const person = { id: "artist-a", name: "가수이름" };
 const config = {
@@ -44,6 +45,52 @@ test("archive and pending evidence exclude unrelated titles, clips and unconfirm
   assert.equal(collectedAppearance(candidate("stagevideo1", title, { stageFilter: undefined }), config, person.name), null);
   assert.equal(collectedAppearance(candidate("stagevideo1", title, { override: true }), config, person.name), null);
   assert.equal(archivedAppearance({ id: "media1", title: `${title} 비하인드`, memo: `음악방송 · ${stage}` }), null);
+});
+
+test("default songs prefer owned broadcast records inside the date range", () => {
+  const appearances = [
+    { show: "kbs", song: "SHEESH", date: "2024-04-12", mediaId: "stage1" },
+    { show: "mbc", song: "FOREVER", date: "2024-07-06" },
+    { show: "sbs", song: "DRIP", date: "2024-11-10", mediaId: "stage2" },
+  ];
+  const otherSongs = ["A configured song"];
+  assert.equal(stageSongSelection(appearances, otherSongs, "").song, "DRIP");
+  assert.equal(stageSongSelection(appearances, otherSongs, "", { to: "2024-07-06" }).song, "SHEESH");
+  assert.equal(stageSongSelection(appearances, otherSongs, "", { from: "2024-07-06", to: "2024-07-06" }).song, "FOREVER");
+  assert.equal(stageSongSelection(appearances, otherSongs, "A configured song").song, "A configured song");
+  assert.equal(stageSongSelection(appearances, otherSongs, "A new song").song, "A new song");
+  const aliases = [{ show: "kbs", song: "Spring (봄날)", date: "2024-03-01", mediaId: "stage1" }];
+  const selected = stageSongSelection(aliases, ["봄날"], "Spring");
+  assert.equal(selected.song, "Spring");
+  assert.equal(stageSongSelection(aliases, ["봄날"], "").song, "봄날");
+  assert.equal(stageWeeks(aliases, selected.song).length, 1);
+});
+
+test("single-character song titles require an exact normalized match", () => {
+  assert.equal(stageSongsMatch("봄", "봄"), true);
+  assert.equal(stageSongsMatch("X", "ｘ"), true);
+  assert.equal(stageSongsMatch("봄", "봄날"), false);
+  assert.equal(stageSongsMatch("X", "EX"), false);
+  assert.equal(stageSongsMatch("X", "X!"), false);
+  assert.equal(stageSongsMatch("!", "!"), false);
+});
+
+test("compilations and challenges supply no song options and one-take clips supply no main stages", () => {
+  const examples = [
+    ["BABYMONSTER - 음악방송 무대.zip [뮤직뱅크]", "BABYMONSTER"],
+    ["ITZY - UNTOUCHABLE Dance Challenge [뮤직뱅크]", "ITZY"],
+  ];
+  for (const [title, artist] of examples) {
+    assert.deepEqual(archivedStageMetadata({ title, memo: null }, artist), { show: undefined, song: "" });
+  }
+  const performance = "가수이름 - 노래제목 [뮤직뱅크] KBS 240301 방송";
+  assert.deepEqual(possibleShows(config.stage, performance), ["kbs"]);
+  for (const marker of ["원테이크 4K Bonus Ver.", "One-Take 4K", "One Take Cam"]) {
+    const title = `[${marker}] ${performance}`;
+    assert.deepEqual(possibleShows(config.stage, title), []);
+    assert.equal(archivedAppearance({ id: "media1", title, memo: `음악방송 · ${stage}` }), null);
+    assert.equal(collectedAppearance(candidate("stagevideo1", title), config, person.name), null);
+  }
 });
 
 test("the weekly matrix prefers an owned video and leaves other broadcast slots unknown", () => {

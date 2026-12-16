@@ -3,7 +3,7 @@ import { getSessionUser, isAdmin } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { getYouTubeVideoId } from "@/lib/media-url";
 import { koreanDay, musicShows, showGroups, showIds, trackNames } from "@/lib/person-collection-shared";
-import { pickPreferredStageSong, stageSong, stageSongsMatch, stageWeeks, validStageDate } from "@/lib/stage-guide";
+import { stageSong, stageSongSelection, stageSongsMatch, stageWeeks, validStageDate } from "@/lib/stage-guide";
 import { buildActiveQueueLookup, isUrlInActiveQueue, MAX_BULK_STAGE_ADD } from "@/lib/stage-guide-add";
 import { loadStageGuide } from "@/lib/stage-guide-store";
 import Icon from "@/components/Icon";
@@ -42,20 +42,11 @@ export default async function StageGuide({ searchParams }: { searchParams: Promi
     ? await loadStageGuide(person, admin)
     : { appearances: [], criteria: undefined, videos: [] };
   const requested = person ? stageSong(query.song) : "";
-  const songGroups: string[][] = [];
-  for (const value of [...appearances.map(episode => episode.song), ...videos.map(video => video.song), ...trackNames(criteria?.tracks ?? ""), requested]) {
-    const clean = stageSong(value);
-    if (!clean) continue;
-    const group = songGroups.find(members => members.some(existing => stageSongsMatch(existing, clean)));
-    if (group) {
-      if (!group.includes(clean)) group.push(clean);
-    } else {
-      songGroups.push([clean]);
-    }
-  }
-  const songOptions = songGroups.map(group => pickPreferredStageSong(group)).sort((a, b) => a.localeCompare(b, "ko"));
-  const song = (requested ? songOptions.find(opt => stageSongsMatch(opt, requested)) : undefined) ?? songOptions[0] ?? "";
-  const weeks = stageWeeks(appearances, song, { from: from || undefined, to: to || undefined });
+  const range = { from: from || undefined, to: to || undefined };
+  const { options: songOptions, song } = stageSongSelection(
+    appearances, [...videos.map(video => video.song), ...trackNames(criteria?.tracks ?? "")], requested, range,
+  );
+  const weeks = stageWeeks(appearances, song, range);
   const shows = showIds.filter(show => showGroups[0].ids.includes(show) || criteria?.shows.includes(show) || weeks.some(week => week.cells[show]?.length));
   const pageCount = Math.max(1, Math.ceil(weeks.length / weeksPerPage));
   const parsedPage = Number(query.page);

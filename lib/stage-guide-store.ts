@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { prisma } from "./prisma";
 import { getYouTubeVideoId } from "./media-url";
 import { parseCollectionConfig, showIds, type Candidate, type CollectionConfig } from "./person-collection-shared";
-import { archivedAppearance, archivedStageMetadata, collectedAppearance, guideEvidenceUrl, stageSong, stageSongKey, validStageDate, type StageAppearance } from "./stage-guide";
+import { archivedAppearance, archivedStageMetadata, collectedAppearance, guideEvidenceUrl, stageSong, stageSongKey, stageSongsMatch, validStageDate, type StageAppearance } from "./stage-guide";
 
 const confirmationKey = (personId: string) => `STAGE_CONFIRMATION:${personId}:`;
 const publicVideo = { isHidden: false, deletedAt: null, type: "VIDEO" };
@@ -20,8 +20,12 @@ function confirmation(value: string): StageAppearance | null {
   return null;
 }
 
-export async function storeStageConfirmation(personId: string, episode: StageAppearance) {
-  await prisma.$transaction(async tx => {
+export async function storeStageConfirmation(
+  personId: string,
+  episode: StageAppearance,
+  preserveExisting = false,
+): Promise<"saved" | "existing"> {
+  return prisma.$transaction(async tx => {
     const person = await tx.person.findUnique({ where: { id: personId }, select: { id: true } });
     if (!person) throw new Error("인물을 확인해 주세요.");
     if (episode.mediaId && !await tx.media.findFirst({ where: { ...publicVideo, id: episode.mediaId, personId }, select: { id: true } })) {
@@ -29,8 +33,20 @@ export async function storeStageConfirmation(personId: string, episode: StageApp
     }
     const hash = createHash("sha256").update(JSON.stringify([episode.date, episode.show, stageSongKey(episode.song)])).digest("hex");
     const key = `${confirmationKey(personId)}${hash}`;
+    if (preserveExisting) {
+      const rows = await tx.settings.findMany({
+        where: { key: { startsWith: confirmationKey(personId) } },
+        select: { value: true },
+      });
+      if (rows.some(({ value }) => {
+        const existing = confirmation(value);
+        return existing?.show === episode.show && existing.date === episode.date
+          && stageSongsMatch(existing.song, episode.song);
+      })) return "existing";
+    }
     const value = JSON.stringify(episode);
     await tx.settings.upsert({ where: { key }, create: { key, value }, update: { value } });
+    return "saved";
   });
 }
 

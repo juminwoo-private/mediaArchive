@@ -151,3 +151,85 @@ test("StageGuidePicker와 ScanStagesButton은 형제 키 충돌을 피하기 위
   assert.ok(scanKey[1].startsWith("scan:"));
   assert.notEqual(pickerKey[1], scanKey[1]);
 });
+
+test("scanner matches complete song candidates, including one-letter songs and known aliases", async () => {
+  const rows = [
+    ["MONSTER", "261201"],
+    ["ON", "261202"],
+    ["IAMX", "261203"],
+    ["I AM", "261204"],
+    ["X", "261205"],
+    ["You’re Under Arrest", "261206"],
+    ["봄날", "261207"],
+    ["봄", "261208"],
+  ].map(([song, date]) => ({ id: `video${date}`, title: `${song} - ILLIT | SBS ${date} 방송` }));
+  for (const [song, date, alias] of [
+    ["ON", "2026-12-02"],
+    ["I AM", "2026-12-04"],
+    ["X", "2026-12-05"],
+    ["봄", "2026-12-08"],
+    ["체포하겠어", "2026-12-06", "You're Under Arrest"],
+  ]) {
+    const result = await scanBroadcastStagesForSong({
+      person: { id: "p-illit", name: "ILLIT" },
+      song,
+      songAliases: alias ? [alias] : [],
+      shows: ["sbs"],
+      runYtDlp: async () => rows,
+      saveConfirmation: async () => {},
+    });
+    assert.deepEqual(result.episodes.map(ep => ep.date), [date]);
+  }
+});
+
+test("rescans preserve manual links, recognize legacy keys, and report per-channel and save failures", async () => {
+  const settings = new Map();
+  const tx = {
+    person: { findUnique: async () => ({ id: "p" }) },
+    media: { findFirst: async () => ({ id: "owned" }) },
+    settings: {
+      findMany: async ({ where }) => [...settings].filter(([key]) => key.startsWith(where.key.startsWith))
+        .map(([, value]) => ({ value })),
+      upsert: async ({ where, create }) => {
+        if (JSON.parse(create.value).date === "2026-12-04") throw new Error("write failed");
+        settings.set(where.key, create.value);
+      },
+    },
+  };
+  const load = modules({ "./prisma": { prisma: { $transaction: async cb => cb(tx) } } });
+  const { storeStageConfirmation } = load("lib/stage-guide-store.ts");
+  const { scanBroadcastStagesForSong } = load("lib/stage-guide-scan.ts");
+  const manual = {
+    show: "sbs", song: "ON", date: "2026-12-01", mediaId: "owned",
+    sourceUrl: "https://www.youtube.com/watch?v=manual00001",
+  };
+  await storeStageConfirmation("p", manual);
+  settings.set("STAGE_CONFIRMATION:p:legacy-key", JSON.stringify({
+    ...manual, song: "ON (온)", date: "2026-12-02",
+  }));
+  const original = new Map(settings);
+  const options = {
+    person: { id: "p", name: "ILLIT" },
+    song: "ON",
+    shows: ["sbs", "mbc"],
+    runYtDlp: async url => {
+      if (url.includes("@mbckpop")) throw new Error("channel failed");
+      return [1, 2, 3, 4].map(day => ({
+        id: `scanner000${day}`, title: `ON - ILLIT | SBS 26120${day} 방송`,
+      }));
+    },
+  };
+  const result = await scanBroadcastStagesForSong(options);
+  assert.equal(result.failedChannels, 1);
+  assert.equal(result.found, 4);
+  assert.equal(result.existing, 2);
+  assert.equal(result.saved, 1);
+  assert.equal(result.failedSaves, 1);
+  assert.equal(settings.size, 3);
+  for (const [key, value] of original) assert.equal(settings.get(key), value);
+
+  const rescan = await scanBroadcastStagesForSong(options);
+  assert.equal(rescan.existing, 3);
+  assert.equal(rescan.saved, 0);
+  assert.equal(rescan.failedSaves, 1);
+});

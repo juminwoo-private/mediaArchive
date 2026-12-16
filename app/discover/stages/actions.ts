@@ -98,10 +98,14 @@ export async function scanMissingStages(_: ScanStagesActionState, data: FormData
     if (result.found === 0 && result.failedChannels === result.scannedChannels) {
       return { error: "방송사 채널을 불러오지 못했습니다. yt-dlp 설정이나 네트워크를 확인해 주세요.", message: "" };
     }
-    const msg = result.found > 0
-      ? `공식 방송 채널 ${result.scannedChannels}곳을 확인해${rangeLabel} ${result.found}건의 무대 일정을 반영했습니다.`
-      : `공식 방송 채널 ${result.scannedChannels}곳을 확인했지만${rangeLabel} '${song}' 본무대를 새로 찾지 못했습니다.`;
-    return { error: "", message: msg };
+    const completed = result.scannedChannels - result.failedChannels;
+    const message = result.found > 0
+      ? `공식 방송 채널 ${completed}곳을 확인했습니다${rangeLabel}. 새로 저장 ${result.saved}건, 이미 등록 ${result.existing}건, 저장 실패 ${result.failedSaves}건.`
+      : `공식 방송 채널 ${completed}곳에서${rangeLabel} '${song}' 본무대를 찾지 못했습니다.`;
+    return {
+      error: result.failedChannels ? `공식 방송 채널 ${result.failedChannels}곳을 불러오지 못했습니다.` : "",
+      message,
+    };
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err?.code === "ENOENT") {

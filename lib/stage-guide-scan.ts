@@ -23,6 +23,8 @@ export interface ScanStagesResult {
   failedChannels: number;
   found: number;
   saved: number;
+  existing: number;
+  failedSaves: number;
   shows: ShowId[];
   episodes: StageAppearance[];
 }
@@ -105,16 +107,8 @@ function titleMatchesSong(
   personName: string,
   songTerms: readonly string[],
 ): boolean {
-  const candidates = extractSongQueryCandidates(title, null, personName);
-  for (const candidate of candidates) {
-    if (songTerms.some(term => stageSongsMatch(candidate, term))) return true;
-  }
-  const titleCompact = compact(title);
-  for (const term of songTerms) {
-    const tc = compact(term);
-    if (tc.length >= 2 && titleCompact.includes(tc)) return true;
-  }
-  return false;
+  return extractSongQueryCandidates(title, null, personName)
+    .some(candidate => songTerms.some(term => stageSongsMatch(candidate, term)));
 }
 
 /** 보관함 영상 제목들에서 아티스트의 추가 별칭(괄호 영문명 등)을 추출한다. */
@@ -213,7 +207,7 @@ export async function scanBroadcastStagesForSong(options: {
   artistAliases?: readonly string[];
   songAliases?: readonly string[];
   runYtDlp?: RunYtDlpSearch;
-  saveConfirmation?: (personId: string, episode: StageAppearance) => Promise<void>;
+  saveConfirmation?: (personId: string, episode: StageAppearance) => Promise<"saved" | "existing" | void>;
 }): Promise<ScanStagesResult> {
   const canonicalSong = stageSong(options.song);
   if (!options.person.id || !options.person.name || !canonicalSong) {
@@ -247,7 +241,7 @@ export async function scanBroadcastStagesForSong(options: {
 
     const targets = broadcastChannelTargets(options.shows ?? showGroups[0].ids);
     const runSearch = options.runYtDlp ?? defaultRunYtDlpSearch;
-    const save = options.saveConfirmation ?? storeStageConfirmation;
+    const save = options.saveConfirmation ?? ((personId, episode) => storeStageConfirmation(personId, episode, true));
     const playlistEnd = from || to ? 40 : MAX_PLAYLIST_END;
 
     const results: { episodes: StageAppearance[]; failed: boolean }[] = new Array(targets.length);
@@ -282,12 +276,15 @@ export async function scanBroadcastStagesForSong(options: {
 
     const episodes = [...deduped.values()].sort((a, b) => b.date.localeCompare(a.date));
     let saved = 0;
+    let existing = 0;
+    let failedSaves = 0;
     for (const ep of episodes) {
       try {
-        await save(options.person.id, ep);
-        saved++;
+        const outcome = await save(options.person.id, ep);
+        if (outcome === "existing") existing++;
+        else saved++;
       } catch {
-        // 개별 저장 실패는 건너뛰고 나머지 결과를 저장한다
+        failedSaves++;
       }
     }
 
@@ -296,6 +293,8 @@ export async function scanBroadcastStagesForSong(options: {
       failedChannels,
       found: episodes.length,
       saved,
+      existing,
+      failedSaves,
       shows: [...new Set(episodes.map(e => e.show))],
       episodes,
     };

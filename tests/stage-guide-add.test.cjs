@@ -191,3 +191,69 @@ test("신규 대기열 추가 건이 0건이면 kickQueue를 호출하지 않는
   assert.equal(summary.skipped, 1);
   assert.equal(kickCount, 0);
 });
+
+const { getYouTubeVideoId } = load("lib/media-url.ts");
+
+for (const [firstMode, secondMode, firstStatus, secondStatus, failFirst] of [
+  ["link", "link", "added", "duplicate", false],
+  ["download", "download", "queued", "already_queued", false],
+  ["link", "download", "added", "duplicate", false],
+  ["download", "link", "queued", "already_queued", false],
+  ["link", "download", "failed", "queued", true],
+]) {
+  test(`overlapping ${firstMode} and ${secondMode} requests resolve as ${firstStatus} and ${secondStatus}`, async () => {
+    const videoId = "vidRace0001";
+    const media = new Set();
+    const jobs = [];
+    let attempts = 0;
+    let writing;
+    let release;
+    const firstWriteStarted = new Promise(resolve => { writing = resolve; });
+    const firstWriteMayFinish = new Promise(resolve => { release = resolve; });
+
+    async function write(url, persist) {
+      if (getYouTubeVideoId(url) === videoId && ++attempts === 1) {
+        writing();
+        await firstWriteMayFinish;
+        if (failFirst) throw new Error("write failed");
+      }
+      persist(url);
+      return { id: url };
+    }
+
+    const common = {
+      person: { id: "person", name: "BABYMONSTER" },
+      userId: "admin",
+      deps: {
+        findActiveQueueUrls: async () => jobs.slice(),
+        findDuplicateMedia: async url => media.has(getYouTubeVideoId(url)) ? { id: url } : null,
+        createMediaWithRelations: async ({ sourceUrl }) => write(sourceUrl, url => media.add(getYouTubeVideoId(url))),
+        createDownloadJob: async ({ url }) => write(url, value => jobs.push(value)),
+      },
+    };
+    const stage = { show: "sbs", date: "2024-04-07", song: "SHEESH" };
+    const individual = addMissingStagesToArchive({
+      ...common,
+      mode: firstMode,
+      targets: [{ ...stage, url: `https://youtu.be/${videoId}` }],
+    });
+    await firstWriteStarted;
+
+    const bulk = addMissingStagesToArchive({
+      ...common,
+      mode: secondMode,
+      targets: [
+        { ...stage, url: `https://www.youtube.com/watch?v=${videoId}&t=15` },
+        { ...stage, url: "https://youtu.be/vidRace0002" },
+      ],
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    release();
+
+    const [individualResult, bulkResult] = await Promise.all([individual, bulk]);
+    assert.equal(individualResult.results[0].status, firstStatus);
+    assert.equal(bulkResult.results[0].status, secondStatus);
+    assert.equal(bulkResult.results[1].status, secondMode === "link" ? "added" : "queued");
+    assert.equal(attempts, failFirst ? 2 : 1);
+  });
+}

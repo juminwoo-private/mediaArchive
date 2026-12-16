@@ -121,18 +121,28 @@ export function isUrlInActiveQueue(
   return Boolean(id && lookup.videoIds.has(id));
 }
 
-function markQueued(lookup: ActiveQueueLookup, url: string) {
-  const trimmed = url.trim();
-  if (!trimmed) return;
-  lookup.urls.add(trimmed);
-  const id = getYouTubeVideoId(trimmed);
-  if (id) lookup.videoIds.add(id);
-}
-
 function targetDedupKey(url: string): string {
   const trimmed = url.trim();
   const id = getYouTubeVideoId(trimmed);
   return id ? `yt:${id}` : `url:${trimmed}`;
+}
+
+// Stage actions share one leased server. Serialize check-and-create for each
+// video across action calls and module reloads.
+const stageAddHost = globalThis as typeof globalThis & { archiveStageAdds?: Map<string, Promise<unknown>> };
+const stageAdds = stageAddHost.archiveStageAdds ??= new Map<string, Promise<unknown>>();
+
+async function withStageAddLock<T>(url: string, add: () => Promise<T>): Promise<T> {
+  const key = targetDedupKey(url);
+  const previous = stageAdds.get(key) ?? Promise.resolve();
+  const pending = previous.catch(() => {}).then(add);
+  stageAdds.set(key, pending);
+
+  try {
+    return await pending;
+  } finally {
+    if (stageAdds.get(key) === pending) stageAdds.delete(key);
+  }
 }
 
 async function addSingleStageLink(params: {
@@ -209,9 +219,8 @@ export async function addMissingStagesToArchive(params: {
     if (uniqueTargets.length >= MAX_BULK_STAGE_ADD) break;
   }
 
-  const activeLookup = buildActiveQueueLookup(await d.findActiveQueueUrls());
   const results: StageAddItemResult[] = new Array(uniqueTargets.length);
-  const linkWork: { index: number; url: string; show: ShowId; date: string; song: string }[] = [];
+  const work: { index: number; url: string; show: ShowId; date: string; song: string }[] = [];
 
   for (let i = 0; i < uniqueTargets.length; i += 1) {
     const target = uniqueTargets[i];
@@ -224,76 +233,52 @@ export async function addMissingStagesToArchive(params: {
       continue;
     }
 
-    const validUrl = urlCheck.url;
-    const duplicate = await d.findDuplicateMedia(validUrl);
-    if (duplicate) {
-      results[i] = { url: validUrl, status: "duplicate" };
-      continue;
-    }
-    if (isUrlInActiveQueue(validUrl, activeLookup)) {
-      results[i] = { url: validUrl, status: "already_queued" };
-      continue;
-    }
-
-    markQueued(activeLookup, validUrl);
-
-    if (mode === "link") {
-      linkWork.push({ index: i, url: validUrl, show: target.show, date: target.date, song: cleanSong });
-      continue;
-    }
-
-    try {
-      const options: JobOptions = {
-        personName: person.name,
-        memo: buildStageMemo(target.show, cleanSong, target.date),
-        recordedAt: target.date,
-        subtitles: false,
-      };
-      const videoId = getYouTubeVideoId(validUrl);
-      const job = await d.createDownloadJob({
-        url: validUrl,
-        quality: "best",
-        options: JSON.stringify(options),
-        title: buildFallbackStageTitle(person.name, cleanSong, target.show, target.date).slice(0, 300),
-        thumbnailUrl: videoId ? youtubeFallbackThumbnail(videoId) : null,
-        userId,
-      });
-      results[i] = { url: validUrl, status: "queued", jobId: job.id };
-    } catch (error) {
-      results[i] = {
-        url: validUrl,
-        status: "failed",
-        error: error instanceof Error ? error.message : "다운로드 대기열 등록 실패",
-      };
-    }
+    work.push({ index: i, url: urlCheck.url, show: target.show, date: target.date, song: cleanSong });
   }
 
-  if (linkWork.length > 0) {
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(LINK_CONCURRENCY, linkWork.length) }, async () => {
-      while (cursor < linkWork.length) {
-        const item = linkWork[cursor++];
-        try {
-          results[item.index] = await addSingleStageLink({
-            person,
-            userId,
-            url: item.url,
-            show: item.show,
-            date: item.date,
-            song: item.song,
-            d,
-          });
-        } catch (error) {
-          results[item.index] = {
-            url: item.url,
-            status: "failed",
-            error: error instanceof Error ? error.message : "링크 등록 실패",
+  let cursor = 0;
+  const concurrency = mode === "link" ? LINK_CONCURRENCY : 1;
+  const workers = Array.from({ length: Math.min(concurrency, work.length) }, async () => {
+    while (cursor < work.length) {
+      const { index, url, show, date, song } = work[cursor++];
+      try {
+        results[index] = await withStageAddLock(url, async (): Promise<StageAddItemResult> => {
+          // A completing download creates its media before leaving the active queue.
+          const activeLookup = buildActiveQueueLookup(await d.findActiveQueueUrls());
+          if (await d.findDuplicateMedia(url)) return { url, status: "duplicate" };
+          if (isUrlInActiveQueue(url, activeLookup)) return { url, status: "already_queued" };
+
+          if (mode === "link") {
+            return addSingleStageLink({ person, userId, url, show, date, song, d });
+          }
+
+          const options: JobOptions = {
+            personName: person.name,
+            memo: buildStageMemo(show, song, date),
+            recordedAt: date,
+            subtitles: false,
           };
-        }
+          const videoId = getYouTubeVideoId(url);
+          const job = await d.createDownloadJob({
+            url,
+            quality: "best",
+            options: JSON.stringify(options),
+            title: buildFallbackStageTitle(person.name, song, show, date).slice(0, 300),
+            thumbnailUrl: videoId ? youtubeFallbackThumbnail(videoId) : null,
+            userId,
+          });
+          return { url, status: "queued", jobId: job.id };
+        });
+      } catch (error) {
+        results[index] = {
+          url,
+          status: "failed",
+          error: error instanceof Error ? error.message : mode === "link" ? "링크 등록 실패" : "다운로드 대기열 등록 실패",
+        };
       }
-    });
-    await Promise.all(workers);
-  }
+    }
+  });
+  await Promise.all(workers);
 
   let added = 0;
   let queued = 0;
