@@ -233,3 +233,39 @@ test("rescans preserve manual links, recognize legacy keys, and report per-chann
   assert.equal(rescan.saved, 0);
   assert.equal(rescan.failedSaves, 1);
 });
+
+test("artist search keeps distinct songs from one show and excludes other artists", async () => {
+  const queries = [];
+  const saved = [];
+  const result = await scanBroadcastStagesForSong({
+    person: { id: "empty", name: "ILLIT" }, song: "  ", shows: ["sbs"],
+    from: "2025-04-01", to: "2025-04-30",
+    runYtDlp: async url => {
+      queries.push(new URL(url).searchParams.get("query"));
+      return [
+        ["Magnetic", "ILLIT", "250406"], ["Cherish", "ILLIT", "250406"],
+        ["Magnetic", "ILLIT", "250406"], ["Lovesick", "ITZY", "250406"],
+        ["Tick Tack", "ILLIT", "250504"],
+      ].map(([song, artist, day], i) => ({ id: "video00000" + i, title: `${song} - ${artist} | SBS ${day} \ubc29\uc1a1` }));
+    },
+    saveConfirmation: async (_, ep) => { saved.push(ep.song); },
+  });
+  assert.deepEqual(queries, ["ILLIT"]);
+  assert.deepEqual(saved.sort(), ["Cherish", "Magnetic"]);
+  const weeks = stageWeeks([...result.episodes, { ...result.episodes[0], mediaId: "owned" }], "");
+  assert.equal(weeks[0].cells.sbs.length, 2);
+  assert.equal(weeks[0].cells.sbs.filter(cell => cell.mediaId).length, 1);
+});
+
+test("artist search strips broadcast captions and excludes member cameras", async () => {
+  const result = await scanBroadcastStagesForSong({
+    person: { id: "empty", name: "ILLIT" }, song: "",
+    runYtDlp: async () => [
+      { id: "video000001", title: "'최초 공개' 아일릿 (ILLIT) - jellyous #엠카운트다운 EP.896 | Mnet 250710 방송" },
+      { id: "video000002", title: "아일릿(ILLIT) - Magnetic l Show Champion l EP.512 l 240403" },
+      { id: "video000003", title: "[쇼챔 원픽캠 4K] ILLIT MINJU - Magnetic (아일릿 민주 - 마그네틱) | Show Champion | EP.512 | 240403" },
+    ],
+    saveConfirmation: async () => {},
+  });
+  assert.deepEqual(result.episodes.map(ep => ep.song), ["jellyous", "Magnetic"]);
+});

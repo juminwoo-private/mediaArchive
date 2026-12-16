@@ -150,12 +150,15 @@ export function archivedStageMetadata(media: { title: string; memo: string | nul
   const memo = media.memo ?? "";
   const collectionLabel = memo.match(/^음악방송 · (.+)$/m)?.[1];
   const stored = collectionLabel ? namedStage(collectionLabel) : null;
-  const music = featuredMusic(media.title, memo);
+  const songTitle = media.title
+    .replace(/^[‘'"“]?(?:최초|단독)\s*공개[’'"”]?\s+/u, "")
+    .replace(/\s+[l|ㅣ]\s*Show\s*Champion\b.*$/iu, "");
+  const music = featuredMusic(songTitle, memo);
   const shows = possibleShows(allPrograms, `${media.title} ${music.stage}`);
   const show = stored?.show ?? (shows.length === 1 ? shows[0] : undefined);
   let song = stored?.song ?? stageSong(music.song);
   if (!song && (show || hasPerformanceTitle(media.title))) {
-    const fallback = extractSongQueryCandidates(media.title, memo, personName)[0];
+    const fallback = extractSongQueryCandidates(songTitle, memo, personName)[0];
     song = stageSong(fallback);
   }
   const broadcast = show && shows.includes(show) && (stored || music.stage || hasPerformanceTitle(media.title)) ? show : undefined;
@@ -196,10 +199,19 @@ export function guideEvidenceUrl(input: unknown) {
 const day = 86_400_000;
 export function stageWeeks(appearances: StageAppearance[], song: string, range?: StageDateRange) {
   const episodes = new Map<string, StageCell>();
+  const slotTitles = new Map<string, string[]>();
   for (const episode of appearances) {
-    if (!stageSongsMatch(episode.song, song)) continue;
+    if (song && !stageSongsMatch(episode.song, song)) continue;
     if (!inStageDateRange(episode.date, range)) continue;
-    const key = `${episode.show}:${episode.date}`;
+    const slot = `${episode.show}:${episode.date}`;
+    let key = slot;
+    if (!song) {
+      const titles = slotTitles.get(slot) ?? [];
+      const match = titles.find(title => stageSongsMatch(title, episode.song));
+      if (!match) titles.push(episode.song);
+      slotTitles.set(slot, titles);
+      key = slot + ":" + (match ?? episode.song);
+    }
     const previous = episodes.get(key);
     if (!previous || (!previous.mediaId && episode.mediaId)) {
       episodes.set(key, { ...episode, sourceUrl: episode.sourceUrl ?? previous?.sourceUrl, status: episode.mediaId ? "owned" : "missing" });

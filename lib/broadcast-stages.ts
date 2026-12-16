@@ -20,7 +20,7 @@ const programs: Record<ShowId, Program> = {
 };
 
 const extraClips = /원\s*테이크|\bone[\s‐‑–—-]*take\b|더\s*쇼\s*초이스|\bthe\s*show\s*choice\b|\bfan\s*pick\s*cam\b|\[세로\]|플레이리스트|공플리|토크\s*모음|\btalk\s*clip\b/iu;
-const nonStage = /인기\s*가요\s*끝나면\s*매점\s*가요|후보|수상\s*소감|소감\s*발표|순위\s*발표|1\s*위\s*(?:발표|공약|소감|결과)|우승\s*소감|출근길|퇴근길|하이라이트|댄스\s*커버|커버\s*댄스|\b(?:winner|nominee|nomination|acceptance speech|dance cover|highlights?)\b|직캠|팬캠|페이스캠|풀캠|항공캠|세로캠|입덕캠|엔딩요정|원테이크캠|인터뷰|예고|티저|비하인드|리액션|챌린지|모음집?|메이킹|대기실|앵콜|앙코르|뮤직비디오|\b(?:(?:fan|face|full|focus|sky|one\s*take)\s*cam|interview|teaser|preview|behind|reaction|challenge|encore|making|m\/?v|music video|compilation)\b/iu;
+const nonStage = /인기\s*가요\s*끝나면\s*매점\s*가요|후보|수상\s*소감|소감\s*발표|순위\s*발표|1\s*위\s*(?:발표|공약|소감|결과)|우승\s*소감|출근길|퇴근길|하이라이트|댄스\s*커버|커버\s*댄스|\b(?:winner|nominee|nomination|acceptance speech|dance cover|highlights?)\b|직캠|팬캠|페이스캠|풀캠|항공캠|세로캠|입덕캠|엔딩요정|원픽캠|원테이크캠|인터뷰|예고|티저|비하인드|리액션|챌린지|모음집?|메이킹|대기실|앵콜|앙코르|뮤직비디오|\b(?:(?:fan|face|full|focus|sky|one\s*take)\s*cam|interview|teaser|preview|behind|reaction|challenge|encore|making|m\/?v|music video|compilation)\b/iu;
 
 // Program and channel alone are insufficient evidence of a performance.
 export function hasPerformanceTitle(title: string) {

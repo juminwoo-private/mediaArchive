@@ -5,6 +5,12 @@ import { parseCollectionConfig, showIds, type Candidate, type CollectionConfig }
 import { archivedAppearance, archivedStageMetadata, collectedAppearance, guideEvidenceUrl, stageSong, stageSongKey, stageSongsMatch, validStageDate, type StageAppearance } from "./stage-guide";
 
 const confirmationKey = (personId: string) => `STAGE_CONFIRMATION:${personId}:`;
+export const stagePersonFilter = {
+  OR: [
+    { medias: { none: {} } },
+    { medias: { some: { isHidden: false, deletedAt: null } } },
+  ],
+};
 const publicVideo = { isHidden: false, deletedAt: null, type: "VIDEO" };
 const videoSelect = { id: true, title: true, memo: true } as const;
 
@@ -26,7 +32,7 @@ export async function storeStageConfirmation(
   preserveExisting = false,
 ): Promise<"saved" | "existing"> {
   return prisma.$transaction(async tx => {
-    const person = await tx.person.findUnique({ where: { id: personId }, select: { id: true } });
+    const person = await tx.person.findUnique({ where: { id: personId, ...stagePersonFilter }, select: { id: true } });
     if (!person) throw new Error("인물을 확인해 주세요.");
     if (episode.mediaId && !await tx.media.findFirst({ where: { ...publicVideo, id: episode.mediaId, personId }, select: { id: true } })) {
       throw new Error("선택한 인물의 공개 보관함 영상 주소를 입력해 주세요.");

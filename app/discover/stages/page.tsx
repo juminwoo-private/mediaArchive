@@ -5,7 +5,7 @@ import { getYouTubeVideoId } from "@/lib/media-url";
 import { koreanDay, musicShows, showGroups, showIds, trackNames } from "@/lib/person-collection-shared";
 import { stageSong, stageSongSelection, stageSongsMatch, stageWeeks, validStageDate } from "@/lib/stage-guide";
 import { buildActiveQueueLookup, isUrlInActiveQueue, MAX_BULK_STAGE_ADD } from "@/lib/stage-guide-add";
-import { loadStageGuide } from "@/lib/stage-guide-store";
+import { loadStageGuide, stagePersonFilter } from "@/lib/stage-guide-store";
 import Icon from "@/components/Icon";
 import LoginRequired from "@/components/LoginRequired";
 import {
@@ -34,7 +34,7 @@ export default async function StageGuide({ searchParams }: { searchParams: Promi
   let to = typeof query.to === "string" && validStageDate(query.to, today) ? query.to : "";
   if (from && to && from > to) [from, to] = [to, from];
   const people = await prisma.person.findMany({
-    where: admin ? undefined : { OR: [{ medias: { none: {} } }, { medias: { some: { isHidden: false, deletedAt: null } } }] },
+    where: stagePersonFilter,
     select: { id: true, name: true }, orderBy: { name: "asc" },
   });
   const person = people.find(row => row.id === query.person);
@@ -43,9 +43,10 @@ export default async function StageGuide({ searchParams }: { searchParams: Promi
     : { appearances: [], criteria: undefined, videos: [] };
   const requested = person ? stageSong(query.song) : "";
   const range = { from: from || undefined, to: to || undefined };
-  const { options: songOptions, song } = stageSongSelection(
+  const { options: songOptions, song: selectedSong } = stageSongSelection(
     appearances, [...videos.map(video => video.song), ...trackNames(criteria?.tracks ?? "")], requested, range,
   );
+  const song = requested ? selectedSong : "";
   const weeks = stageWeeks(appearances, song, range);
   const shows = showIds.filter(show => showGroups[0].ids.includes(show) || criteria?.shows.includes(show) || weeks.some(week => week.cells[show]?.length));
   const pageCount = Math.max(1, Math.ceil(weeks.length / weeksPerPage));
@@ -94,9 +95,9 @@ export default async function StageGuide({ searchParams }: { searchParams: Promi
   return <section className={styles.guide}>
     <header className={styles.hero}>
       <div className={styles.title}><Icon name="calendar" size={26} /><h1>무대 영상 도감</h1></div>
-      <p>가수와 곡을 선택해 방송별 무대 영상과 보관 여부를 확인하세요.</p>
+      <p>가수만 선택하면 전체 곡의 무대를 볼 수 있습니다. 곡을 선택하거나 직접 입력해 범위를 좁혀보세요.</p>
       <StageGuidePicker key={`picker:${person?.id ?? ""}:${song}:${from}:${to}`} people={people} person={person?.id ?? ""} songs={songOptions} song={song} from={from} to={to} today={today} />
-      {person && song && admin && <ScanStagesButton key={`scan:${person.id}:${song}:${from}:${to}`} person={person.id} song={song} from={from} to={to} />}
+      {person && admin && <ScanStagesButton key={`scan:${person.id}:${song}:${from}:${to}`} person={person.id} song={song} from={from} to={to} />}
     </header>
     {weeks.length > 0 && person ? <>
       <div className={styles.summaryBar}>
@@ -113,33 +114,34 @@ export default async function StageGuide({ searchParams }: { searchParams: Promi
           <BulkAddMissingStages key={`bulk:${person.id}:${song}:${from}:${to}`} personId={person.id} items={addableMissing} maxBatch={MAX_BULK_STAGE_ADD} />
         )}
       </div>
-      <div className={styles.matrix} tabIndex={0} role="region" aria-label={`${person.name} ${song}의 방송별 무대`}>
+      <div className={styles.matrix} tabIndex={0} role="region" aria-label={`${person.name} ${song || "전체 곡"}의 방송별 무대`}>
         <table>
-          <caption className="sr-only">{person.name} · {song}의 방송 주차별 무대</caption>
+          <caption className="sr-only">{person.name} · {song || "전체 곡"}의 방송 주차별 무대</caption>
           <thead><tr><th scope="col">방송 주간</th>{shows.map(show => <th key={show} scope="col">{musicShows[show]}</th>)}</tr></thead>
           <tbody>{weeks.slice((page - 1) * weeksPerPage, page * weeksPerPage).map(week => (
             <tr key={week.monday}>
               <th scope="row"><time dateTime={week.monday}>{dateLabel(week.monday)}</time><span>– <time dateTime={week.sunday}>{dateLabel(week.sunday)}</time></span></th>
               {shows.map(show => <td key={show}>{week.cells[show]?.map(episode => {
-                const params = new URLSearchParams({ person: person.name, keywords: `${song} ${musicShows[show]} ${episode.date.slice(2).replaceAll("-", "")}`, period: "all" });
+                const params = new URLSearchParams({ person: person.name, keywords: `${episode.song} ${musicShows[show]} ${episode.date.slice(2).replaceAll("-", "")}`, period: "all" });
                 const playback = episode.mediaId ? `/play/${encodeURIComponent(episode.mediaId)}?${new URLSearchParams({ return: guideLink(page) })}` : null;
                 const isQueued = episode.status === "missing" && Boolean(episode.sourceUrl && isUrlInActiveQueue(episode.sourceUrl, activeQueue));
-                return <div className={styles.episode} key={episode.date}>
+                return <div className={styles.episode} key={JSON.stringify([episode.date, episode.song])}>
+                  {!song && <strong style={{ overflowWrap: "anywhere" }}>{episode.song}</strong>}
                   <time dateTime={episode.date}>{dateLabel(episode.date)}</time>
                   {playback ? (
                     <Link className={styles.owned} href={playback} prefetch={false}
-                      aria-label={`${musicShows[show]} ${episode.date} 보유 영상 재생`}>
+                      aria-label={`${episode.song} ${musicShows[show]} ${episode.date} 보유 영상 재생`}>
                       <Icon name="play" size={14} />보유
                     </Link>
                   ) : isQueued ? (
                     <Link className={styles.queued} href="/downloads" prefetch={false}
-                      aria-label={`${musicShows[show]} ${episode.date} 다운로드 대기 중`}>
+                      aria-label={`${episode.song} ${musicShows[show]} ${episode.date} 다운로드 대기 중`}>
                       <Icon name="clock" size={14} />대기 중
                     </Link>
                   ) : (
                     <>
                       <Link className={styles.missing} href={`/discover?${params}`} prefetch={false}
-                        aria-label={`${musicShows[show]} ${episode.date} 미보유 영상 검색`}>
+                        aria-label={`${episode.song} ${musicShows[show]} ${episode.date} 미보유 영상 검색`}>
                         <Icon name="search" size={14} />미보유
                       </Link>
                       {admin && episode.sourceUrl && (

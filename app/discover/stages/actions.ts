@@ -7,7 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { archivedStageMetadata, guideEvidenceUrl, stageSong, stageSongsMatch, validStageDate } from "@/lib/stage-guide";
 import { collectArtistAliasesFromTitles, scanBroadcastStagesForSong } from "@/lib/stage-guide-scan";
 import { addMissingStagesToArchive, MAX_BULK_STAGE_ADD, type StageAddMode, type StageAddTarget } from "@/lib/stage-guide-add";
-import { storeStageConfirmation } from "@/lib/stage-guide-store";
+import { stagePersonFilter, storeStageConfirmation } from "@/lib/stage-guide-store";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
@@ -50,14 +50,14 @@ export async function scanMissingStages(_: ScanStagesActionState, data: FormData
   const rawTo = String(data.get("to") ?? "").trim();
   const from = rawFrom || undefined;
   const to = rawTo || undefined;
-  if (typeof personId !== "string" || !personId || !song) {
-    return { error: "가수와 곡을 먼저 선택해 주세요.", message: "" };
+  if (typeof personId !== "string" || !personId) {
+    return { error: "가수를 먼저 선택해 주세요.", message: "" };
   }
   if ((from && !validStageDate(from)) || (to && !validStageDate(to)) || (from && to && from > to)) {
     return { error: "조회 기간(시작일~종료일)을 올바르게 입력해 주세요.", message: "" };
   }
 
-  const person = await prisma.person.findUnique({ where: { id: personId }, select: { id: true, name: true } });
+  const person = await prisma.person.findUnique({ where: { id: personId, ...stagePersonFilter }, select: { id: true, name: true } });
   if (!person) {
     return { error: "인물 정보를 찾을 수 없습니다.", message: "" };
   }
@@ -101,7 +101,7 @@ export async function scanMissingStages(_: ScanStagesActionState, data: FormData
     const completed = result.scannedChannels - result.failedChannels;
     const message = result.found > 0
       ? `공식 방송 채널 ${completed}곳을 확인했습니다${rangeLabel}. 새로 저장 ${result.saved}건, 이미 등록 ${result.existing}건, 저장 실패 ${result.failedSaves}건.`
-      : `공식 방송 채널 ${completed}곳에서${rangeLabel} '${song}' 본무대를 찾지 못했습니다.`;
+      : `공식 방송 채널 ${completed}곳에서${rangeLabel} ${song || person.name} 본무대를 찾지 못했습니다.`;
     return {
       error: result.failedChannels ? `공식 방송 채널 ${result.failedChannels}곳을 불러오지 못했습니다.` : "",
       message,
@@ -164,7 +164,7 @@ export async function addMissingStagesAction(data: FormData): Promise<AddMissing
     return emptyAddResult("추가할 미보유 영상이 없습니다.");
   }
 
-  const person = await prisma.person.findUnique({ where: { id: personId }, select: { id: true, name: true } });
+  const person = await prisma.person.findUnique({ where: { id: personId, ...stagePersonFilter }, select: { id: true, name: true } });
   if (!person) {
     return emptyAddResult("인물 정보를 찾을 수 없습니다.");
   }

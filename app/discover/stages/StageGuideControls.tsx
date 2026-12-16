@@ -49,7 +49,7 @@ export function StageGuidePicker({ people, person, songs, song, from, to, today 
   const applyCustomSong = (event: React.FormEvent) => {
     event.preventDefault();
     const cleaned = customSong.trim().replace(/\s+/g, " ").slice(0, 80);
-    if (!person || !cleaned) return;
+    if (!person) return;
     navigate({ person, song: cleaned, from, to });
   };
 
@@ -77,10 +77,10 @@ export function StageGuidePicker({ people, person, songs, song, from, to, today 
       </label>
       <label className="field" htmlFor="stage-song">
         <span className="field-label">보관함 곡</span>
-        <select id="stage-song" className="input-field" value={song} disabled={!songs.length} onChange={event => {
+        <select id="stage-song" className="input-field" value={song} disabled={!person} onChange={event => {
           navigate({ person, song: event.target.value, from, to });
         }}>
-          {!songs.length && <option value="">확인된 곡 없음</option>}
+          <option value="">전체 곡</option>
           {songs.map(title => <option key={title} value={title}>{title}</option>)}
         </select>
       </label>
@@ -94,11 +94,11 @@ export function StageGuidePicker({ people, person, songs, song, from, to, today 
               className="input-field"
               value={customSong}
               onChange={event => setCustomSong(event.target.value)}
-              placeholder="없는 곡명 직접 입력"
+              placeholder="곡명 입력 (선택)"
               maxLength={80}
               disabled={!person}
             />
-            <button type="submit" className="btn btn-secondary btn-sm" disabled={!person || !customSong.trim()}>적용</button>
+            <button type="submit" className="btn btn-secondary btn-sm" disabled={!person || (!song && !customSong.trim())}>{customSong.trim() || !song ? "적용" : "전체 곡"}</button>
           </div>
         </label>
       </form>
@@ -166,7 +166,7 @@ export function ScanStagesButton({ person, song, from, to }: { person: string; s
     <input type="hidden" name="from" value={from ?? ""} />
     <input type="hidden" name="to" value={to ?? ""} />
     <button type="submit" className="btn btn-secondary btn-sm" disabled={pending}>
-      {pending ? "공식 방송 채널 확인 중…" : "방송사 채널에서 미보유 무대 찾기"}
+      {pending ? "공식 방송 채널 확인 중…" : song ? "방송사 채널에서 미보유 무대 찾기" : "방송사 채널에서 가수 전체 무대 찾기"}
     </button>
     <span className={styles.scanScope}>대상: {periodText}</span>
     {state.message && <p className={styles.scanStatus} role="status">{state.message}</p>}

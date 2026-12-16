@@ -5,7 +5,7 @@ import { broadcastChannelTargets, hasPerformanceTitle, possibleShows, type Broad
 import { extractSongQueryCandidates } from "./media-album";
 import { romanMatchKey } from "./korean-romanize";
 import { mentions, showGroups, type ShowId } from "./person-collection-shared";
-import { stageDate, stageSong, stageSongKey, stageSongsMatch, type StageAppearance } from "./stage-guide";
+import { archivedStageMetadata, stageDate, stageSong, stageSongKey, stageSongsMatch, type StageAppearance } from "./stage-guide";
 import { storeStageConfirmation } from "./stage-guide-store";
 
 const execFileAsync = promisify(execFile);
@@ -92,7 +92,7 @@ function titleMatchesArtist(title: string, artistTerms: readonly string[]): bool
   const titleCompact = compact(norm);
   for (const term of artistTerms) {
     const clean = term.trim();
-    if (clean.length < 2) continue;
+    if (!clean) continue;
     if (mentions(norm, clean)) return true;
     const tc = compact(clean);
     if (tc.length >= 2 && titleCompact.includes(tc)) return true;
@@ -174,22 +174,24 @@ async function scanSingleChannel(
       if (range?.to && date > range.to) continue;
 
       if (!titleMatchesArtist(title, artistTerms)) continue;
-      if (!titleMatchesSong(title, personName, songTerms)) continue;
+      if (canonicalSong && !titleMatchesSong(title, personName, songTerms)) continue;
+      const song = canonicalSong || archivedStageMetadata({ title, memo: null }, personName).song;
+      if (!song || (!canonicalSong && artistTerms.some(name => compact(name) === compact(song)))) continue;
 
       for (const show of shows) {
-        const key = `${show}:${date}`;
+        const key = `${show}:${date}:${stageSongKey(song)}`;
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);
         found.push({
           show,
-          song: canonicalSong,
+          song,
           date,
           sourceUrl: `https://www.youtube.com/watch?v=${videoId}`,
         });
       }
     }
 
-    if (found.length > 0) break;
+    if (canonicalSong && found.length > 0) break;
   }
 
   return { episodes: found, failed: !anySuccess };
@@ -210,8 +212,8 @@ export async function scanBroadcastStagesForSong(options: {
   saveConfirmation?: (personId: string, episode: StageAppearance) => Promise<"saved" | "existing" | void>;
 }): Promise<ScanStagesResult> {
   const canonicalSong = stageSong(options.song);
-  if (!options.person.id || !options.person.name || !canonicalSong) {
-    throw new Error("가수와 곡을 먼저 선택해 주세요.");
+  if (!options.person.id || !options.person.name.trim()) {
+    throw new Error("가수를 먼저 선택해 주세요.");
   }
 
   const from = options.from?.trim() || undefined;
@@ -224,7 +226,7 @@ export async function scanBroadcastStagesForSong(options: {
     const artistTerms = [...new Set([
       options.person.name.trim(),
       ...(options.artistAliases ?? []).map(s => s.trim()),
-    ].filter(s => s.length >= 2))];
+    ].filter(Boolean))];
 
     const songTerms = [...new Set([
       canonicalSong,
@@ -233,9 +235,9 @@ export async function scanBroadcastStagesForSong(options: {
 
     const primaryArtistQuery = options.person.name.trim();
     const asciiArtistQuery = artistTerms.find(a => a !== primaryArtistQuery && /^[A-Za-z0-9][A-Za-z0-9\s.&!'-]*$/.test(a));
-    const queries = [`${primaryArtistQuery} ${canonicalSong}`];
+    const queries = [`${primaryArtistQuery} ${canonicalSong}`.trim()];
     if (asciiArtistQuery) {
-      const alt = `${asciiArtistQuery} ${canonicalSong}`;
+      const alt = `${asciiArtistQuery} ${canonicalSong}`.trim();
       if (!queries.includes(alt)) queries.push(alt);
     }
 
@@ -269,7 +271,7 @@ export async function scanBroadcastStagesForSong(options: {
     for (const r of results) {
       if (r.failed) failedChannels++;
       for (const ep of r.episodes) {
-        const key = `${ep.show}:${ep.date}`;
+        const key = `${ep.show}:${ep.date}:${stageSongKey(ep.song)}`;
         if (!deduped.has(key)) deduped.set(key, ep);
       }
     }
