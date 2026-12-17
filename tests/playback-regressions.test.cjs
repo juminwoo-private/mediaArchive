@@ -525,10 +525,43 @@ test("모바일 재생 탭 패널은 내부 max-height로 페이지 상하 스�
   const fs = require("node:fs");
   const path = require("node:path");
   const css = fs.readFileSync(path.join(__dirname, "../app/compact-playback.css"), "utf8");
+  const globalsCss = fs.readFileSync(path.join(__dirname, "../app/globals.css"), "utf8");
   const tabsSource = fs.readFileSync(path.join(__dirname, "../components/PlaybackTabs.tsx"), "utf8");
+  const videoPlayerSource = fs.readFileSync(path.join(__dirname, "../components/VideoPlayer.tsx"), "utf8");
+  const moreMenuSource = fs.readFileSync(path.join(__dirname, "../components/PlayMoreMenu.tsx"), "utf8");
+  const navSource = fs.readFileSync(path.join(__dirname, "../components/Nav.tsx"), "utf8");
+  const fourCutCss = fs.readFileSync(path.join(__dirname, "../components/FourCutExporter.module.css"), "utf8");
 
   assert.doesNotMatch(css, /--play-room/);
   assert.doesNotMatch(css, /overscroll-behavior-y\s*:\s*contain/);
   assert.match(css, /body:has\(\.playback-tabs\)\s*\.play-extras,\s*body:has\(\.playback-tabs\[data-panel="scenes"\]\)\s*\[data-play-panel="scenes"\]\s*\{[^}]*display:\s*flex;/);
+  assert.match(css, /is-manually-minimized\)\s*\.play-extras\s*\{[^}]*padding-bottom:\s*calc\(14rem \+ env\(safe-area-inset-bottom\)\)/);
   assert.doesNotMatch(tabsSource, /--play-room/);
+
+  // 착장 토스트 이동은 더 이상 내부 스크롤 컨테이너로 가정하고 scrollBy하지 않는다
+  const outfitJumpBlock = videoPlayerSource.match(/const jumpToOutfitPanel = [\s\S]*?\n  \};/)?.[0] ?? "";
+  assert.ok(outfitJumpBlock);
+  assert.doesNotMatch(outfitJumpBlock, /container\.scrollBy/);
+  assert.match(outfitJumpBlock, /panel\.scrollIntoView/);
+
+  // PlayMoreMenu는 body 포털 + fixed + overflow-y: auto + [hidden] 숨김 + scroll 리스너를 갖춘다
+  assert.match(moreMenuSource, /createPortal\(/);
+  assert.match(moreMenuSource, /addEventListener\("scroll",\s*alignMenu/);
+  assert.match(globalsCss, /\.play-more-menu\s*\{[^}]*position:\s*fixed;[^}]*overflow-y:\s*auto;[^}]*z-index:\s*120;/s);
+  assert.match(globalsCss, /\.play-more-menu\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
+
+  // 본문 인라인 패널(.lyrics-lines, 모바일 .library-subtitle-panel)은 바깥 스크롤을 막지 않는다
+  const lyricsBlock = globalsCss.match(/\.lyrics-lines\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.ok(lyricsBlock);
+  assert.doesNotMatch(lyricsBlock, /overscroll-behavior:\s*contain/);
+  const mobileSubtitleBlock = globalsCss.match(/@media \(max-width: 640px\)\s*\{[\s\S]*?\.library-subtitle-panel\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.ok(mobileSubtitleBlock);
+  assert.doesNotMatch(mobileSubtitleBlock, /overscroll-behavior:\s*contain/);
+
+  // Nav 드로어/프로필 메뉴는 pathname 변경 시 자동으로 닫힌다
+  assert.match(navSource, /const open = drawerPath === routeKey;/);
+  assert.match(navSource, /const menuOpen = menuPath === routeKey;/);
+
+  // FourCutExporter 모바일 하단 시트 헤더는 스크롤을 막지 않는다
+  assert.match(fourCutCss, /@media \(max-width: 760px\)[\s\S]*?\.header\s*\{[^}]*touch-action:\s*auto;/);
 });

@@ -400,6 +400,7 @@
 
   .header {
     cursor: default;
+    touch-action: auto;
   }
 
   .header h2 {

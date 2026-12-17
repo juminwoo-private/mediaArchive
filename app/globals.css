@@ -1689,7 +1689,6 @@ input[type="search"]::-webkit-search-cancel-button {
     margin-top: 0.4rem;
     width: 100%;
     max-height: min(32rem, 55dvh);
-    overscroll-behavior: contain;
   }
 
 }
@@ -2801,12 +2800,15 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
 }
 
 .play-more-menu {
-  position: absolute;
+  position: fixed;
   left: 0;
   right: auto;
-  top: calc(100% + 0.4rem);
+  top: 0;
   min-width: 11.5rem;
   max-width: calc(100vw - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.35rem;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -2814,7 +2816,11 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
   box-shadow: var(--shadow-lg);
   display: grid;
   gap: 0.15rem;
-  z-index: 60;
+  z-index: 120;
+}
+
+.play-more-menu[hidden] {
+  display: none;
 }
 
 .play-more-divider {
@@ -5374,7 +5380,6 @@ body.pip-doc { margin: 0; overflow: hidden; background: #000; }
   max-height: 20rem;
   padding: 0.5rem;
   overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .lyrics-line {

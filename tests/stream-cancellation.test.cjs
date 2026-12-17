@@ -213,3 +213,77 @@ test("ffmpeg가 실제 트랙을 검사하고 자막 오류가 나도 영상·�
   assert.equal((await downloadMedia("https://example.com/video", "best", { subtitles: true })).filePath, "/media/downloaded.mp4");
   assert.deepEqual(fs.readdirSync(root).sort(), ["downloaded.mp4", "fixture.mp4"]);
 });
+
+test("detectYtDlpStage는 yt-dlp 병합·후처리 로그를 merging 단계로 감지한다", () => {
+  const { detectYtDlpStage } = modules({
+    "@/lib/prisma": { prisma: {} },
+    "@/lib/media-files": { PUBLIC_MEDIA_DIR: os.tmpdir() },
+    "./missav-resolver": {}, "./media-markers": {},
+  })("lib/downloader.ts");
+
+  assert.equal(detectYtDlpStage('[Merger] Merging formats into "out.mkv"'), "merging");
+  assert.equal(detectYtDlpStage("[ExtractAudio] Destination: song.mp3"), "merging");
+  assert.equal(detectYtDlpStage("[FixupM3u8] Fixing MPEG-TS in MP4 container"), "merging");
+  assert.equal(detectYtDlpStage("[VideoRemuxer] Remuxing video"), "merging");
+  assert.equal(detectYtDlpStage("[ffmpeg] Merging formats"), "merging");
+  assert.equal(detectYtDlpStage("[download]  45.2% of 4.14GiB"), null);
+});
+
+test("pickDownloadWorkRoot는 로컬 경로를 유지하고 NAS 경로는 로컬 여유 확인 후 스테이징 또는 폴백한다", async t => {
+  const temp = fs.realpathSync(os.tmpdir());
+  const localDir = fs.mkdtempSync(path.join(temp, "workroot-local-"));
+  const stagingDir = fs.mkdtempSync(path.join(temp, "workroot-stage-"));
+  t.after(() => {
+    fs.rmSync(localDir, { recursive: true, force: true });
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+  });
+
+  const { pickDownloadWorkRoot } = modules({
+    "@/lib/prisma": { prisma: {} },
+    "@/lib/media-files": { PUBLIC_MEDIA_DIR: localDir },
+    "./missav-resolver": {}, "./media-markers": {},
+  })("lib/downloader.ts");
+
+  const localRes = await pickDownloadWorkRoot(localDir, 1024);
+  assert.deepEqual(localRes, { workRoot: localDir, stagedLocally: false });
+
+  const uncRes = await pickDownloadWorkRoot("\\\\192.168.133.102\\mediaArchive", 1024, stagingDir);
+  assert.deepEqual(uncRes, { workRoot: stagingDir, stagedLocally: true });
+
+  const fallbackRes = await pickDownloadWorkRoot("\\\\192.168.133.102\\mediaArchive", Number.MAX_SAFE_INTEGER, stagingDir);
+  assert.deepEqual(fallbackRes, { workRoot: "\\\\192.168.133.102\\mediaArchive", stagedLocally: false });
+});
+
+test("copyFileWithProgress는 진행률을 보고하고 취소 시 오류를 던진다", async t => {
+  const temp = fs.realpathSync(os.tmpdir());
+  const dir = fs.mkdtempSync(path.join(temp, "copy-progress-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const { copyFileWithProgress, DownloadCanceledError } = modules({
+    "@/lib/prisma": { prisma: {} },
+    "@/lib/media-files": { PUBLIC_MEDIA_DIR: dir },
+    "./missav-resolver": {}, "./media-markers": {},
+  })("lib/downloader.ts");
+
+  const src = path.join(dir, "source.bin");
+  const dst = path.join(dir, "target.bin");
+  const payload = Buffer.alloc(256 * 1024, 9);
+  fs.writeFileSync(src, payload);
+
+  const percents = [];
+  await copyFileWithProgress(src, dst, {
+    onProgress: (percent, totalBytes) => {
+      assert.equal(totalBytes, payload.length);
+      percents.push(percent);
+    },
+  });
+  assert.equal(percents[0], 0);
+  assert.equal(percents.at(-1), 100);
+  assert.equal(Buffer.compare(fs.readFileSync(dst), payload), 0);
+
+  const abortController = new AbortController();
+  abortController.abort();
+  const canceledDst = path.join(dir, "canceled.bin");
+  await assert.rejects(copyFileWithProgress(src, canceledDst, { signal: abortController.signal }), DownloadCanceledError);
+  assert.equal(fs.existsSync(canceledDst), false);
+});

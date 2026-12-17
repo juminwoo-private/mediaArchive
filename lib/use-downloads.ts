@@ -3,12 +3,14 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { afterFirstPaint } from "@/lib/after-first-paint";
 import type { DownloadStorageStatus } from "@/lib/media-storage";
+import type { DownloadStage } from "@/lib/downloader";
 
 export interface DownloadJobView {
   id: string;
   url: string;
   quality: string;
   status: "QUEUED" | "RUNNING" | "DONE" | "FAILED" | "CANCELED";
+  stage?: DownloadStage | null;
   progress: number;
   totalBytes: number | null;
   title: string | null;

@@ -4,6 +4,48 @@
 
 ---
 
+## [2026-12-18] 즐겨찾기 버튼 흰색 하트 충돌 수정 + 다운로드 병합/이동 단계 표시 및 NAS 로컬 임시 병합 최적화
+
+- **대상 파일**: `public/themes/chiikawa.css`, `public/themes/dragonball.css`, `lib/downloader.ts`, `lib/download-queue.ts`, `app/api/downloads/route.ts`, `lib/use-downloads.ts`, `components/DownloadList.tsx`, `components/WorkCenterDialog.tsx`, `tests/ui-theme.test.cjs`, `tests/download-queue.test.cjs`, `tests/stream-cancellation.test.cjs`
+- **원인 및 수정 내용**:
+  1. **즐겨찾기 버튼(`.play-actions .fav-btn`) 흰 배경/흰 글자·하트 충돌 (`public/themes/chiikawa.css`, `public/themes/dragonball.css`)**:
+     - 재생 화면 `.play-actions .fav-btn`의 글자/하트 색은 `--primary-ink`(`#ffffff`)인데, `FavoriteButton`의 `.btn-secondary` 클래스 때문에 `[data-theme="chiikawa"] .btn-secondary:not(:disabled,[aria-pressed=true])`(명시도 `0,3,0`)가 배경을 `#fffdf8`(흰색 계열)으로 덮어써서 흰색 하트·텍스트가 보이지 않던 문제를 `:not(:disabled,[aria-pressed=true],.fav-btn)`로 제외해 해결함(`dragonball.css`도 동일하게 제외).
+  2. **다운로드 100% 이후 병합·저장소 이동·마무리 단계 표시 (`lib/downloader.ts`, `lib/download-queue.ts`, `app/api/downloads/route.ts`, `lib/use-downloads.ts`, `components/DownloadList.tsx`, `components/WorkCenterDialog.tsx`)**:
+     - `DownloadStage` (`"downloading" | "merging" | "transferring" | "finalizing"`)와 `detectYtDlpStage()`를 추가해 `[Merger]` / `[ExtractAudio]` / `[Fixup*]` / `[VideoRemuxer]` / `[ffmpeg]` 및 폴백 병합, 저장소 복사, DB 등록 단계를 실시간 추적.
+     - `DownloadList`와 `WorkCenterDialog`에서 `100.0% 다운로드 중` 고정 대신 **`영상·음성 병합 중`**, **`저장소로 이동 중` (복사 % 표시)**, **`마무리 중`**을 구분해 표시함.
+  3. **NAS 저장소 다운로드 시 로컬 임시 폴더 스테이징 및 진행률 보고 (`lib/downloader.ts`)**:
+     - 저장 대상이 네트워크 공유 경로(`isNetworkPath(mediaDir)`)일 때 `pickDownloadWorkRoot()`로 로컬 임시 폴더(`os.tmpdir()/media-archive-downloads`)의 가용 용량을 확인해 충분하면 로컬에서 다운로드·`ffmpeg` 병합을 먼저 마친 뒤 `copyFileWithProgress()`로 NAS에 최종 파일 1회만 원자적(`.tmp-*` → rename)으로 복사하도록 개선(여유 부족 시 기존처럼 NAS 임시 폴더로 안전 폴백).
+  4. **회귀 테스트 (`tests/ui-theme.test.cjs`, `tests/download-queue.test.cjs`, `tests/stream-cancellation.test.cjs`)**:
+     - 테마 `.fav-btn` 예외 규칙 검증, `getDownloadStage`·`/api/downloads` 단계 노출 검증, `detectYtDlpStage` / `pickDownloadWorkRoot` / `copyFileWithProgress` 단위 테스트 추가.
+- **검증 결과**:
+  - `node --test tests/ui-theme.test.cjs tests/download-queue.test.cjs tests/stream-cancellation.test.cjs tests/media-storage.test.cjs tests/downloads-polling.test.cjs tests/nav-code-split.test.cjs`: **42개 전부 통과**
+  - `npx tsc --noEmit`: **통과**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `git diff --check`: **이상 없음**
+  - `npm run build`: **성공**
+
+---
+
+## [2026-12-17] 모바일 스크롤 잠김·오버레이 잘림·드로어 잠금 미해제 전수 점검 6건 수정
+
+- **대상 파일**: `components/RadialMindmap.module.css`, `components/RadialMindmap.tsx`, `components/PlayMoreMenu.tsx`, `app/globals.css`, `components/VideoPlayer.tsx`, `components/Nav.tsx`, `components/FourCutExporter.module.css`, `app/compact-playback.css`, `tests/playback-regressions.test.cjs`, `tests/mindmap-layout.test.cjs`
+- **원인 및 수정 내용**:
+  1. **모바일 마인드맵 일반 모드 세로 스크롤 잠김 (`RadialMindmap.module.css`, `RadialMindmap.tsx`)**: 비전체화면 `.viewport` 및 내부 버튼/링크에도 `touch-action: none`과 1손가락 포인터 캡처가 적용되어 모바일에서 마인드맵 영역을 지나 세로로 스크롤하기 어려웠음. 일반 모드는 `touch-action: pan-y`로 변경하고 비전체화면 단일 터치 드래그를 건너뛰어 페이지 세로 스크롤을 통과시키며, 2손가락 핀치 줌·이동과 전체화면(`.wrap.fullscreen`의 `touch-action: none`) 1손가락 2D 이동은 그대로 유지함.
+  2. **모바일 재생 화면 `더보기` 메뉴 스크롤 누락·`z-index` 가림 (`PlayMoreMenu.tsx`, `app/globals.css`)**: `.play-more-menu`가 `.persistent-player`(`z-index: 2`) 내부에 `position: absolute`로 렌더링되고 `overflow-y: auto` 및 `[hidden] { display: none; }` 규칙이 누락되어 좁은 화면에서 항목이 테두리 밖으로 넘치거나 `.header`/`.mobile-tabbar` 뒤에 가릴 수 있었음. `document.body` 포털 + `position: fixed; z-index: 120; overflow-y: auto; overscroll-behavior: contain;`으로 변경하고 `scroll` 시 위치 재계산 및 외부 클릭 판정(`menuRef` 포함)을 보강함.
+  3. **본문 인라인 패널 스크롤 단절 (`app/globals.css`)**: 페이지 흐름 안에 배치되는 `.lyrics-lines`와 모바일(`<= 640px`) `position: static` 상태의 `.library-subtitle-panel`에서 `overscroll-behavior: contain`을 제거해 끝까지 스크롤한 뒤 바깥 페이지로 자연스럽게 이어지도록 수정함.
+  4. **로컬 영상 착장 토스트 이동 구버전 분기 정리 (`VideoPlayer.tsx`)**: 내부 스크롤이 제거된 `[data-play-panel="scenes"]`에 대해 남아 있던 `container.scrollBy` 분기를 제거하고 `panel.scrollIntoView({ behavior: "smooth", block: "start" })`로 통일함.
+  5. **모바일 메뉴 드로어·프로필 메뉴 뒤로가기 미해제 (`Nav.tsx`)**: 드로어(`open`) 및 프로필 드롭다운(`menuOpen`) 상태를 현재 경로(`pathname`)에 연동해 브라우저/기기 뒤로가기 등으로 경로가 바뀌면 즉시 닫히고 `document.body.style.overflow` 잠금도 함께 해제되도록 수정함.
+  6. **모바일 시트/미니플레이어 디테일 (`FourCutExporter.module.css`, `app/compact-playback.css`)**: 760px 이하 모바일 하단 시트 `.header`에 `touch-action: auto`를 복원하고, 수동 최소화 시 `.play-extras` 하단 여백을 `calc(14rem + env(safe-area-inset-bottom))`으로 확대해 미니 플레이어 뒤 가림을 해소함.
+  7. **회귀 테스트 (`tests/playback-regressions.test.cjs`, `tests/mindmap-layout.test.cjs`)**: 위 6건의 스타일·컴포넌트 회귀 검증 테스트 추가.
+- **검증 결과**:
+  - `node --test tests/playback-regressions.test.cjs tests/mindmap-layout.test.cjs tests/player-gestures.test.cjs tests/navigation.test.cjs tests/nav-code-split.test.cjs tests/external-player-compact.test.cjs tests/ux-playback-hardening.test.cjs`: **42개 전부 통과**
+  - `npx tsc --noEmit`: **통과**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `git diff --check`: **이상 없음**
+  - `npm run build`: **성공**
+
+---
+
 ## [2026-12-17] 모바일 재생 화면(유튜브 포함) 하단 패널 상하 스크롤 불가 수정
 
 - **대상 파일**: `app/compact-playback.css`, `components/PlaybackTabs.tsx`, `components/PersistentPlayer.tsx`, `components/usePlayerGestures.ts`, `tests/playback-regressions.test.cjs`, `tests/player-gestures.test.cjs`

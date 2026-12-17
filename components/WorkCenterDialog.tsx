@@ -75,12 +75,24 @@ export default function WorkCenterDialog({
 
   const storageWarning = storage?.reachable === false ? "저장소 연결 끊김" : storage?.lowSpace ? "공간 부족"
     : storage?.slow ? "응답 지연" : "";
-  const downloads: TaskView[] = jobs.map(j => ({
-    id: "download:" + j.id, label: "다운로드", detail: j.title || "제목 확인 중", time: Date.parse(j.createdAt),
-    href: j.mediaId && j.status === "DONE" ? "/play/" + j.mediaId : "/downloads",
-    state: status[j.status], progress: j.status === "RUNNING" ? j.progress : undefined,
-    retry: j.status === "FAILED" ? "/api/downloads/" + j.id : undefined,
-  }));
+  const downloads: TaskView[] = jobs.map(j => {
+    const runningStage = j.status === "RUNNING"
+      ? (j.stage ?? (j.progress >= 100 ? "finalizing" : "downloading"))
+      : null;
+    const label = runningStage === "merging" ? "다운로드 · 병합 중"
+      : runningStage === "transferring" ? "다운로드 · 저장소 이동 중"
+      : runningStage === "finalizing" ? "다운로드 · 마무리 중"
+      : "다운로드";
+    const progress = j.status === "RUNNING" && (runningStage === "downloading" || runningStage === "transferring")
+      ? j.progress
+      : undefined;
+    return {
+      id: "download:" + j.id, label, detail: j.title || "제목 확인 중", time: Date.parse(j.createdAt),
+      href: j.mediaId && j.status === "DONE" ? "/play/" + j.mediaId : "/downloads",
+      state: status[j.status], progress,
+      retry: j.status === "FAILED" ? "/api/downloads/" + j.id : undefined,
+    };
+  });
   const all = [...downloads, ...(tasks ?? [])].sort(sortTasks);
   const list = all.filter(t => filter === "전체" || (filter === "진행 중" ? ["running", "queued"].includes(t.state) : t.state === "failed"));
 

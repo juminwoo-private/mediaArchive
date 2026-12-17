@@ -197,11 +197,17 @@
   position: absolute;
   inset: 0;
   cursor: grab;
-  touch-action: none;
+  touch-action: pan-y;
 }
 
 .viewport button,
 .viewport a {
+  touch-action: pan-y;
+}
+
+.wrap.fullscreen .viewport,
+.wrap.fullscreen .viewport button,
+.wrap.fullscreen .viewport a {
   touch-action: none;
 }
 

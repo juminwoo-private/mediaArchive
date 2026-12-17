@@ -71,7 +71,14 @@ test.before(async () => {
     "@/lib/downloader": {
       DownloadCanceledError: class extends Error {},
       // 테스트가 releaseDownload()를 부를 때까지 받는 중으로 머문다
-      downloadMedia: url => new Promise(resolve => { downloads.push(url); releaseDownload = () => resolve({ filePath: `/media/new-${downloads.length}.mp4`, title: url, chapters: [{ label: "인트로", startSec: 0, endSec: 10 }] }); }),
+      downloadMedia: (url, _quality, options) => new Promise(resolve => {
+        downloads.push(url);
+        options?.onStage?.("downloading");
+        releaseDownload = () => {
+          options?.onStage?.("merging");
+          resolve({ filePath: `/media/new-${downloads.length}.mp4`, title: url, chapters: [{ label: "인트로", startSec: 0, endSec: 10 }] });
+        };
+      }),
     },
   })("lib/download-queue.ts");
   bulk = modules({
@@ -174,15 +181,21 @@ test("링크 영상 소장 작업은 재요청·페이지 이탈 뒤에도 매�
   let jobs = await matching();
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0].status, "QUEUED");
+  assert.equal(jobs[0].stage, null);
   assert.equal(jobs[0].title, "링크 영상");
   const startCount = downloads.length;
   queue.setQueuePaused(false);
   await waitFor(() => downloads.length === startCount + 1);
-  assert.equal((await matching())[0].status, "RUNNING");
+  const runningJobs = await matching();
+  assert.equal(runningJobs[0].status, "RUNNING");
+  assert.equal(runningJobs[0].stage, "downloading");
+  assert.equal(queue.getDownloadStage(runningJobs[0].id), "downloading");
   releaseDownload();
   await waitFor(async () => (await jobStatus(jobs[0].id)) === "DONE");
   jobs = await matching();
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0].status, "DONE");
+  assert.equal(jobs[0].stage, null);
   assert.equal(jobs[0].progress, 100);
+  assert.equal(queue.getDownloadStage(jobs[0].id), null);
 });

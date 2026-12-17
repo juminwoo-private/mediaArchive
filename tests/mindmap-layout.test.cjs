@@ -449,3 +449,12 @@ test("computePinchTransform: 두 손가락 핀치 시 중점 아래 월드 좌�
   });
   assert.equal(clamped.zoom, 0.25);
 });
+
+test("RadialMindmap 모바일 일반 모드에서는 세로 스크롤을 통과시키고 전체화면에서만 touch-action: none을 강제한다", () => {
+  const css = fs.readFileSync(path.resolve(root, "components/RadialMindmap.module.css"), "utf8");
+  const tsx = fs.readFileSync(path.resolve(root, "components/RadialMindmap.tsx"), "utf8");
+
+  assert.match(css, /\.viewport\s*\{[^}]*touch-action:\s*pan-y;/);
+  assert.match(css, /\.wrap\.fullscreen\s+\.viewport[\s\S]*?touch-action:\s*none;/);
+  assert.match(tsx, /if \(e\.pointerType === "touch" && !fullscreen\) return;/);
+});

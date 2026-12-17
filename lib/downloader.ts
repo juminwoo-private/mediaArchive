@@ -1,6 +1,7 @@
 import { spawn, execFile } from "child_process";
 import { promisify } from "util";
 import fs from "fs";
+import os from "os";
 import { randomUUID } from "node:crypto";
 import path from "path";
 import ffmpegStatic from "ffmpeg-static";
@@ -24,13 +25,90 @@ export interface MediaMetadata {
   durationSec: number | null;
 }
 
+export type DownloadStage = "downloading" | "merging" | "transferring" | "finalizing";
+
+const LOCAL_STAGE_SAFETY_BYTES = 512 * 1024 ** 2;
+const LOCAL_STAGE_UNKNOWN_MIN_BYTES = 8 * 1024 ** 3;
+const COPY_CHUNK_BYTES = 4 * 1024 * 1024;
+
 export interface DownloadOptions {
   directory?: string;
   onProgress?: (progress: number, totalBytes?: number, estimated?: boolean) => void;
+  onStage?: (stage: DownloadStage) => void;
   /** 취소 신호 — 대기열에서 다운로드를 취소하면 yt-dlp 프로세스를 종료한다 */
   signal?: AbortSignal;
   /** 한국어·영어 자막(자동 생성 포함)을 영상과 같은 이름의 .vtt로 함께 저장 */
   subtitles?: boolean;
+}
+
+export function detectYtDlpStage(line: string): DownloadStage | null {
+  return /^\[(Merger|Fixup\w+|ExtractAudio|VideoRemuxer|ffmpeg)\]/i.test(line.trim()) ? "merging" : null;
+}
+
+export async function pickDownloadWorkRoot(
+  mediaDir: string,
+  requiredLocalBytes: number,
+  localRoot = path.join(os.tmpdir(), "media-archive-downloads"),
+): Promise<{ workRoot: string; stagedLocally: boolean }> {
+  if (!isNetworkPath(mediaDir)) return { workRoot: mediaDir, stagedLocally: false };
+  try {
+    await fs.promises.mkdir(/* turbopackIgnore: true */ localRoot, { recursive: true });
+    const stats = await fs.promises.statfs(/* turbopackIgnore: true */ localRoot);
+    const freeBytes = Number(stats.bavail) * Number(stats.bsize);
+    if (Number.isFinite(freeBytes) && freeBytes >= requiredLocalBytes) {
+      return { workRoot: localRoot, stagedLocally: true };
+    }
+  } catch {}
+  return { workRoot: mediaDir, stagedLocally: false };
+}
+
+export async function copyFileWithProgress(
+  source: string,
+  destination: string,
+  options?: { signal?: AbortSignal; onProgress?: (percent: number, totalBytes: number) => void },
+): Promise<void> {
+  const { signal, onProgress } = options ?? {};
+  if (signal?.aborted) throw new DownloadCanceledError();
+  const { size: totalBytes } = await fs.promises.stat(/* turbopackIgnore: true */ source);
+  onProgress?.(totalBytes === 0 ? 100 : 0, totalBytes);
+
+  await new Promise<void>((resolve, reject) => {
+    const read = fs.createReadStream(/* turbopackIgnore: true */ source, { highWaterMark: COPY_CHUNK_BYTES });
+    const write = fs.createWriteStream(/* turbopackIgnore: true */ destination, { flags: "wx", highWaterMark: COPY_CHUNK_BYTES });
+    let copied = 0;
+    let settled = false;
+
+    const cleanup = () => {
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      read.destroy();
+      write.destroy();
+      reject(err);
+    };
+    const onAbort = () => fail(new DownloadCanceledError());
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+    read.on("data", (chunk: string | Buffer) => {
+      copied += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(chunk);
+      if (totalBytes > 0) {
+        onProgress?.(Math.min(100, (copied / totalBytes) * 100), totalBytes);
+      }
+    });
+    read.on("error", fail);
+    write.on("error", fail);
+    write.on("finish", () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      onProgress?.(100, totalBytes);
+      resolve();
+    });
+    read.pipe(write);
+  });
 }
 
 export interface DownloadResult {
@@ -188,12 +266,12 @@ export async function getMetadata(url: string): Promise<MediaMetadata> {
 export async function downloadMedia(
   url: string,
   quality: string = "best",
-  { directory, onProgress, signal, subtitles = false }: DownloadOptions = {},
+  { directory, onProgress, onStage, signal, subtitles = false }: DownloadOptions = {},
 ): Promise<DownloadResult> {
   if (signal?.aborted) throw new DownloadCanceledError();
   const mediaDir = directory ?? await downloadDirectory();
   try {
-    return await downloadInDirectory(url, quality, { onProgress, signal, subtitles }, mediaDir);
+    return await downloadInDirectory(url, quality, { onProgress, onStage, signal, subtitles }, mediaDir);
   } catch (error) {
     if (signal?.aborted) throw new DownloadCanceledError();
     if (isStorageFullError(error)) throw new DownloadStorageFullError();
@@ -201,18 +279,21 @@ export async function downloadMedia(
   }
 }
 
-async function downloadInDirectory(url: string, quality: string, { onProgress, signal, subtitles }: DownloadOptions, mediaDir: string) {
+async function downloadInDirectory(url: string, quality: string, { onProgress, onStage, signal, subtitles }: DownloadOptions, mediaDir: string) {
   // NAS 공유 폴더는 만들지 않는다: 끊긴 경로에서 동기 호출은 서버 전체를 멈추므로 짧게 확인하고, 대기열이 다시 시도하게 알린다
   if (isNetworkPath(mediaDir)) {
     if (!await isFolderReachable(mediaDir)) throw new StorageUnavailableError(mediaDir);
   } else if (!fs.existsSync(/* turbopackIgnore: true */ mediaDir)) fs.mkdirSync(/* turbopackIgnore: true */ mediaDir, { recursive: true });
 
-  // 작업마다 별도 폴더와 파일 이름을 써서 기존 영상·자막과 경로가 겹치지 않게 한다.
-  const workDir = fs.mkdtempSync(path.join(/* turbopackIgnore: true */ mediaDir, ".download-"));
   const suffix = randomUUID().slice(0, 12);
+  let workDir: string | null = null;
   const published: string[] = [];
-  const publish = async (name: string, destination: string) => {
-    const source = path.join(workDir, name);
+  const createWorkDir = (workRoot: string) => {
+    workDir = fs.mkdtempSync(path.join(/* turbopackIgnore: true */ workRoot, ".download-"));
+    return workDir;
+  };
+  const publish = async (currentWorkDir: string, name: string, destination: string, reportTransfer = false) => {
+    const source = path.join(currentWorkDir, name);
     const target = path.join(destination, name);
     // 같은 디스크에서는 하드링크 → rename(무복사 이동) 순으로 시도해 이벤트 루프와 2배 공간 소모를 막는다.
     try {
@@ -220,7 +301,8 @@ async function downloadInDirectory(url: string, quality: string, { onProgress, s
     } catch (error) {
       if (!["EXDEV", "ENOTSUP", "EOPNOTSUPP", "EPERM", "ENOSYS"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
       let moved = false;
-      if (path.resolve(destination).toLowerCase() === path.resolve(mediaDir).toLowerCase()) {
+      if (path.resolve(destination).toLowerCase() === path.resolve(currentWorkDir).toLowerCase() ||
+          path.dirname(path.resolve(currentWorkDir)).toLowerCase() === path.resolve(destination).toLowerCase()) {
         try {
           await fs.promises.access(target);
           const existsErr = new Error("Target already exists") as NodeJS.ErrnoException;
@@ -239,7 +321,15 @@ async function downloadInDirectory(url: string, quality: string, { onProgress, s
       if (!moved) {
         const tmpTarget = path.join(destination, `.${name}.tmp-${randomUUID().slice(0, 8)}`);
         try {
-          await fs.promises.copyFile(source, tmpTarget, fs.constants.COPYFILE_EXCL);
+          if (reportTransfer) {
+            onStage?.("transferring");
+            await copyFileWithProgress(source, tmpTarget, {
+              signal,
+              onProgress: (percent, totalBytes) => onProgress?.(percent, totalBytes),
+            });
+          } else {
+            await fs.promises.copyFile(source, tmpTarget, fs.constants.COPYFILE_EXCL);
+          }
           await fs.promises.rename(tmpTarget, target);
         } catch (copyErr) {
           await fs.promises.rm(tmpTarget, { force: true }).catch(() => {});
@@ -251,7 +341,7 @@ async function downloadInDirectory(url: string, quality: string, { onProgress, s
     return destination === PUBLIC_MEDIA_DIR ? `/media/${name}` : target;
   };
   try {
-    return await downloadIntoWorkspace(url, quality, { onProgress, signal, subtitles }, mediaDir, workDir, suffix, publish);
+    return await downloadIntoWorkspace(url, quality, { onProgress, onStage, signal, subtitles }, mediaDir, suffix, createWorkDir, publish);
   } catch (error) {
     for (const file of published) {
       try { await fs.promises.unlink(file); } catch (cleanupError) { console.warn("[downloader] 파일 정리 실패", cleanupError); }
@@ -259,19 +349,21 @@ async function downloadInDirectory(url: string, quality: string, { onProgress, s
     if (signal?.aborted) throw new DownloadCanceledError();
     throw error;
   } finally {
-    try { await fs.promises.rm(workDir, { recursive: true, force: true }); }
-    catch (error) { console.warn("[downloader] 임시 폴더 정리 실패", error); }
+    if (workDir) {
+      try { await fs.promises.rm(workDir, { recursive: true, force: true }); }
+      catch (error) { console.warn("[downloader] 임시 폴더 정리 실패", error); }
+    }
   }
 }
 
 async function downloadIntoWorkspace(
   url: string,
   quality: string,
-  { onProgress, signal, subtitles }: DownloadOptions,
+  { onProgress, onStage, signal, subtitles }: DownloadOptions,
   mediaDir: string,
-  workDir: string,
   suffix: string,
-  publish: (name: string, destination: string) => Promise<string>,
+  createWorkDir: (workRoot: string) => string,
+  publish: (workDir: string, name: string, destination: string, reportTransfer?: boolean) => Promise<string>,
 ): Promise<DownloadResult> {
   const throwIfCanceled = () => {
     if (signal?.aborted) throw new DownloadCanceledError();
@@ -283,12 +375,17 @@ async function downloadIntoWorkspace(
     const ffmpegBin = findFfmpeg();
     if (!ffmpegBin) throw new Error("ffmpeg is required for MissAV downloads");
 
+    const { workRoot } = await pickDownloadWorkRoot(mediaDir, LOCAL_STAGE_UNKNOWN_MIN_BYTES);
+    throwIfCanceled();
+    const workDir = createWorkDir(workRoot);
+
     const dateStr = toLocalDateString();
     const safeTitle = (missavData.title || "UnknownVideo").replace(/[\\/:*?"<>|#]/g, "");
     const baseNameTemplate = `${dateStr}_${safeTitle}_missav_${String(missavData.id).replace(/[^\w-]/g, "_")}_${suffix}`;
     const outputTemplate = path.join(workDir, `${baseNameTemplate}.mp4`);
 
     console.log(`[downloader] MissAV ffmpeg direct download: ${outputTemplate}`);
+    onStage?.("downloading");
 
     // We can use ffmpeg directly
     const ffmpegArgs = [
@@ -348,8 +445,9 @@ async function downloadIntoWorkspace(
     }
 
     throwIfCanceled();
-    const thumbPath = fs.existsSync(thumbTemplate) ? await publish(path.basename(thumbTemplate), mediaDir) : missavData.thumbnail;
-    const videoPath = await publish(path.basename(outputTemplate), mediaDir);
+    const thumbPath = fs.existsSync(thumbTemplate) ? await publish(workDir, path.basename(thumbTemplate), mediaDir) : missavData.thumbnail;
+    const videoPath = await publish(workDir, path.basename(outputTemplate), mediaDir, true);
+    onStage?.("finalizing");
 
     return {
       filePath: videoPath,
@@ -417,11 +515,23 @@ async function downloadIntoWorkspace(
   const knownTotal = sizes.every(s => s > 0) ? sizes.reduce((a, b) => a + b, 0) : 0;
   const totalIsEstimate = requested.some(f => !f.filesize);
   const exactBytes = requested.length ? (totalIsEstimate ? 0 : knownTotal) : Number(meta.filesize);
+  const needsMerge = requested.length > 1 || quality === "audio";
+  const knownOrEstimatedTotal = knownTotal > 0 ? knownTotal : (Number(meta.filesize || meta.filesize_approx) || 0);
+  const requiredLocalBytes = knownOrEstimatedTotal > 0
+    ? knownOrEstimatedTotal * (needsMerge ? 2 : 1) + LOCAL_STAGE_SAFETY_BYTES
+    : LOCAL_STAGE_UNKNOWN_MIN_BYTES;
+
+  const { workRoot, stagedLocally } = await pickDownloadWorkRoot(mediaDir, requiredLocalBytes);
+  throwIfCanceled();
+
   if (Number.isSafeInteger(exactBytes) && exactBytes > 0) {
-    // 병합·변환할 때는 내려받은 원본과 결과 파일이 같은 폴더에 잠시 공존한다.
-    await assertDownloadStorage(mediaDir, exactBytes * (requested.length > 1 || quality === "audio" ? 2 : 1));
+    // 로컬 스테이징 시 최종 파일만 NAS로 1회 이동하므로 대상 저장소는 1배 공간만 필요하다.
+    await assertDownloadStorage(mediaDir, exactBytes * (stagedLocally ? 1 : (needsMerge ? 2 : 1)));
     throwIfCanceled();
   }
+  const workDir = createWorkDir(workRoot);
+  onStage?.("downloading");
+
   const toOverallPercent = (formatId: string, percent: number): number => {
     const index = formatIds.indexOf(formatId);
     if (formatIds.length < 2 || index < 0) return percent;
@@ -470,6 +580,11 @@ async function downloadIntoWorkspace(
       const lines = stdoutBuffer.split(/[\r\n]+/);
       stdoutBuffer = lines.pop() || "";
       for (const line of lines) {
+        const nextStage = detectYtDlpStage(line);
+        if (nextStage) {
+          onStage?.(nextStage);
+          continue;
+        }
         const sizeMatch = line.match(/^PROGRESS\s+([\d.]+)%\|([\d.]+|NA)\|([\d.]+|NA)\|(.*)$/);
         if (sizeMatch) {
           const percent = Math.min(100, Math.max(0, Number(sizeMatch[1])));
@@ -490,6 +605,10 @@ async function downloadIntoWorkspace(
       const line = data.toString();
       stderrTail = (stderrTail + line).slice(-4096);
       storageFull ||= isStorageFullError(stderrTail);
+      for (const stderrLine of line.split(/[\r\n]+/)) {
+        const nextStage = detectYtDlpStage(stderrLine);
+        if (nextStage) onStage?.(nextStage);
+      }
       console.log("[yt-dlp stderr]", line.trimEnd());
     });
     child.on("error", (err) => {
@@ -539,6 +658,7 @@ async function downloadIntoWorkspace(
     const videoStream = findStream(formatIds[0]);
     const audioStream = findStream(formatIds[1]);
     if (videoStream && audioStream) {
+      onStage?.("merging");
       const outStem = path.parse(videoStream).name.slice(0, -`.f${formatIds[0]}`.length);
       const merged = await mergeStreams(ffmpegBin, path.join(workDir, videoStream), path.join(workDir, audioStream), path.join(workDir, outStem), signal);
       videoFile = path.basename(merged);
@@ -578,21 +698,24 @@ async function downloadIntoWorkspace(
   throwIfCanceled();
   const videoStem = path.parse(videoFile).name;
   for (const file of allRelated) {
-    if (file.startsWith(`${videoStem}.`) && /\.vtt$/i.test(file)) await publish(file, mediaDir);
+    if (file.startsWith(`${videoStem}.`) && /\.vtt$/i.test(file)) await publish(workDir, file, mediaDir);
   }
   let webThumbPath = meta.thumbnail ?? "";
   if (thumbnail) {
     try {
       await fs.promises.mkdir(PUBLIC_MEDIA_DIR, { recursive: true });
-      webThumbPath = await publish(thumbnail, PUBLIC_MEDIA_DIR);
+      webThumbPath = await publish(workDir, thumbnail, PUBLIC_MEDIA_DIR);
     } catch (error) {
       if (mediaDir === PUBLIC_MEDIA_DIR) throw error;
-      webThumbPath = await publish(thumbnail, mediaDir);
+      webThumbPath = await publish(workDir, thumbnail, mediaDir);
     }
   }
 
+  const publishedVideo = await publish(workDir, videoFile, mediaDir, true);
+  onStage?.("finalizing");
+
   return {
-    filePath: await publish(videoFile, mediaDir),
+    filePath: publishedVideo,
     thumbnailPath: webThumbPath,
     title: meta.title ?? "Unknown",
     durationSec: typeof meta.duration === "number" ? meta.duration : null,

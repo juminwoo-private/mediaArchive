@@ -432,6 +432,9 @@ export default function RadialMindmap({
               }
 
               if (isInteractive || activePointersRef.current.size > 1) return;
+              // 모바일 일반(비전체화면) 모드에서는 한 손가락 세로 스와이프로 페이지를 스크롤할 수 있게 둔다
+              // (두 손가락 핀치 줌·이동과 전체화면 1손가락 이동은 그대로 유지)
+              if (e.pointerType === "touch" && !fullscreen) return;
               setDragging(true);
               dragOriginRef.current = {
                 pointerId: e.pointerId,

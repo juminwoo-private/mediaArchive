@@ -72,6 +72,18 @@ export default function DownloadList({ jobs, compact = false }: DownloadListProp
         const name = job.title || job.url;
         const position = queueOrder.get(job.id);
         const isPending = pendingIds.has(job.id);
+        const runningStage = job.status === "RUNNING"
+          ? (job.stage ?? (job.progress >= 100 ? "finalizing" : "downloading"))
+          : null;
+        const statusText = runningStage === "merging" ? "영상·음성 병합 중"
+          : runningStage === "transferring" ? "저장소로 이동 중"
+          : runningStage === "finalizing" ? "마무리 중"
+          : STATUS_LABELS[job.status];
+        const stageNote = runningStage === "merging" ? "영상·음성 합치는 중..."
+          : runningStage === "transferring" ? (job.progress > 0 ? `${job.progress.toFixed(1)}%` : "저장소로 옮기는 중...")
+          : runningStage === "finalizing" ? "등록 마무리 중..."
+          : `${job.progress.toFixed(1)}%`;
+        const showDeterminate = (runningStage === "downloading" || runningStage === "transferring") && job.progress > 0;
         return (
           <li key={job.id} className={`download-item is-${job.status.toLowerCase()}`}>
             <span className="download-thumb">
@@ -82,22 +94,22 @@ export default function DownloadList({ jobs, compact = false }: DownloadListProp
             <div className="download-body">
               <p className="download-title" title={name}>{name}</p>
               <p className="download-meta">
-                <span className={`status-badge is-${job.status.toLowerCase()}`}>{STATUS_LABELS[job.status]}</span>
+                <span className={`status-badge is-${job.status.toLowerCase()}`}>{statusText}</span>
                 {position && <span>{position === 1 ? "다음 차례" : `${position}번째`}</span>}
                 <span>{qualityLabel(job.quality)}</span>
                 {job.totalBytes ? <span>{formatFileSize(job.totalBytes)}</span> : null}
-                {job.status === "RUNNING" && <span className="download-percent">{job.progress.toFixed(1)}%</span>}
+                {job.status === "RUNNING" && <span className="download-percent">{stageNote}</span>}
               </p>
               {job.status === "RUNNING" && (
                 <div
-                  className={job.progress > 0 ? "progress" : "progress is-indeterminate"}
+                  className={showDeterminate ? "progress" : "progress is-indeterminate"}
                   role="progressbar"
-                  aria-label={`${name} 다운로드 진행률`}
+                  aria-label={`${name} ${statusText}`}
                   aria-valuemin={0}
                   aria-valuemax={100}
-                  aria-valuenow={Math.round(job.progress)}
+                  aria-valuenow={showDeterminate ? Math.round(job.progress) : undefined}
                 >
-                  <div className="progress-bar" style={job.progress > 0 ? { width: `${job.progress}%` } : undefined} />
+                  <div className="progress-bar" style={showDeterminate ? { width: `${job.progress}%` } : undefined} />
                 </div>
               )}
               {job.status === "FAILED" && job.error && <p className="download-error">{getFriendlyErrorMessage(job.error)}</p>}

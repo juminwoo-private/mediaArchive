@@ -2,7 +2,7 @@
 // 작업은 DownloadJob 테이블에 저장되고, 서버 프로세스 안에서 한 번에 하나씩 처리한다.
 // 브라우저 창을 닫아도 계속 진행되며, 서버가 재시작되면 중단된 작업을 다시 대기 상태로 돌린다.
 import { prisma } from "@/lib/prisma";
-import { DownloadCanceledError, downloadMedia } from "@/lib/downloader";
+import { DownloadCanceledError, downloadMedia, type DownloadStage } from "@/lib/downloader";
 import { createMediaWithRelations, findDuplicateMedia, replaceMediaFile } from "@/lib/media-db";
 import { deleteMediaFiles, resolveMediaPath } from "@/lib/media-files";
 import { assertDownloadStorage, downloadDirectory, DownloadStorageFullError, getDownloadStorageStatus, InsufficientStorageError, StorageUnavailableError, STORAGE_OFFLINE_HINT } from "@/lib/media-storage";
@@ -41,6 +41,7 @@ interface QueueState {
   paused: boolean;
   controllers: Map<string, AbortController>;
   estimatedSizes?: Set<string>;
+  stages?: Map<string, DownloadStage>;
   /** 저장소 때문에 기다리는 이유 */
   storageProblem?: string | null;
   storageRetry?: ReturnType<typeof setTimeout>;
@@ -52,7 +53,9 @@ const globalQueue = globalThis as unknown as { __downloadQueue?: QueueState };
 const state: QueueState = globalQueue.__downloadQueue ??= { running: false, recovered: false, paused: false, controllers: new Map() };
 state.paused ??= false; // 핫 리로드 전에 만들어진 상태에는 paused가 없다
 const estimatedSizes = state.estimatedSizes ??= new Set<string>();
+const stages = state.stages ??= new Map<string, DownloadStage>();
 export const isEstimatedDownloadSize = (jobId: string) => estimatedSizes.has(jobId);
+export const getDownloadStage = (jobId: string): DownloadStage | null => stages.get(jobId) ?? null;
 
 export function isQueuePaused(): boolean {
   return state.paused;
@@ -150,11 +153,20 @@ async function runJob(jobId: string, directory: string) {
   const options: JobOptions = JSON.parse(job.options || "{}");
   const controller = new AbortController();
   state.controllers.set(jobId, controller);
+  stages.set(jobId, "downloading");
 
   let lastWrite = 0;
+  let lastStage: DownloadStage = "downloading";
+  const onStage = (stage: DownloadStage) => {
+    stages.set(jobId, stage);
+    if (stage !== lastStage) {
+      lastStage = stage;
+      if (stage === "transferring") lastWrite = 0;
+    }
+  };
   const onProgress = (progress: number, totalBytes?: number, estimated?: boolean) => {
     const now = Date.now();
-    if (now - lastWrite < PROGRESS_WRITE_INTERVAL_MS && progress < 100) return;
+    if (now - lastWrite < PROGRESS_WRITE_INTERVAL_MS && progress < 100 && !(lastStage === "transferring" && progress === 0)) return;
     lastWrite = now;
     if (totalBytes) {
       if (estimated) estimatedSizes.add(jobId);
@@ -177,8 +189,9 @@ async function runJob(jobId: string, directory: string) {
       if (!currentSource.ok || !queuedSource.ok || currentSource.url !== queuedSource.url) {
         throw new Error("대기 중 원본 주소가 변경되었습니다. 현재 주소로 다시 받아 주세요.");
       }
-      const result = await downloadMedia(currentSource.url, job.quality, { directory, onProgress, signal: controller.signal, subtitles: options.subtitles });
+      const result = await downloadMedia(currentSource.url, job.quality, { directory, onProgress, onStage, signal: controller.signal, subtitles: options.subtitles });
       if (!result.filePath) throw new Error("다운로드한 파일을 찾을 수 없습니다.");
+      stages.set(jobId, "finalizing");
       const media = await replaceMediaFile(existing, result, controller.signal);
       await prisma.downloadJob.update({ where: { id: jobId }, data: { status: "DONE", progress: 100, mediaId: media.id, title: media.title } });
       void prewarmDownloadedCover(media);
@@ -191,10 +204,12 @@ async function runJob(jobId: string, directory: string) {
     const result = await downloadMedia(job.url, job.quality, {
       directory,
       onProgress,
+      onStage,
       signal: controller.signal,
       subtitles: options.subtitles,
     });
     if (!result.filePath) throw new Error("다운로드한 파일을 찾을 수 없습니다.");
+    stages.set(jobId, "finalizing");
     publishedCleanup = { filePath: result.filePath, thumbnailPath: result.thumbnailPath || null };
 
     // 길이·해상도를 모르는 경우(일부 사이트)와 파일 크기는 저장된 파일에서 확인
@@ -261,6 +276,7 @@ async function runJob(jobId: string, directory: string) {
       }
     }
   } finally {
+    stages.delete(jobId);
     estimatedSizes.delete(jobId);
     state.controllers.delete(jobId);
   }

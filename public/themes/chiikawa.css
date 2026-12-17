@@ -72,7 +72,7 @@
   border-radius: var(--radius-pill);
   box-shadow: inset 0 2px #ffffff40,0 3px #74364e;
 }
-[data-theme="chiikawa"] .btn-secondary:not(:disabled,[aria-pressed=true]) {
+[data-theme="chiikawa"] .btn-secondary:not(:disabled,[aria-pressed=true],.fav-btn) {
   background: #fffdf8;
   box-shadow: inset 0 -2px #ffe2dd;
 }

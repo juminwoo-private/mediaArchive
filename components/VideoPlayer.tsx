@@ -419,10 +419,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (panel) {
       panel.open = true;
       const scrollToPanel = () => {
-        const container = panel.closest<HTMLElement>('[data-play-panel="scenes"]');
-        if (container && container.scrollHeight > container.clientHeight) {
-          container.scrollBy({ top: panel.getBoundingClientRect().top - container.getBoundingClientRect().top, behavior: "smooth" });
-        } else panel.scrollIntoView({ behavior: "smooth", block: "start" });
+        panel.scrollIntoView({ behavior: "smooth", block: "start" });
       };
       if (compactPlayer) {
         openPlaybackPanel("scenes");

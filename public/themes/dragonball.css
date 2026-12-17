@@ -71,7 +71,7 @@
   font-weight: 850;
 }
 [data-theme="dragonball"] .btn-primary:hover:not(:disabled) { background-color: var(--primary-hover); }
-[data-theme="dragonball"] .btn-secondary:not(:disabled,[aria-pressed=true]) {
+[data-theme="dragonball"] .btn-secondary:not(:disabled,[aria-pressed=true],.fav-btn) {
   border-color: #7495bd;
   box-shadow: inset 0 -2px #bbd4f0;
 }

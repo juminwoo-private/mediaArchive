@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import Icon from "@/components/Icon";
 import MediaVisibilityButton from "@/components/MediaVisibilityButton";
@@ -18,6 +19,8 @@ interface PlayMoreMenuProps {
   canUpgrade?: boolean;
 }
 
+const subscribeNothing = () => () => {};
+
 /** 재생 화면의 보조 관리 액션(가사 등록·수정·원본 보기·링크로 전환·숨기기)을 묶는 더보기 드롭다운 */
 export default function PlayMoreMenu({
   mediaId,
@@ -29,6 +32,7 @@ export default function PlayMoreMenu({
   canUpgrade = false,
 }: PlayMoreMenuProps) {
   const [open, setOpen] = useState(false);
+  const isClient = useSyncExternalStore(subscribeNothing, () => true, () => false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -46,35 +50,39 @@ export default function PlayMoreMenu({
         : btnRect.left;
       const maxLeft = Math.max(12, window.innerWidth - menuWidth - 12);
       const clampedLeft = Math.max(12, Math.min(maxLeft, preferredLeft));
-      menu.style.left = `${clampedLeft - btnRect.left}px`;
+      menu.style.left = `${clampedLeft}px`;
       menu.style.right = "auto";
 
-      // 모바일 하단 탭바(약 64px) 또는 화면 아래로 잘리지 않도록 위쪽 공간이 더 크면 위로 펼친다
+      // 모바일 하단 탭바(약 64px) 또는 화면 위/아래로 잘리지 않도록 공간에 맞춰 배치하고 내부 스크롤을 허용한다
+      const bottomMargin = window.innerWidth <= 640 ? 68 : 12;
+      const topMargin = 12;
+      const spaceBelow = Math.max(0, window.innerHeight - bottomMargin - btnRect.bottom - 8);
+      const spaceAbove = Math.max(0, btnRect.top - topMargin - 8);
       const menuHeight = menu.scrollHeight || 180;
-      const bottomMargin = window.innerWidth <= 768 ? 68 : 12;
-      const spaceBelow = window.innerHeight - bottomMargin - btnRect.bottom;
-      const spaceAbove = btnRect.top - 68;
-      const openAbove = spaceBelow < menuHeight + 8 && spaceAbove > spaceBelow;
-      if (openAbove) {
-        menu.style.top = "auto";
-        menu.style.bottom = "calc(100% + 0.4rem)";
-      } else {
-        menu.style.top = "calc(100% + 0.4rem)";
-        menu.style.bottom = "auto";
-      }
-      menu.style.maxHeight = window.innerWidth <= 768
-        ? `${Math.max(0, Math.floor((openAbove ? spaceAbove : spaceBelow) - 8))}px`
-        : "";
+      const openAbove = spaceBelow < menuHeight && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(0, Math.floor(openAbove ? spaceAbove : spaceBelow));
+      menu.style.maxHeight = `${maxHeight}px`;
+      const renderedHeight = Math.min(menuHeight, maxHeight);
+      const top = openAbove
+        ? Math.max(topMargin, btnRect.top - renderedHeight - 8)
+        : btnRect.bottom + 8;
+      menu.style.top = `${top}px`;
+      menu.style.bottom = "auto";
     };
     alignMenu();
     window.addEventListener("resize", alignMenu);
-    return () => window.removeEventListener("resize", alignMenu);
+    window.addEventListener("scroll", alignMenu, { passive: true });
+    return () => {
+      window.removeEventListener("resize", alignMenu);
+      window.removeEventListener("scroll", alignMenu);
+    };
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (!wrapRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
@@ -106,7 +114,7 @@ export default function PlayMoreMenu({
         <span>더보기</span>
       </button>
 
-      {(open || (canEdit && canUpgrade)) && (
+      {isClient && (open || (canEdit && canUpgrade)) && createPortal(
         <div className="play-more-menu" ref={menuRef} role="menu" hidden={!open}>
           {canEdit && !hasLyrics && (
             <Link
@@ -168,7 +176,8 @@ export default function PlayMoreMenu({
               <MediaVisibilityButton mediaId={mediaId} isHidden={isHidden} leavePage />
             </div>
           )}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

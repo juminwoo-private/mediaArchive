@@ -191,3 +191,10 @@ test("보관함 탐색 등 /discover 하위 경로는 #main 직속 자식에 놓
   const loadingEl = Loading();
   assert.equal(loadingEl.type(loadingEl.props).props["data-home-loading"], undefined);
 });
+
+test("치이카와·드래곤볼 테마의 보조 버튼 배경 규칙이 즐겨찾기 버튼(.fav-btn)을 덮어쓰지 않는다", () => {
+  for (const theme of ["chiikawa", "dragonball"]) {
+    const css = fs.readFileSync(path.join(__dirname, `../public/themes/${theme}.css`), "utf8");
+    assert.match(css, new RegExp(`\\[data-theme="${theme}"\\] \\.btn-secondary:not\\(:disabled,\\[aria-pressed=true\\],\\.fav-btn\\)`));
+  }
+});

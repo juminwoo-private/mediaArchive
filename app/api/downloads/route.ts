@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser, unauthorized } from "@/lib/api-auth";
-import { isQueuePaused, kickQueue, queueStorageProblem, setQueuePaused } from "@/lib/download-queue";
+import { getDownloadStage, isQueuePaused, kickQueue, queueStorageProblem, setQueuePaused } from "@/lib/download-queue";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { downloadDirectory, getDownloadStorageStatus } from "@/lib/media-storage";
 
@@ -42,7 +42,10 @@ export async function GET(req?: Request) {
     prisma.downloadJob.findMany({ where: { ...visible, status: { in: ["QUEUED", "RUNNING"] } }, orderBy: { createdAt: "desc" } }),
     prisma.downloadJob.findMany({ where: { ...visible, status: { in: FINISHED } }, orderBy: { createdAt: "desc" }, take: RECENT_JOB_LIMIT }),
   ]);
-  const jobs = [...ongoing, ...recent];
+  const jobs = [...ongoing, ...recent].map(job => ({
+    ...job,
+    stage: job.status === "RUNNING" ? getDownloadStage?.(job.id) ?? null : null,
+  }));
   const active = ongoing.length;
   const hasQueued = ongoing.some(j => j.status === "QUEUED");
   if (hasQueued) kickQueue();

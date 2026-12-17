@@ -58,8 +58,25 @@ function NavContent({ search }: { search?: Pick<URLSearchParams, "get"> }) {
   const router = useRouter();
   const toast = useToast();
   const { active: activeDownloads } = useDownloads(Boolean(session), onHome, "summary");
-  const [open, setOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const routeKey = pathname ?? "__root__";
+  const [drawerPath, setDrawerPath] = useState<string | null>(null);
+  const [menuPath, setMenuPath] = useState<string | null>(null);
+  const open = drawerPath === routeKey;
+  const menuOpen = menuPath === routeKey;
+  const setOpen = (next: boolean | ((current: boolean) => boolean)) => {
+    setDrawerPath(prev => {
+      const current = prev === routeKey;
+      const value = typeof next === "function" ? next(current) : next;
+      return value ? routeKey : null;
+    });
+  };
+  const setMenuOpen = (next: boolean | ((current: boolean) => boolean)) => {
+    setMenuPath(prev => {
+      const current = prev === routeKey;
+      const value = typeof next === "function" ? next(current) : next;
+      return value ? routeKey : null;
+    });
+  };
   const [loggingOut, setLoggingOut] = useState(false);
   const drawerRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -107,10 +124,10 @@ function NavContent({ search }: { search?: Pick<URLSearchParams, "get"> }) {
   useEffect(() => {
     if (!menuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+      if (!menuRef.current?.contains(e.target as Node)) setMenuPath(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
+      if (e.key === "Escape") setMenuPath(null);
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -143,7 +160,7 @@ function NavContent({ search }: { search?: Pick<URLSearchParams, "get"> }) {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setOpen(false);
+        setDrawerPath(null);
         toggleRef.current?.focus();
       }
       if (e.key === "Tab") {
