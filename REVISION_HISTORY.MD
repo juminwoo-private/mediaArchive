@@ -4,6 +4,27 @@
 
 ---
 
+## [2026-12-17] 모바일 재생 화면(유튜브 포함) 하단 패널 상하 스크롤 불가 수정
+
+- **대상 파일**: `app/compact-playback.css`, `components/PlaybackTabs.tsx`, `components/PersistentPlayer.tsx`, `components/usePlayerGestures.ts`, `tests/playback-regressions.test.cjs`, `tests/player-gestures.test.cjs`
+- **기존 문제**:
+  - `components/PlaybackTabs.tsx`가 모바일에서 `--play-room`(뷰포트 잔여 높이, 일반 폰 기준 약 190px)을 계산하고 `app/compact-playback.css`가 `.play-extras`(다음 영상·댓글·정보)와 `[data-play-panel="scenes"]`(가사·장면)에 `max-height: var(--play-room, none); overflow: auto; overscroll-behavior-y: contain;`을 적용해 문서 전체 스크롤을 막음(`docScrollHeight === innerHeight`). 이로 인해 상단 영역에서 페이지 스크롤이 되지 않고 하단 좁은 박스 안에서 `display: contents` 패널과 가로 레일, 주소창 변화가 겹쳐 위아래 스크롤이 원활하지 않았음.
+  - 영상 전환 시 `page-enter` 애니메이션 도중 `.persistent-player` 위치가 잡히고 `animationend` 재동기화가 없어 약 8px 겹침이 남을 수 있었고, 페이지가 아래로 스크롤된 상태에서도 `usePlayerGestures.ts`의 최소화 제스처가 아래 방향 터치 드래그를 가로챌 수 있었음.
+- **수정 내용**:
+  - **`app/compact-playback.css`**: 모바일 `@media (max-width: 768px)`에서 `.play-extras`와 `[data-play-panel="scenes"]`의 `max-height: var(--play-room, none)`, `overflow: auto`, `overscroll-behavior-y: contain`을 제거하고 자연스러운 페이지 전체 상하 스크롤로 전환함.
+  - **`components/PlaybackTabs.tsx`**: `--play-room` 측정 `useLayoutEffect` 및 불필요한 `ref`를 제거하고 `#outfit-panel` 해시 이동은 `outfit.scrollIntoView({ block: "start" })`로 단순화함.
+  - **`components/PersistentPlayer.tsx`**: `.play-page`의 `animationend` 이벤트에도 위치 재동기화(`schedulePosition`)를 연결해 `page-enter` 종료 후 `.persistent-player`가 `.persistent-player-slot`과 정확히 정렬되도록 보강함.
+  - **`components/usePlayerGestures.ts`**: `(window.scrollY ?? 0) <= 2` 조건을 추가해 페이지가 아래로 스크롤된 상태에서는 최소화 스와이프가 페이지 복귀 스크롤을 가로채지 않도록 수정함.
+  - **`tests/playback-regressions.test.cjs` / `tests/player-gestures.test.cjs`**: 모바일 재생 탭 패널 스크롤 제한 제거 확인 테스트 및 스크롤된 상태의 아래 드래그 보호 회귀 테스트 추가.
+- **검증 결과**:
+  - `node --test tests/playback-regressions.test.cjs tests/player-gestures.test.cjs tests/external-player-compact.test.cjs tests/youtube-pip.test.cjs`: **23개 전부 통과**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `git diff --check`: **이상 없음**
+  - `npm run build`: **성공**
+
+---
+
 ## [2026-12-17] PC 크롬·엣지 유튜브 화면 속 화면(PiP) 순차 재생 자동재생 수정
 
 - **대상 파일**: `lib/youtube-iframe-api.ts`, `lib/doc-pip.ts`, `components/ExternalMediaPlayer.tsx`, `components/VideoPlayer.tsx`, `tests/youtube-pip.test.cjs`

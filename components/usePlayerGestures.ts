@@ -99,10 +99,11 @@ export function attachPlayerGestures(element: HTMLElement, getActions: () => Ges
       stopHolding();
     }
     const { previous, next, minimize, restore } = getActions();
+    const atTop = (window.scrollY ?? 0) <= 2;
     // Capture only the enabled drag direction. A page scroll can start in the opposite direction.
     if (event.cancelable && (
       (prefs.trackSwipe && (x < 0 ? next : previous) && dx > 7 && dx > Math.abs(dy) * 1.35)
-      || (prefs.minimize && minimize && dy > 7 && dy > dx * 1.35)
+      || (atTop && prefs.minimize && minimize && dy > 7 && dy > dx * 1.35)
       || (prefs.restore && restore && dy < -7 && -dy > dx * 1.35)
     )) event.preventDefault();
   };
@@ -122,8 +123,9 @@ export function attachPlayerGestures(element: HTMLElement, getActions: () => Ges
     const { previous, next, minimize, restore, seek } = getActions();
     const horizontal = Math.abs(x) >= 52 && Math.abs(x) > Math.abs(y) * 1.35;
     const vertical = Math.abs(y) > Math.abs(x) * 1.35;
+    const atTop = (window.scrollY ?? 0) <= 2;
     const swipe = horizontal && prefs.trackSwipe ? (x < 0 ? next : previous)
-      : vertical && y >= 64 && prefs.minimize ? minimize
+      : vertical && atTop && y >= 64 && prefs.minimize ? minimize
       : vertical && y <= -48 && prefs.restore ? restore : undefined;
     if (swipe && event.cancelable) {
       tap = null;

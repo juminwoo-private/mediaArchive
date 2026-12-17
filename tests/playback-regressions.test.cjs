@@ -520,3 +520,15 @@ test("저장소가 다시 연결되면 미니 플레이어에서 이전 위치�
   }
   assert.equal(probes, 4);
 });
+
+test("모바일 재생 탭 패널은 내부 max-height로 페이지 상하 스크롤을 가두지 않는다", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const css = fs.readFileSync(path.join(__dirname, "../app/compact-playback.css"), "utf8");
+  const tabsSource = fs.readFileSync(path.join(__dirname, "../components/PlaybackTabs.tsx"), "utf8");
+
+  assert.doesNotMatch(css, /--play-room/);
+  assert.doesNotMatch(css, /overscroll-behavior-y\s*:\s*contain/);
+  assert.match(css, /body:has\(\.playback-tabs\)\s*\.play-extras,\s*body:has\(\.playback-tabs\[data-panel="scenes"\]\)\s*\[data-play-panel="scenes"\]\s*\{[^}]*display:\s*flex;/);
+  assert.doesNotMatch(tabsSource, /--play-room/);
+});

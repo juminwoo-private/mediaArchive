@@ -294,14 +294,17 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
     const observer = new ResizeObserver(syncSize);
     observer.observe(slot.anchor);
     // Compact mode can move the slot without changing its own size.
-    const topbar = slot.anchor.closest(".play-page")?.querySelector(".play-topbar");
+    const playPage = slot.anchor.closest(".play-page");
+    const topbar = playPage?.querySelector(".play-topbar");
     if (topbar) observer.observe(topbar);
     observer.observe(element);
+    playPage?.addEventListener("animationend", schedulePosition);
     window.addEventListener("resize", schedulePosition);
     window.addEventListener("scroll", schedulePosition, { passive: true });
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       observer.disconnect();
+      playPage?.removeEventListener("animationend", schedulePosition);
       window.removeEventListener("resize", schedulePosition);
       window.removeEventListener("scroll", schedulePosition);
     };

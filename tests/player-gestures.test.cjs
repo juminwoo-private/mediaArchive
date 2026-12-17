@@ -125,3 +125,19 @@ test("mini title swipes up without emitting its normal tap or consuming horizont
   f.touch("end", 102, 62);
   assert.equal(restored, 1);
 });
+
+test("스크롤된 상태에서 아래로 드래그할 때는 최소화 제스처가 페이지 스크롤을 가로채지 않는다", t => {
+  let minimized = 0;
+  const f = fixture(t, { minimize: () => minimized++ });
+  window.scrollY = 120;
+  f.touch("start", 100, 110);
+  assert.equal(f.touch("move", 102, 165), false);
+  assert.equal(f.touch("end", 104, 195), false);
+  assert.equal(minimized, 0);
+
+  window.scrollY = 0;
+  f.touch("start", 100, 110);
+  assert.equal(f.touch("move", 102, 165), true);
+  assert.equal(f.touch("end", 104, 195), true);
+  assert.equal(minimized, 1);
+});
