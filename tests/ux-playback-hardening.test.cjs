@@ -90,6 +90,8 @@ test("applyTheme and themeBootScript sync --accent and meta[name=theme-color] wi
     seollal: "#faf4e6",
     pokemon: "#ffda45",
     quest: "#15152e",
+    dragonball: "#beebff",
+    chiikawa: "#fff3ed",
   };
   const prevDocument = globalThis.document;
   try {

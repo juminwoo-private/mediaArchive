@@ -5,7 +5,7 @@
 import Link from "next/link";
 import Icon from "@/components/Icon";
 import ItemThumbnail from "@/components/ItemThumbnail";
-import { chartCheckTime, chartDay } from "@/lib/music-chart-schedule";
+import { chartAnchor, chartCheckTime, chartDay, chartWeekLabel, nextChartPeriod } from "@/lib/music-chart-schedule";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { ChartData, ChartEntry, ChartPortrait, ChartTerm, ChartVideo } from "@/lib/music-charts";
 import styles from "./MusicChartTimeline.module.css";
@@ -13,12 +13,11 @@ import styles from "./MusicChartTimeline.module.css";
 const labels = { week: "주간", month: "월간" };
 const day = 86_400_000;
 const clock = new Intl.DateTimeFormat("ko-KR", {
-  timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+  timeZone: "Asia/Seoul", hourCycle: "h23", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
 });
 
 function weekLabel(row: ChartEntry) {
-  const [, month, date] = row.date.split("-").map(Number);
-  return `${month}월 ${Math.ceil(date / 7)}주차`;
+  return chartWeekLabel(row.date);
 }
 
 const dotted = (date: string) => date.replaceAll("-", ".");
@@ -26,7 +25,7 @@ const musicKey = (entry: ChartEntry) => entry.title + "\n" + entry.artist;
 
 function dateIndex(rows: ChartEntry[], date: string | undefined) {
   if (!date) return rows.length - 1;
-  return Math.max(0, rows.findLastIndex(row => row.date <= date || row.date.slice(0, 7) === date));
+  return Math.max(0, rows.findLastIndex(row => row.date <= date || chartAnchor(row.date).slice(0, 7) === date));
 }
 
 function songSearchTitle(title: string) {
@@ -49,11 +48,12 @@ type TimelineProps = {
   people: Record<string, string>;
   videos: Record<string, ChartVideo>;
   portraits: Record<string, ChartPortrait>;
+  canRefresh: boolean;
   initialTerm: ChartTerm;
   initialDate?: string;
 };
 
-export default function MusicChartTimeline({ data: firstData, saved: firstSaved, people: firstPeople, videos, portraits, initialTerm, initialDate }: TimelineProps) {
+export default function MusicChartTimeline({ data: firstData, saved: firstSaved, people: firstPeople, videos, portraits, canRefresh, initialTerm, initialDate }: TimelineProps) {
   const [data, setData] = useState(firstData);
   const [saved, setSaved] = useState(firstSaved);
   const [people, setPeople] = useState(firstPeople);
@@ -61,17 +61,23 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
   const [selection, setSelection] = useState(initialDate);
   const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
   const [connectionFailed, setConnectionFailed] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [now, setNow] = useState(firstData.asOf);
+  const revision = useRef(0);
   const panel = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; index: number } | null>(null);
   const wheel = useRef({ accumulated: 0, last: -Infinity, lastStep: -Infinity });
   const rows = data[term];
   const index = dateIndex(rows, selection);
   const row = rows[index];
-  const year = row.date.slice(0, 4);
+  const upcoming = nextChartPeriod(rows.at(-1)!.end, now);
+  const delayed = connectionFailed || data.delayed[term];
+  const year = chartAnchor(row.date).slice(0, 4);
   const weekly = term === "week";
   const yearStarts = new Map<string, number>();
   rows.forEach((entry, i) => {
-    const year = entry.date.slice(0, 4);
+    const year = chartAnchor(entry.date).slice(0, 4);
     if (!yearStarts.has(year)) yearStarts.set(year, i);
   });
   const video = videos[musicKey(row)];
@@ -97,12 +103,13 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
 
   function choose(target: number) {
     const next = Math.max(0, Math.min(target, rows.length - 1));
-    setSelection(next === rows.length - 1 ? undefined : rows[next].date);
+    setSelection(next === rows.length - 1 ? undefined : chartAnchor(rows[next].date));
   }
 
   function changeTerm(next: ChartTerm) {
     if (term === next) return;
     drag.current = null;
+    setNotice("");
     setTerm(next);
   }
 
@@ -114,19 +121,21 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
     const refresh = async () => {
       if (busy || document.hidden || lastRead >= chartCheckTime(Date.now(), publicationDelay)) return;
       busy = true;
+      const request = revision.current;
       lastRead = Date.now();
       try {
         const response = await fetch("/api/discover/charts", { cache: "no-store", signal: controller.signal });
         if (!response.ok) throw new Error(String(response.status));
         const next = await response.json() as { data: ChartData; saved: Record<string, string>; people: Record<string, string> };
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && request === revision.current) {
+          setNotice("");
           setData(next.data);
           setSaved(next.saved);
           setPeople(next.people);
           setConnectionFailed(false);
         }
       } catch {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && request === revision.current) {
           setConnectionFailed(true);
         }
       } finally {
@@ -136,13 +145,17 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
     let timer: ReturnType<typeof setTimeout>;
     const schedule = () => {
       const now = Date.now();
+      // Update local labels at midnight/noon without making additional chart requests.
+      const nextTick = Math.min(chartCheckTime(now) + chartDay,
+        chartCheckTime(now, chartDay / 2) + chartDay, chartCheckTime(now, publicationDelay) + chartDay);
       timer = setTimeout(() => {
+        setNow(Date.now());
         void refresh();
         schedule();
-      }, chartCheckTime(now, publicationDelay) + chartDay - now);
+      }, nextTick - now);
     };
     schedule();
-    const onVisible = () => void refresh();
+    const onVisible = () => { setNow(Date.now()); void refresh(); };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       controller.abort();
@@ -167,7 +180,7 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
       if (target === index) return;
       event.preventDefault();
       if (now - motion.lastStep < 130 || Math.abs(motion.accumulated) < 36) return;
-      setSelection(target === rows.length - 1 ? undefined : rows[target].date);
+      setSelection(target === rows.length - 1 ? undefined : chartAnchor(rows[target].date));
       motion.lastStep = now;
       motion.accumulated = 0;
     };
@@ -195,6 +208,33 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
     choose(target);
   }
 
+  async function checkNow() {
+    if (checking) return;
+    setChecking(true);
+    setNotice("");
+    const request = ++revision.current;
+    try {
+      const response = await fetch("/api/discover/charts?term=" + term, { method: "POST" });
+      if (!response.ok) throw new Error();
+      const next = await response.json() as Pick<TimelineProps, "data" | "saved" | "people">;
+      if (request !== revision.current) return;
+      // Ignore cached GET responses that started while the forced refresh ran.
+      revision.current++;
+      const latest = next.data[term].at(-1)!;
+      const added = latest.key !== rows.at(-1)!.key;
+      setData(next.data);
+      setNow(next.data.asOf);
+      setPeople(next.people);
+      setSaved(next.saved);
+      setConnectionFailed(false);
+      setNotice(labels[term] + (added ? " 새 차트 반영 완료" : " 확인 완료 · 새 발표 없음"));
+    } catch {
+      setNotice(labels[term] + " 확인 실패 · 저장된 차트를 표시합니다.");
+    } finally {
+      setChecking(false);
+    }
+  }
+
   function imageError(image: string) {
     setFailedImages(images => new Set([...images, image]));
   }
@@ -206,6 +246,15 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
         {(["week", "month"] as const).map(mode => <button key={mode} type="button" className="chip"
           aria-pressed={mode === term} onClick={() => changeTerm(mode)}>{labels[mode]}</button>)}
       </div>
+    </div>
+    <div className={styles.updates}>
+      <div role="status">
+        <strong>{delayed ? "차트 연결 지연 · 저장된 차트 표시" : upcoming.label + (upcoming.waiting ? " 발표 대기" : " 집계 중")}</strong>
+        <span>다음 자동 확인 {clock.format(chartCheckTime(now) + chartDay)} KST</span>
+        {notice && <span>{notice}</span>}
+      </div>
+      {canRefresh && <button type="button" className="btn btn-secondary btn-sm" disabled={checking}
+        onClick={checkNow}>{checking ? "확인 중…" : labels[term] + " 새로고침"}</button>}
     </div>
     <div className={`card ${styles.panel}`} ref={panel} onKeyDown={keyboard}>
       <article data-art-tone="chart" className={styles.stage} tabIndex={0} aria-label="선택한 시기의 인기곡"
@@ -227,7 +276,7 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
           </p>
           {end > start && <p className={styles.streak}>{end - start + 1}{weekly ? "주" : "개월"} 연속 1위</p>}
           <div className={styles.links}>
-            <Link className="btn btn-ghost" href={"/discover/timeline?date=" + row.date.slice(0, 7)}>이달의 보관함</Link>
+            <Link className="btn btn-ghost" href={"/discover/timeline?date=" + chartAnchor(row.date).slice(0, 7)}>이달의 보관함</Link>
             {libraryId
               ? <Link className="btn btn-primary" href={`/play/${libraryId}`}><Icon name="play" size={15} />보관함에서 재생</Link>
               : <a className="btn btn-primary" href={external} target="_blank" rel="noreferrer">{official ? "YouTube에서 영상 보기" : "YouTube Music에서 찾기"}<Icon name="externalLink" size={14} /></a>}
@@ -269,7 +318,7 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
           onChange={event => choose(Number(event.target.value))} />
         <div className={styles.years} aria-label="연도 바로 가기">
           {[...yearStarts].map(([label, target]) => <button type="button" key={label}
-            aria-current={row.date.startsWith(label) ? "date" : undefined} onClick={() => choose(target)}>{label}</button>)}
+            aria-current={year === label ? "date" : undefined} onClick={() => choose(target)}>{label}</button>)}
         </div>
         {weekly && <div className={styles.nearby} aria-label="가까운 주의 1위곡">
           {rows.slice(neighboringStart, neighboringStart + 5).map((entry, i) => {
@@ -278,7 +327,7 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
             const startsRun = !previous || !consecutive(previous, entry, "week");
             const cover = entry.artwork?.image || entry.cover || videos[musicKey(entry)]?.image;
             return <button type="button" key={entry.key} aria-pressed={entry.key === row.key}
-              aria-label={`${entry.date.slice(0, 4)}년 ${weekLabel(entry)} · ${entry.title} · ${entry.artist}`}
+              aria-label={`${chartAnchor(entry.date).slice(0, 4)}년 ${weekLabel(entry)} · ${entry.title} · ${entry.artist}`}
               title={`${entry.title} · ${entry.artist}`} onClick={() => choose(entryIndex)}>
               {startsRun && <ItemThumbnail className={styles.nearbyCover} src={cover} icon="listVideo" />}
               <div className={styles.nearbyText}>
@@ -296,6 +345,7 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
       <details>
         <summary>선정 기준 · 이미지 출처</summary>
         <p>써클차트 디지털 종합은 스트리밍, 다운로드, BGM, V컬러링에 가중치를 부여해 집계합니다.</p>
+        <p>주간 차트는 일요일부터 토요일까지 중 나흘 이상이 속한 달로 표시합니다. 해당 달의 첫 수요일이 포함된 주부터 1주차입니다.</p>
         <p>서버는 매일 낮 12시(한국시간)에 써클차트를 확인합니다. 서버가 꺼져 확인을 놓쳤으면 다시 켤 때 발표된 주간·월간 1위곡을 가져옵니다.</p>
         {canShowPortrait && <p>아티스트 이미지 · <a href={portrait.source} target="_blank" rel="noreferrer">{portrait.credit}</a>
           {portrait.licenseUrl && <> · <a href={portrait.licenseUrl} target="_blank" rel="noreferrer">{portrait.license}</a> · 화면에 맞게 크기 및 표시 영역 조정</>}</p>}

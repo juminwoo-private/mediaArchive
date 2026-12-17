@@ -127,7 +127,7 @@ body:has(.home-shortcuts dialog[open]) { overflow: hidden; }
 .discovery-home[data-home-feed] .section-head-right:empty { display: none; }
 
 @media (min-width: 769px) {
-  body:has(.discovery-home[data-home-feed]) .container > .header { margin-bottom: 1.2rem; }
+  body:has(#main > .discovery-home:is([data-home-feed], [data-home-loading])) .container > .header { margin-bottom: 1.2rem; }
   .discovery-home[data-home-feed] .mz-hero-stage .home-hero:not(:has(.home-hero-scene-picker)) {
     min-height: 0;
     padding: 1.5rem 2rem;
@@ -154,14 +154,14 @@ body:has(.home-shortcuts dialog[open]) { overflow: hidden; }
   }
 }
 @media (min-width: 641px) and (max-width: 768px) {
-  body:has(.discovery-home[data-home-feed]) { --home-header-height: 104px; }
+  body:has(#main > .discovery-home:is([data-home-feed], [data-home-loading])) { --home-header-height: 104px; }
 }
 @media (max-width: 768px) {
-  body:has(.discovery-home[data-home-feed]) > .container {
+  body:has(#main > .discovery-home:is([data-home-feed], [data-home-loading])) > .container {
     padding-top: max(.25rem, env(safe-area-inset-top));
     padding-inline: max(.75rem, env(safe-area-inset-left)) max(.75rem, env(safe-area-inset-right));
   }
-  body:has(.discovery-home[data-home-feed]) .container > .header {
+  body:has(#main > .discovery-home:is([data-home-feed], [data-home-loading])) .container > .header {
     margin-bottom: .45rem;
     height: var(--home-header-height, 52px);
     gap: .35rem;

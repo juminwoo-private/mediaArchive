@@ -64,7 +64,7 @@ export async function POST(req: Request) {
   const id = mediaWorkId(job.id);
   if (!id) return invalid();
   const media = await prisma.media.findFirst({ where: { id, AND: visibleMediaWhere(user) },
-    select: { id: true, filePath: true, durationSec: true, fileSize: true } });
+    select: { id: true, filePath: true, durationSec: true, fileSize: true, isHidden: true } });
   if (!media) return invalid();
   if (job.id.startsWith("cover:")) {
     const { generateMediaCover } = await import("@/lib/generate-media-cover");

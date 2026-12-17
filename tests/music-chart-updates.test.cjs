@@ -62,5 +62,41 @@ for (const term of ["week", "month"]) {
     await refreshChart(term);
     assert.equal((await read()).length, rows.length);
     assert.deepEqual(fetched.slice(count), [latest]);
+    await Promise.all([refreshChart(term, true), refreshChart(term, true)]);
+    assert.deepEqual(fetched.slice(count), [latest, latest]);
   });
 }
+
+test("주차는 수요일의 달과 연도를 따르고 발표 대기는 한국 자정에 바뀐다", () => {
+  const { chartAnchor, chartWeekLabel, nextChartPeriod, chartCheckTime, chartDay } = modules()("lib/music-chart-schedule.ts");
+  assert.equal(chartWeekLabel("2026-11-29"), "12월 1주차");
+  assert.equal(chartWeekLabel("2026-12-06"), "12월 2주차");
+  assert.equal(chartAnchor("2025-12-28"), "2025-12-31");
+  assert.equal(chartAnchor("2024-12-29"), "2025-01-01");
+  const midnight = Date.parse("2026-12-13T00:00:00+09:00");
+  assert.equal(nextChartPeriod("2026-12-05", midnight - 1).waiting, false);
+  assert.deepEqual(nextChartPeriod("2026-12-05", midnight), { label: "12월 2주차", waiting: true });
+  assert.equal(nextChartPeriod("2026-11", midnight).waiting, false);
+  assert.equal(nextChartPeriod("2026-11", Date.parse("2027-01-01T00:00:00+09:00")).waiting, true);
+  assert.equal(chartCheckTime(midnight) + chartDay, midnight + chartDay / 2);
+});
+
+test("관리자만 선택한 차트를 강제 갱신할 수 있다", async () => {
+  let user = null;
+  const calls = [];
+  const { POST } = modules({
+    "@/lib/api-auth": { getSessionUser: async () => user, isAdmin: u => u.role === "ADMIN",
+      unauthorized: () => ({ status: 401 }), forbidden: () => ({ status: 403 }) },
+    "@/lib/music-charts": { refreshChart: async (...args) => calls.push(args), readChartData: async () => ({}) },
+    "@/lib/music-chart-person": { chartPersonMatches: async () => ({}) },
+    "@/lib/music-chart-library": { chartLibraryMatches: async () => ({}) },
+  })("app/api/discover/charts/route.ts");
+  const send = term => POST(new Request("http://localhost/api/discover/charts?term=" + term, { method: "POST" }));
+  assert.equal((await send("week")).status, 401);
+  user = { role: "USER" };
+  assert.equal((await send("week")).status, 403);
+  user.role = "ADMIN";
+  assert.equal((await send("invalid")).status, 400);
+  assert.equal((await send("week")).status, 200);
+  assert.deepEqual(calls, [["week", true]]);
+});

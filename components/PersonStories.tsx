@@ -1,12 +1,17 @@
 "use client";
 
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import Icon from "@/components/Icon";
-import RadialMindmap from "@/components/RadialMindmap";
 import { getThumbnailSrc } from "@/lib/media-url";
 import type { MindmapMediaItem } from "@/lib/mindmap-layout";
 import { useDragScroll } from "@/lib/use-drag-scroll";
+import { useNearViewport } from "@/lib/use-near-viewport";
+
+const RadialMindmap = dynamic(() => import("@/components/RadialMindmap"), {
+  loading: () => <p role="status" className="collection-section-note">마인드맵을 불러오는 중…</p>,
+});
 
 export interface PersonStory {
   id: string;
@@ -27,14 +32,16 @@ interface PersonStoriesProps {
   onSelect: (name: string) => void;
   media?: MindmapMediaItem[];
   listQuery?: string;
+  deferPhotos?: boolean;
 }
 
 /** 홈 인물 목록(3:4 멤버 카드 또는 한 화면 방사형 마인드맵). */
-export default function PersonStories({ stories, selected, onSelect, media, listQuery = "" }: PersonStoriesProps) {
+export default function PersonStories({ stories, selected, onSelect, media, listQuery = "", deferPhotos = false }: PersonStoriesProps) {
   const { dragging, handlers } = useDragScroll();
   const railRef = useRef<HTMLUListElement>(null);
   const [edges, setEdges] = useState({ previous: false, next: false });
   const [displayMode, setDisplayMode] = useState<"rail" | "mindmap">("rail");
+  const { observe: storySectionRef, ready: storyPhotosReady } = useNearViewport<HTMLElement>(deferPhotos && stories.length > 0 && displayMode === "rail");
 
   useEffect(() => {
     if (displayMode !== "rail") return;
@@ -72,7 +79,7 @@ export default function PersonStories({ stories, selected, onSelect, media, list
   const selectedStoryId = stories.find(s => s.name === selected)?.id ?? null;
 
   return (
-    <section className="story-section" aria-label="인물별 보기">
+    <section ref={storySectionRef} className="story-section" aria-label="인물별 보기">
       <div className="collection-section-head">
         <div className="section-head-stack">
           <span className="section-kicker">ARTISTS</span>
@@ -135,7 +142,7 @@ export default function PersonStories({ stories, selected, onSelect, media, list
                   title={`${story.name} · 영상 ${story.count}개`}
                 >
                   <span className="story-photo">
-                    {thumb ? <Image src={thumb} alt="" fill unoptimized /> : <span className="story-initial">{story.name.charAt(0)}</span>}
+                    {thumb && storyPhotosReady ? <Image src={thumb} alt="" fill unoptimized /> : <span className="story-initial">{story.name.charAt(0)}</span>}
                     {story.hasNew && <span className="story-new">NEW<span className="sr-only"> 새 영상 있음</span></span>}
                     {selected === story.name && <span className="story-selected"><Icon name="check" size={14} /></span>}
                     <span className="story-overlay">

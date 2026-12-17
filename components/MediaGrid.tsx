@@ -3,12 +3,11 @@
 import { useCallback, useState, useMemo, useEffect, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import LoginLink from "@/components/LoginLink";
 import Image from "next/image";
 import MediaCard from "@/components/MediaCard";
-import BlindPackGacha, { type GachaItem } from "@/components/BlindPackGacha";
-import ColorMoodExplorer from "@/components/ColorMoodExplorer";
-import BinderView from "@/components/BinderView";
+import type { GachaItem } from "@/components/BlindPackGacha";
 import WatchShelf from "@/components/WatchShelf";
 import PersonStories, { type PersonStory } from "@/components/PersonStories";
 import PersonThumbnail from "@/components/PersonThumbnail";
@@ -20,10 +19,7 @@ import type { StageOption } from "@/lib/stage-preview";
 import SubtitleSearch from "@/components/SubtitleSearch";
 import { MediaCardSkeletons } from "@/components/LibrarySkeleton";
 import MediaRow from "@/components/MediaRow";
-import BulkActionBar from "@/components/BulkActionBar";
-import MediaTable from "@/components/MediaTable";
 import Icon, { type IconName } from "@/components/Icon";
-import RadialMindmap from "@/components/RadialMindmap";
 import type { MindmapMediaItem } from "@/lib/mindmap-layout";
 import { useSession } from "@/app/providers";
 import { GUEST_VISIT_OWNER, useNewSince } from "@/lib/use-new-since";
@@ -37,8 +33,20 @@ import HomeMemories from "@/components/HomeMemories";
 import type { HomeMemory } from "@/lib/home-memory";
 import { DEFAULT_HOME_PREFERENCES, type HomePreferences, type HomeSection } from "@/lib/home-preferences";
 import { useMediaAvailability, type UnavailableMedia } from "@/lib/use-media-availability";
+import { useNearViewport } from "@/lib/use-near-viewport";
 import { libraryPagingQuery } from "@/lib/library-navigation";
 import homeStyles from "./HomeArchive.module.css";
+
+function ViewLoading() {
+  return <p role="status" className="collection-section-note">보기를 불러오는 중…</p>;
+}
+
+const BinderView = dynamic(() => import("@/components/BinderView"), { loading: ViewLoading });
+const MediaTable = dynamic(() => import("@/components/MediaTable"), { loading: ViewLoading });
+const RadialMindmap = dynamic(() => import("@/components/RadialMindmap"), { loading: ViewLoading });
+const BlindPackGacha = dynamic(() => import("@/components/BlindPackGacha"), { loading: ViewLoading });
+const ColorMoodExplorer = dynamic(() => import("@/components/ColorMoodExplorer"), { loading: ViewLoading });
+const BulkActionBar = dynamic(() => import("@/components/BulkActionBar"));
 
 const VISIBLE_FILTER_CHIPS = 8;
 // 첫 줄(데스크톱 4열) 썸네일은 LCP 후보라 지연 로딩하지 않음
@@ -292,7 +300,6 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [savingName, setSavingName] = useState<string | null>(null);
   const [removingName, setRemovingName] = useState<string | null>(null);
-  const savedFilters = useSavedFilters();
   const { view, update: updateView } = useLibraryView();
   const viewMode = mode === "discover" && view.mode === "binder" ? "grid" : view.mode;
   const binder = viewMode === "binder";
@@ -573,7 +580,12 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
   const sourceLabel = SOURCE_FILTERS.find(s => s.value === sourceFilter)?.label;
   // 정렬을 바꾼 것도 "전체 목록을 보겠다"는 뜻이라 피드를 접고 결과를 위로 올린다
   const showFeed = mode === "discover" && !isEmptyLibrary && !isFiltered && sortBy === DEFAULT_SORT && currentPage === 1 && !selectMode;
+  const showSavedFilters = !showFeed || showFilters;
+  const savedFilters = useSavedFilters(showSavedFilters);
   const sectionIsVisible = (id: HomeSection) => (id === "hero" && Boolean(initialComparison)) || !homePreferences.hidden.includes(id);
+  const { observe: lookbookRef, ready: lookbookImageReady } = useNearViewport<HTMLSpanElement>(
+    showFeed && sectionIsVisible("curation") && Boolean(lookbookTeaser),
+  );
   const mediaToCheck = showFeed
     ? rows.filter(row => sectionIsVisible(row.kind)).flatMap(row => row.items.slice(0, homePreferences.count))
     : viewMode === "table" || mindmapMode ? [] : paged;
@@ -666,7 +678,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
         </div>
         <div className="mz-curation-grid">
           {gachaPool.length > 0 && <BlindPackGacha items={gachaPool} />}
-          <Link href="/versus" className="mz-feature-tile">
+          <Link href="/versus" prefetch={false} className="mz-feature-tile">
             <span className="mz-feature-thumb is-versus" aria-hidden="true">
               <Icon name="zap" size={22} />
               <span className="mz-versus-pill">VS</span>
@@ -678,9 +690,9 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
             </span>
             <Icon name="chevronRight" size={18} className="mz-feature-arrow" />
           </Link>
-          <Link href="/lookbook" className="mz-feature-tile">
-            <span className="mz-feature-thumb" aria-hidden="true">
-              {lookbookTeaser ? (
+          <Link href="/lookbook" prefetch={false} className="mz-feature-tile">
+            <span ref={lookbookRef} className="mz-feature-thumb" aria-hidden="true">
+              {lookbookTeaser && lookbookImageReady ? (
                 <Image src={`/api/media/${lookbookTeaser.mediaId}/outfits/${lookbookTeaser.id}`} alt="" fill unoptimized sizes="72px" />
               ) : (
                 <Icon name="image" size={24} />
@@ -716,7 +728,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
     mood: <ColorMoodExplorer items={feedSource} />,
     people: stories.length > 0 && (
       <div id="browse-people">
-        <PersonStories stories={stories} selected={personFilter} onSelect={handlePerson} media={feedMindmapItems} listQuery={listQuery} />
+        <PersonStories deferPhotos stories={stories} selected={personFilter} onSelect={handlePerson} media={feedMindmapItems} listQuery={listQuery} />
       </div>
     ),
     ...Object.fromEntries(rows.filter(row => row.items.length > 0).map(row => [
@@ -726,6 +738,17 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
   } : {};
 
   const visibleSections = homePreferences.order.filter(id => sectionIsVisible(id) && homeSections[id]);
+  const homeSectionElements = visibleSections.map(id => (
+    <div key={id} className={homeStyles.section} data-home-section={id} data-rail-size={homePreferences.size}>
+      {homeSections[id]}
+    </div>
+  ));
+  if (showFeed && !browseArchive && !openComparison && session !== undefined) {
+    const latestIndex = visibleSections.indexOf("latest");
+    homeSectionElements.splice(latestIndex === -1 ? 1 : latestIndex, 0,
+      <VisitSummary key="visit-summary" owner={session?.id ?? GUEST_VISIT_OWNER} secretMode={Boolean(session?.secretMode)} />,
+    );
+  }
   const shortcuts: Partial<Record<HomeSection, [href: string, label: string, short: string]>> = {
     continue: ["#continue-watching", "나의 시청", "나의 시청"],
     latest: ["#new-videos", "새 영상", "새 영상"],
@@ -923,7 +946,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
       )}
 
       {/* 로그인 시 검색 조건을 계정에 저장해 기기 간 동기화한다. */}
-      {(!showFeed || showFilters) && (savedFilters.list.length > 0 || canSaveFilter || savingName !== null || Boolean(session && savedFilters.hasLocal)) && (
+      {showSavedFilters && (savedFilters.list.length > 0 || canSaveFilter || savingName !== null || Boolean(session && savedFilters.hasLocal)) && (
         <div className="saved-filters" role="group" aria-label="저장한 조건">
           <strong className={homeStyles.savedLabel}>저장한 조건</strong>
           {savedFilters.list.slice(0, 6).map(saved => (
@@ -1084,13 +1107,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
           {!browseArchive && !openComparison && session && (
             <QuestJournal key={JSON.stringify(["quest", session.id, session.secretMode])} refreshOn={feedSource} />
           )}
-          {!browseArchive && !openComparison && session !== undefined &&
-            <VisitSummary owner={session?.id ?? GUEST_VISIT_OWNER} secretMode={Boolean(session?.secretMode)} />}
-          {visibleSections.map(id => (
-            <div key={id} className={homeStyles.section} data-home-section={id} data-rail-size={homePreferences.size}>
-              {homeSections[id]}
-            </div>
-          ))}
+          {homeSectionElements}
           {browseArchive && <div className="discovery-library-link">
             <div><h2>영상 더 찾아보기</h2><p>{libraryTotal.toLocaleString()}개의 영상을 인물과 태그로 둘러볼 수 있어요.</p></div>
             <Link href="/library" className="btn btn-secondary">전체 영상 보기 <Icon name="chevronRight" size={16} /></Link>

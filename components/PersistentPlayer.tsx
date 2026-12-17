@@ -1,15 +1,25 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { useSession } from "@/app/providers";
-import VideoPlayer, { type VideoPlayerProps } from "@/components/VideoPlayer";
-import ExternalMediaPlayer, { type ExternalMediaPlayerProps } from "@/components/ExternalMediaPlayer";
+import type { VideoPlayerProps } from "@/components/VideoPlayer";
+import type { ExternalMediaPlayerProps } from "@/components/ExternalMediaPlayer";
 import { getExternalPlaybackInfo } from "@/lib/external-media";
 import type { QueueWindowItem } from "@/lib/play-queue";
 import { findQueueStep, type QueueStep } from "@/lib/play-order";
 import { changeInstantQueue, instantQueueOwner, useInstantQueue } from "@/lib/use-instant-queue";
 import { createSleepTimerSession } from "@/lib/sleep-timer";
+
+function PlayerLoading() {
+  return <div className="video-frame" style={{ aspectRatio: "16 / 9" }} role="status">
+    <span className="sr-only">플레이어를 불러오는 중…</span>
+  </div>;
+}
+
+const VideoPlayer = dynamic(() => import("@/components/VideoPlayer"), { loading: PlayerLoading });
+const ExternalMediaPlayer = dynamic(() => import("@/components/ExternalMediaPlayer"), { loading: PlayerLoading });
 
 /** 공통 플레이어에 올리는 영상: 내 파일·직링크(<video>) 또는 유튜브 링크 */
 type PlayerEntry =

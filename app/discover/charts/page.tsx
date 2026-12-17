@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import LoginRequired from "@/components/LoginRequired";
 import MusicChartTimeline from "@/components/MusicChartTimeline";
-import { getSessionUser } from "@/lib/api-auth";
+import { getSessionUser, isAdmin } from "@/lib/api-auth";
 import { chartPortraits, chartVideos, readChartData, startMusicChartUpdates } from "@/lib/music-charts";
 import { chartLibraryMatches } from "@/lib/music-chart-library";
 import { chartPersonMatches } from "@/lib/music-chart-person";
@@ -20,5 +20,5 @@ export default async function MusicChartsPage({ searchParams }: {
   const initialTerm = query.view === "month" ? "month" : "week";
   const initialDate = typeof query.date === "string" ? query.date : undefined;
   return <MusicChartTimeline key={JSON.stringify([initialTerm, initialDate])} data={data} saved={saved} people={people} videos={chartVideos} portraits={chartPortraits}
-    initialTerm={initialTerm} initialDate={initialDate} />;
+    canRefresh={isAdmin(user)} initialTerm={initialTerm} initialDate={initialDate} />;
 }

@@ -236,3 +236,13 @@
   .stage { padding: 1.1rem; }
   .links { margin-top: 1rem; }
 }
+
+.updates, .updates > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem .85rem;
+}
+.updates { justify-content: space-between; margin-bottom: .8rem; font-size: .84rem; color: var(--text-secondary); }
+.updates > div { flex: 1 1 11rem; }
+.updates strong { color: var(--primary-text); }

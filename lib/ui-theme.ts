@@ -13,6 +13,8 @@ export const THEMES = [
   { value: "christmas", label: "크리스마스", short: "성탄절", description: "눈 덮인 전나무 숲과 금빛 오너먼트를 담은 크리스마스 카드", preview: "url(/themes/christmas.svg) center top / contain no-repeat, #144738" },
   { value: "seollal", label: "설날", short: "설날", description: "한지 위에 떠오른 새해의 해와 색동 복주머니", preview: "url(/themes/seollal-pouch.svg) center / contain no-repeat, #20375a" },
   { value: "pokemon", label: "포켓몬", short: "포켓몬", description: "피카츄와 몬스터볼을 담은 노란색 포켓몬 도감", preview: "url(/themes/pokemon-pikachu.svg) center / contain no-repeat, #ffda45" },
+  { value: "dragonball", label: "드래곤볼", short: "드래곤볼", description: "카메하우스와 근두운 · 드래곤 레이더로 일곱 구슬 모으기", preview: "url(/themes/dragonball-mark.svg) center / contain no-repeat, #85d9ff" },
+  { value: "chiikawa", label: "치이카와", short: "치이카와", description: "치이카와와 친구들의 봄 소풍 · 간식 도장 모으기", preview: "url(/themes/chiikawa-mark.svg) center / contain no-repeat, #ffdce7" },
   { value: "quest", label: "용사의 모험", short: "용사", description: "달빛 성채와 용사의 모험 수첩 · 시청 기록으로 레벨 올리기", preview: "url(/themes/quest-mark.svg) center / contain no-repeat, #242040" },
 ] as const;
 export const ACCENTS = [
@@ -34,7 +36,7 @@ export function sanitize(value: Partial<ThemePreferences> | null, modes: readonl
   // Older settings stored the default cherry color even when only the theme changed.
   const autoAccent = !saved || value?.autoAccent === true || (value?.autoAccent === undefined && saved === "#e03a62");
   const presets: Partial<Record<ThemePreferences["themeMode"], string>> = {
-    quest: "#ffd277", pokemon: "#2453b7", seollal: "#ae382c", christmas: "#b32640", sea: "#0064bc", inlay: "#8bedd8",
+    dragonball: "#ed570d", chiikawa: "#d7537a", quest: "#ffd277", pokemon: "#2453b7", seollal: "#ae382c", christmas: "#b32640", sea: "#0064bc", inlay: "#8bedd8",
   };
   const preset = presets[mode] ?? "#e03a62";
   return {
@@ -73,6 +75,7 @@ export function applyTheme(value: ThemePreferences) {
   };
   const dark = darkSurfaces[value.themeMode];
   const lightSurfaces: Partial<Record<ThemePreferences["themeMode"], number[]>> = {
+    dragonball: [186, 225, 249], chiikawa: [255, 219, 231],
     press: [255, 218, 69], pixel: [255, 171, 191],
     sea: [203, 240, 255], christmas: [218, 230, 218], seollal: [230, 222, 203], pokemon: [255, 218, 69],
   };
@@ -93,6 +96,8 @@ export function applyTheme(value: ThemePreferences) {
     seollal: "#faf4e6",
     pokemon: "#ffda45",
     quest: "#15152e",
+    dragonball: "#beebff",
+    chiikawa: "#fff3ed",
   };
   // 크림과 공통 규칙은 기본 번들에 있다. 첫 표시와 테마 전환에서 같은 링크를 관리한다.
   if (document.head) {

@@ -17,9 +17,9 @@ export function MediaCardSkeletons() {
   );
 }
 
-export default function LibrarySkeleton({ home = false }: { home?: boolean }) {
+export default function LibrarySkeleton({ home = false, compactHome = false }: { home?: boolean; compactHome?: boolean }) {
   return (
-    <div className={home ? "library-page discovery-home" : "library-page"} aria-busy="true" aria-label="영상을 불러오는 중">
+    <div className={home ? "library-page discovery-home" : "library-page"} data-home-loading={compactHome || undefined} aria-busy="true" aria-label="영상을 불러오는 중">
       {!home && <div className="page-header library-page-header" aria-hidden="true">
         <div className="skeleton library-load-title" />
       </div>}

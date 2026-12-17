@@ -13,8 +13,8 @@ const labels = { running: "진행 중", queued: "대기", failed: "확인 필요
 const status = { RUNNING: "running", QUEUED: "queued", FAILED: "failed", DONE: "done", CANCELED: "canceled" } as const;
 const filters = ["전체", "진행 중", "확인 필요"] as const;
 
-export default function WorkCenter() {
-  const { jobs, active, paused, storageProblem, storage } = useDownloads();
+export default function WorkCenter({ deferDownloads = false }: { deferDownloads?: boolean }) {
+  const { jobs, active, paused, storageProblem, storage } = useDownloads(true, deferDownloads);
   const dialog = useRef<HTMLDialogElement>(null);
   const [visible, setVisible] = useState(false);
   const [filter, setFilter] = useState<string>("전체");
@@ -76,7 +76,7 @@ export default function WorkCenter() {
   const count = active + (visible ? tasks?.filter(t => ["running","queued"].includes(t.state)).length ?? 0 : 0);
   return <>
     <button type="button" className={"icon-btn " + styles.trigger} title={storageWarning || "작업 센터"} aria-label={"작업 센터" + (storageWarning ? " · " + storageWarning : "") + (count ? " · 진행 중 " + count + "개" : "")} aria-haspopup="dialog"
-      onClick={() => { setVisible(true); setFilter("전체"); setNotice(""); dialog.current?.showModal(); }}>
+      onClick={() => { if (deferDownloads) void refreshDownloads(); setVisible(true); setFilter("전체"); setNotice(""); dialog.current?.showModal(); }}>
       <Icon name="bell" size={18} />{storageWarning ? <b className={styles.warning}>!</b> : count > 0 && <b>{count}</b>}
     </button>
     <dialog className={styles.dialog} ref={dialog} aria-labelledby="work-heading" onClose={() => setVisible(false)}

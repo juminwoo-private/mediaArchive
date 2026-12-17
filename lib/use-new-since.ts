@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { afterFirstPaint } from "@/lib/after-first-paint";
 
 // 이번 방문(탭 세션)의 NEW 기준 시각. 새로고침해도 NEW 표시가 사라지지 않도록 세션 동안 고정한다.
 const BASELINE_KEY = "media-new-baseline";
@@ -16,6 +17,7 @@ interface Baseline {
 
 let current: Baseline | null = null;
 let activeVisit: { owner: string } | null = null;
+let pendingVisit: { cancel: () => void; flush: () => void } | null = null;
 const listeners = new Set<() => void>();
 
 function save(baseline: Baseline, persist = true) {
@@ -39,9 +41,13 @@ function savedBaseline(owner: string): Baseline | null {
  * 앱을 열 때 한 번(Nav) 호출. 로그인 사용자는 서버에 방문을 기록하고(연속 방문·마지막 방문 시각, 모든 기기 공통),
  * 그 응답으로 NEW 기준을 정한다. 로그인하지 않았으면 이 브라우저에 저장한 시각을 쓴다.
  */
-export function startVisit(userId: string | null) {
+export function startVisit(userId: string | null, defer = false) {
   const owner = userId ?? GUEST_VISIT_OWNER;
-  if (activeVisit?.owner === owner) return;
+  if (activeVisit?.owner === owner) {
+    if (!defer) pendingVisit?.flush();
+    return;
+  }
+  pendingVisit?.cancel();
   const visit = { owner };
   activeVisit = visit;
   const saved = savedBaseline(owner);
@@ -59,10 +65,31 @@ export function startVisit(userId: string | null) {
   }
 
   // 새로고침마다 방문을 기록하되(날짜가 바뀌어도 연속 방문이 이어지게), NEW 기준은 탭에서 처음 받은 값을 유지
-  fetch("/api/visit", { method: "POST" })
-    .then(res => (res.ok ? res.json() : null))
-    .then(data => { if (!saved && activeVisit === visit) save({ owner, since: data?.newSince ?? null }); })
-    .catch(() => {});
+  const record = () => {
+    fetch("/api/visit", { method: "POST", keepalive: true })
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => { if (!saved && activeVisit === visit) save({ owner, since: data?.newSince ?? null }); })
+      .catch(() => {});
+  };
+  if (!defer || typeof window === "undefined" || typeof document === "undefined" || document.hidden) {
+    record();
+    return;
+  }
+
+  const scheduled = afterFirstPaint(() => {
+    cleanup();
+    record();
+  }, 0);
+  const onVisibility = () => { if (document.hidden) scheduled.flush(); };
+  function cleanup() {
+    scheduled.cancel();
+    window.removeEventListener("pagehide", scheduled.flush);
+    document.removeEventListener("visibilitychange", onVisibility);
+    pendingVisit = null;
+  }
+  pendingVisit = { cancel: cleanup, flush: scheduled.flush };
+  window.addEventListener("pagehide", scheduled.flush);
+  document.addEventListener("visibilitychange", onVisibility);
 }
 
 const subscribe = (listener: () => void) => {

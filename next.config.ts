@@ -2,22 +2,21 @@ import os from "node:os";
 import type { NextConfig } from "next";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
-/** 현재 PC의 LAN/Tailscale IPv4 주소와 호스트명을 자동 수집해 개발 서버 허용 목록을 만든다 */
+/** LAN 주소를 자동 감지하고, 시작 시 네트워크가 없어도 명시한 호스트를 허용한다. */
 function detectAllowedDevOrigins(): string[] {
-  const host = os.hostname().trim();
+  const host = os.hostname().trim().toLowerCase();
   const interfaceIps = Object.values(os.networkInterfaces())
     .flat()
     .filter((entry): entry is os.NetworkInterfaceInfo => Boolean(entry && !entry.internal && entry.family === "IPv4"))
     .map(entry => entry.address);
   const extra = (process.env.MEDIA_ARCHIVE_ALLOWED_DEV_ORIGINS ?? "")
     .split(",")
-    .map(value => value.trim())
-    .filter(Boolean);
+    .map(value => value.trim().toLowerCase())
+    .filter(value => /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(value));
 
   return [...new Set([
     "tying-darkening-leggings.ngrok-free.dev",
-    "*.ts.net",
-    ...(host ? [host, host.toLowerCase()] : []),
+    ...(host ? [host] : []),
     ...interfaceIps,
     ...extra,
   ])];
@@ -61,7 +60,7 @@ const nextConfig: NextConfig = {
       "./node_modules/pretendard/dist/web/static/woff/Pretendard-Bold.woff",
     ],
   },
-  // 개발 서버(next dev)를 localhost 밖에서 열 때 허용할 주소: ngrok 무료 주소, Tailscale 및 현재 PC IP·호스트명 자동 감지
+  // Next.js reads this allowlist at startup. Use the environment for stable remote hosts.
   allowedDevOrigins: detectAllowedDevOrigins(),
   async headers() {
     return [

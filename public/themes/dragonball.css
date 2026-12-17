@@ -1,0 +1,145 @@
+:root[data-theme="dragonball"] {
+  --background: #e6f7ff;
+  --bg-rgb: 230,247,255;
+  --surface-1: #fffef8;
+  --surface-rgb: 255,254,248;
+  --surface-2: #ecf6ff;
+  --surface-3: #d0ebff;
+  --foreground: #122543;
+  --ink-rgb: 18,37,67;
+  --text-secondary: #2b476b;
+  --muted: #476084;
+  --placeholder: #506584;
+  --border: #99b9d7;
+  --border-strong: #2b4c77;
+  --border-hover: #a33900;
+  --media-bg: #142542;
+  --card-paper: #fffef8;
+  --card-edge: #24466c;
+  --card-shadow: 0 3px 0 #183d66;
+  --card-shadow-hover: 0 3px 0 #17345a, 0 0 0 2px #ffad1e;
+  --radius-xs: 3px;
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 17px;
+  --selected-paper: #ffe17c;
+  --favorite-ink: #962100;
+  --favorite-edge: #de480a;
+  --done-edge: #04765c;
+  --archive-mark: url("/themes/dragonball-mark.svg");
+  --archive-trim: repeating-linear-gradient(116deg,#153962 0 15px,#ff7421 15px 42px,#ffe982 42px 48px);
+  --time-paper: #152744;
+  --time-ink: #ffed91;
+  --time-edge: #ffa11a;
+  --reward: url("/themes/dragonball-shenron.svg");
+  --journal-icon: url("/themes/dragonball-radar.svg");
+  --sticker: url("/themes/dragonball-balls.svg");
+  --companion: url("/themes/dragonball-son.svg");
+  --partner: url("/themes/dragonball-cloud.svg");
+  --landscape: url("/themes/dragonball-island.svg");
+  --beans: url("/themes/dragonball-beans.svg");
+  --icon-done: url("/themes/dragonball-gi.svg");
+  --icon-favorite: url("/themes/dragonball-capsule.svg");
+  --icon-resume: url("/themes/dragonball-house.svg");
+  --icon-new: var(--partner);
+  --icon-show: url("/themes/dragonball-bolt.svg");
+  --energy: repeating-linear-gradient(115deg,#ffe744 0 12px,#ff8b0e 12px 21px,#ef4c08 21px 24px);
+  --speed: repeating-linear-gradient(118deg, #1b69a809 0 3px,transparent 3px 13px);
+}
+[data-theme="dragonball"] body {
+  background: radial-gradient(#12254319 1px,transparent 1.3px) 0 0 / 9px 9px,
+    linear-gradient(160deg,#b1e6ff,transparent 35rem),var(--background);
+}
+[data-theme="dragonball"] :is(.header,.mobile-tabbar) {
+  background: var(--archive-trim) bottom / 100% 4px no-repeat, #fffdf3;
+  border-color: #143861;
+  box-shadow: 0 3px #102748;
+}
+[data-theme="dragonball"] .mobile-tabbar { background-position: top; }
+[data-theme="dragonball"] .nav-pill { background: #dfedff; border-color: #194782; }
+[data-theme="dragonball"] :is(.page-title,.section-title,.brand-name,.home-hero-title,.person-name) {
+  font-weight: 950;
+  letter-spacing: -.03em;
+  text-shadow: 1px 1px white,2px 2px #ffb21a;
+}
+[data-theme="dragonball"] :is(.brand-accent,.section-kicker) { color: #ac320b; }
+[data-theme="dragonball"] .btn-primary:not(:disabled) {
+  background: linear-gradient(173deg,#ffffff26 47%,transparent 48%),var(--primary);
+  border-color: #192941;
+  box-shadow: 0 2px #142542,inset 0 2px #ffffff35;
+  font-weight: 850;
+}
+[data-theme="dragonball"] .btn-primary:hover:not(:disabled) { background-color: var(--primary-hover); }
+[data-theme="dragonball"] .btn-secondary:not(:disabled,[aria-pressed=true]) {
+  border-color: #7495bd;
+  box-shadow: inset 0 -2px #bbd4f0;
+}
+[data-theme="dragonball"] .home-hero .home-hero-card {
+  border-color: #152744;
+  background: #fff4cf;
+  box-shadow: 0 0 0 3px #ff9321,0 0 0 5px #162645,0 7px #112e4a44;
+}
+[data-theme="dragonball"] .home-hero[data-record] .home-hero-sleeve::before {
+  background: var(--archive-mark) center / contain no-repeat;
+  border: none;
+  box-shadow: none;
+}
+[data-theme="dragonball"] .home-hero .home-hero-eyebrow {
+  background: #ffdb3d;
+  border-color: #181c35;
+  color: #8e1c03;
+  box-shadow: 3px 3px #f55e14;
+  transform: skew(-6deg);
+}
+:root[data-theme="dragonball"] .discovery-home .home-hero-eyebrow::after {
+  background-image: var(--companion);
+}
+[data-theme="dragonball"] .home-hero-actions .btn-primary:not(:disabled) {
+  background: linear-gradient(108deg,#ffce26 0 12%,transparent 12% 90%,#ffce26 90%),#ff8611;
+  color: #15203a;
+}
+[data-theme="dragonball"] .library-toolbar {
+  background: var(--speed),#f8fcff;
+  border-color: #1a5288;
+  box-shadow: inset 0 -3px #4a98d8;
+}
+[data-theme="dragonball"] .discovery-home .story {
+  border: 2px solid #152744;
+  border-radius: 10px;
+  box-shadow: 2px 3px #f78818;
+}
+[data-theme="dragonball"] .story-photo::after {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  content: "";
+  background: linear-gradient(137deg, #ffcc32 6%,transparent 6% 8%, #ff7614 8% 10%,transparent 10%);
+}
+[data-theme="dragonball"] .story-overlay .story-count { color: #ffe684; }
+[data-theme="dragonball"] .media-card[data-watch-state="watched"] .media-card-duration {
+  --time-paper: #034e45;
+  --time-ink: #acff9b;
+  --time-edge: #44bf9e;
+}
+[data-theme="dragonball"] .person-kpi-strip { border-color: #6289b4; }
+[data-theme="dragonball"] [data-mindmap-center] {
+  background: radial-gradient(#186645,#044034);
+  color: #faff96;
+  border-color: #58bf73;
+}
+[data-theme="dragonball"] .playlist-quick-create { background: var(--speed),var(--surface-1); }
+[data-theme="dragonball"] .mini-player-controls { background: #ebf7ff; border-top: 3px solid #ec7614; }
+[data-theme="dragonball"] .player-next-overlay { border-color: #ffc348; }
+[data-theme="dragonball"] .play-title { font-weight: 900; }
+[data-theme="dragonball"] .scene-head { box-shadow: 0 0 0 2px #d9490b,0 0 0 4px #ffec7366; }
+[data-theme="dragonball"] .stats-page > section { border-bottom: 3px solid #225895; }
+[data-theme="dragonball"] .continue-resume::before {
+  content: "";
+  display: inline-block;
+  width: 1.2em;
+  aspect-ratio: 1;
+  background: var(--beans) center / contain no-repeat;
+  vertical-align: middle;
+}

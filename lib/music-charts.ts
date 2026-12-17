@@ -46,6 +46,7 @@ interface CachedChartEntry extends ChartEntry {
 }
 
 export interface ChartData {
+  asOf: number;
   week: ChartEntry[];
   month: ChartEntry[];
   checkedAt: Record<ChartTerm, number>;
@@ -91,6 +92,7 @@ export function mergeChart(term: ChartTerm, rows: ChartEntry[]) {
 export async function readChartData(): Promise<ChartData> {
   const [week, month] = await Promise.all(terms.map(readCache));
   return {
+    asOf: Date.now(),
     week: mergeChart("week", week.rows),
     month: mergeChart("month", month.rows),
     checkedAt: { week: week.checkedAt, month: month.checkedAt },
@@ -167,16 +169,20 @@ async function updateCatalogCover(row: CachedChartEntry) {
   if (artwork === null) row.catalogCoverMissing = true;
 }
 
-export function refreshChart(term: ChartTerm) {
+export function refreshChart(term: ChartTerm, force = false) {
   const checks = runtime.chartChecks ??= {} as Partial<Record<ChartTerm, Promise<void>>>;
-  return checks[term] ??= observeWork("chart:" + term, (term === "week" ? "주간" : "월간") + " 인기곡 확인", () => updateChart(term))
+  return checks[term] ??= observeWork("chart:" + term, (term === "week" ? "주간" : "월간") + " 인기곡 확인", () => updateChart(term, force))
     .then(() => { if (runtime.musicChartJob) runtime.musicChartJob.delayed[term] = false; })
+    .catch(error => {
+      if (runtime.musicChartJob) runtime.musicChartJob.delayed[term] = true;
+      throw error;
+    })
     .finally(() => { delete checks[term]; });
 }
 
-async function updateChart(term: ChartTerm) {
+async function updateChart(term: ChartTerm, force: boolean) {
   const existing = await readCache(term);
-  if (existing.checkedAt >= chartCheckTime(Date.now())) return;
+  if (!force && existing.checkedAt >= chartCheckTime(Date.now())) return;
   const source = await requestChart<{ TimeKey: string; strTimes: string }>(
     "/data/api/chart_func/onoff/datelist", { termGbn: term, yearTime: "3" });
   const keyPattern = term === "week" ? /^\d{4}(0[1-9]|[1-4][0-9]|5[0-3])$/ : /^\d{4}(0[1-9]|1[0-2])$/;

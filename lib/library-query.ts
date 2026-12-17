@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { RESOLUTION_FILTERS, type LibraryFilter } from "@/lib/media-filter";
+import { DEFAULT_SORT, RESOLUTION_FILTERS, type LibraryFilter } from "@/lib/media-filter";
 import { compileMediaSearch } from "@/lib/korean-search";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import type { VisitVideoFilter } from "@/lib/visit-summary";
@@ -61,6 +61,8 @@ export const libraryItemDbSelect = {
   filePath: true,
 } satisfies Prisma.MediaSelect;
 
+type LibraryItemRow = Prisma.MediaGetPayload<{ select: typeof libraryItemDbSelect }>;
+
 /** 서버 전용 filePath를 클라이언트로 넘기지 않고 링크 및 NAS 여부만 노출한다. */
 export function toLibraryItem<T extends { filePath: string }>(row: T): Omit<T, "filePath"> & { isExternal: boolean; isNas: boolean } {
   const { filePath, ...rest } = row;
@@ -75,7 +77,12 @@ export function libraryOrderBy(sort: string): Prisma.MediaOrderByWithRelationInp
   return [{ [sortable.includes(field) ? field : "createdAt"]: direction }, { createdAt: "desc" }, { id: "asc" }];
 }
 
-export async function queryLibrary(filter: LibraryFilter, user: SessionUser | null, page = 1, pageSize = 24) {
+const HOME_SAMPLE_SIZE = 120;
+
+export async function queryLibrary(
+  filter: LibraryFilter, user: SessionUser | null, page = 1, pageSize = 24,
+  options?: { homeSample?: "first-page" | "all-pages" },
+) {
   if (compileMediaSearch(filter.q).clauses.length) await refreshLibrarySearch();
   const where = libraryWhere(filter, user);
   const orderBy = libraryOrderBy(filter.sort);
@@ -83,6 +90,17 @@ export async function queryLibrary(filter: LibraryFilter, user: SessionUser | nu
   const total = await prisma.media.count({ where });
   const currentPage = Math.min(Math.max(1, Math.floor(page)), Math.max(1, Math.ceil(total / size)));
   if (!total) return { items: [], total, page: currentPage, pageSize: size };
-  const rows = await prisma.media.findMany({ where, orderBy, select: libraryItemDbSelect, skip: (currentPage - 1) * size, take: size });
-  return { items: rows.map(toLibraryItem), total, page: currentPage, pageSize: size };
+  if (options?.homeSample && filter.sort === DEFAULT_SORT && currentPage === 1) {
+    const rows = await prisma.media.findMany({ where, orderBy, select: libraryItemDbSelect, take: HOME_SAMPLE_SIZE });
+    const homeSample = rows.map(toLibraryItem);
+    return { items: homeSample.slice(0, size), total, page: currentPage, pageSize: size, homeSample };
+  }
+  const homeSample: LibraryItemRow[] | PromiseLike<LibraryItemRow[]> = options?.homeSample === "all-pages"
+    ? prisma.media.findMany({ where: visibleMediaWhere(user), orderBy: libraryOrderBy(DEFAULT_SORT), select: libraryItemDbSelect, take: HOME_SAMPLE_SIZE })
+    : [];
+  const [rows, sample] = await Promise.all([
+    prisma.media.findMany({ where, orderBy, select: libraryItemDbSelect, skip: (currentPage - 1) * size, take: size }),
+    homeSample,
+  ]);
+  return { items: rows.map(toLibraryItem), total, page: currentPage, pageSize: size, ...(sample.length && { homeSample: sample.map(toLibraryItem) }) };
 }

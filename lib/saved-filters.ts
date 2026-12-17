@@ -53,17 +53,28 @@ const subscribe = (listener: () => void) => {
   };
 };
 
-export function useSavedFilters() {
+export function useSavedFilters(enabled = true) {
   const local = useSyncExternalStore(subscribe, read, () => NONE);
   const session = useSession(); const toast = useToast();
   const [remote, setRemote] = useState<{ userId: string; list: SavedFilter[] }>({ userId: "", list: NONE });
   useEffect(() => {
-    if (!session?.id) return;
-    let alive = true;
-    const refresh = async () => { const res = await fetch("/api/library/views", { cache: "no-store" }).catch(() => null); if (res?.ok) { const data = await res.json(); if (alive) setRemote({ userId: session.id, list: data.views }); } };
-    void refresh(); window.addEventListener("focus", refresh);
-    return () => { alive = false; window.removeEventListener("focus", refresh); };
-  }, [session?.id]);
+    if (!enabled || !session?.id) return;
+    const controller = new AbortController();
+    const refresh = async () => {
+      try {
+        const res = await fetch("/api/library/views", { cache: "no-store", signal: controller.signal });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!controller.signal.aborted) setRemote({ userId: session.id, list: data.views });
+      } catch {}
+    };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", refresh);
+    };
+  }, [enabled, session?.id]);
   const send = async (method: string, body: unknown) => {
     if (!session?.id) return;
     try { const res = await fetch("/api/library/views", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); const data = await res.json(); if (!res.ok) throw new Error(data.error); setRemote({ userId: session.id, list: data.views }); }

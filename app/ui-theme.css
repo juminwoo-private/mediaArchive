@@ -287,3 +287,145 @@
          [data-theme="blueprint"], [data-theme="jazz"], [data-theme="sea"], [data-theme="christmas"]) .brand-logo-icon svg {
   visibility: hidden;
 }
+
+/* Defer home ornaments while the logo, palette and illustrated backgrounds paint normally. */
+@media (scripting: enabled) {
+  :is([data-theme="dragonball"], [data-theme="chiikawa"]) [data-home-artwork-pending] ~ .discovery-home[data-home-feed] {
+    --reward: none;
+    --journal-icon: none;
+    --sticker: none;
+    --companion: none;
+    --partner: none;
+    --beans: none;
+    --icon-done: none;
+    --icon-favorite: none;
+    --icon-resume: none;
+    --icon-new: none;
+    --icon-show: none;
+    --snack2: none;
+    --snack3: none;
+    --snack4: none;
+    --snack5: none;
+  }
+  [data-theme="pokemon"] [data-home-artwork-pending] ~ .discovery-home[data-home-feed] { --poke-starters: none; }
+  [data-theme="quest"] [data-home-artwork-pending] ~ .discovery-home[data-home-feed] :is([data-home-section] .section-title, [data-stage-guide] header > div:first-child) > svg,
+  [data-theme="quest"] [data-home-artwork-pending] ~ .discovery-home[data-home-feed] :is(.home-hero .home-hero-card, .quest-toggle, .quest-journey, .quest-links a)::before,
+  [data-theme="quest"] [data-home-artwork-pending] ~ .discovery-home[data-home-feed] .quest-journey::after { background-image: none; }
+}
+
+/* The two illustrated collections share placement, but load their own artwork and palette. */
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .brand-logo-icon {
+  background: var(--archive-mark) center / contain no-repeat;
+  box-shadow: none;
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .brand-logo-icon svg { visibility: hidden; }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) :is(.nav-link-btn,.mobile-tab)[aria-current="page"] {
+  color: var(--foreground);
+  background: var(--selected-paper);
+  box-shadow: inset 0 -3px var(--primary-text);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .mobile-tab[aria-current="page"] svg { color: var(--primary-text); }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) :is(.nav-user-dropdown,.nav-drawer,dialog:not([data-mindmap-stage])) {
+  border-color: var(--card-edge);
+  box-shadow: var(--card-shadow), var(--shadow-lg);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .home-hero .home-hero-card::before {
+  background: var(--icon-favorite) center / contain no-repeat;
+  transform: translateX(-50%) rotate(9deg);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) :is(.home-hero,.person-hero,[data-stage-guide] > header) {
+  background: linear-gradient(90deg,var(--surface-1) 2%,rgba(var(--surface-rgb), .91) 38%,rgba(var(--surface-rgb), .12) 70%),
+    var(--landscape) right bottom / auto 100% repeat-x;
+  border-color: var(--card-edge);
+  box-shadow: var(--card-shadow);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .home-hero-title-mark { background: none; }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) a[data-encore-ticket] {
+  background: var(--surface-1);
+  border: 1px dashed var(--border-strong);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) a[data-encore-ticket] > span:first-child {
+  background: var(--selected-paper);
+  color: var(--foreground);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) [data-home-section] .section-title { --item: var(--icon-show); }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) [data-home-section="continue"] .section-title { --item: var(--icon-resume); }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) [data-home-section="latest"] .section-title { --item: var(--icon-new); }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) [data-home-section="people"] .section-title { --item: var(--companion); }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) [data-home-section="curation"] .section-title { --item: var(--journal-icon); }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) [data-home-section="favorites"] .section-title { --item: var(--icon-favorite); }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) [data-home-section="popular"] .section-title { --item: var(--icon-done); }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) :is([data-home-section] .section-title, [data-stage-guide] header > div:first-child) > svg {
+  background: var(--item,var(--icon-show)) center / contain no-repeat;
+  stroke: transparent;
+  color: transparent;
+  transform: scale(1.2);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) :is(.media-card, .continue-card, .mz-feature-tile, .card, .playlist-card):not(.is-selected,.is-selectable) {
+  border-color: var(--card-edge);
+  box-shadow: var(--card-shadow);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .media-card:not(.is-selected,.is-selectable):is(:hover,:focus-within) {
+  box-shadow: var(--card-shadow-hover);
+  border-color: var(--primary-text);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .media-card[data-watch-state="watched"]:not(.is-selected,.is-selectable) { border-color: var(--done-edge); }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .media-card-watch-state[data-state="watched"] { color: #135348; background: #c6f9de; }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .media-card:is([data-favorite], :has(.media-card-fav.is-active)):not(.is-selected,.is-selectable) {
+  border-color: var(--favorite-edge);
+  background-image: linear-gradient(150deg,transparent 42%,var(--selected-paper));
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) :is(.fav-btn, .media-card-fav).is-active {
+  color: var(--favorite-ink);
+  background: var(--selected-paper);
+  box-shadow: inset 0 0 0 1px var(--favorite-edge);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .media-card .media-card-fav.is-active { opacity: 1; transform: none; }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .media-card-progress { height: 5px; background: var(--foreground); }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) :is(.media-card-progress > span,.scene-played) { background: var(--energy); }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .scene-head { background: var(--selected-paper); box-shadow: 0 0 0 2px var(--foreground); }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) :is(.chip[aria-pressed="true"], .continue-resume, [data-mindmap-center], [data-stage-guide] th) {
+  color: var(--foreground);
+  border-color: var(--border-strong);
+  background: var(--selected-paper);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .discovery-home .story-overlay {
+  background: linear-gradient(transparent, #142036ec 68%);
+  color: white;
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .story-new { background: var(--selected-paper); color: var(--foreground); }
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) :is(.person-hero-avatar, .person-peer-avatar, [data-mindmap-avatar]) {
+  border-color: var(--surface-1);
+  box-shadow: 0 0 0 2px var(--favorite-edge), 0 3px 0 var(--border-strong);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) [data-mindmap-stage] {
+  background: linear-gradient(rgba(var(--surface-rgb), .86),rgba(var(--surface-rgb), .61)), var(--landscape) bottom center / auto 55% repeat-x var(--surface-2);
+  border-color: var(--border-strong);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .persistent-player:not(.is-mini) .video-frame:not(:fullscreen, .is-pseudo-fullscreen) {
+  box-shadow: 0 0 0 2px var(--border-strong), 0 4px 0 var(--selected-paper);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) .lyrics-line.is-active {
+  color: var(--foreground);
+  background: var(--selected-paper);
+  box-shadow: inset 3px 0 var(--primary-text);
+}
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) :is(.stats-page .page-title,.playlist-quick-create .card-title)::before {
+  content: "";
+  display: inline-block;
+  width: 1.18em;
+  aspect-ratio: 1;
+  margin-right: .35em;
+  vertical-align: middle;
+  background: var(--journal-icon) center / contain no-repeat;
+}
+@media (max-width: 768px) {
+  :is([data-theme="dragonball"], [data-theme="chiikawa"]) .discovery-home .home-hero {
+    background: linear-gradient(90deg, transparent, rgba(var(--surface-rgb), .94) 48%),
+      var(--landscape) 94% bottom / auto 100% no-repeat var(--surface-1);
+  }
+  :is([data-theme="dragonball"], [data-theme="chiikawa"]) :is(.person-hero,[data-stage-guide] > header) {
+    background: linear-gradient(rgba(var(--surface-rgb), .3),var(--surface-1) 40%),
+      var(--landscape) 86% top / auto 10rem no-repeat var(--surface-1);
+  }
+}

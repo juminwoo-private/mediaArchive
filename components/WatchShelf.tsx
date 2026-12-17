@@ -48,13 +48,18 @@ export function WatchLaterPreference({ initialEnabled }: { initialEnabled: boole
 export default function WatchShelf({ items, autoRemove }: { items: Record<WatchShelfTab, WatchShelfItem[]>; autoRemove: boolean }) {
   const firstNonEmpty = TABS.find(([tab]) => items[tab].length)?.[0] ?? "continue";
   const [selected, setSelected] = useState<WatchShelfTab>(firstNonEmpty);
+  const [visited, setVisited] = useState(() => new Set([firstNonEmpty]));
+  const selectTab = (tab: WatchShelfTab) => {
+    setSelected(tab);
+    setVisited(previous => previous.has(tab) ? previous : new Set([...previous, tab]));
+  };
   return (
     <section className={`continue-section ${styles.shelf}`} id="continue-watching" aria-labelledby="watch-shelf-heading">
       <header className={styles.header}>
         <h2 className="section-title" id="watch-shelf-heading"><Icon name="clock" size={17} />나의 시청</h2>
         <div className={styles.tabs} role="group" aria-label="나의 시청 목록">
           {TABS.map(([tab, label]) => (
-            <button type="button" key={tab} aria-pressed={selected === tab} aria-controls="watch-shelf-list" onClick={() => setSelected(tab)}>
+            <button type="button" key={tab} aria-pressed={selected === tab} aria-controls="watch-shelf-list" onClick={() => selectTab(tab)}>
               {label}
             </button>
           ))}
@@ -67,7 +72,7 @@ export default function WatchShelf({ items, autoRemove }: { items: Record<WatchS
       <div id="watch-shelf-list" aria-label={TABS.find(([tab]) => tab === selected)?.[1]}>
         {TABS.map(([tab]) => (
           <div key={tab} hidden={selected !== tab}>
-            <ContinueWatching mode={tab} items={items[tab]} />
+            {visited.has(tab) && <ContinueWatching mode={tab} items={items[tab]} />}
           </div>
         ))}
         <div hidden={selected !== "later"}><WatchLaterPreference initialEnabled={autoRemove} /></div>

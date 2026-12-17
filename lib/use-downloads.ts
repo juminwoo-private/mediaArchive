@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
+import { afterFirstPaint } from "@/lib/after-first-paint";
 import type { DownloadStorageStatus } from "@/lib/media-storage";
 
 export interface DownloadJobView {
@@ -40,6 +41,7 @@ const EMPTY_STATE: DownloadsState = { jobs: [], active: 0, paused: false, storag
 let state = EMPTY_STATE;
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
+let initialRefresh: ReturnType<typeof afterFirstPaint> | null = null;
 let inflight: Promise<void> | null = null;
 let doneListeners: ((job: DownloadJobView) => void)[] = [];
 
@@ -57,6 +59,7 @@ function schedule() {
 function handleVisibilityChange() {
   if (typeof document === "undefined") return;
   if (document.hidden) {
+    cancelInitialRefresh();
     if (timer) {
       clearTimeout(timer);
       timer = null;
@@ -66,8 +69,14 @@ function handleVisibilityChange() {
   }
 }
 
+function cancelInitialRefresh() {
+  initialRefresh?.cancel();
+  initialRefresh = null;
+}
+
 /** 지금 바로 대기열을 다시 불러온다 (작업 추가·취소 직후 등) */
 export function refreshDownloads(): Promise<void> {
+  cancelInitialRefresh();
   inflight ??= fetch("/api/downloads", { cache: "no-store" })
     .then(res => (res.ok ? res.json().catch(() => null) : null))
     .then((data: Omit<DownloadsState, "loaded"> | null) => {
@@ -88,19 +97,26 @@ export function refreshDownloads(): Promise<void> {
   return inflight;
 }
 
-function subscribe(listener: () => void) {
+function subscribe(listener: () => void, deferInitial: boolean) {
   listeners.add(listener);
   if (listeners.size === 1) {
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", handleVisibilityChange);
     }
     if (typeof document === "undefined" || !document.hidden) {
-      void refreshDownloads();
+      if (deferInitial && !state.loaded && !inflight) {
+        initialRefresh = afterFirstPaint(() => { void refreshDownloads(); }, 240);
+      } else {
+        void refreshDownloads();
+      }
     }
+  } else if (!deferInitial && initialRefresh) {
+    void refreshDownloads();
   }
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) {
+      cancelInitialRefresh();
       if (timer) {
         clearTimeout(timer);
         timer = null;
@@ -117,8 +133,8 @@ const getSnapshot = () => state;
 const getServerSnapshot = () => EMPTY_STATE;
 
 /** 로그인 사용자에게만 대기열을 불러온다 (enabled=false면 빈 상태) */
-export function useDownloads(enabled = true): DownloadsState {
-  const sub = useCallback((l: () => void) => (enabled ? subscribe(l) : noopSubscribe()), [enabled]);
+export function useDownloads(enabled = true, deferInitial = false): DownloadsState {
+  const sub = useCallback((l: () => void) => (enabled ? subscribe(l, deferInitial) : noopSubscribe()), [enabled, deferInitial]);
   const snapshot = useSyncExternalStore(sub, getSnapshot, getServerSnapshot);
   return enabled ? snapshot : EMPTY_STATE;
 }

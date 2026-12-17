@@ -53,10 +53,11 @@ const subscribeNothing = () => () => {};
 function NavContent({ search }: { search?: Pick<URLSearchParams, "get"> }) {
   const session = useSession();
   const pathname = usePathname();
+  const onHome = pathname === "/";
   const onSharedVideo = pathname?.startsWith("/v/") ?? false;
   const router = useRouter();
   const toast = useToast();
-  const { active: activeDownloads } = useDownloads(Boolean(session));
+  const { active: activeDownloads } = useDownloads(Boolean(session), onHome);
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -134,8 +135,8 @@ function NavContent({ search }: { search?: Pick<URLSearchParams, "get"> }) {
   // 방문 기록 + NEW 기준 정하기 (로그인 상태를 알게 된 뒤 한 번, 계정이 바뀌면 다시)
   const visitorId = session === undefined ? undefined : session?.id ?? null;
   useEffect(() => {
-    if (visitorId !== undefined) startVisit(visitorId);
-  }, [visitorId]);
+    if (visitorId !== undefined) startVisit(visitorId, onHome);
+  }, [visitorId, onHome]);
 
   // 드로어가 열려 있는 동안: 배경 스크롤 잠금, Esc로 닫기, 첫 항목에 포커스
   useEffect(() => {
@@ -287,7 +288,7 @@ function NavContent({ search }: { search?: Pick<URLSearchParams, "get"> }) {
             <Icon name="plus" size={18} strokeWidth={2.4} />
           </Link>
         )}
-        {session && <WorkCenter key={JSON.stringify(["work", session.id, session.secretMode])} />}
+        {session && <WorkCenter key={JSON.stringify(["work", session.id, session.secretMode])} deferDownloads={onHome} />}
         <ThemeQuickSwitch />
         <CommandPalette loggedIn={Boolean(session)} admin={session?.role === "ADMIN"} secretMode={Boolean(session?.secretMode)} key={JSON.stringify(["search", session?.id, session?.secretMode])} />
       </div>

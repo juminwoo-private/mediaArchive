@@ -9,6 +9,7 @@ import { assertDownloadStorage, downloadDirectory, DownloadStorageFullError, get
 import { saveChapters } from "@/lib/media-markers";
 import { probeMediaInfo } from "@/lib/media-probe";
 import { validateExternalMediaUrl } from "@/lib/url-safety";
+import { prewarmDownloadedCover } from "@/lib/generate-media-cover";
 
 export type JobStatus = "QUEUED" | "RUNNING" | "DONE" | "FAILED" | "CANCELED";
 
@@ -180,6 +181,7 @@ async function runJob(jobId: string, directory: string) {
       if (!result.filePath) throw new Error("다운로드한 파일을 찾을 수 없습니다.");
       const media = await replaceMediaFile(existing, result, controller.signal);
       await prisma.downloadJob.update({ where: { id: jobId }, data: { status: "DONE", progress: 100, mediaId: media.id, title: media.title } });
+      void prewarmDownloadedCover(media);
       return;
     }
 
@@ -228,6 +230,7 @@ async function runJob(jobId: string, directory: string) {
       where: { id: jobId },
       data: { status: "DONE", progress: 100, mediaId: media.id, title: media.title },
     });
+    void prewarmDownloadedCover(media);
   } catch (error) {
     if (publishedCleanup) {
       try { deleteMediaFiles(publishedCleanup); } catch {}

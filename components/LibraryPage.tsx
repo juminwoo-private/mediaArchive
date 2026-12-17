@@ -37,11 +37,11 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
   const pageSize = binderSize || [24, 48, 96].includes(requestedSize) ? requestedSize : 24;
   const hasFilter = Boolean(toLibraryQuery(filter));
   const mayShowHome = mode === "discover" && !hasFilter;
-  const [pageResult, media, filteredLibraryTotal, persons, tags, savedPreferences] = await Promise.all([
-    queryLibrary(filter, user, requestedPage, pageSize),
-    mayShowHome
-      ? prisma.media.findMany({ where: visibleMediaWhere(user), orderBy: { createdAt: "desc" }, select: libraryItemDbSelect, take: 120 }).then(rows => rows.map(toLibraryItem))
-      : Promise.resolve([]),
+  const requestedStage = mode === "discover" && !browseArchive && typeof params.stage === "string" ? params.stage : null;
+  const [pageResult, filteredLibraryTotal, persons, tags, savedPreferences] = await Promise.all([
+    queryLibrary(filter, user, requestedPage, pageSize, {
+      homeSample: mayShowHome ? (requestedStage ? "all-pages" : "first-page") : undefined,
+    }),
     hasFilter ? prisma.media.count({ where: visibleMediaWhere(user) }) : Promise.resolve(null),
     prisma.person.findMany({
       where: { medias: { some: visibleMediaWhere(user) } },
@@ -68,6 +68,7 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
     }),
     mayShowHome ? getHomePreferences(user?.id) : DEFAULT_HOME_PREFERENCES,
   ]);
+  const media = pageResult.homeSample ?? [];
   const libraryTotal = filteredLibraryTotal ?? pageResult.total;
   const homePage = mayShowHome && pageResult.page === 1 && media.length > 0;
   const now = new Date();
@@ -105,7 +106,6 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
     take: homePreferences.count + 1,
     orderBy: [{ createdAt: "desc" }, { id: "asc" }],
   }).then(rows => rows.map(toLibraryItem)) : [];
-  const requestedStage = mode === "discover" && !browseArchive && typeof params.stage === "string" ? params.stage : null;
   const stage = requestedStage ? media.find(item => item.id === requestedStage) ?? await prisma.media.findFirst({
     where: { AND: [visibleMediaWhere(user), { id: requestedStage }] }, select: libraryItemDbSelect,
   }).then(row => (row ? toLibraryItem(row) : null)) : null;
@@ -240,6 +240,8 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
         markers: item.markers,
       }))
     : [];
+  const initialMedia = pageResult.items.map(enrich);
+  const enrichedPage = new Map(pageResult.items.map((item, index) => [item, initialMedia[index]]));
   return (
     <MediaGrid
       browseArchive={browseArchive}
@@ -252,8 +254,8 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
       homeMemories={homeMemories}
       featuredPeriod={stage ? null : homeDaypart(now).label}
       mode={mode}
-      initialMedia={pageResult.items.map(enrich)}
-      feedMedia={feedItems.map(enrich)}
+      initialMedia={initialMedia}
+      feedMedia={feedItems.map(item => enrichedPage.get(item) ?? enrich(item))}
       serverPaging={{ total: pageResult.total, libraryTotal, pageSize }}
       facets={{
         persons: persons.map(p => ({

@@ -5,6 +5,7 @@ import Link from "next/link";
 import Icon from "@/components/Icon";
 import { EMPTY_FILTER, toLibraryQuery } from "@/lib/media-filter";
 import { useNewSince } from "@/lib/use-new-since";
+import { afterFirstPaint } from "@/lib/after-first-paint";
 import type { VisitSummaryResult } from "@/lib/visit-summary";
 import styles from "./HomeArchive.module.css";
 
@@ -33,11 +34,13 @@ function VisitSummaryContent({ owner, since }: { owner: string; since: number })
   useEffect(() => {
     if (dismissed) return;
     const controller = new AbortController();
-    fetch(`/api/visit/summary?since=${since}`, { signal: controller.signal })
-      .then(response => response.ok ? response.json() : null)
-      .then(data => { if (data && !controller.signal.aborted) setResult(data); })
-      .catch(() => {});
-    return () => controller.abort();
+    const pending = afterFirstPaint(() => {
+      fetch(`/api/visit/summary?since=${since}`, { signal: controller.signal })
+        .then(response => response.ok ? response.json() : null)
+        .then(data => { if (data && !controller.signal.aborted) setResult(data); })
+        .catch(() => {});
+    }, 80);
+    return () => { pending.cancel(); controller.abort(); };
   }, [dismissed, since]);
 
   if (dismissed || !result?.total) return null;

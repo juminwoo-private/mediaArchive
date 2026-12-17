@@ -6,6 +6,64 @@ const path = require("node:path");
 const { modules } = require("./helpers.cjs");
 const { THEMES, ACCENTS, DEFAULT_THEME, sanitize, themeBootScript } = modules()("lib/ui-theme.ts");
 
+test("the root loading shell and home feed share compact header spacing", () => {
+  let pathname = "/";
+  const load = modules({ "next/navigation": { usePathname: () => pathname } });
+  const { default: Loading } = load("app/loading.tsx");
+  const { default: LibraryLoading } = load("app/library/loading.tsx");
+  const render = loader => {
+    const element = loader();
+    return element.type(element.props).props;
+  };
+  assert.equal(render(Loading)["data-home-loading"], true);
+  pathname = "/discover";
+  assert.equal(render(Loading)["data-home-loading"], undefined);
+  assert.equal(render(LibraryLoading)["data-home-loading"], undefined);
+
+  const compact = fs.readFileSync(path.join(__dirname, "../app/compact-home.css"), "utf8");
+  assert.equal(compact.match(/body:has\(#main > \.discovery-home:is\(\[data-home-feed\], \[data-home-loading\]\)\)/g)?.length, 4);
+  const globals = fs.readFileSync(path.join(__dirname, "../app/globals.css"), "utf8");
+  assert.match(globals, /#main > :not\(\.discovery-home\[data-home-feed\]\)\s*\{\s*animation: page-enter/);
+});
+
+test("home artwork reveals during idle or by the fallback timer and cancels work on navigation", () => {
+  const ts = require("typescript");
+  const source = fs.readFileSync(path.join(__dirname, "../components/HomeArtwork.tsx"), "utf8");
+  const { outputText } = ts.transpileModule(source, { compilerOptions: {
+    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX,
+  } });
+  for (const trigger of ["idle", "timeout", "unmount"]) {
+    const scheduled = new Map();
+    let state;
+    let cleanup;
+    let effect;
+    const exports = {};
+    const imports = {
+      react: {
+        useEffect: run => { effect = run; },
+        useState: initial => [state ?? initial, next => { state = next; }],
+      },
+      "react/jsx-runtime": { jsx: (element, props) => ({ element, props }) },
+    };
+    const window = {
+      setTimeout: callback => { scheduled.set("timeout", callback); return "timeout"; },
+      clearTimeout: id => scheduled.delete(id),
+      requestIdleCallback: trigger === "timeout" ? undefined : callback => { scheduled.set("idle", callback); return "idle"; },
+      cancelIdleCallback: id => scheduled.delete(id),
+    };
+    new Function("exports", "require", "window", outputText)(exports, name => imports[name], window);
+    assert.deepEqual(exports.default(), { element: "span", props: { hidden: true, "data-home-artwork-pending": "" } });
+    assert.equal(scheduled.size, 0);
+    cleanup = effect();
+    if (trigger !== "unmount") {
+      scheduled.get(trigger)();
+      assert.equal(exports.default(), null);
+    }
+    cleanup();
+    assert.equal(scheduled.size, 0);
+  }
+});
+
 function boot(value) {
   const vars = {};
   const documentElement = { dataset: {}, style: { setProperty: (key, v) => { vars[key] = v; } } };
@@ -31,6 +89,8 @@ test("테마 기본 강조색은 전환을 따르고 직접 지정한 체리는 
   assert.equal(boot({ themeMode: "seollal" }).vars["--primary-rgb"], "174, 56, 44");
   assert.equal(boot({ themeMode: "pokemon" }).vars["--primary-rgb"], "36, 83, 183");
   assert.equal(boot({ themeMode: "quest" }).vars["--primary-rgb"], "255, 210, 119");
+  assert.equal(boot({ themeMode: "dragonball" }).vars["--primary-rgb"], "237, 87, 13");
+  assert.equal(boot({ themeMode: "chiikawa" }).vars["--primary-rgb"], "215, 83, 122");
   const inlay = sanitize({ ...DEFAULT_THEME, themeMode: "inlay" });
   const sea = sanitize({ ...inlay, themeMode: "sea" });
   assert.equal(boot(inlay).vars["--primary-rgb"], "139, 237, 216");
@@ -82,7 +142,7 @@ function light(rgb) {
     .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
 }
 test("accent text remains readable across the new palettes", () => {
-  for (const [themeMode, surface] of Object.entries({ press: [255,218,69], blueprint: [30,60,91], jazz: [38,66,59], pixel: [255,171,191], arcade: [46,48,88], inlay: [36,50,68], sea: [203,240,255], christmas: [218,230,218], seollal: [230,222,203], pokemon: [255,218,69], quest: [59,52,89] })) {
+  for (const [themeMode, surface] of Object.entries({ press: [255,218,69], blueprint: [30,60,91], jazz: [38,66,59], pixel: [255,171,191], arcade: [46,48,88], inlay: [36,50,68], sea: [203,240,255], christmas: [218,230,218], seollal: [230,222,203], pokemon: [255,218,69], quest: [59,52,89], dragonball: [186,225,249], chiikawa: [255,219,231] })) {
     for (const accentHex of [...ACCENTS.map(pair => pair[1]), "#000000", "#ffffff"]) {
       const { vars } = boot({ themeMode, accentHex });
       const a = light(surface);

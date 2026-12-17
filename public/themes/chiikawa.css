@@ -1,0 +1,119 @@
+:root[data-theme="chiikawa"] {
+  --background: #fff3ed;
+  --bg-rgb: 255,243,237;
+  --surface-1: #fffdf9;
+  --surface-rgb: 255,253,249;
+  --surface-2: #fff3f6;
+  --surface-3: #ffe5ed;
+  --foreground: #503436;
+  --ink-rgb: 80,52,54;
+  --text-secondary: #6e4844;
+  --muted: #835755;
+  --placeholder: #85585b;
+  --border: #e3b7ae;
+  --border-strong: #ab736c;
+  --border-hover: #a73459;
+  --media-bg: #462e36;
+  --card-paper: #fffdf9;
+  --card-edge: #cb9188;
+  --card-shadow: 0 3px 0 #f6c7c9,0 6px 12px #a8655210;
+  --card-shadow-hover: 0 3px 0 #ef9db7,0 5px 16px #cc858233;
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius: 16px;
+  --radius-lg: 21px;
+  --radius-xl: 26px;
+  --selected-paper: #ffdbe7;
+  --favorite-ink: #a1184b;
+  --favorite-edge: #db6486;
+  --done-edge: #4f9274;
+  --archive-mark: url("/themes/chiikawa-mark.svg");
+  --archive-trim: repeating-linear-gradient(90deg,#fc92b0 0 18px,#ffcf58 18px 36px,#8ccfee 36px 54px,#a0dcaa 54px 72px);
+  --time-paper: #fff7f8;
+  --time-ink: #683437;
+  --time-edge: #975d63;
+  --landscape: url("/themes/chiikawa-meadow.svg");
+  --journal-icon: url("/themes/chiikawa-pudding.svg");
+  --companion: url("/themes/chiikawa-hachiware.svg");
+  --partner: url("/themes/chiikawa-usagi.svg");
+  --sticker: url("/themes/chiikawa-rice.svg");
+  --snack2: url("/themes/chiikawa-berry.svg");
+  --snack3: url("/themes/chiikawa-dango.svg");
+  --snack4: var(--journal-icon);
+  --snack5: url("/themes/chiikawa-cake.svg");
+  --reward: var(--snack5);
+  --icon-done: var(--snack5);
+  --icon-favorite: var(--snack2);
+  --icon-resume: var(--sticker);
+  --icon-new: var(--partner);
+  --icon-show: url("/themes/chiikawa-flower.svg");
+  --energy: repeating-linear-gradient(125deg,#ff91b0 0 9px,#ffd9df 9px 14px);
+  --gingham: repeating-linear-gradient(#ed738919 0 9px,transparent 9px 18px),
+    repeating-linear-gradient(90deg,#ed738919 0 9px,transparent 9px 18px);
+}
+[data-theme="chiikawa"] body {
+  background: radial-gradient(#ca6c7324 1.25px,transparent 1.5px) 0 0 / 18px 18px,
+    radial-gradient(#f6ad6126 1px,transparent 1.5px) 9px 9px / 18px 18px,
+    linear-gradient(165deg,#ffe5ec,transparent 33rem),var(--background);
+}
+[data-theme="chiikawa"] :is(.header,.mobile-tabbar) {
+  background: var(--gingham),#fffdf5;
+  border-color: #d39390;
+  box-shadow: 0 3px #f2c1be;
+}
+[data-theme="chiikawa"] .nav-pill { background: #fffdf9; border-style: dashed; }
+[data-theme="chiikawa"] :is(.brand-name,.page-title,.home-hero-title,.section-title,.person-name) {
+  font-weight: 850;
+  letter-spacing: -.025em;
+  text-shadow: 1px 1px #fff,1px 3px #ffd3db;
+}
+[data-theme="chiikawa"] :is(.brand-accent,.section-kicker) { color: #a22c56; }
+[data-theme="chiikawa"] .btn-primary:not(:disabled) {
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 2px #ffffff40,0 3px #74364e;
+}
+[data-theme="chiikawa"] .btn-secondary:not(:disabled,[aria-pressed=true]) {
+  background: #fffdf8;
+  box-shadow: inset 0 -2px #ffe2dd;
+}
+[data-theme="chiikawa"] .home-hero .home-hero-card {
+  border-color: #fffef5;
+  box-shadow: 0 0 0 2px #c47d72,0 6px #f3bbbd;
+}
+[data-theme="chiikawa"] .home-hero[data-record] .home-hero-sleeve::before {
+  background: var(--snack3) center / 52% no-repeat, repeating-radial-gradient(#f794b7 0 3px,#f9aec6 3px 6px);
+  border: 3px solid #8e504d;
+}
+[data-theme="chiikawa"] .home-hero .home-hero-eyebrow {
+  background: #fff7d2;
+  border-color: #ac7555;
+  border-style: dashed;
+  color: #763d37;
+  border-radius: 18px;
+  box-shadow: 0 2px #f0b399;
+}
+[data-theme="chiikawa"] .library-toolbar {
+  border: 1px dashed #bc736f;
+  background: #fffaf6;
+  box-shadow: inset 0 0 0 3px #fff2ec;
+}
+[data-theme="chiikawa"] .discovery-home .story {
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px #c07c71,1px 4px #fdced0;
+  border-radius: 38% 38% 14px 14px;
+}
+[data-theme="chiikawa"] .story-overlay .story-count { color: #ffecab; }
+[data-theme="chiikawa"] .media-card[data-watch-state="watched"] .media-card-duration {
+  --time-paper: #dbffe8;
+  --time-ink: #225743;
+  --time-edge: #6aae94;
+}
+[data-theme="chiikawa"] .person-kpi-strip {
+  border-top: 1px dashed #ab736c;
+  border-bottom: 1px dashed #ab736c;
+}
+[data-theme="chiikawa"] .playlist-quick-create { background: var(--gingham),#fffef8; }
+[data-theme="chiikawa"] .mini-player-controls { background: #fff6e8; border-top: 2px dashed #cf797e; }
+[data-theme="chiikawa"] .player-next-overlay { border-color: #ffc6db; }
+[data-theme="chiikawa"] .stats-page > section { border-bottom: 3px solid #f4b5c8; }
+[data-theme="chiikawa"] .scene-head { background: #ff9abb; box-shadow: 0 0 0 2px #7a4d4b,0 0 0 4px #fff6; }
