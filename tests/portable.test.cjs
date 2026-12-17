@@ -24,6 +24,23 @@ test("portable package runs registration and sessions without source dependencie
     assert.equal(fs.existsSync(path.join(isolatedDir, "dist")), false);
     assert.ok(fs.existsSync(path.join(isolatedDir, "public/deploy-manual.html")));
     assert.ok(fs.existsSync(path.join(isolatedDir, "node_modules/next/dist/compiled/next-server/app-route-turbo.runtime.prod.js")));
+    if (process.platform === "win32" && process.arch === "x64") {
+      const native = path.join(isolatedDir, "node_modules/@img/sharp-win32-x64/lib");
+      assert.ok(fs.existsSync(native), "Portable package is missing the Windows x64 sharp runtime");
+      const files = fs.readdirSync(native);
+      assert.ok(files.includes("sharp-win32-x64.node"), "Portable package is missing sharp-win32-x64.node");
+      assert.ok(files.some(file => /^libvips-\d+\.dll$/i.test(file)), "Portable package is missing libvips DLL");
+      assert.ok(files.some(file => /^libvips-cpp-.+\.dll$/i.test(file)), "Portable package is missing libvips-cpp DLL");
+    }
+    try {
+      execFileSync(process.execPath, ["-e", `
+        const sharp = require('sharp');
+        sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } })
+          .webp().toBuffer().catch(error => { console.error(error); process.exitCode = 1; });
+      `], { cwd: isolatedDir, env: { ...process.env, NODE_PATH: "" }, timeout: 15000, windowsHide: true });
+    } catch (error) {
+      assert.fail(`Portable package could not load sharp and encode a WebP: ${error.stderr?.toString() || error.message}`);
+    }
     const listener = net.createServer();
     listener.listen(0, "127.0.0.1");
     await once(listener, "listening");

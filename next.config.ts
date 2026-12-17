@@ -53,7 +53,11 @@ const nextConfig: NextConfig = {
   // Next 16's Turbopack standalone trace misses the App Route runtime.
   // Without it, API routes fail on PCs without the source node_modules.
   outputFileTracingIncludes: {
-    "/*": ["./node_modules/next/dist/compiled/next-server/app-route-turbo.runtime.prod.js"],
+    "/*": [
+      "./node_modules/next/dist/compiled/next-server/app-route-turbo.runtime.prod.js",
+      // NFT discovers sharp's native module but misses its adjacent Windows libvips DLLs.
+      "./node_modules/@img/sharp-win32-x64/lib/**/*",
+    ],
     "/api/media/*/lyrics-sync": ["./scripts/align-lyrics.py"],
     "/api/media/*/og-ticket": [
       "./node_modules/pretendard/dist/web/static/woff/Pretendard-Regular.woff",

@@ -1,0 +1,174 @@
+# Media Archive 성능 개선 및 안정화 수정 내역 (Revision History)
+
+- **작성일**: 2026-12-17
+- **기준 브랜치 / 커밋**: `main` · `6749e11` (*홈 로딩 최적화 및 테마·인기곡 연대기 개선*)
+- **근거 문서**: `docs/performance-handoff.md` (1~7번 성능 개선 항목 + 후속 코드 리뷰 보완)
+- **변경 규모**: 수정 파일 30개 (`+804 / -583` lines), 신규 파일 15개 (`docs/performance-handoff.md`, `REVISION_HISTORY.MD`, 컴포넌트 4개, 라이브러리 3개, 테스트 6개)
+
+---
+
+## 1. 항목별 상세 수정 내역 (1~7번)
+
+### 1) 다른 저장소의 장애가 로컬 파일 조회까지 늦추는 문제 해결
+- **대상**: `lib/allowed-paths.ts`, `lib/filesystem-probe.ts`
+- **기존 문제**: `inspectAllowedMediaPath()` 호출 시 검사할 파일 경로와 무관하게 `resolveRoots(configured)`가 등록된 모든 루트(예: 느리거나 응답 없는 NAS UNC 루트)의 `realpath` 해석을 기다려 로컬 파일·썸네일 응답까지 최대 3초 타임아웃만큼 지연됨.
+- **수정 내용**:
+  - `inspectAllowedMediaPath()` 진입 시 설정 경로 목록(`configuredMediaRoots()`)만 읽고 전체 `resolveRoots()` 즉시 호출을 제거함.
+  - 요청 경로(`full`)가 속하는 `candidateRoots`만 선별해 `fs.promises.realpath(full)`과 `resolveRoots(candidateRoots)`를 병렬 실행하고, 해석된 경로가 후보 루트 내에 있으면 다른 루트를 건드리지 않고 즉시 `{ kind: "available", path }` 반환.
+  - 후보 루트 내 심볼릭 링크가 다른 허용 루트를 가리키는 경우에만 `otherRoots`를 지연 해석하며, 허용 루트 외부로 탈출하는 링크는 `{ kind: "unavailable" }`로 계속 차단.
+  - 입력 경로가 설정된 별칭(드라이브 문자·심볼릭 링크) 하위에 있을 때만 `getAllResolvedRoots()`(호출당 1회 메모이제이션)로 폴백.
+
+---
+
+### 2) 스트리밍 및 재생 시작 시 파일 접근 축소
+- **대상**: `app/api/stream/route.ts`, `lib/media-files.ts`, `lib/media-transcode.ts`, `lib/filesystem-probe.ts`
+- **수정 내용**:
+  - **`app/api/stream/route.ts`**:
+    - `prisma.media.findFirst` 조회 컬럼을 `{ id, title, filePath, thumbnailPath, isHidden }` 5개로 좁혀 불필요한 대용량 컬럼(`memo` 등) 로드를 제거함.
+    - `preview`, `720p`, `main` 스트리밍 분기의 동기 호출(`fs.existsSync`, `streamFile()` 기본값 `fs.statSync`)을 모두 제거하고 단일 비동기 `statMediaFile()`(`fs.promises.stat` 기반, 테스트 stub 호환을 위해 `promisify(fs.stat)` 폴백 유지)로 파일 존재·크기·`mtimeMs`를 재사용함.
+    - `checkAllowed()`가 반환한 검증 경로(`checked.path`)를 그대로 사용하고, `sub`/`preview`/리사이징 썸네일 읽기도 `readFileAsync()`를 통해 일관된 오류 분류를 적용함.
+  - **`lib/media-files.ts`**:
+    - `inspectSubtitleFiles()` / `readSubtitleDirEntries()`에 `inspectFileSystem()` 타임아웃 보호를 적용하고, 성공(`kind === "ok"`) 결과만 15초 `subtitleDirCache`에 저장하도록 개선함.
+  - **`lib/media-transcode.ts`**:
+    - `hasLowQualityAsync()`에 `probeFileSystem()` + 인플라이트 중복 제거(`lowQualityPending`) + 15초 TTL 캐시(`lowQualityCache`, 최대 256개, Windows 대소문자 정규화)를 추가하고, `requestLowQuality()` 완료·삭제 시 해당 캐시를 즉시 갱신·정리함.
+
+---
+
+### 3) 재생 대기열 전체 조회 제거
+- **대상**: `lib/play-queue.ts`
+- **수정 내용**:
+  - 일반 보관함 경로를 2단계 조회로 분할함:
+    1. **1단계 (`queryIds`)**: `libraryWhere(f, user)` + `libraryOrderBy(f.sort)`로 정렬된 `{ id: true }` 목록만 조회해 현재 영상 위치(`index`)와 전체 건수(`total`) 파악. (필터 밖 영상인 경우 기존 `EMPTY_FILTER` 폴백 유지)
+    2. **2단계 (`detailRows`)**: `sliceQueueWindow(idRows, center)`로 추린 최대 81개 창과 `prevId`/`nextId`를 합친 `neededIds`에 대해서만 `{ ...activeWhere, id: { in: neededIds } }`로 `QUEUE_ROW_SELECT` 조회 후 원래 순서대로 매핑.
+  - 재생목록 경로(`PlaylistPanel` 전체 목록 전달)와 `prevMedia`, `nextMedia`, `hasPrevBeyond`, `hasNextBeyond`, `listQuery`, `back` 계약은 기존과 동일하게 유지함.
+
+---
+
+### 4) 모바일 썸네일 우선 로딩·반응형 리사이징 및 대표 이미지 갱신 보장
+- **대상**: `components/HomeHero.tsx`, `components/ContinueWatching.tsx`, `components/MediaCard.tsx`, `components/MediaGrid.tsx`, `app/play/[id]/page.tsx`, `components/ResponsiveThumbnail.tsx`, `lib/resize-thumbnail.ts`, `lib/thumbnail-width.ts`, `app/api/quality-cover/route.ts`, `lib/use-quality-cover.ts`, `lib/generate-media-cover.ts`, `next.config.ts`
+- **수정 내용**:
+  - `components/HomeHero.tsx`: 히어로 대표 이미지에 `fetchPriority="high"`, 반응형 `sizes="(max-width: 768px) 100vw, 560px"` 적용.
+  - `components/MediaCard.tsx`, `components/MediaGrid.tsx`: `MediaCard`에 `priority?: boolean` prop을 추가하고, `MediaGrid` 첫 카드(`index === 0`)에만 `priority`를 전달해 `fetchPriority="high"`를 상단 핵심 카드에 집중(`eager < 4` 유지).
+  - `components/ContinueWatching.tsx`, `app/play/[id]/page.tsx` (`UpNextCard`): `sizes` 및 `decoding="async"` 적용.
+  - **모바일·화면별 실제 리사이징 썸네일 도입 (`ResponsiveThumbnail`)**: `<Image unoptimized>`에서 적용되지 않던 반응형 크기 선택을 위해 허용 폭(`THUMBNAIL_WIDTHS`: 96~1280) 기반 `srcSet`/`<picture>` 및 서버 측 `sharp` WebP 리사이징(`lib/resize-thumbnail.ts`, `app/api/stream/route.ts`, `app/api/quality-cover/route.ts`)을 도입함. Windows standalone 빌드에서 `sharp`/`libvips` DLL이 포함되도록 `next.config.ts`의 `outputFileTracingIncludes`도 보강함.
+  - **대표 이미지 신선도 유지 (`lib/generate-media-cover.ts`)**: 초기 30초 `stat` TTL 캐시는 같은 경로·같은 크기 파일 교체 시 구 이미지가 남을 수 있어 제거하고, 진행 중인 동일 경로 `stat` 요청 공유(`sourceChecks`) + `probeFileSystem()` 타임아웃 보호만 유지해 순차 요청마다 최신 파일을 확인하도록 함.
+
+---
+
+### 5) 다운로드 현황 폴링 및 NAS 백그라운드 백업 확인 경량화
+- **대상**: `app/api/downloads/route.ts`, `lib/use-downloads.ts`, `components/Nav.tsx`, `components/WorkCenter.tsx`, `lib/media-backup-coverage.ts`
+- **수정 내용**:
+  - `GET /api/downloads?summary=1`: 완료 작업 50건 조회와 NAS 저장소 프로브를 건너뛰고 `{ active, paused, storageProblem, summary: true }`만 반환하며, `&storage=1`일 때만 저장소 상태를 포함함.
+  - `lib/use-downloads.ts`: `summary`/`full` 모드 분리 및 유휴 백오프(**15초 → 30초 → 60초**) 적용, 활성 작업 감지·`refreshDownloads()`·탭 복귀 시 0단계 초기화.
+  - `lib/media-backup-coverage.ts`: `verifyBackupCopy()`에 동시 `fs.lstat` 합치기(`pendingBackupChecks`)와 `probeFileSystem()`을 적용해 실시간 삭제/손상 감지는 유지함.
+
+---
+
+### 6) 대량 등록·편집 후 첫 검색의 색인 비용 분산
+- **대상**: `lib/library-search.ts`, `lib/local-import.ts`, `app/api/media/bulk/route.ts`, `lib/media-db.ts`, `instrumentation.ts`
+- **수정 내용**:
+  - `lib/library-search.ts`: `processDirtyBatch()`와 `runSerializedBatch()`로 색인 배치를 분리·직렬화해 백그라운드 워밍업과 즉시 검색 간 SQLite 쓰기 잠금 경쟁을 차단함.
+  - `scheduleLibrarySearchWarmup({ batchSize = 40, delayMs = 120, yieldMs = 40 })` 및 `stopLibrarySearchWarmup()` 추가(`.unref()` 타이머 사용). 사용자가 즉시 검색(`refreshLibrarySearch()`)을 실행하면 진행 중인 배치를 기다린 뒤 남은 변경분을 모두 처리함.
+  - `lib/local-import.ts`, `app/api/media/bulk/route.ts`, `lib/media-db.ts`, `instrumentation.ts`에 워밍업 호출을 연결함.
+
+---
+
+### 7) 홈 초기 JavaScript·CSS 경량화 (상단 도구 패널 코드 분할)
+- **대상**: `components/CommandPalette.tsx` + `CommandPaletteDialog.tsx`, `components/WorkCenter.tsx` + `WorkCenterDialog.tsx`, `components/ThemeQuickSwitch.tsx` + `ThemeQuickSwitchPopover.tsx`
+- **수정 내용**:
+  - 초기 번들에는 각 트리거 버튼·전역 단축키(`Ctrl/Cmd+K`, `/`)·`summary` 배지만 남기고, 모달/팝오버 본문(`PAGES`, `InstantQueuePanel`, `ThemeQuickSwitchPopover` 등)은 `next/dynamic(..., { ssr: false })`로 분리해 열릴 때만 로드함.
+
+---
+
+## 2. 후속 코드 검토 및 안정화 보완 내역
+
+1. **① 저장 경로 순환 참조 제거 (`lib/filesystem-probe.ts`, `lib/media-files.ts`, `lib/media-storage.ts`)**
+   - `media-files.ts`가 `media-storage.ts`를 import하면서 `media-files → media-storage → prisma → media-files` 순환 참조가 발생해 일부 테스트/초기화 경로에서 `PUBLIC_MEDIA_DIR`이 기본 경로(`D:\MediaArchiveData\media`)로 고정되던 문제를 해결함. `PROBE_TIMEOUT_MS`, `withTimeout`, `probeFileSystem`, `inspectFileSystem`, `checkMissingShare`를 Prisma 비의존 독립 모듈 `lib/filesystem-probe.ts`로 분리함.
+2. **② NAS 일시 장애(503)와 실제 파일 없음(404) 구분 (`lib/allowed-paths.ts`, `lib/media-files.ts`, `app/api/stream/route.ts`)**
+   - `inspectFileSystem()`으로 `ENOENT`/`ENOTDIR`와 일시 오류·타임아웃(`unavailable`, `temporary: true`)을 분리하고, `checkMissingShare()`로 Windows SMB가 끊김을 `ENOENT`로 보고하는 경우까지 `503 Service Unavailable (Cache-Control: no-store)`로 반환하도록 보완함. 권한 오류·외부 링크 탈출·실제 누락은 계속 `404`를 반환함.
+3. **③ 요약 요청 중 상세 조회 누락 방지 (`lib/use-downloads.ts`)**
+   - `inflightFull`, `upgradeToFull` 플래그와 `fullState`(`loaded: false` 유지)를 분리해 `?summary=1` 요청이 진행 중인 상태에서 작업 센터를 열거나 `refreshDownloads()`를 호출해도 요약 응답 직후 자동으로 전체 `/api/downloads` 조회가 이어지도록 수정함.
+4. **④ 유휴 시 NAS 저장소 경고 고착 해소 (`app/api/downloads/route.ts`, `lib/use-downloads.ts`)**
+   - `useDownloads` 요약 폴링 시 최초 1회 이후 주기적으로(`SUMMARY_STORAGE_POLL_MS = 30_000`) `?summary=1&storage=1`을 요청하고 `downloads/route.ts`에서 저장소 상태만 선택적으로 반환해 유휴 상태에서도 NAS 연결 복구 여부가 갱신되도록 함.
+5. **⑤ 대표 이미지 동일 경로·크기 교체 대응 (`lib/generate-media-cover.ts`, `tests/quality-cover.test.cjs`)**
+   - 30초 `stat` TTL 캐시를 제거해 파일 교체 시 구 이미지가 남지 않게 수정하고 회귀 테스트를 보강함.
+6. **⑥ 모바일 반응형 WebP 썸네일 및 테스트 보강 (`tests/portable.test.cjs`, `tests/subtitle-review.test.cjs`)**
+   - `ResponsiveThumbnail` + `resize-thumbnail.ts` + `sharp` Windows standalone 추적을 추가하고, `portable.test.cjs`(sharp/WebP 번들 검증) 및 `subtitle-review.test.cjs`(fetch mock 정리)도 함께 안정화함.
+
+---
+
+## 3. 변경·신규 파일 전체 목록
+
+### 수정 파일 (30개)
+| 파일 | 주요 변경 |
+|---|---|
+| `app/api/downloads/route.ts` | `?summary=1` 및 `&storage=1` 선택적 저장소 상태 조회 |
+| `app/api/media/bulk/route.ts` | 일괄 태그/인물 변경 후 `scheduleLibrarySearchWarmup()` 호출 |
+| `app/api/quality-cover/route.ts` | `width` 기반 WebP 리사이징 및 ETag 조건부 응답 |
+| `app/api/stream/route.ts` | 좁은 `select`, 비동기 `stat`/읽기, NAS 503 분리, 썸네일 리사이징 |
+| `app/play/[id]/page.tsx` | `UpNextCard` `sizes="160px"`, `decoding="async"` |
+| `components/CommandPalette.tsx` | 버튼·단축키 경량 래퍼 + `CommandPaletteDialog` 동적 로드 |
+| `components/ContinueWatching.tsx` | `ResponsiveThumbnail` 적용 |
+| `components/HomeHero.tsx` | `ResponsiveThumbnail`, `fetchPriority="high"`, `sizes` 적용 |
+| `components/MediaCard.tsx` | `ResponsiveThumbnail`(`densityVariants`), `priority` prop 적용 |
+| `components/MediaGrid.tsx` | 첫 번째 카드(`index === 0`)에만 `priority` 전달 |
+| `components/Nav.tsx` | 상단 배지용 `useDownloads(..., "summary")` 적용 |
+| `components/ThemeQuickSwitch.tsx` | 트리거 경량 래퍼 + `ThemeQuickSwitchPopover` 동적 로드 |
+| `components/WorkCenter.tsx` | `summary` 배지 경량 래퍼 + `WorkCenterDialog` 동적 로드 |
+| `instrumentation.ts` | 서버 시작 2초 후 미처리 색인 워밍업 예약 |
+| `lib/allowed-paths.ts` | 후보 루트 우선 확인, `temporary: true`·SMB 끊김 구분 |
+| `lib/generate-media-cover.ts` | 진행 중 `stat` 공유 + 타임아웃 제한 (순차 재검증 보장) |
+| `lib/library-search.ts` | 소량 배치 백그라운드 워밍업 + `activeBatch` 직렬화 |
+| `lib/local-import.ts` | 로컬 가져오기 후 `scheduleLibrarySearchWarmup()` 호출 |
+| `lib/media-backup-coverage.ts` | `verifyBackupCopy()` 동시 `fs.lstat` 합치기 |
+| `lib/media-db.ts` | `createMediaWithRelations()` 후 `scheduleLibrarySearchWarmup()` 호출 |
+| `lib/media-files.ts` | `filesystem-probe.ts` 분리 적용, `inspectSubtitleFiles()` 추가 |
+| `lib/media-storage.ts` | `probeFileSystem` re-export (`lib/filesystem-probe.ts`) |
+| `lib/media-transcode.ts` | `hasLowQualityAsync` 15초 캐시·타임아웃 보호·완료 후 갱신 |
+| `lib/play-queue.ts` | 일반 보관함 대기열 ID 조회 후 창(최대 81개)만 상세 조회 |
+| `lib/use-downloads.ts` | `summary`/`full` 상태 분리, 업그레이드 큐잉, 유휴 백오프, 주기적 저장소 확인 |
+| `lib/use-quality-cover.ts` | `densityVariants` 배율 variant에 맞춘 화질 개선 판단 |
+| `next.config.ts` | Windows `@img/sharp-win32-x64/lib/**/*` standalone 트레이싱 추가 |
+| `tests/portable.test.cjs` | standalone 패키지 내 Windows `sharp`/libvips 동작 검증 추가 |
+| `tests/quality-cover.test.cjs` | 동일 경로·크기 교체 재검증 및 타임아웃 중복 억제 테스트 추가 |
+| `tests/subtitle-review.test.cjs` | `GEMINI_API_KEY`·`global.fetch` mock 테스트 격리 보강 |
+
+### 신규 파일 (15개)
+| 파일 | 역할 |
+|---|---|
+| `lib/filesystem-probe.ts` | Prisma 비의존 파일시스템 타임아웃·SMB/일시 장애 판별 유틸 |
+| `lib/resize-thumbnail.ts` | `sharp` 기반 WebP 썸네일 리사이징 유틸 |
+| `lib/thumbnail-width.ts` | 허용 썸네일 폭/DPR 파싱 및 URL 생성 헬퍼 |
+| `components/ResponsiveThumbnail.tsx` | 동일 출처 반응형 `srcSet`/`<picture>` 썸네일 컴포넌트 |
+| `components/CommandPaletteDialog.tsx` | 빠른 검색 다이얼로그 지연 로드 컴포넌트 |
+| `components/WorkCenterDialog.tsx` | 작업 센터 다이얼로그 지연 로드 컴포넌트 |
+| `components/ThemeQuickSwitchPopover.tsx` | 테마·컬러·효과음 팝오버 지연 로드 컴포넌트 |
+| `docs/performance-handoff.md` | 성능 개선 인수인계 기준 문서 |
+| `tests/performance-optimizations.test.cjs` | 경로 격리, 스트리밍, 대기열 2단계, 커버 재검사, 다운로드 백오프 검증 |
+| `tests/library-search-warmup.test.cjs` | 소량 분할 색인, 초성/별칭, 동시 검색 경합, 트리거, 재시작 재개 검증 |
+| `tests/nav-code-split.test.cjs` | 3개 상단 도구 초기 미마운트·단축키/클릭 동적 열림 검증 |
+| `tests/downloads-polling.test.cjs` | 요약 중 상세 승격, HTTP 오류 복구, 유휴 저장소 경고 복구, 요약 API 경량화 검증 |
+| `tests/responsive-thumbnail.test.cjs` | 반응형 마크업, 화질 판단, 스트리밍 리사이징, 304 조건부 응답 검증 |
+| `tests/stream-storage-outage.test.cjs` | `realpath`/`stat`/`readFile` 타임아웃 및 SMB 끊김 503 vs 누락·권한 오류 404 검증 |
+| `REVISION_HISTORY.MD` | 본 수정 내역 문서 |
+
+---
+
+## 4. 검증 결과 및 참고 사항
+
+### 확인 완료된 검증
+- **후속 안정화·핵심 회귀 테스트 (10개 파일 · 49/49 통과)**:
+  - `tests/downloads-polling.test.cjs`, `tests/responsive-thumbnail.test.cjs`, `tests/stream-storage-outage.test.cjs`
+  - `tests/performance-optimizations.test.cjs`, `tests/library-search-warmup.test.cjs`, `tests/nav-code-split.test.cjs`
+  - `tests/quality-cover.test.cjs`, `tests/home-api-stagger.test.cjs`, `tests/media-storage.test.cjs`, `tests/stream.test.cjs`
+- **패키지·저장 경로 테스트 (2개 파일 · 3/3 통과)**:
+  - `tests/local-library.test.cjs`, `tests/local-package-update.test.cjs`
+- **정적 검증**:
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: 통과 (오류 0)
+  - `npm run lint`: 통과 (오류 0건, 기존 `.cjs` 파일 경고 10건만 유지)
+  - `npm run build` / `git diff --check`: 커밋 직전 최종 검증 실행
+
+### 미실측·참고 사항
+- **리사이징 썸네일 캐시 정책**: `app/api/stream/route.ts`에서 `width` 파라미터가 포함된 썸네일은 현재 `Cache-Control: private, no-cache`로 응답하므로 브라우저 재방문 시 `304` 재검증 요청이 발생함(추후 필요 시 짧은 `max-age` 또는 서버 측 리사이즈 캐시 검토 가능).
+- **실환경 미측정**: 실제 NAS 네트워크 지연 및 휴대폰 실기기 통신망에서의 FCP·LCP·전송 바이트 비교 실측은 아직 수행하지 않음.
+- **기존 패키징 테스트 참고**: 앞선 검토 리포트 기준, 11월 10일 생성된 구 배포 패키지 대상 테스트 1건은 이번 변경과 무관한 기존 패키지 문구 차이로 보고됨.

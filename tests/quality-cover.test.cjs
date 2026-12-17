@@ -1,12 +1,14 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const ts = require("typescript");
 const sharp = require("sharp");
 const bin = require("ffmpeg-static");
 const { execFileSync } = require("node:child_process");
+const { modules } = require("./helpers.cjs");
 const load = new Function("exports", "require", ts.transpileModule(fs.readFileSync(path.join(__dirname,"../lib/quality-cover.ts"),"utf8"),
   { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText);
 const api = {};
@@ -105,6 +107,116 @@ test("hidden covers use memory only and hidden downloads skip prewarming", async
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("normal requests detect a same-path, same-size source replacement and revalidate browser covers", async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "quality-cover-replacement-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "source.mp4");
+  const replacement = path.join(directory, "replacement.mp4");
+  const timestamp = new Date("2025-01-01T00:00:00Z");
+  fs.writeFileSync(file, "original");
+  fs.utimesSync(file, timestamp, timestamp);
+  const before = fs.statSync(file, { bigint: true });
+  const cacheKeys = [];
+  let extracts = 0;
+  let visible = true;
+  let isHidden = false;
+  const { GET } = modules({
+    "@/lib/background-work": { observeWork: (_id, _label, fn) => fn() },
+    "@/lib/media-files": { resolveMediaPath: p => p },
+    "@/lib/media-storage": { isNetworkPath: () => false, probeFileSystem: work => work },
+    "@/lib/downloader": { findFfmpeg: () => "ffmpeg" },
+    "@/lib/quality-cover": {
+      cachedCover(key, generate, retry, disk) {
+        cacheKeys.push(key);
+        assert.equal(Boolean(disk), !isHidden);
+        return api.cachedCover(key, generate, retry, disk ? path.join(directory, "cache") : undefined);
+      },
+      async extractCover(_bin, source) {
+        extracts++;
+        return fsp.readFile(source);
+      },
+    },
+    "@/lib/api-auth": { getSessionUser: async () => null },
+    "@/lib/prisma": {
+      prisma: { media: { findFirst: async () => visible && { filePath: file, fileSize: 8, durationSec: 10, isHidden } } },
+    },
+    "@/lib/media-visibility": { visibleMediaWhere: () => ({}) },
+  })("app/api/quality-cover/route.ts");
+  const request = etag => GET(new Request("http://local/api/quality-cover?id=replace&v=2", {
+    headers: etag ? { "If-None-Match": etag } : {},
+  }));
+
+  const first = await request();
+  assert.equal(first.status, 200);
+  assert.equal(await first.text(), "original");
+  assert.equal(first.headers.get("cache-control"), "private, no-cache");
+  assert.equal(first.headers.get("vary"), "Cookie");
+  const oldEtag = first.headers.get("etag");
+  assert.ok(oldEtag);
+  const unchanged = await request(`"other", W/${oldEtag}`);
+  assert.equal(unchanged.status, 304);
+  assert.equal(unchanged.headers.get("etag"), oldEtag);
+  assert.equal(unchanged.headers.get("cache-control"), "private, no-cache");
+  assert.equal(await unchanged.text(), "");
+  assert.equal(extracts, 1);
+
+  fs.writeFileSync(replacement, "replaced");
+  fs.utimesSync(replacement, timestamp, timestamp);
+  fs.renameSync(replacement, file);
+  const after = fs.statSync(file, { bigint: true });
+  assert.equal(after.size, before.size);
+  assert.equal(after.mtimeNs, before.mtimeNs);
+
+  const changed = await request(oldEtag);
+  assert.equal(changed.status, 200);
+  assert.equal(await changed.text(), "replaced");
+  const newEtag = changed.headers.get("etag");
+  assert.ok(newEtag);
+  assert.notEqual(newEtag, oldEtag);
+  assert.equal(extracts, 2);
+  assert.equal(cacheKeys[0], cacheKeys[1]);
+  assert.notEqual(cacheKeys[1], cacheKeys[2]);
+  assert.equal(fs.readdirSync(path.join(directory, "cache")).length, 2);
+  assert.equal((await request(newEtag)).status, 304);
+  assert.equal(extracts, 2);
+
+  isHidden = true;
+  const hidden = await request(newEtag);
+  assert.equal(hidden.status, 200);
+  assert.equal(hidden.headers.get("cache-control"), "private, no-store");
+  assert.equal(hidden.headers.get("etag"), null);
+  assert.equal(await hidden.text(), "replaced");
+  assert.equal(fs.readdirSync(path.join(directory, "cache")).length, 2);
+  visible = false;
+  const missing = await request("*");
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get("cache-control"), "private, no-store");
+});
+
+test("timed-out source checks remain deduplicated and count toward the concurrency limit", async () => {
+  const finish = [];
+  const { generateMediaCover } = modules({
+    "@/lib/background-work": {},
+    "node:fs/promises": { stat: () => new Promise(resolve => finish.push(resolve)) },
+    "@/lib/media-files": { resolveMediaPath: p => p },
+    "@/lib/media-storage": { isNetworkPath: () => false, probeFileSystem: () => Promise.resolve(null) },
+    "@/lib/downloader": {},
+    "@/lib/quality-cover": { cachedCover: () => assert.fail("stat timed out") },
+  })("lib/generate-media-cover.ts");
+  const media = index => ({ id: `cover-${index}`, filePath: path.join(os.tmpdir(), `source-${index}.mp4`), durationSec: null, fileSize: null, isHidden: false });
+  await Promise.all(Array.from({ length: 21 }, (_, i) => generateMediaCover(media(i))));
+  assert.equal(finish.length, 20);
+  await generateMediaCover(media(0));
+  await generateMediaCover(media(20));
+  assert.equal(finish.length, 20);
+
+  finish[0]({ isFile: () => false });
+  await new Promise(resolve => setImmediate(resolve));
+  await generateMediaCover(media(20));
+  assert.equal(finish.length, 21);
+  for (const resolve of finish) resolve({ isFile: () => false });
 });
 
 test("generated covers skip a black opening and preserve portrait proportions", { skip: !bin || !fs.existsSync(bin) }, async () => {

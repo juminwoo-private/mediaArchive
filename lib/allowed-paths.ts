@@ -5,6 +5,8 @@ import { PUBLIC_MEDIA_DIR, resolveMediaPath, SUBTITLE_FILE } from "@/lib/media-f
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import type { SessionUser } from "@/lib/api-auth";
 import { probeFileSystem } from "@/lib/media-storage";
+import { checkMissingShare, inspectFileSystem, type FileSystemResult } from "@/lib/filesystem-probe";
+import { networkShareRoot } from "@/lib/media-file-state";
 
 const within = (root: string, value: string) => {
   const rel = path.relative(root, value);
@@ -20,32 +22,32 @@ async function configuredMediaRoots() {
 const ROOT_REALPATH_TTL_MS = 15_000;
 const ROOT_CACHE_MAX_ENTRIES = 64;
 const rootRealpathCache = new Map<string, { value: string; at: number }>();
-const rootRealpathPending = new Map<string, Promise<string | null>>();
+const rootRealpathPending = new Map<string, Promise<FileSystemResult<string>>>();
 
 export function invalidateAllowedMediaRootsCache() {
   rootRealpathCache.clear();
 }
 
-async function resolveRoot(root: string): Promise<string | null> {
+async function resolveRoot(root: string): Promise<FileSystemResult<string>> {
   const key = process.platform === "win32" ? path.resolve(root).toLowerCase() : path.resolve(root);
   const cached = rootRealpathCache.get(key);
-  if (cached && Date.now() - cached.at < ROOT_REALPATH_TTL_MS) return cached.value;
+  if (cached && Date.now() - cached.at < ROOT_REALPATH_TTL_MS) return { kind: "ok", value: cached.value };
 
   const pending = rootRealpathPending.get(key);
   if (pending) return pending;
 
-  const work = probeFileSystem(fs.promises.realpath(root).catch(() => null))
-    .then(value => {
-      if (value !== null) {
+  const work = inspectFileSystem(fs.promises.realpath(root), root, probeFileSystem)
+    .then(result => {
+      if (result.kind === "ok") {
         rootRealpathCache.delete(key);
-        rootRealpathCache.set(key, { value, at: Date.now() });
+        rootRealpathCache.set(key, { value: result.value, at: Date.now() });
         while (rootRealpathCache.size > ROOT_CACHE_MAX_ENTRIES) {
           const oldest = rootRealpathCache.keys().next().value;
           if (oldest === undefined) break;
           rootRealpathCache.delete(oldest);
         }
       }
-      return value;
+      return result;
     })
     .finally(() => {
       rootRealpathPending.delete(key);
@@ -55,12 +57,13 @@ async function resolveRoot(root: string): Promise<string | null> {
 }
 
 async function resolveRoots(configured: string[]) {
-  const resolved = await Promise.all(configured.map(resolveRoot));
-  return [...new Set(resolved.filter((root): root is string => root !== null))];
+  const results = await Promise.all(configured.map(resolveRoot));
+  const roots = [...new Set(results.flatMap(result => result.kind === "ok" ? [result.value] : []))];
+  return { roots, temporary: results.some(result => result.kind === "unavailable") };
 }
 
 export async function allowedMediaRoots() {
-  return resolveRoots(await configuredMediaRoots());
+  return (await resolveRoots(await configuredMediaRoots())).roots;
 }
 
 /** 파일을 읽기 전에 설정한 폴더 경계와 심볼릭 링크가 해석된 경계를 모두 확인한다. */
@@ -72,19 +75,69 @@ export async function existingMediaPathResolver() {
   };
 }
 
-type AllowedPathResult = { kind: "available"; path: string } | { kind: "missing" | "unavailable" };
+type AllowedPathResult =
+  | { kind: "available"; path: string }
+  | { kind: "missing" }
+  | { kind: "unavailable"; temporary?: true };
+
+async function pathFailure(result: Exclude<FileSystemResult<string>, { kind: "ok" }>, target: string): Promise<AllowedPathResult> {
+  if (result.kind === "missing") {
+    // Windows SMB can report an unreachable share as ENOENT. Check its root only
+    // after the target's lexical or canonical boundary has been accepted.
+    const share = /^[\\/]{2}[^\\/]/.test(target) ? networkShareRoot(target) : null;
+    const checked = await checkMissingShare(result, share, fs.promises.stat, probeFileSystem);
+    if (checked.kind === "missing") return { kind: "missing" };
+    if (checked.kind === "unavailable") return { kind: "unavailable", temporary: true };
+    return { kind: "unavailable" };
+  }
+  if (result.kind === "unavailable") return { kind: "unavailable", temporary: true };
+  return { kind: "unavailable" };
+}
 
 export async function inspectAllowedMediaPath() {
   const configured = await configuredMediaRoots();
-  const roots = await resolveRoots(configured);
-  const allowed = [...configured, ...roots];
+  let allResolvedRootsPromise: ReturnType<typeof resolveRoots> | null = null;
+  const getAllResolvedRoots = () => (allResolvedRootsPromise ??= resolveRoots(configured));
+
   return async (value: string): Promise<AllowedPathResult> => {
     const full = resolveMediaPath(value);
-    if (!path.isAbsolute(full) || !allowed.some(root => within(root, full))) return { kind: "unavailable" };
-    const resolved = await probeFileSystem(fs.promises.realpath(full).then(path => ({ path }), (error: NodeJS.ErrnoException) => ({ reason: error.code })));
-    if (resolved && "path" in resolved && roots.some(root => within(root, resolved.path))) return { kind: "available", path: resolved.path };
-    return resolved && "reason" in resolved && (resolved.reason === "ENOENT" || resolved.reason === "ENOTDIR")
-      ? { kind: "missing" } : { kind: "unavailable" };
+    if (!path.isAbsolute(full)) return { kind: "unavailable" };
+
+    const candidateRoots = configured.filter(root => within(root, full));
+    const otherRoots = configured.filter(root => !within(root, full));
+    const resolveTarget = () => inspectFileSystem(fs.promises.realpath(full), full, probeFileSystem);
+
+    if (candidateRoots.length > 0) {
+      const [resolved, candidates] = await Promise.all([resolveTarget(), resolveRoots(candidateRoots)]);
+      if (resolved.kind === "ok") {
+        if (candidates.roots.some(root => within(root, resolved.value))) {
+          return { kind: "available", path: resolved.value };
+        }
+        if (otherRoots.length > 0) {
+          const others = await resolveRoots(otherRoots);
+          if (others.roots.some(root => within(root, resolved.value))) {
+            return { kind: "available", path: resolved.value };
+          }
+        }
+        // A resolved target outside known boundaries must stay unavailable even if an unrelated NAS fails.
+        if (candidates.roots.length === 0 && candidates.temporary) return { kind: "unavailable", temporary: true };
+        return { kind: "unavailable" };
+      }
+      if (resolved.kind === "missing" && candidates.roots.length === 0 && candidates.temporary) {
+        return { kind: "unavailable", temporary: true };
+      }
+      return pathFailure(resolved, full);
+    }
+
+    // 입력 경로가 설정된 별칭(예: 드라이브 문자/심볼릭 링크) 하위에 있을 때만 전체 루트를 해석한다.
+    const { roots } = await getAllResolvedRoots();
+    if (!roots.some(root => within(root, full))) return { kind: "unavailable" };
+    const resolved = await resolveTarget();
+    if (resolved.kind === "ok") {
+      return roots.some(root => within(root, resolved.value))
+        ? { kind: "available", path: resolved.value } : { kind: "unavailable" };
+    }
+    return pathFailure(resolved, full);
   };
 }
 export function canonicalMediaPath(value: string, allowMissing = false): string {

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
+import ResponsiveThumbnail from "@/components/ResponsiveThumbnail";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Icon from "@/components/Icon";
 import FavoriteButton from "@/components/FavoriteButton";
@@ -425,7 +425,7 @@ export default function HomeHero({ media: original, reason, period, stages = [],
           <span className="home-hero-favorite-stamp" aria-hidden="true"><Icon name="heart" size={17} fill="currentColor" /></span>
           <span className="home-hero-media" style={{ aspectRatio: sleeveRatio }}>
             {duration && sceneStart === null && <span className="home-mobile-duration">{duration}</span>}
-            {thumb && <Image key={`photo-${media.id}`} src={thumb} alt="" fill unoptimized priority className="home-hero-img"
+            {thumb && <ResponsiveThumbnail key={`photo-${media.id}`} src={thumb} alt="" priority fetchPriority="high" sizes="(max-width: 768px) 100vw, 560px" className="home-hero-img"
               onLoad={event => {
                 if (stageChanged) event.currentTarget.dataset.stageTransition = "true";
                 const hue = frameHue(event.currentTarget);
@@ -475,7 +475,7 @@ export default function HomeHero({ media: original, reason, period, stages = [],
                       title={choice.title} aria-pressed={index === stageIndex} onClick={() => switchStage(index)}>
                       <span className="home-hero-stage-cover">
                         {choice.thumb
-                          ? <Image src={choice.thumb} alt="" fill unoptimized sizes="48px" />
+                          ? <ResponsiveThumbnail src={choice.thumb} alt="" sizes="48px" />
                           : <Icon name="film" size={23} />}
                         {index === stageIndex && <span className="home-hero-stage-check"><Icon name="check" size={15} /></span>}
                         {choice.start !== null && <span className="home-hero-stage-time">{formatDuration(choice.start)}</span>}

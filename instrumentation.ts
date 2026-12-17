@@ -21,5 +21,7 @@ export async function register() {
     startPersonCollection();
     const { kickQueue } = await import("@/lib/download-queue");
     kickQueue();
+    const { scheduleLibrarySearchWarmup } = await import("@/lib/library-search");
+    scheduleLibrarySearchWarmup({ delayMs: 2000 });
   }
 }

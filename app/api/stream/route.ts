@@ -2,17 +2,45 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import fs from "fs";
 import path from "path";
+import { promisify } from "util";
 import { fileResponseStream } from "@/lib/file-response-stream";
 import { readImportedSubtitle } from "@/lib/imported-subtitles";
-import { findSubtitleFilesAsync, lowQualityPath, previewImagePath, resolveMediaPath } from "@/lib/media-files";
+import { inspectSubtitleFiles, lowQualityPath, previewImagePath, resolveMediaPath, SUBTITLE_FILE } from "@/lib/media-files";
 import { getSessionUser } from "@/lib/api-auth";
 import { trashMediaWhere, visibleMediaWhere } from "@/lib/media-visibility";
-import { isFolderReachable, isNetworkPath, STORAGE_OFFLINE_HINT, STORAGE_OFFLINE_MESSAGE } from "@/lib/media-storage";
+import { STORAGE_OFFLINE_HINT, STORAGE_OFFLINE_MESSAGE } from "@/lib/media-storage";
+import { checkMissingShare, inspectFileSystem, type FileSystemResult } from "@/lib/filesystem-probe";
 import { networkShareRoot } from "@/lib/media-file-state";
 import { inspectAllowedMediaPath } from "@/lib/allowed-paths";
 import { validateExternalMediaUrl } from "@/lib/url-safety";
+import { thumbnailDensity, thumbnailWidth } from "@/lib/thumbnail-width";
+import { MAX_THUMBNAIL_INPUT_BYTES, resizeThumbnail } from "@/lib/resize-thumbnail";
 
 export const dynamic = "force-dynamic";
+
+const statAsync = fs.promises?.stat ?? promisify(fs.stat);
+async function checkMediaShare<T>(result: FileSystemResult<T>, target: string): Promise<FileSystemResult<T>> {
+  const share = result.kind === "missing" ? networkShareRoot(target) : null;
+  return checkMissingShare(result, share, statAsync);
+}
+
+const readFileAsync = async (target: string): Promise<FileSystemResult<BodyInit>> => {
+  const reader = fs.promises?.readFile ?? promisify(fs.readFile);
+  const result = await inspectFileSystem(reader(target).then(data => data as unknown as BodyInit), target);
+  return checkMediaShare(result, target);
+};
+
+async function statMediaFile(target: string): Promise<FileSystemResult<fs.Stats>> {
+  const result = await checkMediaShare(await inspectFileSystem(statAsync(target), target), target);
+  return result.kind === "ok" && !result.value.isFile() ? { kind: "missing" } : result;
+}
+
+function unavailableMediaResponse(temporary: boolean, notFoundMessage: string) {
+  if (temporary) {
+    return new NextResponse(`${STORAGE_OFFLINE_MESSAGE} ${STORAGE_OFFLINE_HINT}`, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
+  return new NextResponse(notFoundMessage, { status: 404 });
+}
 
 const CONTENT_TYPES: Record<string, string> = {
   ".mp4": "video/mp4",
@@ -100,14 +128,12 @@ export async function GET(req: Request) {
     const user = await getSessionUser();
     if (trashThumb && !user) return new NextResponse("Not found", { status: 404 });
     const visibility = trashThumb && user ? trashMediaWhere(user) : visibleMediaWhere(user);
-    const media = await prisma.media.findFirst({ where: { id, AND: visibility } });
+    const media = await prisma.media.findFirst({
+      where: { id, AND: visibility },
+      select: { id: true, title: true, filePath: true, thumbnailPath: true, isHidden: true },
+    });
     if (!media) return new NextResponse("Not found", { status: 404 });
-    // NAS 공유 폴더가 끊기면 아래의 동기 파일 확인이 서버 전체를 오래 멈추므로 먼저 짧게 확인한다
     const storedPath = isThumbnail ? media.thumbnailPath : media.filePath;
-    const fullStoredPath = storedPath && resolveMediaPath(storedPath);
-    if (fullStoredPath && isNetworkPath(fullStoredPath) && !await isFolderReachable(networkShareRoot(fullStoredPath) ?? path.dirname(fullStoredPath))) {
-      return new NextResponse(`${STORAGE_OFFLINE_MESSAGE} ${STORAGE_OFFLINE_HINT}`, { status: 503, headers: { "Cache-Control": "no-store" } });
-    }
     const isHidden = Boolean(media.isHidden);
     const hasVersion = searchParams.has("v");
     const ifNoneMatch = req.headers.get("if-none-match");
@@ -136,13 +162,31 @@ export async function GET(req: Request) {
       const lang = searchParams.get("lang");
       const imported = /^und-import([1-9]\d*)$/.exec(lang ?? "");
       const saved = imported && await readImportedSubtitle(media.id, Number(imported[1]));
-      const subtitle = saved ? null : (await findSubtitleFilesAsync(media.filePath)).find(s => s.lang === lang);
-      if (!saved && !subtitle) return new NextResponse("Subtitle not found", { status: 404 });
-      if (!saved && subtitle && checkAllowed) {
-        const checked = await checkAllowed(subtitle.fullPath);
-        if (checked.kind !== "available") return new NextResponse("Subtitle not found", { status: 404 });
+      let data: BodyInit;
+      if (saved) {
+        data = saved;
+      } else {
+        if (!lang || !media.filePath || ("." + lang + ".vtt").match(SUBTITLE_FILE)?.index !== 0) {
+          return new NextResponse("Subtitle not found", { status: 404 });
+        }
+        if (checkAllowed) {
+          const directory = await checkAllowed(path.dirname(resolveMediaPath(media.filePath)));
+          if (directory.kind !== "available") return unavailableMediaResponse(directory.kind === "unavailable" && directory.temporary === true, "Subtitle not found");
+        }
+        const subtitles = await checkMediaShare(await inspectSubtitleFiles(media.filePath), resolveMediaPath(media.filePath));
+        if (subtitles.kind !== "ok") return unavailableMediaResponse(subtitles.kind === "unavailable", "Subtitle not found");
+        const subtitle = subtitles.value.find(s => s.lang === lang);
+        if (!subtitle) return new NextResponse("Subtitle not found", { status: 404 });
+        let verifiedSubtitlePath = subtitle.fullPath;
+        if (checkAllowed) {
+          const checked = await checkAllowed(subtitle.fullPath);
+          if (checked.kind !== "available") return unavailableMediaResponse(checked.kind === "unavailable" && checked.temporary === true, "Subtitle not found");
+          verifiedSubtitlePath = checked.path;
+        }
+        const result = await readFileAsync(verifiedSubtitlePath);
+        if (result.kind !== "ok") return unavailableMediaResponse(result.kind === "unavailable", "Subtitle not found");
+        data = result.value;
       }
-      const data = saved || await fs.promises.readFile(subtitle!.fullPath);
       return new NextResponse(data, {
         headers: {
           "Content-Type": "text/vtt; charset=utf-8",
@@ -155,18 +199,23 @@ export async function GET(req: Request) {
     // 탐색 막대 썸네일 미리보기: 영상과 같은 이름의 .preview.jpg (lib/media-preview.ts)
     if (type === "preview") {
       const previewPath = previewImagePath(media.filePath);
-      if (checkAllowed && (await checkAllowed(previewPath)).kind !== "available") {
-        return new NextResponse("Preview not found", { status: 404 });
+      let verifiedPreviewPath = previewPath;
+      if (checkAllowed) {
+        const checked = await checkAllowed(previewPath);
+        if (checked.kind !== "available") return unavailableMediaResponse(checked.kind === "unavailable" && checked.temporary === true, "Preview not found");
+        verifiedPreviewPath = checked.path;
       }
-      if (!fs.existsSync(previewPath)) return new NextResponse("Preview not found", { status: 404 });
-      const stat = await fs.promises.stat(previewPath);
+      const statResult = await statMediaFile(verifiedPreviewPath);
+      if (statResult.kind !== "ok") return unavailableMediaResponse(statResult.kind === "unavailable", "Preview not found");
+      const stat = statResult.value;
       const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;
       const headers = buildAssetCacheHeaders(isHidden, "preview", hasVersion, etag);
       if (!isHidden && ifNoneMatch === etag) {
         return new NextResponse(null, { status: 304, headers });
       }
-      const data = await fs.promises.readFile(previewPath);
-      return new NextResponse(data, {
+      const result = await readFileAsync(verifiedPreviewPath);
+      if (result.kind !== "ok") return unavailableMediaResponse(result.kind === "unavailable", "Preview not found");
+      return new NextResponse(result.value, {
         headers: { "Content-Type": "image/jpeg", ...headers },
       });
     }
@@ -178,34 +227,58 @@ export async function GET(req: Request) {
     // 같은 주소가 중간에 다른 파일을 가리키면 이어 받던 범위(Range)가 어긋나기 때문
     if (isLowQualityVideo) {
       const lowPath = lowQualityPath(targetPath);
-      if (checkAllowed && (await checkAllowed(lowPath)).kind !== "available") {
-        return new NextResponse("Low quality copy not ready", { status: 404 });
+      let verifiedLowPath = lowPath;
+      if (checkAllowed) {
+        const checked = await checkAllowed(lowPath);
+        if (checked.kind !== "available") return unavailableMediaResponse(checked.kind === "unavailable" && checked.temporary === true, "Low quality copy not ready");
+        verifiedLowPath = checked.path;
       }
-      if (!fs.existsSync(lowPath)) return new NextResponse("Low quality copy not ready", { status: 404 });
-      const stat = await fs.promises.stat(lowPath);
+      const statResult = await statMediaFile(verifiedLowPath);
+      if (statResult.kind !== "ok") return unavailableMediaResponse(statResult.kind === "unavailable", "Low quality copy not ready");
+      const stat = statResult.value;
       const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;
-      return streamFile(req, lowPath, "inline", buildAssetCacheHeaders(isHidden, "media", false, etag), stat.size);
+      return streamFile(req, verifiedLowPath, "inline", buildAssetCacheHeaders(isHidden, "media", false, etag), stat.size);
     }
 
     // Resolve full path
-    const fullPath = resolveMediaPath(targetPath);
-    if (checkAllowed && (await checkAllowed(fullPath)).kind !== "available") {
-      return new NextResponse("File not found on disk", { status: 404 });
+    let fullPath = resolveMediaPath(targetPath);
+    if (checkAllowed) {
+      const checked = await checkAllowed(fullPath);
+      if (checked.kind !== "available") return unavailableMediaResponse(checked.kind === "unavailable" && checked.temporary === true, "File not found on disk");
+      fullPath = checked.path;
     }
 
-    if (!fs.existsSync(fullPath)) {
-      return new NextResponse("File not found on disk", { status: 404 });
-    }
+    const statResult = await statMediaFile(fullPath);
+    if (statResult.kind !== "ok") return unavailableMediaResponse(statResult.kind === "unavailable", "File not found on disk");
 
-    const stat = await fs.promises.stat(fullPath);
+    const stat = statResult.value;
     const fileSize = stat.size;
-    const etag = `W/"${fileSize}-${Math.round(stat.mtimeMs)}"`;
-
     const ext = path.extname(fullPath).toLowerCase();
+    const width = type === "thumb" && !download && !req.headers.has("range")
+      ? thumbnailWidth(searchParams.get("width")) : null;
+    const inspectQuality = width !== null && thumbnailDensity(searchParams.get("dpr")) !== null;
+    const etag = width ? `W/"${fileSize}-${stat.mtimeMs}-${stat.ctimeMs}-${stat.ino}-w${width}${inspectQuality ? "-inspect" : ""}"`
+      : `W/"${fileSize}-${Math.round(stat.mtimeMs)}"`;
     const kind = isThumbnail ? "thumb" : "media";
-    const cacheHeaders = download || trashThumb
+    const cacheHeaders: Record<string, string> = download || trashThumb
       ? { "Cache-Control": PRIVATE_NO_STORE, Vary: "Cookie", "X-Content-Type-Options": "nosniff" }
       : buildAssetCacheHeaders(isHidden, kind, hasVersion, etag);
+
+    if (width) {
+      if (!isHidden) cacheHeaders["Cache-Control"] = "private, no-cache";
+      if (!isHidden && ifNoneMatch === etag) return new NextResponse(null, { status: 304, headers: cacheHeaders });
+      if (fileSize <= MAX_THUMBNAIL_INPUT_BYTES && [".jpg", ".jpeg", ".png", ".webp"].includes(ext)) {
+        const result = await readFileAsync(fullPath);
+        if (result.kind !== "ok") return unavailableMediaResponse(result.kind === "unavailable", "File not found on disk");
+        if (Buffer.isBuffer(result.value)) {
+          const resized = await resizeThumbnail(result.value, width, inspectQuality);
+          const body = resized ?? result.value;
+          return new NextResponse(new Uint8Array(body), { headers: {
+            "Content-Type": resized ? "image/webp" : CONTENT_TYPES[ext], ...cacheHeaders,
+          } });
+        }
+      }
+    }
 
     if (!download && !trashThumb && !isHidden && !req.headers.get("range") && ifNoneMatch === etag) {
       return new NextResponse(null, { status: 304, headers: cacheHeaders });
@@ -226,7 +299,7 @@ export async function GET(req: Request) {
 }
 
 /** 파일 보내기. 요청에 Range가 있으면 그 부분만 (영상 위치 이동) */
-function streamFile(req: Request | null, fullPath: string, disposition: string, cacheHeaders: Record<string, string>, fileSize = fs.statSync(fullPath).size) {
+function streamFile(req: Request | null, fullPath: string, disposition: string, cacheHeaders: Record<string, string>, fileSize: number) {
   const contentType = CONTENT_TYPES[path.extname(fullPath).toLowerCase()] ?? "application/octet-stream";
   const range = req?.headers.get("range");
 

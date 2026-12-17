@@ -2,6 +2,7 @@
 import fs from "fs";
 import path from "path";
 import { databasePath, mediaDirectory } from "@/lib/runtime-paths";
+import { inspectFileSystem, type FileSystemResult } from "@/lib/filesystem-probe";
 
 export const PUBLIC_MEDIA_DIR = mediaDirectory();
 
@@ -25,7 +26,7 @@ export interface SubtitleFile {
 const SUBTITLE_DIR_CACHE_TTL_MS = 15_000;
 const SUBTITLE_DIR_CACHE_MAX_ENTRIES = 64;
 const subtitleDirCache = new Map<string, { entries: string[]; at: number }>();
-const subtitleDirPending = new Map<string, Promise<string[]>>();
+const subtitleDirPending = new Map<string, Promise<FileSystemResult<string[]>>>();
 
 function matchSubtitleEntries(dir: string, base: string, entries: string[]): SubtitleFile[] {
   const prefix = `${process.platform === "win32" ? base.toLowerCase() : base}.`;
@@ -41,27 +42,27 @@ function matchSubtitleEntries(dir: string, base: string, entries: string[]): Sub
     });
 }
 
-async function readSubtitleDirEntries(dir: string): Promise<string[]> {
+async function readSubtitleDirEntries(dir: string): Promise<FileSystemResult<string[]>> {
   const key = process.platform === "win32" ? path.resolve(dir).toLowerCase() : path.resolve(dir);
   const cached = subtitleDirCache.get(key);
-  if (cached && Date.now() - cached.at < SUBTITLE_DIR_CACHE_TTL_MS) return cached.entries;
+  if (cached && Date.now() - cached.at < SUBTITLE_DIR_CACHE_TTL_MS) return { kind: "ok", value: cached.entries };
 
   const pending = subtitleDirPending.get(key);
   if (pending) return pending;
 
-  const work = fs.promises
-    .readdir(/* turbopackIgnore: true */ dir)
-    .then(entries => {
-      subtitleDirCache.delete(key);
-      subtitleDirCache.set(key, { entries, at: Date.now() });
-      while (subtitleDirCache.size > SUBTITLE_DIR_CACHE_MAX_ENTRIES) {
-        const oldest = subtitleDirCache.keys().next().value;
-        if (oldest === undefined) break;
-        subtitleDirCache.delete(oldest);
+  const work = inspectFileSystem(fs.promises.readdir(/* turbopackIgnore: true */ dir), dir)
+    .then(result => {
+      if (result.kind === "ok") {
+        subtitleDirCache.delete(key);
+        subtitleDirCache.set(key, { entries: result.value, at: Date.now() });
+        while (subtitleDirCache.size > SUBTITLE_DIR_CACHE_MAX_ENTRIES) {
+          const oldest = subtitleDirCache.keys().next().value;
+          if (oldest === undefined) break;
+          subtitleDirCache.delete(oldest);
+        }
       }
-      return entries;
+      return result;
     })
-    .catch(() => [] as string[])
     .finally(() => {
       subtitleDirPending.delete(key);
     });
@@ -85,12 +86,18 @@ export function findSubtitleFiles(videoPath: string, directoryEntries?: Map<stri
 
 /** 비동기 + 짧은 디렉터리 캐시로 자막 파일을 찾는다 (NAS 동기 I/O 차단 방지) */
 export async function findSubtitleFilesAsync(videoPath: string): Promise<SubtitleFile[]> {
-  if (!videoPath.trim()) return [];
+  const result = await inspectSubtitleFiles(videoPath);
+  return result.kind === "ok" ? result.value : [];
+}
+
+/** 스트림에서 디렉터리 목록 조회 실패와 자막 누락을 구분한다. */
+export async function inspectSubtitleFiles(videoPath: string): Promise<FileSystemResult<SubtitleFile[]>> {
+  if (!videoPath.trim()) return { kind: "ok", value: [] };
   const fullPath = resolveMediaPath(videoPath);
   const dir = path.dirname(fullPath);
   const base = path.basename(fullPath, path.extname(fullPath));
-  const entries = await readSubtitleDirEntries(dir);
-  return matchSubtitleEntries(dir, base, entries);
+  const result = await readSubtitleDirEntries(dir);
+  return result.kind === "ok" ? { kind: "ok", value: matchSubtitleEntries(dir, base, result.value) } : result;
 }
 
 function removeFile(fullPath: string) {

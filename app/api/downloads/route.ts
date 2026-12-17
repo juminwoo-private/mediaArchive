@@ -10,10 +10,12 @@ export const dynamic = "force-dynamic";
 const RECENT_JOB_LIMIT = 50;
 const FINISHED = ["DONE", "FAILED", "CANCELED"];
 
-/** 대기열 목록과 다운로드 저장소 상태 */
-export async function GET() {
+/** 대기열 목록과 다운로드 저장소 상태 (summary=1은 배지용 요약, storage=1은 저장소도 확인) */
+export async function GET(req?: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
+  const params = req ? new URL(req.url).searchParams : null;
+  const summaryOnly = params?.get("summary") === "1";
   const excluded = await prisma.media.findMany({ where: { NOT: visibleMediaWhere(user) }, select: { id: true, sourceUrl: true } });
   const visible = {
     AND: [
@@ -22,6 +24,20 @@ export async function GET() {
       { url: { notIn: excluded.flatMap(media => media.sourceUrl ? [media.sourceUrl] : []) } },
     ],
   };
+  if (summaryOnly) {
+    const ongoing = await prisma.downloadJob.findMany({
+      where: { ...visible, status: { in: ["QUEUED", "RUNNING"] } },
+      select: { status: true },
+    });
+    const active = ongoing.length;
+    const hasQueued = ongoing.some(j => j.status === "QUEUED");
+    if (hasQueued) kickQueue();
+    const storage = params?.get("storage") === "1" ? { storage: await getDownloadStorageStatus(await downloadDirectory()) } : {};
+    return NextResponse.json(
+      { active, paused: isQueuePaused(), storageProblem: hasQueued ? queueStorageProblem() : null, summary: true, ...storage },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
   const [ongoing, recent] = await prisma.$transaction([
     prisma.downloadJob.findMany({ where: { ...visible, status: { in: ["QUEUED", "RUNNING"] } }, orderBy: { createdAt: "desc" } }),
     prisma.downloadJob.findMany({ where: { ...visible, status: { in: FINISHED } }, orderBy: { createdAt: "desc" }, take: RECENT_JOB_LIMIT }),

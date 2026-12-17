@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import ResponsiveThumbnail from "@/components/ResponsiveThumbnail";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
@@ -161,7 +161,7 @@ export default function ContinueWatching({ items, mode = "continue", grid = fals
               <li key={item.id} className="continue-card">
                 <Link href={`/play/${item.id}${returnTo ? "?" + new URLSearchParams({ return: returnTo }) : ""}`} className="continue-link">
                   <span className="continue-thumb">
-                    {thumb ? <Image src={thumb} alt="" fill unoptimized /> : (
+                    {thumb ? <ResponsiveThumbnail src={thumb} alt="" sizes="(max-width: 640px) 50vw, 208px" decoding="async" /> : (
                       <span className="thumb-placeholder"><Icon name="film" size={22} strokeWidth={1.5} /></span>
                     )}
                     {resumeTime && <span className="continue-resume">

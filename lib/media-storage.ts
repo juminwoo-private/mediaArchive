@@ -8,7 +8,8 @@ import { prisma } from "@/lib/prisma";
 import { PUBLIC_MEDIA_DIR } from "@/lib/media-files";
 import { formatFileSize } from "@/lib/format-file-size";
 
-const PROBE_TIMEOUT_MS = 3000;
+import { PROBE_TIMEOUT_MS, withTimeout } from "@/lib/filesystem-probe";
+export { probeFileSystem } from "@/lib/filesystem-probe";
 // 폴더에 처음 쓸 때는 네트워크 연결을 새로 맺느라 느릴 수 있다 (설정 저장 때만 씀)
 const WRITE_TIMEOUT_MS = 10_000;
 const CACHE_MS = 20_000;
@@ -68,16 +69,6 @@ export class StorageUnavailableError extends Error {
     super(`저장 폴더에 연결할 수 없습니다: ${dir} — ${STORAGE_OFFLINE_HINT}`);
     this.name = "StorageUnavailableError";
   }
-}
-
-function withTimeout<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<T>(resolve => { timer = setTimeout(() => resolve(fallback), ms); });
-  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
-}
-
-export function probeFileSystem<T>(work: Promise<T>) {
-  return withTimeout(work, PROBE_TIMEOUT_MS, null);
 }
 
 /**

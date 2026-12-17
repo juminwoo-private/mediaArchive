@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { cache, Suspense } from "react";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import Image from "next/image";
+import ResponsiveThumbnail from "@/components/ResponsiveThumbnail";
 import StorageRetry from "@/components/StorageRetry";
 import { playbackFileState } from "@/lib/playback-file";
 import type { Prisma } from "@prisma/client";
@@ -267,7 +267,7 @@ function UpNextCard({ media, direction, listQuery }: { media: NeighborMedia; dir
     <Link href={`/play/${media.id}${listQuery}`} className={`up-next-card${isNext ? " is-next" : ""}`} title={media.title}>
       <span className="up-next-thumb">
         {thumb ? (
-          <Image src={thumb} alt="" fill unoptimized />
+          <ResponsiveThumbnail src={thumb} alt="" sizes="(max-width: 768px) 56px, 112px" decoding="async" />
         ) : (
           <span className="thumb-placeholder">
             <Icon name="film" size={20} strokeWidth={1.5} />

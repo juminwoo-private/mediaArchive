@@ -8,6 +8,7 @@ import { spawn } from "child_process";
 import { findFfmpeg } from "@/lib/downloader";
 import { AUDIO_EXTENSIONS, lowQualityPath, resolveMediaPath } from "@/lib/media-files";
 import { scheduleWork } from "@/lib/background-work";
+import { probeFileSystem } from "@/lib/media-storage";
 
 export const LOW_QUALITY_HEIGHT = 720;
 const MAX_PENDING_TRANSCODES = 10;
@@ -26,16 +27,49 @@ const globalTranscode = globalThis as unknown as {
 };
 const state = globalTranscode.__mediaTranscode ??= { pending: new Set(), skipped: new Set(), chain: Promise.resolve() };
 
+const LOW_QUALITY_CACHE_TTL_MS = 15_000;
+const LOW_QUALITY_CACHE_MAX_ENTRIES = 256;
+const lowQualityCache = new Map<string, { value: boolean; at: number }>();
+const lowQualityPending = new Map<string, Promise<boolean>>();
+
+function lowQualityCacheKey(targetPath: string) {
+  const normalized = path.resolve(targetPath);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
+function setLowQualityCache(key: string, value: boolean) {
+  lowQualityCache.delete(key);
+  lowQualityCache.set(key, { value, at: Date.now() });
+  while (lowQualityCache.size > LOW_QUALITY_CACHE_MAX_ENTRIES) {
+    const oldest = lowQualityCache.keys().next().value;
+    if (oldest === undefined) break;
+    lowQualityCache.delete(oldest);
+  }
+}
+
 export const hasLowQuality = (filePath: string | null | undefined) => Boolean(filePath) && fs.existsSync(lowQualityPath(filePath!));
 
 export async function hasLowQualityAsync(filePath: string | null | undefined): Promise<boolean> {
   if (!filePath) return false;
-  try {
-    await fs.promises.access(lowQualityPath(filePath));
-    return true;
-  } catch {
-    return false;
-  }
+  const target = lowQualityPath(filePath);
+  const key = lowQualityCacheKey(target);
+  const cached = lowQualityCache.get(key);
+  if (cached && Date.now() - cached.at < LOW_QUALITY_CACHE_TTL_MS) return cached.value;
+
+  const pending = lowQualityPending.get(key);
+  if (pending) return pending;
+
+  const work = probeFileSystem(fs.promises.access(target).then(() => true, () => false))
+    .then(exists => {
+      if (exists === null) return false;
+      setLowQualityCache(key, exists);
+      return exists;
+    })
+    .finally(() => {
+      lowQualityPending.delete(key);
+    });
+  lowQualityPending.set(key, work);
+  return work;
 }
 
 /** 720p 사본이 없으면 만들기를 대기열에 넣는다 */
@@ -60,7 +94,12 @@ export function requestLowQuality(media: TranscodeMedia, retry = false): LowQual
       }
       await scheduleWork(`transcode:${media.id}`, "720p 변환", () => buildLowQuality(ffmpeg, videoPath, outPath, info));
       // 만드는 동안 영상이 지워졌으면 사본도 남기지 않는다
-      if (!fs.existsSync(videoPath)) fs.rmSync(outPath, { force: true });
+      if (!fs.existsSync(videoPath)) {
+        fs.rmSync(outPath, { force: true });
+        lowQualityCache.delete(lowQualityCacheKey(outPath));
+      } else {
+        setLowQualityCache(lowQualityCacheKey(outPath), fs.existsSync(outPath));
+      }
     })
     .catch(error => {
       state.skipped.add(media.id);

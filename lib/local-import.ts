@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { existingMediaPathResolver } from "@/lib/allowed-paths";
+import { scheduleLibrarySearchWarmup } from "@/lib/library-search";
 import { resolveMediaPath } from "@/lib/media-files";
 import { createMediaWithRelations } from "@/lib/media-db";
 import { probeMediaInfo } from "@/lib/media-probe";
@@ -97,5 +98,6 @@ export async function importLocalFiles(files: unknown, user: SessionUser) {
       imported.push(file);
     } catch (error) { errors.push({ file, error: error instanceof Error ? error.message : "등록 실패" }); }
   }
+  if (imported.length > 0) scheduleLibrarySearchWarmup();
   return { imported, duplicates, errors };
 }

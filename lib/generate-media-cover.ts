@@ -11,16 +11,24 @@ type Source = { id: string; filePath: string; durationSec: number | null; fileSi
 const cacheDirectory = path.join(/* turbopackIgnore: true */ process.env.LOCALAPPDATA || homedir(), ".media-archive", "quality-covers-v1");
 const sourceChecks = new Map<string, Promise<string | null>>();
 
+function sourceVersionCacheKey(file: string) {
+  const normalized = path.resolve(file);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
 function sourceVersion(file: string) {
-  const pending = sourceChecks.get(file);
+  const key = sourceVersionCacheKey(file);
+  const pending = sourceChecks.get(key);
   if (pending) return pending;
   if (sourceChecks.size >= 20) return Promise.resolve(null);
-  const work = stat(/* turbopackIgnore: true */ file, { bigint: true }).then(info => info.isFile()
+  // A replacement can keep the same path and size. Recheck the source after
+  // every completed probe, and keep timed-out NAS probes counted until settled.
+  const check = stat(/* turbopackIgnore: true */ file, { bigint: true }).then(info => info.isFile()
     ? [info.size, info.mtimeNs, info.ctimeNs, info.ino].join(":")
-    : null, () => null).finally(() => sourceChecks.delete(file));
-  const bounded = probeFileSystem(work);
-  sourceChecks.set(file, bounded);
-  return bounded;
+    : null, () => null).finally(() => sourceChecks.delete(key));
+  const work = probeFileSystem(check);
+  sourceChecks.set(key, work);
+  return work;
 }
 
 export async function generateMediaCover(media: Source, retry = false) {

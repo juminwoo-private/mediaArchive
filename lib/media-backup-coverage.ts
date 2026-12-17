@@ -59,6 +59,8 @@ export function manifestKey(storedPath: string) {
   return createHash("sha256").update(process.platform === "win32" ? source.toLowerCase() : source).digest("hex").slice(0, 32);
 }
 
+const pendingBackupChecks = new Map<string, Promise<boolean>>();
+
 export async function verifyBackupCopy(
   coverage: Coverage,
   storedPath: string,
@@ -70,6 +72,16 @@ export async function verifyBackupCopy(
   if (entry?.bytes !== file.bytes || entry.modifiedAt !== file.modifiedAt || typeof entry.backupPath !== "string") return false;
   const prefix = `files/${key}/`;
   if (!entry.backupPath.startsWith(prefix) || !/^[a-f0-9]{24}(?:\.[^/\\:]+)?$/.test(entry.backupPath.slice(prefix.length))) return false;
-  return await probeFileSystem(fs.lstat(path.join(coverage.folder, entry.backupPath))
-    .then(stat => stat.isFile() && stat.size === file.bytes, () => false)) ?? false;
+  const checkKey = `${coverage.folder}\0${entry.backupPath}\0${file.bytes}`;
+  const pending = pendingBackupChecks.get(checkKey);
+  if (pending) return pending;
+
+  const work = probeFileSystem(
+    fs.lstat(path.join(coverage.folder, entry.backupPath))
+      .then(stat => stat.isFile() && stat.size === file.bytes, () => false),
+  )
+    .then(result => result ?? false)
+    .finally(() => { pendingBackupChecks.delete(checkKey); });
+  pendingBackupChecks.set(checkKey, work);
+  return work;
 }

@@ -45,16 +45,23 @@ test("자막 검색은 원문·번역과 시각을 반환하며 비공개·휴�
   await assert.rejects(search.searchSubtitles("x", null), /2~120/);
 });
 
-test("번역 응답이 도착해도 그동안 수동으로 고친 자막은 보존하고 용어집을 함께 보낸다", async () => {
+test("번역 응답이 도착해도 그동안 수동으로 고친 자막은 보존하고 용어집을 함께 보낸다", async t => {
+  const previousKey = process.env.GEMINI_API_KEY;
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previousKey;
+  });
+  process.env.GEMINI_API_KEY = "fixture-key";
   const auto = load("lib/auto-subtitles.ts");
   const cue = { id: 0, start: 0, end: 2, text: "Karina" };
   const state = { version: 1, lang: "en", windows: 1, windowsDone: [0], cues: [cue], seq: 1, complete: true, notice: "", glossary: [{ source: "Karina", target: "카리나" }] };
-  global.fetch = async (_url, init) => {
+  t.mock.method(global, "fetch", async (_url, init) => {
+    assert.equal(init.headers["x-goog-api-key"], "fixture-key");
     const data = JSON.parse(JSON.parse(init.body).contents[0].parts[0].text);
     assert.equal(data.glossary[0].target, "카리나");
     cue.ko = "직접 수정"; cue.status = "manual";
     return Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(["자동 응답"]) }] } }] });
-  };
+  });
   await auto.translatePending(state, "test", true);
   assert.equal(cue.ko, "직접 수정");
 });

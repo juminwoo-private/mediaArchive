@@ -634,6 +634,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
       key={media.id}
       media={withAvailability(media)}
       eager={index < EAGER_CARD_COUNT}
+      priority={index === 0}
       isNew={isAddedSince(media, newSince)}
       listQuery={listQuery}
       selectMode={selectMode}

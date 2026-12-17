@@ -187,21 +187,23 @@ export async function loadPlayQueueWindow(options: {
 
   const sourceFilter = parseLibraryFilter(query);
   let filter = sourceFilter;
-  const queryRows = async (f: typeof filter) => {
+  const queryIds = async (f: typeof filter) => {
     if (parseSearchQuery(f.q).length) await refreshLibrarySearch();
-    return prisma.media.findMany({
-      where: libraryWhere(f, user),
+    const where = libraryWhere(f, user);
+    const rows = await prisma.media.findMany({
+      where,
       orderBy: libraryOrderBy(f.sort),
-      select: QUEUE_ROW_SELECT,
+      select: { id: true },
     });
+    return { where, rows };
   };
 
-  let rows = await queryRows(filter);
-  let index = currentId ? rows.findIndex(r => r.id === currentId) : -1;
+  let { where: activeWhere, rows: idRows } = await queryIds(filter);
+  let index = currentId ? idRows.findIndex(r => r.id === currentId) : -1;
   if (!edge && currentId && index < 0 && toLibraryQuery(filter)) {
     filter = EMPTY_FILTER;
-    rows = await queryRows(filter);
-    index = rows.findIndex(r => r.id === currentId);
+    ({ where: activeWhere, rows: idRows } = await queryIds(filter));
+    index = idRows.findIndex(r => r.id === currentId);
   }
 
   const fromLibrary = query.from === "library";
@@ -211,18 +213,35 @@ export async function loadPlayQueueWindow(options: {
     ...(savedReturn || backHref !== libraryHref || filter !== sourceFilter ? { return: backHref } : {}),
   });
   const center = edge === "end"
-    ? Math.max(0, rows.length - 1)
+    ? Math.max(0, idRows.length - 1)
     : edge === "start"
       ? 0
       : Math.max(0, index);
-  const sliced = sliceQueueWindow(rows, center);
+  const sliced = sliceQueueWindow(idRows, center);
+  const prevId = index > 0 ? idRows[index - 1]?.id : undefined;
+  const nextId = index >= 0 ? idRows[index + 1]?.id : undefined;
+  const neededIds = [...new Set([
+    ...sliced.items.map(r => r.id),
+    ...(prevId ? [prevId] : []),
+    ...(nextId ? [nextId] : []),
+  ])];
+  const detailRows = neededIds.length
+    ? await prisma.media.findMany({
+        where: { ...activeWhere, id: { in: neededIds } },
+        select: QUEUE_ROW_SELECT,
+      })
+    : [];
+  const rowById = new Map(detailRows.map(row => [row.id, row]));
+  const windowRows = sliced.items
+    .map(item => rowById.get(item.id))
+    .filter((row): row is QueueRow => Boolean(row));
 
   return {
-    prevMedia: index > 0 ? pickNeighbor(rows[index - 1]) : null,
-    nextMedia: index >= 0 ? pickNeighbor(rows[index + 1]) : null,
+    prevMedia: pickNeighbor(prevId ? rowById.get(prevId) : undefined),
+    nextMedia: pickNeighbor(nextId ? rowById.get(nextId) : undefined),
     listQuery,
     queue: {
-      items: sliced.items.map(r => toQueueWindowItem(r)),
+      items: windowRows.map(r => toQueueWindowItem(r)),
       listQuery,
       hasPrevBeyond: sliced.hasPrevBeyond,
       hasNextBeyond: sliced.hasNextBeyond,

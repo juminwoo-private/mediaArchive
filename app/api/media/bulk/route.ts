@@ -10,6 +10,7 @@ import { QUALITY_OPTIONS } from "@/lib/media-form";
 import { kickQueue, type JobOptions } from "@/lib/download-queue";
 import { convertMediaToLinks } from "@/lib/convert-to-link";
 import { isExternalLinkPath } from "@/lib/external-media";
+import { scheduleLibrarySearchWarmup } from "@/lib/library-search";
 
 export const dynamic = "force-dynamic";
 
@@ -55,12 +56,14 @@ export async function POST(req: Request) {
     case "addTags":
       if (!text.trim()) return NextResponse.json({ error: "추가할 태그를 입력하세요" }, { status: 400 });
       await prisma.$transaction(tx => addTags(tx, editableIds, text));
+      if (editableIds.length > 0) scheduleLibrarySearchWarmup();
       break;
     case "setPerson":
       await prisma.$transaction(async tx => {
         const personId = await resolvePersonId(tx, text);
         await tx.media.updateMany({ where: { id: { in: editableIds } }, data: { personId } });
       });
+      if (editableIds.length > 0) scheduleLibrarySearchWarmup();
       break;
     case "delete": {
       const deletedAt = await moveToTrash(editable);

@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import ResponsiveThumbnail from "@/components/ResponsiveThumbnail";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/app/providers";
 import Icon from "@/components/Icon";
@@ -62,6 +62,8 @@ interface MediaCardProps {
   };
   /** 화면 첫 줄 카드처럼 바로 보이는 썸네일은 지연 로딩하지 않음 */
   eager?: boolean;
+  /** 첫 화면 핵심 LCP 카드에 높은 네트워크 우선순위를 부여 */
+  priority?: boolean;
   /** 지난 방문 이후 추가된 영상 */
   isNew?: boolean;
   /** "새로 추가한 영상" 줄: 아래 줄에 "3일 전 추가"를 보여 준다 */
@@ -86,7 +88,7 @@ interface MediaCardProps {
   borderless?: boolean;
 }
 
-function MediaCard({ media, eager = false, isNew = false, showAdded = false, variant = "library", listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker, albumEdge, onCoverLoad, rank, cleanTitle = false, borderless = false }: MediaCardProps) {
+function MediaCard({ media, eager = false, priority = false, isNew = false, showAdded = false, variant = "library", listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker, albumEdge, onCoverLoad, rank, cleanTitle = false, borderless = false }: MediaCardProps) {
   const router = useRouter();
   const session = useSession();
   const canEdit = session?.role === "ADMIN" || (!!media.userId && media.userId === session?.id);
@@ -308,16 +310,15 @@ function MediaCard({ media, eager = false, isNew = false, showAdded = false, var
       >
         {thumb ? (
           <>
-            {portrait && <Image src={thumb} alt="" fill unoptimized sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw" decoding="async" className="media-card-img-backdrop" />}
-            <Image
+            {portrait && <ResponsiveThumbnail src={thumb} alt="" densityVariants decoding="async" className="media-card-img-backdrop" />}
+            <ResponsiveThumbnail
               src={thumb}
               alt=""
-              fill
-              sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+              densityVariants
               decoding="async"
               className="media-card-img"
-              unoptimized
-              loading={eager ? "eager" : "lazy"}
+              loading={eager || priority ? "eager" : "lazy"}
+              fetchPriority={priority ? "high" : undefined}
               onLoad={e => {
                 setPortrait(e.currentTarget.naturalHeight > e.currentTarget.naturalWidth);
                 inspectCover(e.currentTarget);

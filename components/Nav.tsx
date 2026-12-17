@@ -57,7 +57,7 @@ function NavContent({ search }: { search?: Pick<URLSearchParams, "get"> }) {
   const onSharedVideo = pathname?.startsWith("/v/") ?? false;
   const router = useRouter();
   const toast = useToast();
-  const { active: activeDownloads } = useDownloads(Boolean(session), onHome);
+  const { active: activeDownloads } = useDownloads(Boolean(session), onHome, "summary");
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);

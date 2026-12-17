@@ -10,6 +10,7 @@ import { saveChapters } from "@/lib/media-markers";
 import { archiveImportedSubtitles } from "@/lib/imported-subtitles";
 import { DownloadCanceledError } from "@/lib/downloader";
 import { probeMediaInfo } from "@/lib/media-probe";
+import { scheduleLibrarySearchWarmup } from "@/lib/library-search";
 import type { DownloadResult } from "@/lib/downloader";
 
 type Tx = Prisma.TransactionClient;
@@ -98,9 +99,9 @@ export interface NewMediaInput {
 }
 
 /** 영상·인물·태그를 한 트랜잭션으로 저장해 중간 실패 시 일부만 남지 않게 한다 */
-export function createMediaWithRelations(input: NewMediaInput) {
-  return prisma.$transaction(async tx => {
-    const media = await tx.media.create({
+export async function createMediaWithRelations(input: NewMediaInput) {
+  const media = await prisma.$transaction(async tx => {
+    const created = await tx.media.create({
       data: {
         title: input.title,
         filePath: input.filePath,
@@ -117,9 +118,11 @@ export function createMediaWithRelations(input: NewMediaInput) {
         fileSize: input.fileSize,
       },
     });
-    await replaceTags(tx, media.id, input.tagsString ?? "");
-    return media;
+    await replaceTags(tx, created.id, input.tagsString ?? "");
+    return created;
   });
+  scheduleLibrarySearchWarmup();
+  return media;
 }
 
 /**
