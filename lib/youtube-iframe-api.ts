@@ -5,6 +5,8 @@ export interface YTPlayerInstance {
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
   playVideo: () => void;
   pauseVideo: () => void;
+  loadVideoById?: (arg: string | { videoId: string; startSeconds?: number }, startSeconds?: number) => void;
+  cueVideoById?: (arg: string | { videoId: string; startSeconds?: number }, startSeconds?: number) => void;
   getPlaybackRate?: () => number;
   setPlaybackRate?: (rate: number) => void;
   getAvailablePlaybackRates?: () => number[];

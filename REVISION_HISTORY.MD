@@ -1,4 +1,51 @@
-# Media Archive 성능 개선 및 안정화 수정 내역 (Revision History)
+# Media Archive 수정 내역 (Revision History)
+
+> 프로젝트 파일 수정 시 최신 항목을 이 문서 최상단에 누적 기록합니다. ([AGENTS.md](AGENTS.md))
+
+---
+
+## [2026-12-17] PC 크롬·엣지 유튜브 화면 속 화면(PiP) 순차 재생 자동재생 수정
+
+- **대상 파일**: `lib/youtube-iframe-api.ts`, `lib/doc-pip.ts`, `components/ExternalMediaPlayer.tsx`, `components/VideoPlayer.tsx`, `tests/youtube-pip.test.cjs`
+- **기존 문제**:
+  - 유튜브 링크 영상을 PC 크롬·엣지의 문서 화면 속 화면(Document PiP)으로 볼 때, 다음 영상으로 넘어가면 기존 `/yt-pip.html` iframe과 `YT.Player`가 파괴된 뒤 새 `YT.Player`가 `autoplay: 0`으로 생성되고 사용자 클릭 없이 `playVideo()`를 호출해 브라우저 자동재생 정책에 막혀 일시정지 상태로 멈춤.
+  - `ExternalMediaPlayer`의 `ENDED` 및 랜덤 재생이 문서 PiP(`pipOpenRef`)와 백그라운드 탭(`visibilityState === "hidden"`)을 감지하지 못해 5초 카운트다운을 돌렸고, 페이지 전환 중 PiP 창 보관 시간(`PIP_HANDOFF_MS`)도 4초로 짧았음.
+- **수정 내용**:
+  - **`lib/youtube-iframe-api.ts`**: `YTPlayerInstance` 타입에 `loadVideoById`, `cueVideoById` 추가.
+  - **`lib/doc-pip.ts`**: `PIP_HANDOFF_MS`를 `4000ms` → `15_000ms`로 확대하고, `ParkedPipSession` / `takeParkedPipEntry()`를 추가해 YouTube → YouTube 전환 시 `/yt-pip.html` iframe과 활성 `YT.Player` 세션을 파괴하지 않고 인계. 로컬 `<video>` 전환(`takeParkedPipWindow`) 또는 시간 만료 시에는 기존 세션을 정리.
+  - **`components/ExternalMediaPlayer.tsx`**:
+    - `YouTube → YouTube` PiP 핸드오프 시 기존 iframe·플레이어를 유지한 채 `loadVideoById`로 다음 영상을 즉시 재생하고 가사·이전/다음 버튼·이벤트 핸들러(`setHandlers`)만 교체.
+    - 문서 PiP 또는 숨김 탭 상태에서 `ENDED`/셔플 도달 시 5초 카운트다운 없이 즉시 다음 영상으로 이동하고 중복 `ENDED` 방지(`endedHandled`).
+    - 신규 PiP 생성 시 활성 조건에 따라 `playerVars.autoplay`를 `1`로 설정하고, iframe `load` 리스너를 `src` 대입 전에 등록.
+  - **`components/VideoPlayer.tsx`**: 유튜브 PiP에서 로컬 `<video>` 영상으로 이어질 때도 자동 재생되도록 `pipHandoffAutoPlayRef` 추가.
+  - **`tests/youtube-pip.test.cjs`**: `doc-pip` 세션 보관/인계·정리 테스트 및 문서 PiP 순차 재생 즉시 이동 + `loadVideoById` 재사용 회귀 테스트 추가.
+- **검증 결과**:
+  - `node --test tests/youtube-pip.test.cjs tests/playback-regressions.test.cjs tests/external-player-compact.test.cjs tests/external-media.test.cjs tests/sleep-timer.test.cjs`: **27개 전부 통과**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `git diff --check`: **이상 없음**
+  - `npm run build`: **성공**
+
+---
+
+## [2026-12-17] 보관함 탐색(`/discover/archive`) 상단 메뉴·탭 위치 어긋남 수정 (`a9a00f8`)
+
+- **대상 파일**: `app/discover/layout.tsx`, `tests/ui-theme.test.cjs`
+- **기존 문제**:
+  - `DiscoverLayout`이 Fragment(`<>...</>`)를 반환해 `/discover/archive`의 루트 `.discovery-home[data-home-feed]`가 `#main`의 직속 자식으로 배치되면서 `app/compact-home.css`의 홈(`/`) 전용 헤더·컨테이너 간격 축소 규칙(`body:has(#main > .discovery-home:is([data-home-feed], [data-home-loading]))`)이 `/discover/archive` 탭에서만 오작동해 상단 메뉴와 탭 위치가 위로 당겨짐.
+- **수정 내용**:
+  - `app/discover/layout.tsx`: Fragment 대신 `<div className="discover-layout">` 래퍼로 `<DiscoverTabs />`와 `{children}`을 감싸 내부 피드 스타일(`data-home-feed`)은 유지하고 `#main > .discovery-home` 직속 매칭만 차단.
+  - `tests/ui-theme.test.cjs`: `DiscoverLayout`이 `div.discover-layout`을 반환하고 `/discover/archive` 로딩 시 `data-home-loading`이 설정되지 않는 회귀 테스트 추가.
+- **검증 결과**:
+  - `node --test tests/ui-theme.test.cjs tests/compact-home.test.cjs`: **15개 전부 통과**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과**
+  - `npm run lint`: **0 errors**
+  - `git diff --check`: **이상 없음**
+  - `npm run build`: **성공**
+
+---
+
+## [2026-12-17] 성능 개선 및 안정화 수정 내역 (`dd59c43`, `docs/performance-handoff.md` 1~7번)
 
 - **작성일**: 2026-12-17
 - **기준 브랜치 / 커밋**: `main` · `6749e11` (*홈 로딩 최적화 및 테마·인기곡 연대기 개선*)

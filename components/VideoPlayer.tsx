@@ -752,10 +752,14 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   }, [attachDocPip]);
   const openDocPipRef = useRef(openDocPip);
   useEffect(() => { openDocPipRef.current = openDocPip; }, [openDocPip]);
+  const pipHandoffAutoPlayRef = useRef(false);
   // 이전 플레이어가 화면 속 화면 창을 맡겨 두었으면(유튜브 → 내 파일 영상 등) 받아서 그 창에서 이어 튼다
   useEffect(() => {
     const win = takeParkedPipWindow();
-    if (win) attachDocPip(win);
+    if (win) {
+      pipHandoffAutoPlayRef.current = true;
+      attachDocPip(win);
+    }
   }, [attachDocPip]);
   // 플레이어가 사라지면(다음 영상 페이지 등) 창은 다음 플레이어가 받아 가게 맡겨 둔다. 작은 창의 닫기 버튼으로 끝낼 때는 바로 닫는다
   const closingRef = useRef(false);
@@ -1241,14 +1245,19 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (startAt !== undefined && startAt >= 0 && startAt < video.duration) {
       video.currentTime = startAt;
       setCurrentTime(startAt);
-      return;
+    } else if (resumeFrom > 0 && resumeFrom < video.duration) {
+      video.currentTime = resumeFrom;
+      setCurrentTime(resumeFrom);
+      setResumeNotice(true);
+      if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = setTimeout(() => setResumeNotice(false), 6000);
     }
-    if (resumeFrom <= 0 || resumeFrom >= video.duration) return;
-    video.currentTime = resumeFrom;
-    setCurrentTime(resumeFrom);
-    setResumeNotice(true);
-    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
-    resumeTimerRef.current = setTimeout(() => setResumeNotice(false), 6000);
+    if (pipHandoffAutoPlayRef.current) {
+      pipHandoffAutoPlayRef.current = false;
+      if (!pauseForShorts && !sleepTimer?.blocksContinuation() && video.paused) {
+        void playVideo(video, () => showOsd("소리 켜짐 · 재생 버튼을 눌러 시작하세요"));
+      }
+    }
   };
 
   // 다시 불러오는 중(readyState 0)에는 위치가 0으로 돌아가므로 기억하지 않는다

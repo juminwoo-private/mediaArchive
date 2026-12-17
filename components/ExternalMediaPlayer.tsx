@@ -24,7 +24,7 @@ import { ReactionBar, ReactionOverlay, useMediaReactions } from "@/components/Re
 import { activeLyricIndex, parseLyrics } from "@/lib/lyrics";
 import { continuationHref, describeYouTubeEmbedError, type ExternalPlaybackInfo, type YouTubeEmbedErrorInfo } from "@/lib/external-media";
 import { PLAY_MODES, fetchPlayQueue, loadPlayMode, markPlayed, pickShuffleItem, savePlayMode, type PlayMode } from "@/lib/play-order";
-import { documentPip, openDocPipWindow, parkPipWindow, takeParkedPipWindow } from "@/lib/doc-pip";
+import { documentPip, openDocPipWindow, parkPipWindow, takeParkedPipEntry, type ParkedPipSession } from "@/lib/doc-pip";
 import { clearYouTubeCaptions, loadYouTubeIframeApi, type YTNamespace, type YTPlayerInstance } from "@/lib/youtube-iframe-api";
 import styles from "./ExternalMediaPlayer.module.css";
 
@@ -80,6 +80,26 @@ const PLAY_MODE_ICONS = {
   shuffle: "shuffle",
 } as const;
 
+type YouTubePlayerHandlers = {
+  onReady?: (player: YTPlayerInstance) => void;
+  onApiChange?: (player: YTPlayerInstance) => void;
+  onStateChange?: (state: number, player: YTPlayerInstance) => void;
+  onError?: (code?: number) => void;
+};
+
+type YouTubeHandlerBinding = {
+  handlers: YouTubePlayerHandlers;
+  stop: () => void;
+};
+
+type YouTubePipSession = {
+  yt: YTNamespace;
+  player: YTPlayerInstance;
+  layer: HTMLDivElement;
+  setHandlers: (handlers: YouTubeHandlerBinding | null) => void;
+  destroy: () => void;
+};
+
 export default function ExternalMediaPlayer({
   mediaId,
   title,
@@ -118,6 +138,14 @@ export default function ExternalMediaPlayer({
   queueOnly = false,
 }: ExternalMediaPlayerProps) {
   const router = useRouter();
+  const routerRef = useRef(router);
+  useEffect(() => {
+    routerRef.current = router;
+  }, [router]);
+  const titleRef = useRef(title);
+  useEffect(() => {
+    titleRef.current = title;
+  }, [title]);
   const toast = useToast();
   const hostRef = useRef<HTMLDivElement>(null);
   const gripRef = useRef<HTMLDivElement>(null);
@@ -126,6 +154,8 @@ export default function ExternalMediaPlayer({
   const playerRef = useRef<YTPlayerInstance | null>(null);
   // 화면 속 화면 창이 열려 있으면 그 창의 플레이어가 재생을 맡는다 (본 화면 플레이어는 멈춰 둠)
   const pipPlayerRef = useRef<YTPlayerInstance | null>(null);
+  /** 창이 열려 있는 동안 true: 본 화면 플레이어는 이벤트를 무시하고 자동 재생도 하지 않는다 */
+  const pipOpenRef = useRef(false);
   const activePlayer = () => pipPlayerRef.current ?? playerRef.current;
   const lastSavedAtRef = useRef(0);
   const viewingRef = useRef<{ id: string; startedAt: number } | null>(null);
@@ -234,18 +264,8 @@ export default function ExternalMediaPlayer({
   }, [listQuery, mediaId]);
 
   /** 재생 화면에서 랜덤 재생으로 끝났을 때: 목록에서 안 본 영상 하나를 골라 카운트다운 뒤 그 재생 화면으로 */
-  // (유튜브 재생 이벤트 안에서 부르므로 ref에 담아 둔다)
+  // (유튜브 재생 이벤트 안에서 부르므로 ref에 담아 둔다; 실제 할당은 아래 attachPip 뒤 useEffect에서)
   const queueShuffleNextRef = useRef<() => Promise<void>>(async () => {});
-  useEffect(() => {
-    queueShuffleNextRef.current = async () => {
-      const target = await pickShuffleTarget();
-      if (!target || playModeRef.current !== "shuffle" || sleepTimer?.blocksContinuation()) return;
-      // 고르는 사이 다른 화면으로 갔으면 작은 창에서 바로 넘어간다
-      if (miniRef.current) return onMiniStepRef.current?.("shuffle", true);
-      setShuffleNext(target);
-      setCountdown(5);
-    };
-  }, [pickShuffleTarget, sleepTimer]);
 
   const pauseForShortsRef = useRef(pauseForShorts);
   useLayoutEffect(() => {
@@ -294,14 +314,15 @@ export default function ExternalMediaPlayer({
   const initialAutoPlayRef = useRef(autoPlay);
 
   /**
-   * host 안에 유튜브 플레이어를 만든다 (본 화면, 화면 속 화면 창 모두). isActive()가 false인 동안(창이 열려 멈춰 둔 본 화면 플레이어)은
-   * 재생 이벤트를 무시해 재생 상태·진행률·끝난 뒤 동작이 지금 재생 중인 플레이어만 따른다.
+   * 플레이어 이벤트 처리기를 만든다 (본 화면, 화면 속 화면 창, 넘겨받은 PiP 세션 공용).
+   * isActive()가 false인 동안(창이 열려 멈춰 둔 본 화면 플레이어)은 재생 이벤트를 무시한다.
    */
-  const createPlayer = useCallback((YT: YTNamespace, doc: Document, host: HTMLElement, startSeconds: number, autoPlayOnce: boolean, isActive: () => boolean, onEmbedError: (code?: number) => void) => {
+  const makePlayerHandlers = useCallback((YT: YTNamespace, startSeconds: number, autoPlayOnce: boolean, isActive: () => boolean, onEmbedError: (code?: number) => void) => {
     let stopped = false;
     let pollTimer: number | null = null;
     let clearedOnApiChange = false;
     let clearedOnFirstPlay = false;
+    let endedHandled = false;
     const clearPoll = () => {
       if (pollTimer !== null) {
         window.clearInterval(pollTimer);
@@ -310,13 +331,120 @@ export default function ExternalMediaPlayer({
     };
     const live = () => !stopped && isActive();
 
+    const handlers: YouTubePlayerHandlers = {
+      onReady: player => {
+        if (stopped) return;
+        clearYouTubeCaptions(player);
+        const reportedDuration = player.getDuration?.();
+        if (Number.isFinite(reportedDuration) && reportedDuration > 0) {
+          setDuration(reportedDuration);
+        }
+        if (!isActive()) return;
+        if (pauseForShortsRef.current) player.pauseVideo?.();
+        else if (autoPlayOnce && !sleepTimer?.blocksContinuation()) player.playVideo?.();
+      },
+      onApiChange: player => {
+        if (stopped || clearedOnApiChange) return;
+        clearedOnApiChange = true;
+        clearYouTubeCaptions(player);
+      },
+      onStateChange: (state, player) => {
+        if (!live()) {
+          clearPoll();
+          return;
+        }
+        const isPlaying = state === (YT.PlayerState?.PLAYING ?? 1);
+        if (isPlaying && pauseForShortsRef.current) {
+          player.pauseVideo?.();
+          setPlaying(false);
+          return;
+        }
+        if (isPlaying && sleepTimer?.playbackStarted() === false) return;
+        setPlaying(isPlaying);
+        if (isPlaying) {
+          endedHandled = false;
+          if (viewingRef.current?.id !== mediaId) viewingRef.current = { id: mediaId, startedAt: Date.now() };
+          if (!clearedOnFirstPlay) {
+            clearedOnFirstPlay = true;
+            clearYouTubeCaptions(player);
+            if (!Number.isInteger(startSeconds)) player.seekTo?.(startSeconds, true);
+          }
+          setCountdown(null);
+          setShuffleNext(null);
+          const reportedDuration = player.getDuration?.();
+          if (Number.isFinite(reportedDuration) && reportedDuration > 0) {
+            setDuration(reportedDuration);
+          }
+          clearPoll();
+          pollTimer = window.setInterval(() => {
+            if (sleepTimer?.checkDeadline()) return;
+            const time = player.getCurrentTime?.() ?? 0;
+            setCurrentTime(time);
+            if (Date.now() - lastSavedAtRef.current > PROGRESS_SAVE_INTERVAL_MS) {
+              saveProgress();
+            }
+          }, 400);
+        } else {
+          clearPoll();
+          const time = player.getCurrentTime?.() ?? 0;
+          setCurrentTime(time);
+          if (state === (YT.PlayerState?.PAUSED ?? 2) || state === (YT.PlayerState?.ENDED ?? 0)) {
+            saveProgress(true);
+          }
+          if (state === (YT.PlayerState?.ENDED ?? 0)) {
+            if (endedHandled) return;
+            endedHandled = true;
+            if (sleepTimer?.trackEnded()) return;
+            const mode = playModeRef.current;
+            const away = pipOpenRef.current || document.visibilityState === "hidden";
+            if (mode === "repeat" && !pauseForShortsRef.current) {
+              player.seekTo?.(0, true);
+              player.playVideo?.();
+            } else if (!pauseForShortsRef.current && onQueuedNextRef.current?.()) {
+              return;
+            } else if ((mode === "sequential" || mode === "shuffle") && miniRef.current) {
+              onMiniStepRef.current?.(mode === "shuffle" ? "shuffle" : "next", true);
+            } else if (mode === "sequential" && nextRef.current) {
+              if (away) routerRef.current.push(continuationHref(nextRef.current.href));
+              else setCountdown(5);
+            } else if (mode === "shuffle") {
+              void queueShuffleNextRef.current();
+            }
+          }
+        }
+      },
+      onError: code => {
+        if (!live()) return;
+        setPlaying(false);
+        clearPoll();
+        onEmbedError(code);
+      },
+    };
+    return {
+      handlers,
+      stop: () => {
+        stopped = true;
+        clearPoll();
+      },
+    };
+  }, [mediaId, saveProgress, setCountdown, setShuffleNext, sleepTimer]);
+
+  /**
+   * host 안에 유튜브 플레이어를 만든다 (본 화면, 화면 속 화면 창 모두).
+   * setHandlers로 다음 영상으로 넘어갈 때 기존 iframe 플레이어를 파괴하지 않고 이벤트 처리기만 갈아끼울 수 있다.
+   */
+  const createPlayer = useCallback((YT: YTNamespace, doc: Document, host: HTMLElement, startSeconds: number, autoPlayOnce: boolean, isActive: () => boolean, onEmbedError: (code?: number) => void) => {
     const mount = doc.createElement("div");
     host.replaceChildren(mount);
+    const shouldAutoPlay = autoPlayOnce && isActive() && !pauseForShortsRef.current && !sleepTimer?.blocksContinuation();
+    const initial = makePlayerHandlers(YT, startSeconds, autoPlayOnce, isActive, onEmbedError);
+    let activeHandlers: YouTubePlayerHandlers | null = initial.handlers;
+    let stopHandlers = initial.stop;
     const player = new YT.Player(mount, {
       host: "https://www.youtube-nocookie.com",
       videoId: youtubeId ?? "",
       playerVars: {
-        autoplay: 0,
+        autoplay: shouldAutoPlay ? 1 : 0,
         rel: 0,
         modestbranding: 1,
         playsinline: 1,
@@ -325,96 +453,27 @@ export default function ExternalMediaPlayer({
         start: Math.max(0, Math.floor(startSeconds)),
       },
       events: {
-        onReady: event => {
-          if (stopped) return;
-          clearYouTubeCaptions(event.target);
-          const reportedDuration = event.target.getDuration?.();
-          if (Number.isFinite(reportedDuration) && reportedDuration > 0) {
-            setDuration(reportedDuration);
-          }
-          if (!isActive()) return;
-          if (pauseForShortsRef.current) event.target.pauseVideo();
-          else if (autoPlayOnce && !sleepTimer?.blocksContinuation()) event.target.playVideo();
-        },
-        onApiChange: event => {
-          if (stopped || clearedOnApiChange) return;
-          clearedOnApiChange = true;
-          clearYouTubeCaptions(event.target);
-        },
-        onStateChange: event => {
-          if (!live()) {
-            clearPoll();
-            return;
-          }
-          const state = event.data;
-          const isPlaying = state === (YT.PlayerState?.PLAYING ?? 1);
-          if (isPlaying && pauseForShortsRef.current) {
-            event.target.pauseVideo();
-            setPlaying(false);
-            return;
-          }
-          if (isPlaying && sleepTimer?.playbackStarted() === false) return;
-          setPlaying(isPlaying);
-          if (isPlaying) {
-            if (viewingRef.current?.id !== mediaId) viewingRef.current = { id: mediaId, startedAt: Date.now() };
-            if (!clearedOnFirstPlay) {
-              clearedOnFirstPlay = true;
-              clearYouTubeCaptions(event.target);
-              if (!Number.isInteger(startSeconds)) event.target.seekTo(startSeconds, true);
-            }
-            setCountdown(null);
-            setShuffleNext(null);
-            const reportedDuration = event.target.getDuration?.();
-            if (Number.isFinite(reportedDuration) && reportedDuration > 0) {
-              setDuration(reportedDuration);
-            }
-            clearPoll();
-            pollTimer = window.setInterval(() => {
-              if (sleepTimer?.checkDeadline()) return;
-              const time = event.target.getCurrentTime?.() ?? 0;
-              setCurrentTime(time);
-              if (Date.now() - lastSavedAtRef.current > PROGRESS_SAVE_INTERVAL_MS) {
-                saveProgress();
-              }
-            }, 400);
-          } else {
-            clearPoll();
-            const time = event.target.getCurrentTime?.() ?? 0;
-            setCurrentTime(time);
-            if (state === (YT.PlayerState?.PAUSED ?? 2) || state === (YT.PlayerState?.ENDED ?? 0)) {
-              saveProgress(true);
-            }
-            if (state === (YT.PlayerState?.ENDED ?? 0)) {
-              if (sleepTimer?.trackEnded()) return;
-              const mode = playModeRef.current;
-              if (mode === "repeat" && !pauseForShortsRef.current) {
-                event.target.seekTo?.(0, true);
-                event.target.playVideo?.();
-              } else if (!pauseForShortsRef.current && onQueuedNextRef.current?.()) {
-                return;
-              } else if ((mode === "sequential" || mode === "shuffle") && miniRef.current) {
-                onMiniStepRef.current?.(mode === "shuffle" ? "shuffle" : "next", true);
-              } else if (mode === "sequential" && nextRef.current) {
-                setCountdown(5);
-              } else if (mode === "shuffle") {
-                void queueShuffleNextRef.current();
-              }
-            }
-          }
-        },
-        onError: event => {
-          if (!live()) return;
-          setPlaying(false);
-          clearPoll();
-          onEmbedError(event?.data);
-        },
+        onReady: event => activeHandlers?.onReady?.(event.target),
+        onApiChange: event => activeHandlers?.onApiChange?.(event.target),
+        onStateChange: event => activeHandlers?.onStateChange?.(event.data, event.target),
+        onError: event => activeHandlers?.onError?.(event?.data),
       },
     });
     return {
       player,
+      setHandlers: (nextHandlers: { handlers: YouTubePlayerHandlers; stop: () => void } | null) => {
+        stopHandlers();
+        if (nextHandlers) {
+          activeHandlers = nextHandlers.handlers;
+          stopHandlers = nextHandlers.stop;
+        } else {
+          activeHandlers = null;
+          stopHandlers = () => {};
+        }
+      },
       stop: () => {
-        stopped = true;
-        clearPoll();
+        stopHandlers();
+        activeHandlers = null;
         try {
           player.destroy();
         } catch {
@@ -422,18 +481,17 @@ export default function ExternalMediaPlayer({
         }
       },
     };
-  }, [youtubeId, mediaId, saveProgress, setCountdown, setShuffleNext, sleepTimer]);
+  }, [youtubeId, makePlayerHandlers, sleepTimer]);
 
   // ── 화면 속 화면 (PC 크롬·엣지의 문서 화면 속 화면) ──────────────────────
   // 유튜브 iframe은 다른 창으로 옮기면 처음부터 다시 불러와지므로, 창에 플레이어를 새로 띄워 보던 시간부터 잇고 본 화면 플레이어는 멈춘다.
+  // 유튜브 -> 유튜브 전환 시에는 이미 열린 /yt-pip.html iframe과 YT.Player를 그대로 재사용해 자동재생이 끊기지 않게 한다.
   // 창을 닫으면 본 화면이 창에서 본 시간부터 이어 튼다
   const pipSupported = useSyncExternalStore(subscribeNothing, () => documentPip() !== undefined, () => false);
   const isSecureContext = useSyncExternalStore(subscribeNothing, () => window.isSecureContext, () => true);
   const canShowPipButton = playback.kind === "youtube" && !embedError;
   const [pip, setPip] = useState<{ win: Window; layer: HTMLDivElement } | null>(null);
-  const pipRef = useRef<{ win: Window; detach: () => void } | null>(null);
-  /** 창이 열려 있는 동안 true: 본 화면 플레이어는 이벤트를 무시하고 자동 재생도 하지 않는다 */
-  const pipOpenRef = useRef(false);
+  const pipRef = useRef<{ win: Window; detach: () => void; park: () => ParkedPipSession | undefined } | null>(null);
   /** 작은 창의 닫기 버튼으로 끝낼 때는 창을 다음 플레이어에 넘기지 않고 바로 닫는다 */
   const closingRef = useRef(false);
   const playingRef = useRef(playing);
@@ -441,28 +499,35 @@ export default function ExternalMediaPlayer({
     playingRef.current = playing;
   }, [playing]);
 
-  const attachPip = useCallback((win: Window, startSeconds: number, autoPlayOnce: boolean) => {
-    // 화면 속 화면 창은 주소가 about:blank라 그 안에서 바로 유튜브를 띄우면 출처 정보가 없어 오류 153이 난다.
-    // 이 사이트의 빈 페이지(public/yt-pip.html)를 틀로 넣고 그 안에 띄운다
-    const frame = win.document.createElement("iframe");
-    frame.className = "yt-pip-host";
-    frame.src = new URL("/yt-pip.html", window.location.href).href;
-    frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
-    const layer = win.document.createElement("div");
-    layer.className = "pip-lyrics-layer";
-    win.document.body.replaceChildren(frame, layer);
+  const attachPip = useCallback((win: Window, startSeconds: number, autoPlayOnce: boolean, reusableSession?: YouTubePipSession) => {
     pipOpenRef.current = true;
     playerRef.current?.pauseVideo?.();
+    win.document.title = titleRef.current || document.title;
 
     let detached = false;
-    let created: { player: YTPlayerInstance; stop: () => void } | null = null;
-    const detach = () => {
+    let ready = Boolean(reusableSession);
+    let session: YouTubePipSession | null = reusableSession ?? null;
+
+    const cleanupCommon = () => {
       detached = true;
       win.removeEventListener("pagehide", onClosed);
-      created?.stop();
       pipPlayerRef.current = null;
       pipRef.current = null;
       pipOpenRef.current = false;
+    };
+    const park = (): ParkedPipSession | undefined => {
+      cleanupCommon();
+      if (!ready || !session) return undefined;
+      session.setHandlers(null);
+      const parked = session;
+      session = null;
+      return { kind: "youtube", data: parked, destroy: parked.destroy };
+    };
+    const detach = () => {
+      cleanupCommon();
+      const target = session;
+      session = null;
+      target?.destroy();
     };
     function onClosed() {
       // 창이 닫힐 때는 창 안 플레이어가 이미 없을 수 있어 마지막으로 받은 시간·재생 상태를 쓴다
@@ -475,27 +540,95 @@ export default function ExternalMediaPlayer({
       if (resume) main?.playVideo?.();
     }
     win.addEventListener("pagehide", onClosed);
-    new Promise<Window>((resolve, reject) => {
+
+    if (reusableSession && youtubeId) {
+      const start = Math.max(0, Math.floor(startSeconds));
+      const nextHandlers = makePlayerHandlers(reusableSession.yt, start, false, () => !detached, () => win.close());
+      reusableSession.setHandlers(nextHandlers);
+      pipPlayerRef.current = reusableSession.player;
+      const shouldPlay = autoPlayOnce && !pauseForShortsRef.current && !sleepTimer?.blocksContinuation();
+      if (shouldPlay) {
+        if (typeof reusableSession.player.loadVideoById === "function") {
+          reusableSession.player.loadVideoById({ videoId: youtubeId, startSeconds: start });
+        } else {
+          reusableSession.player.cueVideoById?.({ videoId: youtubeId, startSeconds: start });
+          reusableSession.player.playVideo?.();
+        }
+      } else {
+        reusableSession.player.cueVideoById?.({ videoId: youtubeId, startSeconds: start });
+      }
+      pipRef.current = { win, detach, park };
+      setPip({ win, layer: reusableSession.layer });
+      return;
+    }
+
+    // 화면 속 화면 창은 주소가 about:blank라 그 안에서 바로 유튜브를 띄우면 출처 정보가 없어 오류 153이 난다.
+    // 이 사이트의 빈 페이지(public/yt-pip.html)를 틀로 넣고 그 안에 띄운다
+    const frame = win.document.createElement("iframe");
+    frame.className = "yt-pip-host";
+    frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+    const loaded = new Promise<Window>((resolve, reject) => {
       frame.addEventListener("load", () => (frame.contentWindow ? resolve(frame.contentWindow) : reject(new Error("no frame"))), { once: true });
       frame.addEventListener("error", reject, { once: true });
-    })
+    });
+    frame.src = new URL("/yt-pip.html", window.location.href).href;
+    const layer = win.document.createElement("div");
+    layer.className = "pip-lyrics-layer";
+    win.document.body.replaceChildren(frame, layer);
+
+    loaded
       .then(frameWin => loadYouTubeIframeApi(undefined, frameWin).then(YT => ({ YT, frameWin })))
       .then(({ YT, frameWin }) => {
         if (detached) return;
         // 창에서만 막히면 창을 닫고 본 화면으로
-        created = createPlayer(YT, frameWin.document, frameWin.document.body, startSeconds, autoPlayOnce, () => !detached, () => win.close());
+        const created = createPlayer(YT, frameWin.document, frameWin.document.body, startSeconds, autoPlayOnce, () => !detached, () => win.close());
+        const base = makePlayerHandlers(YT, startSeconds, autoPlayOnce, () => !detached, () => win.close());
+        created.setHandlers({
+          handlers: {
+            ...base.handlers,
+            onReady: player => {
+              ready = true;
+              base.handlers.onReady?.(player);
+            },
+          },
+          stop: base.stop,
+        });
+        session = {
+          yt: YT,
+          player: created.player,
+          layer,
+          setHandlers: created.setHandlers,
+          destroy: created.stop,
+        };
         pipPlayerRef.current = created.player;
       })
       .catch(() => { if (!detached) win.close(); });
-    pipRef.current = { win, detach };
+    pipRef.current = { win, detach, park };
     setPip({ win, layer });
-  }, [createPlayer, sleepTimer]);
+  }, [createPlayer, makePlayerHandlers, sleepTimer, youtubeId]);
+
+  useEffect(() => {
+    queueShuffleNextRef.current = async () => {
+      const target = await pickShuffleTarget();
+      if (!target || playModeRef.current !== "shuffle" || sleepTimer?.blocksContinuation()) return;
+      // 고르는 사이 다른 화면으로 갔으면 작은 창에서 바로 넘어간다
+      if (miniRef.current) return onMiniStepRef.current?.("shuffle", true);
+      if (pipOpenRef.current || document.visibilityState === "hidden") {
+        routerRef.current.push(continuationHref(target.href));
+        return;
+      }
+      setShuffleNext(target);
+      setCountdown(5);
+    };
+  }, [pickShuffleTarget, setCountdown, setShuffleNext, sleepTimer]);
 
   const togglePip = useCallback(() => {
     if (pipRef.current) {
+      closingRef.current = true;
       pipRef.current.win.close();
       return;
     }
+    closingRef.current = false;
     if (playback.kind !== "youtube" || embedError) return;
     const pipApi = documentPip();
     if (!pipApi) {
@@ -547,8 +680,13 @@ export default function ExternalMediaPlayer({
   // 이전 영상을 화면 속 화면으로 보던 중이면 그 창을 받아 이어 튼다 (본 화면 플레이어보다 먼저 받아야 본 화면이 자동 재생하지 않음)
   useEffect(() => {
     if (!youtubeId) return;
-    const win = takeParkedPipWindow();
-    if (win) attachPip(win, initialStartRef.current, true);
+    const parked = takeParkedPipEntry();
+    if (!parked) return;
+    const reusable = parked.session?.kind === "youtube" ? (parked.session.data as YouTubePipSession) : undefined;
+    if (parked.session && !reusable) {
+      try { parked.session.destroy(); } catch {}
+    }
+    attachPip(parked.win, initialStartRef.current, true, reusable);
   }, [youtubeId, attachPip]);
 
   // 본 화면 플레이어
@@ -587,9 +725,18 @@ export default function ExternalMediaPlayer({
   useEffect(() => () => {
     const entry = pipRef.current;
     if (!entry) return;
-    entry.detach();
-    if (closingRef.current) entry.win.close();
-    else parkPipWindow(entry.win);
+    if (closingRef.current) {
+      entry.detach();
+      entry.win.close();
+      return;
+    }
+    const parkedSession = entry.park();
+    if (parkedSession) {
+      parkPipWindow(entry.win, parkedSession);
+    } else {
+      entry.detach();
+      parkPipWindow(entry.win);
+    }
   }, []);
 
   // 탭 전환/창 닫기 시 진행률 저장
@@ -630,13 +777,17 @@ export default function ExternalMediaPlayer({
       }, 0);
       return () => window.clearTimeout(timer);
     }
+    if (pip || document.visibilityState === "hidden") {
+      if (!sleepTimer?.blocksContinuation()) router.push(continuationHref(upNext.href));
+      return;
+    }
     if (countdown <= 0) {
       if (!sleepTimer?.blocksContinuation()) router.push(continuationHref(upNext.href));
       return;
     }
     const timer = window.setTimeout(() => setCountdown(c => (c === null ? null : c - 1)), 1000);
     return () => window.clearTimeout(timer);
-  }, [countdown, upNext, router, mini, shuffleNext, sleepTimer]);
+  }, [countdown, upNext, router, mini, pip, shuffleNext, sleepTimer]);
 
   const getCurrentTime = useCallback(() => {
     return activePlayer()?.getCurrentTime?.() ?? currentTime;
