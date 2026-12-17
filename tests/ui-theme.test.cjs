@@ -172,3 +172,22 @@ test("테마 미리보기와 장식은 모두 로컬 SVG 파일을 가리키고 
     assert.ok(data.some((byte, index) => index % info.channels === info.channels - 1 && byte > 0), url);
   }
 });
+
+test("보관함 탐색 등 /discover 하위 경로는 #main 직속 자식에 놓이지 않아 홈 전용 헤더 축소 규칙을 타지 않는다", () => {
+  const DiscoverTabsStub = function DiscoverTabsStub() { return null; };
+  const { default: DiscoverLayout } = modules({
+    "@/components/DiscoverTabs": DiscoverTabsStub,
+  })("app/discover/layout.tsx");
+  const child = { $$typeof: Symbol.for("react.transitional.element"), type: "div", key: null, props: { className: "library-page discovery-home", "data-home-feed": true } };
+  const layoutEl = DiscoverLayout({ children: child });
+  assert.equal(layoutEl.type, "div");
+  assert.equal(layoutEl.props.className, "discover-layout");
+  assert.ok(Array.isArray(layoutEl.props.children));
+  assert.equal(layoutEl.props.children[0].type, DiscoverTabsStub);
+  assert.equal(layoutEl.props.children[1], child);
+
+  let pathname = "/discover/archive";
+  const { default: Loading } = modules({ "next/navigation": { usePathname: () => pathname } })("app/loading.tsx");
+  const loadingEl = Loading();
+  assert.equal(loadingEl.type(loadingEl.props).props["data-home-loading"], undefined);
+});
