@@ -852,7 +852,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         return { id: "__beyond_start__", href: `/play/${currentId}${listQuery}`, title: "처음 영상" };
       }
       const first = items[0];
-      if (first) return { id: first.id, href: `/play/${first.id}${listQuery}`, title: first.title };
+      if (first && first.id !== currentId) return { id: first.id, href: `/play/${first.id}${listQuery}`, title: first.title };
     }
     return inPlace ? null : next;
   }, [liveQueue, currentId, listQuery, inPlace, next]);
@@ -1027,7 +1027,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (automatic && sleepTimer?.blocksContinuation()) return;
     if (goQueuedNext(automatic)) return;
     if (singleList) return void stepInFullList(playMode === "shuffle" ? "shuffle" : "next", automatic);
-    const raw = upNext ?? (playMode === "shuffle" ? pickShuffle() ?? (mini ? sequentialTarget(true) : null) : sequentialTarget(mini));
+    const raw = upNext ?? (playMode === "shuffle" ? pickShuffle() ?? (mini ? sequentialTarget(true) : null) : sequentialTarget(true));
     if (!raw) return;
     if (raw.id && (mini || fsUi || isAway(videoRef.current))) {
       void playInPlace({ ...raw, id: raw.id }, undefined, automatic);
@@ -1045,7 +1045,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   }, [singleList, stepInFullList, previousTarget, playInPlace]);
 
   // 문서 화면 속 화면 버튼과 기본 화면 속 화면·OS 미디어 조작에 같은 대기열을 사용한다.
-  const hasNextTarget = hasQueuedNext || (playMode === "shuffle" ? shuffleItems.length > 0 || (mini && Boolean(sequentialTarget(true))) : Boolean(sequentialTarget(mini)));
+  const hasNextTarget = hasQueuedNext || (playMode === "shuffle" ? shuffleItems.length > 0 || (mini && Boolean(sequentialTarget(true))) : Boolean(sequentialTarget(true)));
   const canSkipPrevious = !pauseForShorts && (singleList || Boolean(previousTarget));
   const canSkipNext = !pauseForShorts && (singleList || hasNextTarget);
   const miniNextLabel = singleList ? "다음 곡 재생" : !liveQueue?.hasNextBeyond && liveQueue?.items.at(-1)?.id === currentId && (playMode !== "shuffle" || liveQueue.items.length === 1) ? "처음 곡으로 돌아가기" : "다음 곡 재생";
@@ -1385,7 +1385,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       void stepInFullList(playMode === "shuffle" ? "shuffle" : "next", true);
       return;
     }
-    const target = playMode === "sequential" ? sequentialTarget(mini) : playMode === "shuffle" ? pickShuffle() ?? (mini ? sequentialTarget(true) : null) : null;
+    const target = playMode === "sequential" ? sequentialTarget(true) : playMode === "shuffle" ? pickShuffle() ?? (mini ? sequentialTarget(true) : null) : null;
     if (!target) return;
     // 화면 속 화면·다른 창에서 보는 중이면 카운트다운 화면이 보이지 않고(숨은 탭은 타이머도 늦어짐)
     // 페이지를 바꾸면 화면 속 화면 창이 닫히므로, 같은 플레이어에서 바로 다음 영상을 튼다
@@ -1484,7 +1484,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   });
   usePlayerGestures(miniTitleRef, { enabled: mini, mediaKey: currentId, restore: () => void returnToVideo() });
   const playModeOptions = (Object.keys(PLAY_MODES) as PlayMode[]).map(mode => {
-    const unavailable = (mode === "sequential" && !sequentialTarget(mini)) || (mode === "shuffle" && !shuffleItems.length);
+    const unavailable = (mode === "sequential" && !sequentialTarget(true)) || (mode === "shuffle" && !shuffleItems.length);
     return <option key={mode} value={mode} disabled={unavailable}>{PLAY_MODES[mode]}{unavailable ? (mode === "sequential" ? " (다음 영상 없음)" : " (목록 없음)") : ""}</option>;
   });
 

@@ -493,6 +493,9 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
     trackProgress: Boolean(user),
     prev: prevMedia ? { href: `/play/${prevMedia.id}${listQuery}`, title: prevMedia.title } : null,
     next: nextMedia ? { href: `/play/${nextMedia.id}${listQuery}`, title: nextMedia.title } : null,
+    loopFirst: !nextMedia && context.firstMedia && context.firstMedia.id !== media.id
+      ? { href: `/play/${context.firstMedia.id}${listQuery}`, title: context.firstMedia.title }
+      : null,
     markers: markers.segments,
     chapters: markers.chapters,
     canEditMarkers: Boolean(canEdit),

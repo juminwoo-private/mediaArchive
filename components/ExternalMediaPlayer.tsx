@@ -42,6 +42,7 @@ export interface ExternalMediaPlayerProps {
   autoPlay?: boolean;
   prev?: { href: string; title: string } | null;
   next?: { href: string; title: string } | null;
+  loopFirst?: { href: string; title: string } | null;
   markers?: Marker[];
   chapters?: Marker[];
   canEditMarkers?: boolean;
@@ -114,6 +115,7 @@ export default function ExternalMediaPlayer({
   autoPlay = false,
   prev = null,
   next = null,
+  loopFirst = null,
   markers = [],
   chapters = [],
   canEditMarkers = false,
@@ -160,10 +162,11 @@ export default function ExternalMediaPlayer({
   const lastSavedAtRef = useRef(0);
   const viewingRef = useRef<{ id: string; startedAt: number } | null>(null);
   const latestProgressRef = useRef({ currentTime: startAt ?? resumeFrom ?? 0, duration: durationSec ?? 0 });
-  const nextRef = useRef(next);
+  const sequentialNext = next ?? loopFirst;
+  const nextRef = useRef(sequentialNext);
   useEffect(() => {
-    nextRef.current = next;
-  }, [next]);
+    nextRef.current = sequentialNext;
+  }, [sequentialNext]);
 
   const [currentTime, setCurrentTime] = useState(startAt ?? resumeFrom ?? 0);
   const [duration, setDuration] = useState(durationSec ?? 0);
@@ -199,7 +202,7 @@ export default function ExternalMediaPlayer({
     setCountdown(null);
     setShuffleNext(null);
   }), [sleepTimer]);
-  const upNext = shuffleNext ?? next;
+  const upNext = shuffleNext ?? sequentialNext;
   const [markersList, setMarkersList] = useState<Marker[]>(markers);
   const [chaptersList, setChaptersList] = useState<Marker[]>(chapters);
   const [activeSegment, setActiveSegment] = useState<Marker | null>(null);
@@ -817,10 +820,10 @@ export default function ExternalMediaPlayer({
 
   const goNext = useCallback(() => {
     if (onQueuedNext?.()) return;
-    if (!next) return;
+    if (!sequentialNext) return;
     saveProgress(true);
-    router.push(continuationHref(next.href));
-  }, [next, onQueuedNext, router, saveProgress]);
+    router.push(continuationHref(sequentialNext.href));
+  }, [sequentialNext, onQueuedNext, router, saveProgress]);
 
   // 화면 속 화면 창의 이전·다음: 작은 창이면 작은 창 버튼과, 재생 화면이면 버튼 줄과 같게 넘긴다 (랜덤 재생이면 다음은 무작위).
   // 화면이 바뀌어도 창은 다음 플레이어가 이어 받는다
@@ -871,7 +874,7 @@ export default function ExternalMediaPlayer({
   const trackGestures = {
     mediaKey: mediaId,
     previous: prev ? goPrev : undefined,
-    next: next || hasQueuedNext ? goNext : undefined,
+    next: sequentialNext || hasQueuedNext ? goNext : undefined,
     minimize: onMinimize,
   };
   usePlayerGestures(gripRef, {
@@ -958,7 +961,7 @@ export default function ExternalMediaPlayer({
               <button type="button" className="pip-nav-btn is-prev" onClick={pipPrev} disabled={mini ? pauseForShorts : !prev} aria-label="이전 영상" title={!mini && prev ? `이전 영상: ${prev.title}` : "이전 영상"}>
                 <Icon name="skipBackSolid" size={18} />
               </button>
-              <button type="button" className="pip-nav-btn is-next" onClick={() => void pipNext()} disabled={mini ? pauseForShorts : !next && !pipShuffle && !hasQueuedNext} aria-label="다음 영상" title={pipShuffle ? "랜덤 영상" : !mini && next ? `다음 영상: ${next.title}` : "다음 영상"}>
+              <button type="button" className="pip-nav-btn is-next" onClick={() => void pipNext()} disabled={mini ? pauseForShorts : !sequentialNext && !pipShuffle && !hasQueuedNext} aria-label="다음 영상" title={pipShuffle ? "랜덤 영상" : !mini && next ? `다음 영상: ${next.title}` : !mini && loopFirst ? `처음 영상으로: ${loopFirst.title}` : "다음 영상"}>
                 <Icon name="skipForwardSolid" size={18} />
               </button>
             </div>
@@ -989,7 +992,7 @@ export default function ExternalMediaPlayer({
         <MobilePlayerSheet minimize={onMinimize}>
           <button type="button" className="btn btn-secondary" onClick={goPrev} disabled={!prev}>이전 영상</button>
           <button type="button" className="btn btn-primary" onClick={togglePlay}>{playing ? "일시 정지" : "재생"}</button>
-          <button type="button" className="btn btn-secondary" onClick={goNext} disabled={!next && !hasQueuedNext}>다음 영상</button>
+          <button type="button" className="btn btn-secondary" onClick={goNext} disabled={!sequentialNext && !hasQueuedNext}>다음 영상</button>
           {canShowPipButton && <button type="button" className="btn btn-ghost" onClick={togglePip}>화면 속 화면</button>}
         </MobilePlayerSheet>
       </div>}
@@ -1043,9 +1046,9 @@ export default function ExternalMediaPlayer({
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={goNext}
-            disabled={!next && !hasQueuedNext}
+            disabled={!sequentialNext && !hasQueuedNext}
             aria-label="다음 영상"
-            title={next ? `다음 영상: ${next.title} (Shift+N)` : "다음 영상 없음"}
+            title={next ? `다음 영상: ${next.title} (Shift+N)` : loopFirst ? `처음 영상으로: ${loopFirst.title} (Shift+N)` : "다음 영상 없음"}
           >
             <span>다음</span>
             <Icon name="skipForward" size={16} />
@@ -1063,7 +1066,7 @@ export default function ExternalMediaPlayer({
                 title="영상이 끝난 뒤: 멈춤 · 순차 · 반복 · 랜덤 (내 파일 영상과 같은 설정)"
               >
                 {(Object.keys(PLAY_MODES) as PlayMode[]).map(mode => {
-                  const unavailable = mode === "sequential" && !next;
+                  const unavailable = mode === "sequential" && !sequentialNext;
                   return (
                     <option key={mode} value={mode} disabled={unavailable}>
                       {PLAY_MODES[mode]}{unavailable ? " (다음 영상 없음)" : ""}

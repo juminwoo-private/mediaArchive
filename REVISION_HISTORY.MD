@@ -4,6 +4,29 @@
 
 ---
 
+## [2026-12-18] 순차 재생 목록 끝에서 1번째 영상으로 순환 재생 통일 (일반 화면·미니 플레이어 일치)
+
+- **대상 파일**: `lib/play-queue.ts`, `app/play/[id]/page.tsx`, `components/VideoPlayer.tsx`, `components/ExternalMediaPlayer.tsx`, `tests/playback-navigation.test.cjs`, `tests/external-player-compact.test.cjs`
+- **원인 및 수정 내용**:
+  - 기존에는 `순차 재생` 모드에서 목록의 마지막 영상이 끝났을 때 미니 플레이어(`wrap = true`)는 1번째 영상으로 돌아가 계속 재생했지만, 일반 재생 화면(`VideoPlayer` `sequentialTarget(mini)` 및 `ExternalMediaPlayer` `next` 단일 참조)에서는 멈추는 불일치가 있었습니다.
+  - **`lib/play-queue.ts` & `app/play/[id]/page.tsx`**:
+    - `loadPlayQueueWindow` 반환 타입에 `firstMedia`를 추가해, 마지막 영상(`!nextId`)이면서 전체 목록이 2개 이상이고 첫 번째 영상이 현재 영상과 다를 때 1번째 영상 정보(`firstMedia`)를 함께 반환하도록 했습니다(`nextMedia === null` 기존 계약과 최대 81개 창 조회 제약은 유지).
+    - `app/play/[id]/page.tsx`에서 `loopFirst` prop을 `ExternalMediaPlayer`에 전달했습니다.
+  - **`components/VideoPlayer.tsx`**:
+    - `sequentialTarget`의 `wrap` 분기에서 `first.id !== currentId` 가드를 추가해 1개뿐인 목록이 자기 자신으로 무한 루프하지 않도록 보호했습니다.
+    - `advanceNext`, `hasNextTarget`, `handleEnded`, `playModeOptions`에서 `sequentialTarget(mini)`를 `sequentialTarget(true)`로 통일해 일반 재생 화면에서도 마지막 영상 종료 후 1번째 영상으로 이어지게 했습니다.
+  - **`components/ExternalMediaPlayer.tsx`**:
+    - `loopFirst` prop과 `sequentialNext = next ?? loopFirst`를 도입해 `nextRef`, `upNext`, `goNext`, 스와이프 제스처, PiP·모바일·데스크톱 `다음` 버튼, `순차 재생` 선택 옵션 활성화 여부가 모두 마지막 영상에서 1번째 영상으로 순환되도록 통일했습니다.
+  - `tests/playback-navigation.test.cjs` 및 `tests/external-player-compact.test.cjs`에 순환 대상 반환·UI 활성화·1개 목록 비활성화·`VideoPlayer` 가드 회귀 테스트를 추가했습니다.
+- **검증 결과**:
+  - `node --test tests/playback-navigation.test.cjs tests/play-order.test.cjs tests/external-player-compact.test.cjs tests/youtube-pip.test.cjs tests/performance-optimizations.test.cjs tests/review-fixes.test.cjs`: **30개 전부 통과**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `npm run build`: **성공 (exit 0)**
+  - `git diff --check`: **통과 (exit 0)**
+
+---
+
 ## [2026-12-18] 감사 Medium·Low(8~17번) 캐시·가시성·공유/리포트 상태·UI 겹침 일괄 수정
 
 - **대상 파일**:

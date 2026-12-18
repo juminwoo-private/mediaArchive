@@ -51,3 +51,25 @@ test("documentPictureInPicture가 없는 HTTP IP 환경에서도 유튜브 화�
   const markup = render({ ...youtube });
   assert.match(markup, />화면 속 화면<\/button>/);
 });
+
+test("목록 마지막 영상에서도 loopFirst가 있으면 순차 재생과 다음(처음 영상) 버튼이 활성화되고, 1개 목록이면 비활성화된다", () => {
+  const withLoop = render({
+    ...youtube,
+    next: null,
+    loopFirst: { href: "/play/first-1", title: "첫 번째 곡" },
+  });
+  assert.match(withLoop, /<option[^>]*value="sequential"[^>]*>순차 재생<\/option>/);
+  assert.doesNotMatch(withLoop, /<option[^>]*value="sequential"[^>]*disabled/);
+  assert.match(withLoop, /title="처음 영상으로: 첫 번째 곡 \(Shift\+N\)"/);
+  assert.doesNotMatch(withLoop, /다음 영상 없음/);
+
+  const singleVideo = render({ ...youtube, next: null, loopFirst: null });
+  assert.match(singleVideo, /<option[^>]*value="sequential"[^>]*disabled[^>]*>순차 재생 \(다음 영상 없음\)<\/option>/);
+  assert.match(singleVideo, /title="다음 영상 없음"/);
+
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const videoPlayerSrc = fs.readFileSync(path.join(__dirname, "..", "components", "VideoPlayer.tsx"), "utf8");
+  assert.match(videoPlayerSrc, /if \(first && first\.id !== currentId\)/);
+  assert.doesNotMatch(videoPlayerSrc, /sequentialTarget\(mini\)/);
+});

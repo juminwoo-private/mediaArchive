@@ -23,6 +23,12 @@ test("the playback back link preserves the filtered library page and page size",
   assert.equal(loaded.back.href, "/library?q=one+song&page=3&size=48");
   assert.equal(loaded.listQuery, "?q=one+song&from=library&page=3&size=48");
   assert.equal(loaded.nextMedia.id, "filtered-next");
+  assert.equal(loaded.firstMedia, null);
+
+  // 마지막 영상에서는 nextMedia=null 계약을 유지하면서 1번째 순환 대상(firstMedia)을 돌려준다
+  const atEnd = await loadPlayQueueWindow({ currentId: "filtered-next", query, user: null });
+  assert.equal(atEnd.nextMedia, null);
+  assert.equal(atEnd.firstMedia?.id, "filtered-first");
 });
 
 test("a related stage outside the filtered results keeps the back link and uses the full queue", async () => {

@@ -112,6 +112,7 @@ const pickNeighbor = (row?: QueueRow): QueueNeighbor | null =>
 export interface LoadedPlayQueue {
   prevMedia: QueueNeighbor | null;
   nextMedia: QueueNeighbor | null;
+  firstMedia?: QueueNeighbor | null;
   listQuery: string;
   queue: QueueWindow;
   back: { href: string; label: string };
@@ -164,6 +165,7 @@ export async function loadPlayQueueWindow(options: {
         return {
           prevMedia: foundIndex > 0 ? pickNeighbor(rows[foundIndex - 1]) : null,
           nextMedia: foundIndex >= 0 ? pickNeighbor(rows[foundIndex + 1]) : null,
+          firstMedia: rows.length > 1 && rows[0].id !== currentId ? pickNeighbor(rows[0]) : null,
           listQuery,
           queue: {
             items: sliced.items.map(r => toQueueWindowItem(r)),
@@ -220,10 +222,12 @@ export async function loadPlayQueueWindow(options: {
   const sliced = sliceQueueWindow(idRows, center);
   const prevId = index > 0 ? idRows[index - 1]?.id : undefined;
   const nextId = index >= 0 ? idRows[index + 1]?.id : undefined;
+  const firstId = !edge && !nextId && idRows.length > 1 && idRows[0]?.id !== currentId ? idRows[0].id : undefined;
   const neededIds = [...new Set([
     ...sliced.items.map(r => r.id),
     ...(prevId ? [prevId] : []),
     ...(nextId ? [nextId] : []),
+    ...(firstId ? [firstId] : []),
   ])];
   const detailRows = neededIds.length
     ? await prisma.media.findMany({
@@ -239,6 +243,7 @@ export async function loadPlayQueueWindow(options: {
   return {
     prevMedia: pickNeighbor(prevId ? rowById.get(prevId) : undefined),
     nextMedia: pickNeighbor(nextId ? rowById.get(nextId) : undefined),
+    firstMedia: pickNeighbor(firstId ? rowById.get(firstId) : undefined),
     listQuery,
     queue: {
       items: windowRows.map(r => toQueueWindowItem(r)),
