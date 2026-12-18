@@ -151,8 +151,9 @@ export async function GET(req: Request) {
     const noStore = disableCache || trashThumb;
     const hasVersion = searchParams.has("v");
     const ifNoneMatch = req.headers.get("if-none-match");
-    // 720p 사본은 재생과 기기에 저장(download=1) 모두에 쓴다
-    const isLowQualityVideo = type === "video" && searchParams.get("q") === "720";
+    // 720p·480p 사본은 재생과 기기에 저장(download=1) 모두에 쓴다
+    const lowHeight = type === "video" ? ({ "720": 720, "480": 480 } as const)[searchParams.get("q") ?? ""] : undefined;
+    const isLowQualityVideo = lowHeight !== undefined;
     if (
       type !== "sub" &&
       type !== "preview" &&
@@ -238,10 +239,10 @@ export async function GET(req: Request) {
     const targetPath = storedPath;
     if (!targetPath) return new NextResponse("Path not found in DB", { status: 404 });
 
-    // q=720: 미리 만들어 둔 720p 사본 (lib/media-transcode.ts). 없으면 원본으로 바꿔 주지 않는다 —
+    // q=720·480: 미리 만들어 둔 사본 (lib/media-transcode.ts). 없으면 원본으로 바꿔 주지 않는다 —
     // 같은 주소가 중간에 다른 파일을 가리키면 이어 받던 범위(Range)가 어긋나기 때문
-    if (isLowQualityVideo) {
-      const lowPath = lowQualityPath(targetPath);
+    if (lowHeight) {
+      const lowPath = lowQualityPath(targetPath, lowHeight);
       let verifiedLowPath = lowPath;
       if (checkAllowed) {
         const checked = await checkAllowed(lowPath);
@@ -252,7 +253,7 @@ export async function GET(req: Request) {
       if (statResult.kind !== "ok") return unavailableMediaResponse(statResult.kind === "unavailable", "Low quality copy not ready");
       const stat = statResult.value;
       if (download) {
-        const filename = getDownloadFilename(searchParams.get("filename"), `${media.title || "video"} (720p)`, ".mp4");
+        const filename = getDownloadFilename(searchParams.get("filename"), `${media.title || "video"} (${lowHeight}p)`, ".mp4");
         return streamFile(null, verifiedLowPath, attachmentDisposition(filename), { "Cache-Control": PRIVATE_NO_STORE, Vary: "Cookie", "X-Content-Type-Options": "nosniff" }, stat.size);
       }
       const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;

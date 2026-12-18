@@ -3,7 +3,7 @@ import path from "node:path";
 import { prisma } from "@/lib/prisma";
 import { existingMediaPathResolver } from "@/lib/allowed-paths";
 import { inspectFile, inspectInBatches, mediaFileInspector } from "@/lib/media-file-state";
-import { resolveMediaPath } from "@/lib/media-files";
+import { LOW_QUALITY_FILE, resolveMediaPath } from "@/lib/media-files";
 import { canViewMedia, visibleMediaWhere } from "@/lib/media-visibility";
 import { probeFileSystem } from "@/lib/media-storage";
 import type { SessionUser } from "@/lib/api-auth";
@@ -104,7 +104,7 @@ async function reconnectSelection({ id, path: file, previousPath }: ReconnectSel
   if (original.kind !== "missing") throw new Error("기존 파일이 여전히 있습니다.");
 
   const candidate = await resolveCandidate(file);
-  if (!candidate || !RECOVERABLE_MEDIA.test(candidate) || /\.720p\.mp4$/i.test(candidate) || candidate.split(path.sep).some(workingFolder)) {
+  if (!candidate || !RECOVERABLE_MEDIA.test(candidate) || LOW_QUALITY_FILE.test(candidate) || candidate.split(path.sep).some(workingFolder)) {
     throw new Error("설정한 미디어 폴더 안의 영상·음악 파일을 선택해 주세요.");
   }
   const stat = await inspectFile(candidate);

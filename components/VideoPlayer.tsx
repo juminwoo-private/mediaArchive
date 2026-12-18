@@ -76,6 +76,8 @@ export interface VideoPlayerProps {
   shareScene?: { title: string; origin?: string };
   /** 720p 사본이 이미 있는지. 없으면 처음 재생할 때 서버에 만들어 달라고 한다 (lib/media-transcode.ts) */
   lowQualityReady?: boolean;
+  /** 480p 사본: ready = 있음, idle = 없지만 만들 수 있음(720p도 끊기거나 480p를 고르면 그때 만든다), unavailable = 원본이 480p 이하 등 */
+  low480Status?: Low480Status;
   /** 원본 화질 표시 ("4K", "1080p"). 화질 선택 목록에 쓴다 */
   originalQuality?: string;
   outfits?: Outfit[];
@@ -103,8 +105,8 @@ export interface VideoPlayerProps {
   header?: ReactNode;
 }
 
-type QualityPref = "auto" | "original" | "720p";
-const QUALITY_PREFS: QualityPref[] = ["auto", "original", "720p"];
+type QualityPref = "auto" | "original" | "720p" | "480p";
+const QUALITY_PREFS: QualityPref[] = ["auto", "original", "720p", "480p"];
 /** outfits를 안 넘겼을 때 쓰는 빈 목록. 매번 새 [] 를 쓰면 아래 prop 동기화가 렌더마다 상태를 바꿔 무한 렌더가 난다 (작은 창에서 다음 영상으로 바꿀 때 실제로 남) */
 const NO_OUTFITS: Outfit[] = [];
 // 자막 배경: 진하게 = 브라우저 기본(검정 80%), 배경 없음은 글자 그림자로 읽히게 (globals.css .video-frame[data-caption-bg])
@@ -112,6 +114,7 @@ type CaptionBg = "solid" | "half" | "light" | "none";
 const CAPTION_BGS: Record<CaptionBg, string> = { solid: "자막 배경 진하게", half: "자막 배경 보통", light: "자막 배경 연하게", none: "자막 배경 없음" };
 const isCaptionBg = (value: unknown): value is CaptionBg => typeof value === "string" && Object.hasOwn(CAPTION_BGS, value);
 type LowQualityStatus = "ready" | "pending" | "unavailable";
+type Low480Status = LowQualityStatus | "idle";
 
 // 자동 화질: 원본이 이 시간 안에 이만큼 끊기면 720p로 내린다 (위치를 옮긴 직후의 끊김은 세지 않음)
 const STALL_WINDOW_MS = 30_000;
@@ -241,7 +244,7 @@ const SHORTCUTS: [string, string][] = [
 // TypeScript 기본 타입에 아직 없는 Media Session 동작 (크롬 계열 자동 화면 속 화면)
 const ENTER_PIP_ACTION = "enterpictureinpicture" as string as MediaSessionAction;
 
-export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], hasSourceUrl = false, preview = null, bookmarkUserId, startAt, shareScene, lowQualityReady = false, originalQuality = "", outfits = NO_OUTFITS, isLocalVideo = true, outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, sleepTimer, pauseForShorts = false, onPlaybackChange, onMiniLinkTarget, hasQueuedNext, takeQueuedNext, registerPip, registerFullscreen, onMinimize, onRestoreMini, queueOnly = false, header }: VideoPlayerProps) {
+export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], hasSourceUrl = false, preview = null, bookmarkUserId, startAt, shareScene, lowQualityReady = false, low480Status = "unavailable", originalQuality = "", outfits = NO_OUTFITS, isLocalVideo = true, outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, sleepTimer, pauseForShorts = false, onPlaybackChange, onMiniLinkTarget, hasQueuedNext, takeQueuedNext, registerPip, registerFullscreen, onMinimize, onRestoreMini, queueOnly = false, header }: VideoPlayerProps) {
   const router = useRouter();
   const frameRef = useRef<HTMLDivElement>(null);
   const miniTitleRef = useRef<HTMLButtonElement>(null);
@@ -343,10 +346,18 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const [qualityNotice, setQualityNotice] = useState("");
   const remote = useSyncExternalStore(subscribeNothing, isRemoteHost, () => false);
   const autoLow = remote || struggling;
-  const useLow = effectiveLowStatus === "ready" && (quality === "720p" || (quality === "auto" && autoLow));
+  // 480p 사본은 필요할 때만 만든다: 직접 고르거나, 자동인데 720p(또는 720p를 만들 수 없는 원본)도 자꾸 끊길 때
+  const [low480, setLow480] = useState<Low480Status>(isLocalVideo ? low480Status : "unavailable");
+  const [struggling480, setStruggling480] = useState(false);
+  const wants480 = isLocalVideo && (quality === "480p" || (quality === "auto" && struggling480));
+  // 지금 틀 사본 높이 (null = 원본). 480p가 아직 없으면 720p로, 그것도 없으면 원본으로 본다
+  const lowTier: 480 | 720 | null = wants480 && low480 === "ready" ? 480
+    : effectiveLowStatus === "ready" && (quality === "720p" || quality === "480p" || (quality === "auto" && autoLow)) ? 720 : null;
+  const useLow = lowTier !== null;
+  const waitingFor480 = wants480 && low480 !== "ready" && low480 !== "unavailable";
   const videoSrc = inPlace
     ? (inPlace.directUrl ?? `/api/stream?id=${encodeURIComponent(inPlace.id)}&type=video${inPlace.low ? "&q=720" : ""}`)
-    : quality === null ? undefined : useLow ? `${src}&q=720` : src;
+    : quality === null ? undefined : useLow ? `${src}&q=${lowTier}` : src;
   const recoveryKey = `${currentId}\n${videoSrc ?? ""}`;
   const [recovery, setRecovery] = useState<{ key: string; state: PlaybackRecoveryState } | null>(null);
   const recoveryRequest = useRef<AbortController | null>(null);
@@ -398,6 +409,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     setOffsetMs(lyricsOffsetMs);
     setSavedOffsetMs(lyricsOffsetMs);
     setLowStatus(!isLocalVideo ? "unavailable" : lowQualityReady ? "ready" : "pending");
+    setLow480(isLocalVideo ? low480Status : "unavailable");
   }
   const parsedLyrics = useMemo(() => parseLyrics(lyricsDraft ?? lyrics ?? ""), [lyricsDraft, lyrics]);
   const lyricIndex = activeLyricIndex(parsedLyrics.cues, currentTime, offsetMs);
@@ -1125,17 +1137,39 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     };
   }, [mediaId, lowQualityReady, isLocalVideo]);
 
+  // 480p가 필요해지면(직접 고름·720p도 끊김) 그때 만들기 시작하고, 다 될 때까지 가끔 물어본다
+  const low480Settled = low480 === "ready" || low480 === "unavailable";
+  useEffect(() => {
+    if (!wants480 || low480Settled) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      const res = await fetch(`/api/media/${mediaId}/low-quality?height=480`, { method: "POST" }).catch(() => null);
+      const data = await res?.json().catch(() => null);
+      if (stopped) return;
+      const status: LowQualityStatus = data?.status === "ready" || data?.status === "pending" ? data.status : "unavailable";
+      setLow480(status);
+      if (status === "pending") timer = setTimeout(check, LOW_QUALITY_POLL_MS);
+    };
+    check();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [mediaId, wants480, low480Settled]);
+
   const changeQuality = (value: QualityPref) => {
     setQuality(value);
     savePrefs({ quality: value });
+    if (value === "480p" && (low480 === "idle" || low480 === "pending")) setQualityNotice("480p를 만드는 중입니다. 다 되면 바꿔 드릴게요");
   };
 
-  // 720p로 바꾼 뒤 안내는 잠깐만 보여 준다 (만드는 중 안내는 바뀔 때까지 남김)
+  // 화질을 바꾼 뒤 안내는 잠깐만 보여 준다 (만드는 중 안내는 바뀔 때까지 남김)
   useEffect(() => {
-    if (!qualityNotice || !useLow) return;
+    if (!qualityNotice || !useLow || waitingFor480) return;
     const timer = setTimeout(() => setQualityNotice(""), 4000);
     return () => clearTimeout(timer);
-  }, [qualityNotice, useLow]);
+  }, [qualityNotice, useLow, waitingFor480]);
 
   // ── 키보드 단축키 ──────────────────────────────────────────────
   useEffect(() => {
@@ -1301,16 +1335,28 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (segment && (time < segment.startSec - 0.5 || time >= segment.endSec)) segmentRef.current = null;
   };
 
-  // 자동 화질로 원본을 보는데 자꾸 끊기면 720p로 내린다
+  // 자동 화질에서 자꾸 끊기면 한 단계씩 내린다: 원본 → 720p → 480p (720p를 만들 수 없는 원본이면 바로 480p)
   const handleWaiting = () => {
     const video = videoRef.current;
     // 화면 밖에서 이어 트는 영상은 이 페이지 영상의 화질 판단과 섞지 않는다
-    if (!video || activeRecovery || recoveryRequest.current || inPlace || useLow || quality !== "auto" || effectiveLowStatus === "unavailable" || video.currentTime < 1 || Date.now() - lastSeekRef.current < SEEK_GRACE_MS) return;
+    if (!video || activeRecovery || recoveryRequest.current || inPlace || quality !== "auto" || struggling480 || video.currentTime < 1 || Date.now() - lastSeekRef.current < SEEK_GRACE_MS) return;
+    const to720 = lowTier === null && effectiveLowStatus !== "unavailable";
+    if (!to720 && low480 === "unavailable") return;
+    // 720p를 만드는 중이면 다 될 때까지 기다린다 (그 사이 끊김으로 480p까지 건너뛰지 않음)
+    if (lowTier === null && struggling) return;
     const now = Date.now();
     stallsRef.current = [...stallsRef.current.filter(t => now - t < STALL_WINDOW_MS), now];
-    if (stallsRef.current.length < STALLS_TO_DOWNGRADE || struggling) return;
-    setStruggling(true);
-    setQualityNotice(effectiveLowStatus === "ready" ? "끊김이 있어 720p로 바꿉니다" : "끊김이 있어 720p를 만드는 중입니다. 다 되면 바꿔 드릴게요");
+    if (stallsRef.current.length < STALLS_TO_DOWNGRADE) return;
+    // 바꾼 뒤의 끊김만 다음 단계 판단에 센다
+    stallsRef.current = [];
+    if (to720) {
+      setStruggling(true);
+      setQualityNotice(effectiveLowStatus === "ready" ? "끊김이 있어 720p로 바꿉니다" : "끊김이 있어 720p를 만드는 중입니다. 다 되면 바꿔 드릴게요");
+      return;
+    }
+    setStruggling480(true);
+    const from = lowTier === 720 ? "720p도 끊겨" : "끊김이 있어";
+    setQualityNotice(low480 === "ready" ? `${from} 480p로 바꿉니다` : `${from} 480p를 만드는 중입니다. 다 되면 바꿔 드릴게요`);
   };
 
   // 원본을 이 기기에서 열 수 없으면(아이폰의 .mkv·AV1 등) 720p로
@@ -1689,7 +1735,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           </button>
         )}
 
-        {useLow && <span className="player-quality-badge">720p</span>}
+        {useLow && <span className="player-quality-badge">{lowTier}p</span>}
 
         {resumeNotice && (
           <div className="player-notice" role="status">
@@ -1823,14 +1869,17 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           <span className="player-toolbar-label">자막·화면</span>
           <div className="player-toolbar-actions">
             {parsedLyrics.text && <button type="button" className="btn btn-ghost btn-sm" aria-expanded={showLyrics} aria-controls="player-lyrics" onClick={() => setShowLyrics(v => !v)}><Icon name="captions" size={16} />가사 {showLyrics ? "켬" : "끔"}</button>}
-            {/* 이미 가벼운 영상·음악 파일 등 720p 사본을 만들 수 없으면 원본만 있으므로 숨긴다 */}
-            {quality !== null && effectiveLowStatus !== "unavailable" && (
+            {/* 음악 파일 등 720p·480p 사본을 하나도 만들 수 없으면 원본만 있으므로 숨긴다 */}
+            {quality !== null && (effectiveLowStatus !== "unavailable" || low480 !== "unavailable") && (
               <label className="player-control">
                 <span className="sr-only">화질</span>
-                <select className="input-field player-select" value={quality} onChange={e => changeQuality(e.target.value as QualityPref)} title="화질 (자동: 밖에서 보거나 끊기면 720p)">
-                  <option value="auto">자동 ({useLow ? "720p" : "원본"})</option>
+                <select className="input-field player-select" value={quality} onChange={e => changeQuality(e.target.value as QualityPref)} title="화질 (자동: 밖에서 보거나 끊기면 720p, 그래도 끊기면 480p)">
+                  <option value="auto">자동 ({lowTier ? `${lowTier}p` : "원본"})</option>
                   <option value="original">원본{originalQuality ? ` (${originalQuality})` : ""}</option>
-                  <option value="720p" disabled={effectiveLowStatus !== "ready"}>{effectiveLowStatus === "ready" ? "720p" : "720p 준비 중"}</option>
+                  {effectiveLowStatus !== "unavailable" && <option value="720p" disabled={effectiveLowStatus !== "ready"}>{effectiveLowStatus === "ready" ? "720p" : "720p 준비 중"}</option>}
+                  {/* 480p는 고르면 그때 만든다 */}
+                  {/* 다른 영상에서 480p를 골라 두었는데 이 영상은 만들 수 없으면 흐리게 남겨 선택값이 비지 않게 한다 */}
+                  {(low480 !== "unavailable" || quality === "480p") && <option value="480p" disabled={low480 === "unavailable"}>{low480 === "ready" ? "480p · 데이터 절약" : low480 === "pending" ? "480p 만드는 중" : low480 === "idle" ? "480p · 고르면 만들기" : "480p (이 영상은 없음)"}</option>}
                 </select>
               </label>
             )}

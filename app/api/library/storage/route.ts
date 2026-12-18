@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser, unauthorized } from "@/lib/api-auth";
-import { PUBLIC_MEDIA_DIR, lowQualityPath } from "@/lib/media-files";
+import { LOW_QUALITY_HEIGHTS, PUBLIC_MEDIA_DIR, lowQualityPath } from "@/lib/media-files";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { getDownloadStorageStatus } from "@/lib/media-storage";
 import { inspectInBatches, mediaFileInspector } from "@/lib/media-file-state";
@@ -26,15 +26,16 @@ export async function GET() {
   const inspector = mediaFileInspector();
   const files = await inspectInBatches(medias, async ({ filePath }) => {
     const original = await inspector.inspect(filePath);
-    const preview = original.kind === "present" || original.kind === "missing"
-      ? await inspector.inspect(lowQualityPath(filePath)) : null;
-    return { original, preview };
+    // 720p·480p 사본도 용량에 넣는다
+    const copies = original.kind === "present" || original.kind === "missing"
+      ? await Promise.all(LOW_QUALITY_HEIGHTS.map(height => inspector.inspect(lowQualityPath(filePath, height)))) : [];
+    return { original, copies };
   });
-  for (const { original, preview } of files) {
+  for (const { original, copies } of files) {
     if (original.kind === "unavailable") offlineFiles++;
     if (original.kind === "missing") missingFiles++;
     if (original.kind === "present") libraryBytes += original.bytes;
-    if (preview?.kind === "present") libraryBytes += preview.bytes;
+    for (const copy of copies) if (copy.kind === "present") libraryBytes += copy.bytes;
   }
 
   const status = await statusCheck;

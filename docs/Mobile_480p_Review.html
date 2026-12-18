@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>휴대폰용 480p 사본 시안</title>
+<style>
+  :root { --primary:#d6335a; --primary-soft:#fde8ee; --text:#2b2024; --muted:#8a7a80; --border:#eadfe2; --bg:#faf6f4; --ok:#1f8a5b; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px 16px 48px; background:var(--bg); color:var(--text); font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",sans-serif; }
+  h1 { font-size:1.35rem; margin:0 0 6px; }
+  h2 { font-size:1.05rem; margin:28px 0 10px; }
+  .lead { color:#5a4b50; margin:0 0 18px; font-size:.92rem; line-height:1.65; max-width:880px; }
+  table { border-collapse:collapse; background:#fff; border:1px solid var(--border); border-radius:14px; overflow:hidden; font-size:.88rem; }
+  th, td { padding:9px 14px; border-top:1px solid var(--border); text-align:left; }
+  th { background:#f6eff1; color:#5a4b50; font-weight:700; border-top:0; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  tr.new td { background:var(--primary-soft); font-weight:700; }
+  .grid { display:flex; flex-wrap:wrap; gap:22px; }
+  .col { flex:1 1 300px; max-width:380px; }
+  .col h3 { font-size:.98rem; margin:0 0 8px; display:flex; gap:8px; align-items:center; }
+  .tag { font-size:.72rem; padding:2px 8px; border-radius:999px; background:#eee; color:#555; font-weight:600; }
+  .tag.rec { background:var(--primary-soft); color:var(--primary); }
+  .phone { background:#fff; border:1px solid var(--border); border-radius:22px; padding:12px; box-shadow:0 6px 18px rgba(80,30,40,.07); }
+  .video { position:relative; aspect-ratio:16/9; border-radius:14px; background:linear-gradient(135deg,#3b2a5c,#1d3a54 60%,#2d5a46); }
+  .badge { position:absolute; top:8px; right:8px; font-size:.7rem; font-weight:800; padding:2px 7px; border-radius:6px; background:rgba(0,0,0,.55); color:#fff; }
+  .toast { position:absolute; left:10px; right:10px; bottom:10px; background:rgba(20,16,18,.82); color:#fff; font-size:.78rem; padding:8px 10px; border-radius:10px; line-height:1.45; }
+  .toast b { color:#ffd1dc; }
+  .sheet { margin-top:10px; border:1px solid var(--border); border-radius:14px; overflow:hidden; font-size:.85rem; }
+  .sheet .head { padding:8px 12px; color:var(--muted); font-size:.76rem; background:#fbf7f8; }
+  .sheet .opt { padding:10px 12px; border-top:1px solid var(--border); display:flex; justify-content:space-between; gap:8px; }
+  .sheet .opt small { display:block; color:var(--muted); font-weight:500; margin-top:2px; font-size:.74rem; }
+  .sheet .on { background:var(--primary-soft); color:var(--primary); font-weight:700; }
+  .sheet .new { font-size:.68rem; padding:1px 6px; border-radius:999px; background:var(--primary); color:#fff; margin-left:4px; vertical-align:1px; }
+  .save { margin-top:10px; }
+  .save .label { font-size:.8rem; color:#5a4b50; margin-bottom:6px; }
+  .row { display:flex; align-items:center; gap:10px; border:1px solid var(--border); border-radius:12px; padding:9px 12px; margin-bottom:6px; font-size:.85rem; }
+  .row .dot { width:16px; height:16px; border-radius:50%; border:2px solid #b9aab0; flex:none; }
+  .row.sel { border-color:var(--primary); background:var(--primary-soft); }
+  .row.sel .dot { border-color:var(--primary); box-shadow:inset 0 0 0 3px #fff; background:var(--primary); }
+  .row .t { flex:1; } .row .t small { display:block; color:var(--muted); font-size:.74rem; }
+  .row .s { font-weight:700; font-variant-numeric:tabular-nums; }
+  .btn { display:block; text-align:center; background:var(--primary); color:#fff; font-weight:700; border-radius:12px; padding:11px; font-size:.9rem; margin-top:4px; }
+  .note { margin:10px 2px 0; font-size:.83rem; line-height:1.6; color:#5a4b50; }
+  .note b { color:var(--text); }
+  .cards { display:flex; flex-wrap:wrap; gap:14px; }
+  .card { flex:1 1 260px; max-width:420px; background:#fff; border:1px solid var(--border); border-radius:16px; padding:14px 16px; font-size:.86rem; line-height:1.65; }
+  .card h4 { margin:0 0 6px; font-size:.95rem; display:flex; gap:8px; align-items:center; }
+  .card ul { margin:0; padding-left:18px; }
+</style>
+</head>
+<body>
+<h1>휴대폰용 480p 사본 시안</h1>
+<p class="lead">밖에서 휴대폰으로 볼 때 720p도 끊기는 경우를 위해, 720p보다 한 단계 가벼운 <b>480p 사본</b>을 하나 더 둡니다. 서버(media PC)·NAS는 720p를 80~130Mbps로 보낼 만큼 여유가 있어, 끊김은 휴대폰까지 오는 길(Tailscale 중계·Funnel·모바일 신호) 쪽입니다. 그 길이 좁을 때 쓰는 마지막 단계입니다.</p>
+
+<h2>1. 실제 보관함 기준 크기 (영상 90개 · 60시간)</h2>
+<table>
+  <tr><th>화질</th><th>평균 속도</th><th>1시간 볼 때 데이터</th><th>4분 35초 직캠</th><th>전체 보관함</th></tr>
+  <tr><td>원본</td><td class="num">3.8Mbps</td><td class="num">약 1.7GB</td><td class="num">951.5MiB (4K)</td><td class="num">96.3GiB</td></tr>
+  <tr><td>720p (지금 사본)</td><td class="num">3.1Mbps</td><td class="num">약 1.4GB</td><td class="num">100.9MiB</td><td class="num">47.0GiB (66개)</td></tr>
+  <tr class="new"><td>480p (새로)</td><td class="num">약 1.2Mbps</td><td class="num">약 0.55GB</td><td class="num">약 40MiB</td><td class="num">약 30GiB (모두 만들 때)</td></tr>
+</table>
+<p class="note">480p는 영상 1Mbps(최대 1.5Mbps)·소리 96kbps로 잡은 예상값입니다. 720p의 약 <b>40%</b>라 같은 길 폭에서 끊김이 훨씬 덜하고, 데이터도 절반 아래로 씁니다. 원본이 480p 이하인 영상(4개)은 만들지 않습니다.</p>
+
+<h2>2. 화면</h2>
+<div class="grid">
+  <div class="col">
+    <h3>재생 중 자동으로 내려가기 <span class="tag rec">핵심</span></h3>
+    <div class="phone">
+      <div class="video"><span class="badge">480p</span>
+        <div class="toast">720p가 자꾸 끊겨 <b>480p</b>로 바꿨어요 · 보던 위치 그대로</div>
+      </div>
+    </div>
+    <p class="note">지금 "자동"은 원본이 끊기면 720p로 내려갑니다. 여기에 한 단계를 더해 <b>720p에서도 끊기면 480p</b>로 내려갑니다. 영상 위 표시가 480p로 바뀌고 한 줄 안내가 잠깐 뜹니다.</p>
+  </div>
+
+  <div class="col">
+    <h3>설정 ⚙ › 화질</h3>
+    <div class="phone">
+      <div class="video"><span class="badge">720p</span></div>
+      <div class="sheet">
+        <div class="head">화질</div>
+        <div class="opt on"><span>자동 (720p)<small>밖에서 보거나 끊기면 낮춤</small></span><span>✓</span></div>
+        <div class="opt"><span>원본 (4K)</span></div>
+        <div class="opt"><span>720p</span></div>
+        <div class="opt"><span>480p <span class="new">새로</span><small>데이터 절약 · 끊길 때</small></span></div>
+      </div>
+    </div>
+    <p class="note">직접 480p로 고정할 수도 있습니다. 데이터를 아끼고 싶을 때 씁니다. 사본이 아직 없으면 지금 720p처럼 "준비 중"으로 흐리게 보입니다.</p>
+  </div>
+
+  <div class="col">
+    <h3>정보 탭 › 기기에 저장</h3>
+    <div class="phone">
+      <div class="save">
+        <div class="label">기기에 저장 · 저장해 두면 데이터 없이 다시 볼 수 있어요</div>
+        <div class="row sel"><span class="dot"></span><span class="t">720p<small>휴대폰으로 보기 충분</small></span><span class="s">100.9 MiB</span></div>
+        <div class="row"><span class="dot"></span><span class="t">480p <small>용량 가장 작게</small></span><span class="s">40.2 MiB</span></div>
+        <div class="row"><span class="dot"></span><span class="t">원본 (4K)<small>화질 그대로</small></span><span class="s">951.5 MiB</span></div>
+        <div class="btn">720p 저장 (100.9 MiB)</div>
+      </div>
+    </div>
+    <p class="note">지난번 만든 저장 상자에 480p 줄만 더합니다. 480p 사본이 있는 영상에만 보입니다.</p>
+  </div>
+</div>
+
+<h2>3. 480p 사본을 언제 만들까</h2>
+<div class="cards">
+  <div class="card">
+    <h4>A. 필요할 때만 만들기 <span class="tag rec">추천 · 12-18 적용</span></h4>
+    <ul>
+      <li>720p에서 끊겼거나, 480p를 직접 고르거나 저장하려 할 때 그 영상만 만듭니다.</li>
+      <li>NAS 용량은 실제로 쓴 영상만큼만 늘어납니다.</li>
+      <li>처음 한 번은 만드는 동안(4분 영상 기준 수십 초~몇 분, media PC 성능에 따라) 720p로 계속 봅니다.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h4>B. 720p처럼 모두 미리 만들기</h4>
+    <ul>
+      <li>어느 영상이든 처음부터 480p로 바로 볼 수 있습니다.</li>
+      <li>NAS를 약 30GiB 더 쓰고, 처음 한 번 전체 변환에 시간이 걸립니다(60시간 분량).</li>
+      <li>변환하는 동안 media PC가 바쁩니다.</li>
+    </ul>
+  </div>
+</div>
+<p class="note">어느 쪽이든 <b>먼저 Tailscale 연결 방식(direct / relay, Funnel 여부)</b>을 확인하는 게 좋습니다. 중계를 거치는 게 원인이면 공유기 설정만으로 720p도 끊기지 않을 수 있습니다.</p>
+</body>
+</html>

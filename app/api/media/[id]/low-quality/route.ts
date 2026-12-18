@@ -7,8 +7,8 @@ import { inspectAllowedMediaPath } from "@/lib/allowed-paths";
 
 export const dynamic = "force-dynamic";
 
-/** 720p 사본이 없으면 만들기 시작 → { status: ready | pending | unavailable } */
-export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+/** 사본이 없으면 만들기 시작 (?height=480이면 480p, 기본 720p) → { status: ready | pending | unavailable } */
+export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const user = await getSessionUser();
   if (!user) return unauthorized();
@@ -17,5 +17,6 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   if (!media.filePath) return NextResponse.json({ status: "unavailable" });
   const check = await inspectAllowedMediaPath();
   if ((await check(media.filePath)).kind !== "available") return NextResponse.json({ status: "unavailable" });
-  return NextResponse.json({ status: await requestLowQuality(media) });
+  const height = new URL(req.url).searchParams.get("height") === "480" ? 480 : 720;
+  return NextResponse.json({ status: await requestLowQuality(media, false, height) });
 }

@@ -112,10 +112,16 @@ export function previewImagePath(videoPath: string): string {
   return path.join(/* turbopackIgnore: true */ path.dirname(fullPath), `${path.basename(fullPath, path.extname(fullPath))}.preview.jpg`);
 }
 
-/** 밖에서 볼 때 쓰는 720p H.264 사본 (영상과 같은 폴더에 `영상이름.720p.mp4`, lib/media-transcode.ts) */
-export function lowQualityPath(videoPath: string): string {
+/** 가벼운 H.264 사본 높이. 720p는 밖에서 볼 때, 480p는 720p도 끊길 때·데이터를 아낄 때 (lib/media-transcode.ts) */
+export type LowQualityHeight = 720 | 480;
+export const LOW_QUALITY_HEIGHTS: readonly LowQualityHeight[] = [720, 480];
+/** 사본 파일 이름 끝 (`영상이름.720p.mp4`·`영상이름.480p.mp4`). 폴더에서 영상을 찾을 때 사본은 뺀다 */
+export const LOW_QUALITY_FILE = /\.(720|480)p\.mp4$/i;
+
+/** 사본 위치: 영상과 같은 폴더의 `영상이름.720p.mp4` / `영상이름.480p.mp4` */
+export function lowQualityPath(videoPath: string, height: LowQualityHeight = 720): string {
   const fullPath = resolveMediaPath(videoPath);
-  return path.join(/* turbopackIgnore: true */ path.dirname(fullPath), `${path.basename(fullPath, path.extname(fullPath))}.720p.mp4`);
+  return path.join(/* turbopackIgnore: true */ path.dirname(fullPath), `${path.basename(fullPath, path.extname(fullPath))}.${height}p.mp4`);
 }
 
 /** 자동 번역 자막의 진행 상태 (영상과 같은 폴더에 `영상이름.auto-subtitles.json`, lib/auto-subtitles.ts) */
@@ -132,18 +138,18 @@ export function autoSubtitlePath(videoPath: string, lang: string): string {
 
 export const AUDIO_EXTENSIONS = new Set([".mp3", ".m4a", ".opus", ".ogg"]);
 
-/** 영상에서 만들어 둔 파일(탐색 미리보기·720p 사본·자동 번역 자막)을 지운다. 다시 받으면 시간이 맞지 않으므로 새 영상 기준으로 다시 만든다 */
+/** 영상에서 만들어 둔 파일(탐색 미리보기·720p·480p 사본·자동 번역 자막)을 지운다. 다시 받으면 시간이 맞지 않으므로 새 영상 기준으로 다시 만든다 */
 export function deleteDerivedFiles(videoPath: string) {
   removeFile(previewImagePath(videoPath));
-  removeFile(lowQualityPath(videoPath));
+  for (const height of LOW_QUALITY_HEIGHTS) removeFile(lowQualityPath(videoPath, height));
   removeFile(autoSubtitleStatePath(videoPath));
   for (const sub of findSubtitleFiles(videoPath)) if (sub.lang.toLowerCase().endsWith("-auto")) removeFile(sub.fullPath);
 }
 
-/** 영상 파일, 로컬 썸네일, 같은 이름의 자막·미리보기·720p 사본을 지운다 */
+/** 영상 파일, 로컬 썸네일, 같은 이름의 자막·미리보기·720p·480p 사본을 지운다 */
 export function mediaDeletionPaths(media: { filePath: string | null; thumbnailPath: string | null }, directoryEntries?: Map<string, string[]>) {
   const files: string[] = [];
-  if (media.filePath) files.push(resolveMediaPath(media.filePath), previewImagePath(media.filePath), lowQualityPath(media.filePath), autoSubtitleStatePath(media.filePath), ...findSubtitleFiles(media.filePath, directoryEntries).map(sub => sub.fullPath));
+  if (media.filePath) files.push(resolveMediaPath(media.filePath), previewImagePath(media.filePath), ...LOW_QUALITY_HEIGHTS.map(height => lowQualityPath(media.filePath!, height)), autoSubtitleStatePath(media.filePath), ...findSubtitleFiles(media.filePath, directoryEntries).map(sub => sub.fullPath));
   if (media.thumbnailPath && !/^https?:/i.test(media.thumbnailPath)) files.push(resolveMediaPath(media.thumbnailPath));
   return [...new Set(files)];
 }

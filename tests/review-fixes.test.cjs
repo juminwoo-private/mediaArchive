@@ -247,10 +247,12 @@ test("POST /api/media/[id]/convert-to-link는 로컬 파일과 파생 파일을 
   const videoPath = path.join(tempDir, "stage.mp4");
   const previewPath = path.join(tempDir, "stage.preview.jpg");
   const lowPath = path.join(tempDir, "stage.720p.mp4");
+  const low480Path = path.join(tempDir, "stage.480p.mp4");
   const thumbPath = path.join(tempDir, "stage.jpg");
   fs.writeFileSync(videoPath, Buffer.alloc(1024, 1));
   fs.writeFileSync(previewPath, Buffer.alloc(256, 2));
   fs.writeFileSync(lowPath, Buffer.alloc(512, 3));
+  fs.writeFileSync(low480Path, Buffer.alloc(256, 3));
   fs.writeFileSync(thumbPath, Buffer.alloc(128, 4));
 
   const imported = path.join(tempDir, "stage.und-import1.vtt");
@@ -369,13 +371,14 @@ test("POST /api/media/[id]/convert-to-link는 로컬 파일과 파생 파일을 
   assert.equal(okRes.status, 200);
   const body = await okRes.json();
   assert.equal(body.success, true);
-  assert.equal(body.freedBytes, 1024 + 256 + 512 + 128 + 6);
+  assert.equal(body.freedBytes, 1024 + 256 + 512 + 256 + 128 + 6); // 영상·미리보기·720p·480p·썸네일·자동 자막
   assert.equal(body.remainingFiles, 0);
   assert.equal(fs.existsSync(auto), false);
   for (const file of [imported, manual, otherAuto]) assert.equal(fs.readFileSync(file, "utf8"), "WEBVTT");
   assert.equal(fs.existsSync(videoPath), false);
   assert.equal(fs.existsSync(previewPath), false);
   assert.equal(fs.existsSync(lowPath), false);
+  assert.equal(fs.existsSync(low480Path), false, "480p 사본도 함께 지운다");
   assert.equal(fs.existsSync(thumbPath), false);
   assert.deepEqual(updateArgs.data, {
     filePath: "",
@@ -460,4 +463,53 @@ test("링크 전환 전 원본 확인: 삭제·비공개·연결 실패면 막�
     ? new Response(null, { status: 302, headers: { location: "http://192.168.0.5/a.mp4" } })
     : new Response(null, { status: 200 });
   assert.equal((await checkSourceAvailable(direct, toPrivate)).ok, false);
+});
+
+test("480p 사본: 720p와 같은 폴더에 높이만 다른 이름으로 두고, 영상 지울 때 함께 지우며, 폴더에서 영상을 찾을 때는 뺀다", () => {
+  const files = modules({})("lib/media-files.ts");
+  const video = path.join(os.tmpdir(), "clip.mkv");
+  assert.equal(files.lowQualityPath(video), path.join(os.tmpdir(), "clip.720p.mp4"));
+  assert.equal(files.lowQualityPath(video, 480), path.join(os.tmpdir(), "clip.480p.mp4"));
+  const deleted = files.mediaDeletionPaths({ filePath: video, thumbnailPath: null }, new Map([[os.tmpdir(), []]]));
+  assert.ok(deleted.includes(path.join(os.tmpdir(), "clip.720p.mp4")));
+  assert.ok(deleted.includes(path.join(os.tmpdir(), "clip.480p.mp4")));
+  assert.equal(files.LOW_QUALITY_FILE.test("clip.480p.mp4"), true);
+  assert.equal(files.LOW_QUALITY_FILE.test("clip.720p.mp4"), true);
+  assert.equal(files.LOW_QUALITY_FILE.test("clip-480p.mp4"), false);
+});
+
+test("480p 사본: 720p를 만들 필요 없는 720p H.264 원본도 480p는 만들고, 원본이 480p 이하면 만들지 않는다", async t => {
+  const ffmpegPath = require("ffmpeg-static");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "transcode-480-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const make = (name, size) => {
+    const file = path.join(dir, name);
+    execFileSync(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", `testsrc=duration=2:size=${size}:rate=24`, "-pix_fmt", "yuv420p", "-c:v", "libx264", "-y", file]);
+    return file;
+  };
+  const hd = make("hd.mp4", "1280x720");
+  const small = make("small.mp4", "640x360");
+  const transcode = modules({
+    "@/lib/downloader": { findFfmpeg: () => ffmpegPath },
+    "@/lib/media-storage": { probeFileSystem: work => work },
+    "@/lib/background-work": { scheduleWork: (_id, _label, work) => work() },
+  })("lib/media-transcode.ts");
+
+  assert.equal(await transcode.requestLowQuality({ id: "hd", filePath: hd }, false, 480), "pending");
+  let status = "pending";
+  for (let i = 0; i < 200 && status === "pending"; i++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    status = await transcode.requestLowQuality({ id: "hd", filePath: hd }, false, 480);
+  }
+  assert.equal(status, "ready");
+  const probe = (() => { try { execFileSync(ffmpegPath, ["-hide_banner", "-i", path.join(dir, "hd.480p.mp4")], { stdio: "pipe" }); } catch (error) { return String(error.stderr); } })();
+  assert.match(probe, /Video: h264[^\n]*\b854x480\b/);
+
+  assert.equal(await transcode.requestLowQuality({ id: "small", filePath: small }, false, 480), "pending");
+  for (let i = 0; i < 100 && status !== "unavailable"; i++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    status = await transcode.requestLowQuality({ id: "small", filePath: small }, false, 480);
+  }
+  assert.equal(status, "unavailable", "360p 원본은 480p로 줄일 게 없다");
+  assert.equal(fs.existsSync(path.join(dir, "small.480p.mp4")), false);
 });

@@ -13,35 +13,37 @@ interface SaveMediaAsProps {
   height?: number | null;
   /** 720p 사본 크기 (사본이 없으면 null) */
   lowQualitySize?: number | null;
+  /** 480p 사본 크기. 필요할 때만 만들므로 있을 때만 줄을 보인다 */
+  low480Size?: number | null;
 }
 
 type SaveFilePicker = (options: { suggestedName: string }) => Promise<{
   createWritable: () => Promise<WritableStream>;
 }>;
 
-type Quality = "low" | "original";
+type Quality = "720" | "480" | "original";
 
-/** 기기에 저장: 720p 사본 또는 원본을 고른다. 휴대폰에 받아 두면 데이터 없이 다시 볼 수 있다 */
-export default function SaveMediaAs({ mediaId, title, filePath, fileSize = null, height = null, lowQualitySize = null }: SaveMediaAsProps) {
+/** 기기에 저장: 720p·480p 사본 또는 원본을 고른다. 휴대폰에 받아 두면 데이터 없이 다시 볼 수 있다 */
+export default function SaveMediaAs({ mediaId, title, filePath, fileSize = null, height = null, lowQualitySize = null, low480Size = null }: SaveMediaAsProps) {
   // 원본이 720p 이하면 720p를 따로 고를 까닭이 없다
   const offersLow = !height || height > 720;
   const lowReady = lowQualitySize !== null;
-  const [quality, setQuality] = useState<Quality>(offersLow && lowReady ? "low" : "original");
+  const [quality, setQuality] = useState<Quality>(offersLow && lowReady ? "720" : "original");
   const [filename, setFilename] = useState(title);
   const [renaming, setRenaming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const low = quality === "low";
+  const low = quality !== "original";
   const extension = low ? ".mp4" : filePath.match(/\.[^./\\]+$/)?.[0] || "";
   const originalLabel = height ? `원본 (${formatResolution(height)})` : "원본";
-  const selectedLabel = low ? "720p" : offersLow ? "원본" : "영상";
-  const selectedSize = low ? lowQualitySize : fileSize;
+  const selectedLabel = low ? `${quality}p` : offersLow ? "원본" : "영상";
+  const selectedSize = quality === "720" ? lowQualitySize : quality === "480" ? low480Size : fileSize;
 
   const getBaseName = () => {
     const base = filename.trim() || title || "video";
-    // 이름을 바꾸지 않았으면 720p 파일인 것이 이름에 보이게 한다
-    return low && base === title ? `${base} (720p)` : base;
+    // 이름을 바꾸지 않았으면 720p·480p 파일인 것이 이름에 보이게 한다
+    return low && base === title ? `${base} (${quality}p)` : base;
   };
 
   const getSuggestedName = () => {
@@ -56,7 +58,7 @@ export default function SaveMediaAs({ mediaId, title, filePath, fileSize = null,
     const url = new URL("/api/stream", window.location.origin);
     url.searchParams.set("id", mediaId);
     url.searchParams.set("type", "video");
-    if (low) url.searchParams.set("q", "720");
+    if (low) url.searchParams.set("q", quality);
     url.searchParams.set("download", "1");
     url.searchParams.set("filename", getBaseName());
 
@@ -103,7 +105,8 @@ export default function SaveMediaAs({ mediaId, title, filePath, fileSize = null,
       <p className="field-label">기기에 저장 · 저장해 두면 데이터 없이 다시 볼 수 있어요</p>
       {offersLow && (
         <div className="save-as-options" role="radiogroup" aria-label="저장할 화질">
-          {option("low", "720p", lowReady ? "휴대폰으로 보기 충분" : "720p 사본이 아직 없어요", lowQualitySize, !lowReady)}
+          {option("720", "720p", lowReady ? "휴대폰으로 보기 충분" : "720p 사본이 아직 없어요", lowQualitySize, !lowReady)}
+          {low480Size !== null && option("480", "480p", "용량 가장 작게", low480Size)}
           {option("original", originalLabel, "화질 그대로", fileSize)}
         </div>
       )}
