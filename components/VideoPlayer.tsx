@@ -193,6 +193,8 @@ const subscribeCompactPlayer = (onChange: () => void) => {
 };
 const isCompactPlayer = () => matchMedia(COMPACT_QUERY).matches;
 const PLAY_MODE_ICONS = { off: "square", sequential: "listVideo", repeat: "rotateCw", shuffle: "shuffle" } as const;
+/** 휴대폰 버튼 줄의 재생 순서 버튼에 아이콘과 함께 보이는 짧은 글자 */
+const PLAY_MODE_SHORT = { off: "멈춤", sequential: "순차", repeat: "반복", shuffle: "랜덤" } as const;
 
 // 재생 속도·음량·자동 다음 재생 설정은 브라우저에 기억한다 (저장소를 쓸 수 없으면 기본값)
 function loadPrefs(): PlayerPrefs {
@@ -1736,7 +1738,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
             <Icon name="skipForward" size={20} />
           </button>
           <label className="btn btn-ghost local-player-mode">
-            <Icon name={PLAY_MODE_ICONS[playMode]} size={20} />
+            <Icon name={PLAY_MODE_ICONS[playMode]} size={17} />
+            <span aria-hidden="true">{PLAY_MODE_SHORT[playMode]}</span>
             <select aria-label="재생 순서" value={playMode} onChange={event => changePlayMode(event.target.value as PlayMode)}>
               {playModeOptions}
             </select>

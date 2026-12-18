@@ -21,8 +21,17 @@
     padding: 0;
   }
 
-  .local-player-mode {
+  /* 재생 순서: 아이콘만으로는 알아보기 어려워 지금 방식 글자를 붙인 연분홍 알약으로 보인다 */
+  .local-player-controls > .local-player-mode {
     position: relative;
+    gap: 4px;
+    min-height: 36px;
+    align-self: center;
+    border-radius: 999px;
+    background: var(--primary-soft);
+    color: var(--primary-text);
+    font-size: 0.8rem;
+    font-weight: 700;
   }
 
   .local-player-mode:focus-within {
