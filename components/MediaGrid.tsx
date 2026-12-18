@@ -304,6 +304,10 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
   const [removingName, setRemovingName] = useState<string | null>(null);
   const [inlineOnboardingDismissed, setInlineOnboardingDismissed] = useState(false);
   const [artistPickerOpen, setArtistPickerOpen] = useState(false);
+  const [savedHomePreferences, setSavedHomePreferences] = useState<{ base: HomePreferences; value: HomePreferences } | null>(null);
+  const activeHomePreferences = savedHomePreferences && savedHomePreferences.base === homePreferences
+    ? savedHomePreferences.value
+    : homePreferences;
   const { view, update: updateView } = useLibraryView();
   const viewMode = mode === "discover" && view.mode === "binder" ? "grid" : view.mode;
   const binder = viewMode === "binder";
@@ -586,12 +590,12 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
   const showFeed = mode === "discover" && !isEmptyLibrary && !isFiltered && sortBy === DEFAULT_SORT && currentPage === 1 && !selectMode;
   const showSavedFilters = !showFeed || showFilters;
   const savedFilters = useSavedFilters(showSavedFilters);
-  const sectionIsVisible = (id: HomeSection) => (id === "hero" && Boolean(initialComparison)) || !homePreferences.hidden.includes(id);
+  const sectionIsVisible = (id: HomeSection) => (id === "hero" && Boolean(initialComparison)) || !activeHomePreferences.hidden.includes(id);
   const { observe: lookbookRef, ready: lookbookImageReady } = useNearViewport<HTMLSpanElement>(
     showFeed && sectionIsVisible("curation") && Boolean(lookbookTeaser),
   );
   const mediaToCheck = showFeed
-    ? rows.filter(row => sectionIsVisible(row.kind)).flatMap(row => row.items.slice(0, homePreferences.count))
+    ? rows.filter(row => sectionIsVisible(row.kind)).flatMap(row => row.items.slice(0, activeHomePreferences.count))
     : viewMode === "table" || mindmapMode ? [] : paged;
   const availability = useMediaAvailability(mediaToCheck.filter(item => !item.isExternal).map(item => item.id), session ? `${session.id}:${Boolean(session.secretMode)}` : undefined);
   const withAvailability = (media: MediaItem) => availability[media.id] ? { ...media, ...availability[media.id] } : media;
@@ -669,7 +673,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
       </div>
     ),
     continue: session && watchShelf && <WatchShelf key={`${session.id}:${Boolean(session.secretMode)}`} {...watchShelf} />,
-    memories: homeMemories.length > 0 && <HomeMemories items={homeMemories.slice(0, homePreferences.count)} />,
+    memories: homeMemories.length > 0 && <HomeMemories items={homeMemories.slice(0, activeHomePreferences.count)} />,
     curation: (
       <section className="mz-curation-section" id="archive-curation" aria-labelledby="archive-curation-title">
         <div className="collection-section-head">
@@ -746,13 +750,13 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
     ),
     ...Object.fromEntries(rows.filter(row => row.items.length > 0).map(row => [
       row.kind,
-      <MediaRow key={row.kind} compact={!browseArchive} kind={row.kind} title={row.title} items={row.items.slice(0, homePreferences.count).map(withAvailability)} isNew={m => isAddedSince(m, newSince)} />,
+      <MediaRow key={row.kind} compact={!browseArchive} kind={row.kind} title={row.title} items={row.items.slice(0, activeHomePreferences.count).map(withAvailability)} isNew={m => isAddedSince(m, newSince)} />,
     ])),
   } : {};
 
-  const visibleSections = homePreferences.order.filter(id => sectionIsVisible(id) && homeSections[id]);
+  const visibleSections = activeHomePreferences.order.filter(id => sectionIsVisible(id) && homeSections[id]);
   const homeSectionElements = visibleSections.map(id => (
-    <div key={id} className={homeStyles.section} data-home-section={id} data-rail-size={homePreferences.size}>
+    <div key={id} className={homeStyles.section} data-home-section={id} data-rail-size={activeHomePreferences.size}>
       {homeSections[id]}
     </div>
   ));
@@ -1114,7 +1118,10 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
               <Link className="home-library-total" href="/discover/archive" prefetch={false} aria-label="보관함 탐색" title="색감, 주제, 무대별로 보관함 탐색">
                 <span className="home-browse-label">보관함 탐색</span><span className="home-browse-short">탐색</span><Icon name="chevronRight" size={14} />
               </Link>
-              {session && <HomePreferencesControl preferences={homePreferences} artists={facets?.persons ?? []} onSave={() => router.refresh()} />}
+              {session && <HomePreferencesControl preferences={activeHomePreferences} artists={facets?.persons ?? []} onSave={saved => {
+                setSavedHomePreferences({ base: homePreferences, value: saved });
+                router.refresh();
+              }} />}
             </div>
           )}
           {!browseArchive && !openComparison && session && (

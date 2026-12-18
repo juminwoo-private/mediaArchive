@@ -116,12 +116,15 @@ test("모바일 크기 작게 보기는 보관함 3열 격자와 홈 작은 카�
   const homeModule = fs.readFileSync(path.join(root, "components", "HomeArchive.module.css"), "utf8");
   const compactHome = fs.readFileSync(path.join(root, "app", "compact-home.css"), "utf8");
 
+  assert.match(globals, /\.media-grid\.is-small\s*\{\s*grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(min\(180px,\s*100%\),\s*1fr\)\)/);
   assert.match(globals, /@media \(max-width: 640px\)\s*\{\s*\.media-grid\.is-small\s*\{\s*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(globals, /@media \(max-width: 380px\)\s*\{\s*\.media-grid\.is-small\s*\{\s*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
 
-  const railSmallMatch = homeModule.match(/\.section\[data-rail-size="small"\]\s*:global\(\.media-row-list\)\s*\{[^}]*clamp\(([^,]+)rem,/);
-  assert.ok(railSmallMatch, "small rail-size rule should use clamp(...)");
+  const railSmallMatch = homeModule.match(/\.section\[data-rail-size="small"\]\s*:global\(\.media-row-list\),\s*\.section\[data-rail-size="small"\]\s*:global\(\.continue-list\)\s*\{[^}]*clamp\(([^,]+)rem,/);
+  assert.ok(railSmallMatch, "small rail-size rule should cover both media-row-list and continue-list with clamp(...)");
   assert.ok(Number(railSmallMatch[1]) < 10, `expected small rail min width < 10rem, got ${railSmallMatch[1]}`);
 
-  assert.match(compactHome, /\[data-rail-size="small"\]\s*\.continue-list\s*\{[^}]*--continue-columns:\s*3/);
+  assert.match(compactHome, /\[data-rail-size="small"\]\s*\{\s*--rail-columns:\s*calc\(var\(--home-columns\) \+ 1\)/);
+  assert.match(compactHome, /\[data-rail-size="large"\]\s*\{\s*--rail-columns:\s*max\(1,\s*var\(--home-columns\) - 1\)/);
+  assert.match(compactHome, /\[data-rail-size\]\s*:is\(\.continue-list,\s*\.media-row-list:has\(\[data-compact-card\]\)\)\s*\{[^}]*grid-auto-columns:\s*calc\(\(100% - \(var\(--rail-columns\) - 1\) \* var\(--shelf-gap\)\) \/ var\(--rail-columns\)\)/);
 });

@@ -204,11 +204,13 @@
   display: contents;
 }
 
-.section[data-rail-size="small"] :global(.media-row-list) {
-  grid-auto-columns: clamp(7rem, 29vw, 12rem);
+.section[data-rail-size="small"] :global(.media-row-list),
+.section[data-rail-size="small"] :global(.continue-list) {
+  grid-auto-columns: clamp(6.25rem, 28vw, 11rem);
 }
 
-.section[data-rail-size="large"] :global(.media-row-list) {
+.section[data-rail-size="large"] :global(.media-row-list),
+.section[data-rail-size="large"] :global(.continue-list) {
   grid-auto-columns: clamp(15rem, 45vw, 23rem);
 }
 

@@ -91,11 +91,23 @@ body:has(.home-shortcuts dialog[open]) { overflow: hidden; }
 @media (min-width: 1160px) {
   .discovery-home[data-home-feed] { --home-columns: 5; }
 }
-.discovery-home[data-home-feed] [data-rail-size="medium"] :is(.continue-list, .media-row-list:has([data-compact-card])) {
+.discovery-home[data-home-feed] [data-rail-size] {
+  --rail-columns: var(--home-columns);
+}
+.discovery-home[data-home-feed] [data-rail-size="small"] {
+  --rail-columns: calc(var(--home-columns) + 1);
+}
+.discovery-home[data-home-feed] [data-rail-size="large"] {
+  --rail-columns: max(1, var(--home-columns) - 1);
+}
+.discovery-home[data-home-feed] [data-rail-size] :is(.continue-list, .media-row-list:has([data-compact-card])) {
   --shelf-gap: clamp(.625rem, 1.1vw, .9rem);
   padding-inline: 2px;
-  grid-auto-columns: calc((100% - (var(--home-columns) - 1) * var(--shelf-gap)) / var(--home-columns));
+  grid-auto-columns: calc((100% - (var(--rail-columns) - 1) * var(--shelf-gap)) / var(--rail-columns));
   mask-image: none;
+}
+.discovery-home[data-home-feed] [data-rail-size="small"] :is(.continue-list, .media-row-list:has([data-compact-card])) {
+  --shelf-gap: clamp(.375rem, .85vw, .7rem);
 }
 
 /* Keep the sleeve, photos and portraits prominent; leave the card facts in the detail panel. */
@@ -340,11 +352,12 @@ body:has(.home-shortcuts dialog[open]) { overflow: hidden; }
     --shelf-gap: .6rem;
     padding-block: .15rem .4rem;
   }
-  .discovery-home[data-home-feed] .continue-list { --continue-columns: 2; --shelf-gap: 10px; }
-  .discovery-home[data-home-feed] [data-rail-size="small"] .continue-list { --continue-columns: 3; --shelf-gap: 6px; }
-  .discovery-home[data-home-feed] [data-rail-size="large"] .continue-list { --continue-columns: 1; }
-  .discovery-home[data-home-feed] [data-rail-size="small"] .media-card[data-compact-card] .media-card-title { font-size: .8rem; line-height: 1.25; }
-  .discovery-home[data-home-feed] [data-rail-size="small"] .media-card[data-compact-card] :is(.media-card-person, .media-card-duration) { font-size: .72rem; }
+  .discovery-home[data-home-feed] [data-rail-size="small"] .media-card[data-compact-card] .media-card-body { padding: .35rem .2rem 0; }
+  .discovery-home[data-home-feed] [data-rail-size="small"] .media-card[data-compact-card] .media-card-title { font-size: .76rem; line-height: 1.25; }
+  .discovery-home[data-home-feed] [data-rail-size="small"] .media-card[data-compact-card] :is(.media-card-person, .media-card-duration) { font-size: .68rem; }
+  .discovery-home[data-home-feed] [data-rail-size="small"] .continue-text { --text-inset: 6px; padding-block: 4px; gap: 1px; }
+  .discovery-home[data-home-feed] [data-rail-size="small"] .continue-heading { font-size: .78rem; min-height: 1.3em; }
+  .discovery-home[data-home-feed] [data-rail-size="small"] .continue-meta { font-size: .7rem; }
   .discovery-home[data-home-feed] .continue-resume {
     padding: 2px 5px;
     font-size: .8rem;

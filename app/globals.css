@@ -7784,8 +7784,8 @@ a.play-person:hover {
 }
 
 .media-grid.is-small {
-  grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
+  gap: 0.85rem;
 }
 
 .media-grid.is-large {
@@ -7820,25 +7820,31 @@ body:has(.action-bar) .persistent-player.is-mini {
 @media (max-width: 640px) {
   .media-grid.is-small {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.45rem;
+    gap: 0.4rem;
+  }
+
+  .media-grid.is-small .media-card {
+    padding: 4px;
   }
 
   .media-grid.is-small .media-card-body {
-    padding: 0.45rem 0.5rem 0.55rem;
-    gap: 0.25rem;
+    padding: 0.35rem 0.25rem 0.3rem;
+    gap: 0.2rem;
   }
 
   .media-grid.is-small .media-card-title {
-    font-size: 0.76rem;
-    line-height: 1.3;
+    font-size: 0.74rem;
+    line-height: 1.28;
+    min-height: 0;
   }
 
   .media-grid.is-small .media-card-person {
-    font-size: 0.68rem;
+    font-size: 0.66rem;
+    gap: 0.25rem;
   }
 
   .media-grid.is-small .media-card-footer {
-    font-size: 0.66rem;
+    font-size: 0.64rem;
   }
 
   .media-grid.is-large {

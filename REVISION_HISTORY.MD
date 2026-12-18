@@ -4,6 +4,29 @@
 
 ---
 
+## [2026-12-18] 모바일 '크기 작게'와 '보통' 동일 표시 추가 원인 수정 (`compact-home.css`, `WatchShelf`, 홈 설정 즉시 반영)
+
+- **대상 파일**: `app/compact-home.css`, `components/HomeArchive.module.css`, `app/globals.css`, `components/MediaGrid.tsx`, `tests/compact-home.test.cjs`
+- **원인 및 수정 내용**:
+  - **홈 화면 가로 줄(`data-rail-size`) 명시도·셀렉터 충돌**:
+    - `components/WatchShelf.module.css`의 `.rail:global(.continue-list)`가 `grid-auto-columns: clamp(9.1rem, 30%, 13rem)`을 직접 고정하고 있었고, `app/compact-home.css`는 `[data-rail-size="medium"]`에만 `grid-auto-columns`를 지정하고 `small`/`large`는 모바일 미디어쿼리에서 `--continue-columns` 변수만 바꿔 `WatchShelf.module.css` 규칙을 이기지 못했습니다(모바일에서 `작게`가 `보통`과 거의 같은 2열 너비로 고정).
+    - `새 영상` 등 `.media-row-list`도 `medium`만 `--home-columns` 등분 공식을 적용하고 있어 `small`에서 `HomeArchive.module.css`의 `clamp(...)`와 화면 폭이 겹쳐 `보통`과 구별이 약했습니다.
+    - `app/compact-home.css`에서 `[data-rail-size]` 공통 규칙으로 통합해 `grid-auto-columns`를 `--rail-columns` 기반으로 계산하고, `small`은 `calc(var(--home-columns) + 1)`(모바일 3열, 580px+ 4열, 900px+ 5열, 1160px+ 6열)과 좁은 간격(`clamp(.375rem, .85vw, .7rem)`), `large`는 `max(1, var(--home-columns) - 1)`(모바일 1열)로 `WatchShelf.module.css`와 `HomeArchive.module.css`를 모두 우선하도록 수정했습니다. 모바일 `small` 카드 본문 여백과 제목/인물/이어보기 메타 글자 크기도 3열 폭에 맞게 축소했습니다.
+    - `components/HomeArchive.module.css`의 `small`/`large` 규칙도 `:global(.media-row-list)`와 `:global(.continue-list)` 모두에 적용되도록 확장하고 `small` 최소 폭을 `6.25rem, 28vw`로 낮췄습니다.
+  - **홈 화면 설정 저장 직후 즉시 반영**:
+    - `components/MediaGrid.tsx`에서 `HomePreferencesControl`의 `onSave`가 `router.refresh()`만 호출해 서버 재응답 전까지 이전 `data-rail-size`가 남던 문제를 `savedHomePreferences` 로컬 상태로 즉시 반영되도록 수정했습니다.
+  - **보관함 가로/폴더블 구간(`.media-grid.is-small`) 보완**:
+    - `app/globals.css`의 기본 `.media-grid.is-small` 최소 열 폭을 `200px`에서 `180px`(`gap: 0.85rem`)으로 조정해 641px~768px 구간에서도 `보통`(2열)과 구분되는 3열이 유지되도록 했고, `640px` 이하 3열 카드 여백·폰트를 한 번 더 정리했습니다.
+  - `tests/compact-home.test.cjs`에 통합 `[data-rail-size]` 공식, `HomeArchive.module.css` 양쪽 레일 적용, `globals.css` `180px` 규칙 검증을 보강했습니다.
+- **검증 결과**:
+  - `node --test tests/compact-home.test.cjs tests/ui-theme.test.cjs tests/media-card-ui.test.cjs`: **27개 전부 통과**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 경고 10건만 유지)
+  - `git diff --check`: **통과 (exit 0)**
+  - `npm run build`: **성공 (exit 0)**
+
+---
+
 ## [2026-12-18] 모바일 '크기 작게' 보기(3열 격자·홈 작은 카드) 미축소 수정
 
 - **대상 파일**: `app/globals.css`, `components/HomeArchive.module.css`, `app/compact-home.css`, `tests/compact-home.test.cjs`
