@@ -30,6 +30,7 @@ import { GRID_SIZES, PAGE_SIZES, VIEW_MODES, useLibraryView, type LibraryView } 
 import { getThumbnailSrc, personImageSrc } from "@/lib/media-url";
 import HomePreferencesControl from "@/components/HomePreferencesControl";
 import HomeMemories from "@/components/HomeMemories";
+import ArtistOnboardingCard from "@/components/ArtistOnboardingCard";
 import type { HomeMemory } from "@/lib/home-memory";
 import { DEFAULT_HOME_PREFERENCES, type HomePreferences, type HomeSection } from "@/lib/home-preferences";
 import { useMediaAvailability, type UnavailableMedia } from "@/lib/use-media-availability";
@@ -255,9 +256,10 @@ interface MediaGridProps {
   /** 주소(쿼리스트링)에서 읽은 초기 검색·필터·정렬 */
   initialFilter: LibraryFilter;
   initialPage: number;
+  artistOnboarding?: { autoShow: boolean; followedIds: string[] };
 }
 
-export default function MediaGrid({ initialMedia, watchShelf, browseArchive = false, feed, initialFilter, initialPage, mode = "discover", serverPaging, facets, feedMedia, stageOptions = [], comparisons = [], openComparison = false, initialComparison, encoreTicket, stageSpread, gachaPool = [], lookbookTeaser = null, homePreferences = DEFAULT_HOME_PREFERENCES, homeMemories = [], featuredPeriod }: MediaGridProps) {
+export default function MediaGrid({ initialMedia, watchShelf, browseArchive = false, feed, initialFilter, initialPage, mode = "discover", serverPaging, facets, feedMedia, stageOptions = [], comparisons = [], openComparison = false, initialComparison, encoreTicket, stageSpread, gachaPool = [], lookbookTeaser = null, homePreferences = DEFAULT_HOME_PREFERENCES, homeMemories = [], featuredPeriod, artistOnboarding }: MediaGridProps) {
   const router = useRouter();
   const [navigating, startTransition] = useTransition();
   const feedSource = feedMedia ?? initialMedia;
@@ -300,6 +302,8 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [savingName, setSavingName] = useState<string | null>(null);
   const [removingName, setRemovingName] = useState<string | null>(null);
+  const [inlineOnboardingDismissed, setInlineOnboardingDismissed] = useState(false);
+  const [artistPickerOpen, setArtistPickerOpen] = useState(false);
   const { view, update: updateView } = useLibraryView();
   const viewMode = mode === "discover" && view.mode === "binder" ? "grid" : view.mode;
   const binder = viewMode === "binder";
@@ -729,7 +733,15 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
     mood: <ColorMoodExplorer items={feedSource} />,
     people: stories.length > 0 && (
       <div id="browse-people">
-        <PersonStories deferPhotos stories={stories} selected={personFilter} onSelect={handlePerson} media={feedMindmapItems} listQuery={listQuery} />
+        <PersonStories
+          deferPhotos
+          stories={stories}
+          selected={personFilter}
+          onSelect={handlePerson}
+          media={feedMindmapItems}
+          listQuery={listQuery}
+          onOpenArtistPicker={session ? () => setArtistPickerOpen(true) : undefined}
+        />
       </div>
     ),
     ...Object.fromEntries(rows.filter(row => row.items.length > 0).map(row => [
@@ -1108,6 +1120,18 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
           {!browseArchive && !openComparison && session && (
             <QuestJournal key={JSON.stringify(["quest", session.id, session.secretMode])} refreshOn={feedSource} />
           )}
+          {showFeed && !browseArchive && !openComparison && session && artistOnboarding?.autoShow && !inlineOnboardingDismissed && (facets?.persons.length ?? 0) > 0 && (
+            <ArtistOnboardingCard
+              mode="inline"
+              artists={facets?.persons ?? []}
+              initialFollowedIds={artistOnboarding.followedIds}
+              onComplete={() => {
+                setInlineOnboardingDismissed(true);
+                router.refresh();
+              }}
+              onSkip={() => setInlineOnboardingDismissed(true)}
+            />
+          )}
           {homeSectionElements}
           {browseArchive && <div className="discovery-library-link">
             <div><h2>영상 더 찾아보기</h2><p>{libraryTotal.toLocaleString()}개의 영상을 인물과 태그로 둘러볼 수 있어요.</p></div>
@@ -1220,10 +1244,22 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
                 로그인하고 시작하기
               </LoginLink>
             ) : (
-              <Link href="/add" className="btn btn-primary btn-lg">
-                <Icon name="plus" size={18} strokeWidth={2.5} />
-                첫 영상 추가하기
-              </Link>
+              <>
+                <Link href="/add" className="btn btn-primary btn-lg">
+                  <Icon name="plus" size={18} strokeWidth={2.5} />
+                  첫 영상 추가하기
+                </Link>
+                {session?.role === "ADMIN" && (
+                  <Link href="/settings#media-reconnect" className="btn btn-secondary">
+                    <Icon name="folder" size={16} />
+                    폴더에서 가져오기
+                  </Link>
+                )}
+                <Link href="/discover" className="btn btn-secondary">
+                  <Icon name="search" size={16} />
+                  영상 탐색하기
+                </Link>
+              </>
             )}
           </div>
         </div>
@@ -1322,6 +1358,15 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
           onSelectAll={() => setSelectedIds(new Set(sortedMedia.map(m => m.id)))}
           onClearSelection={() => setSelectedIds(new Set())}
           onExit={exitSelectMode}
+        />
+      )}
+      {artistPickerOpen && session && (
+        <ArtistOnboardingCard
+          mode="dialog"
+          artists={facets?.persons}
+          initialFollowedIds={artistOnboarding?.followedIds}
+          onComplete={() => router.refresh()}
+          onClose={() => setArtistPickerOpen(false)}
         />
       )}
     </div>

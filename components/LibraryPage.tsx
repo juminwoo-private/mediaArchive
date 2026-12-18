@@ -6,6 +6,8 @@ import { ensureOutfitSchema } from "@/lib/media-outfits";
 import { BINDER_PAGE_SIZE, parseLibraryFilter, toLibraryQuery, type SearchParamsRecord } from "@/lib/media-filter";
 import { getSessionUser } from "@/lib/api-auth";
 import { getUserMediaState, progressRatio, recentWatchWhere, RESUME_MIN_SEC, watchState } from "@/lib/library-data";
+import { followedArtistIds } from "@/lib/artist-follow";
+import { shouldAutoShowArtistOnboarding } from "@/lib/artist-onboarding";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { archiveDay, buildHomeFeed, homeDaypart } from "@/lib/home-feed";
 import { getHomePreferences } from "@/lib/home-preferences-store";
@@ -99,25 +101,59 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
   }) : [];
   const savedById = new Map(savedRows.map(m => [m.id, toLibraryItem(m)]));
 
-  const pinnedArtist = showSection("person") && persons.find(person => person.id === homePreferences.artistId);
+  const pinnedArtist = (showSection("person") || showSection("hero")) && persons.find(person => person.id === homePreferences.artistId);
   const pinnedVideos = pinnedArtist ? await prisma.media.findMany({
     where: { AND: [visibleMediaWhere(user), { personId: pinnedArtist.id }] },
     select: libraryItemDbSelect,
     take: homePreferences.count + 1,
     orderBy: [{ createdAt: "desc" }, { id: "asc" }],
   }).then(rows => rows.map(toLibraryItem)) : [];
+  const [followedIds, autoShowOnboarding] = homePage && user
+    ? await Promise.all([
+        followedArtistIds(user.id),
+        !browseArchive && !requestedStage ? shouldAutoShowArtistOnboarding(user.id, persons.length) : Promise.resolve(false),
+      ])
+    : [[], false];
+  const hasFollowedHeroThumb = followedIds.length > 0 && media.some(
+    item => item.thumbnailPath && item.person?.id && followedIds.includes(item.person.id),
+  );
+  const followedHeroVideos = showSection("hero") && followedIds.length > 0 && !hasFollowedHeroThumb
+    ? await prisma.media.findMany({
+        where: {
+          AND: [
+            visibleMediaWhere(user),
+            { personId: { in: followedIds }, thumbnailPath: { not: null } },
+            { thumbnailPath: { not: "" } },
+          ],
+        },
+        select: libraryItemDbSelect,
+        take: 12,
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+      }).then(rows => rows.map(toLibraryItem))
+    : [];
   const stage = requestedStage ? media.find(item => item.id === requestedStage) ?? await prisma.media.findFirst({
     where: { AND: [visibleMediaWhere(user), { id: requestedStage }] }, select: libraryItemDbSelect,
   }).then(row => (row ? toLibraryItem(row) : null)) : null;
   const loadedIds = new Set([
     ...pageResult.items.map(item => item.id), ...media.map(item => item.id),
-    ...pinnedVideos.map(item => item.id), ...resume.map(item => item.mediaId), ...recentlyWatched.map(item => item.mediaId),
+    ...pinnedVideos.map(item => item.id), ...followedHeroVideos.map(item => item.id),
+    ...resume.map(item => item.mediaId), ...recentlyWatched.map(item => item.mediaId),
     ...savedIds,
     ...(stage ? [stage.id] : []),
   ]);
   const homeState = await getUserMediaState(user?.id ?? null, { mediaIds: [...loadedIds], includeWatchLater: true });
-  const feed = buildHomeFeed(media, homeState.favorites, homeState.progress, Boolean(user), now, homePreferences.count, homePreferences.hidden);
-  const selected = stage ?? (showSection("hero") ? media.find(item => item.id === feed.featuredId) : undefined);
+  const feedPool = [...new Map([...media, ...pinnedVideos, ...followedHeroVideos].map(item => [item.id, item])).values()];
+  const feed = buildHomeFeed(
+    feedPool,
+    homeState.favorites,
+    homeState.progress,
+    Boolean(user),
+    now,
+    homePreferences.count,
+    homePreferences.hidden,
+    { pinnedArtistId: homePreferences.artistId || null, followedArtistIds: followedIds },
+  );
+  const selected = stage ?? (showSection("hero") ? feedPool.find(item => item.id === feed.featuredId) : undefined);
   const seeds = [...(filter.q ? pageResult.items : []), ...(selected ? [selected] : [])];
   const terms = new Set<string>();
   for (const item of seeds) {
@@ -147,7 +183,7 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
     feed.featuredReason = null;
     feed.rows = feed.rows.map(row => ({ ...row, ids: row.ids.filter(id => id !== stage.id) }));
   }
-  if (pinnedArtist && pinnedVideos.length) {
+  if (showSection("person") && pinnedArtist && pinnedVideos.length) {
     feed.rows = feed.rows.filter(row => row.kind !== "person");
     const withoutFeatured = homePreferences.hidden.includes("hero") ? pinnedVideos : pinnedVideos.filter(item => item.id !== feed.featuredId);
     feed.rows.push({
@@ -158,7 +194,7 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
   }
   const comparisonPool = [...new Map((stage ? [...candidates, ...media] : [...media, ...candidates]).map(item => [item.id, item])).values()];
   const alternatives = selected ? relatedStages(selected, comparisonPool) : [];
-  const feedItems = [...new Map([...media, ...(stage ? [stage] : []), ...alternatives, ...pinnedVideos].map(item => [item.id, item])).values()];
+  const feedItems = [...new Map([...media, ...(stage ? [stage] : []), ...alternatives, ...pinnedVideos, ...followedHeroVideos].map(item => [item.id, item])).values()];
   const [alternativeState, timings] = await Promise.all([
     getUserMediaState(user?.id ?? null, { mediaIds: alternatives.filter(item => !loadedIds.has(item.id)).map(item => item.id), includeWatchLater: true }),
     selected && alternatives.length ? prisma.media.findMany({
@@ -272,6 +308,7 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
       initialComparison={initialComparison}
       initialFilter={filter}
       initialPage={pageResult.page}
+      artistOnboarding={homePage && user ? { autoShow: autoShowOnboarding, followedIds } : undefined}
     />
   );
 }

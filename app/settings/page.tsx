@@ -13,6 +13,8 @@ import FileIntegrity from "@/components/FileIntegrity";
 import StorageInspection from "@/components/StorageInspection";
 import "@/app/storage-inspection.css";
 import ThemeStudio from "@/components/ThemeStudio";
+import ArtistOnboardingCard from "@/components/ArtistOnboardingCard";
+import WebPushSettings from "@/components/WebPushSettings";
 import { PlayerGestureSettings } from "@/components/MobilePlaybackControls";
 import { refreshDownloads } from "@/lib/use-downloads";
 
@@ -35,6 +37,7 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<SaveMessage | null>(null);
   const [storageRevision, setStorageRevision] = useState(0);
+  const [artistPickerOpen, setArtistPickerOpen] = useState(false);
 
   const relocateSources = savedPath.trim() && relocateScan?.target === savedPath.trim() ? relocateScan.sources : [];
 
@@ -171,6 +174,26 @@ export default function SettingsPage() {
       </div>
 
       <ThemeStudio />
+      {session && (
+        <section className="card" id="artist-onboarding-settings" aria-labelledby="artist-onboarding-settings-title">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title" id="artist-onboarding-settings-title">
+                <Icon name="heart" size={18} />
+                관심 가수 선택
+              </h2>
+              <p className="card-desc">홈 오늘의 한 장 추천과 새 무대 알림에 반영되는 관심 가수를 관리합니다.</p>
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArtistPickerOpen(true)}>
+              관심 가수 선택 열기
+            </button>
+          </div>
+        </section>
+      )}
+      {artistPickerOpen && session && (
+        <ArtistOnboardingCard mode="dialog" onClose={() => setArtistPickerOpen(false)} />
+      )}
+      <WebPushSettings />
       <PlayerGestureSettings />
       {isAdmin && <form className="card" onSubmit={e => { e.preventDefault(); handleSave(); }}>
         <div className="card-header">

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useSession } from "@/app/providers";
 import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
+import { notifyPwaSaveSuccess } from "@/lib/pwa-install";
 import styles from "./WatchShelf.module.css";
 
 export default function WatchLaterButton({ mediaId, initialSaved, card = false }: {
@@ -33,6 +34,7 @@ export default function WatchLaterButton({ mediaId, initialSaved, card = false }
     try {
       const response = await fetch(`/api/watch-later/${encodeURIComponent(mediaId)}`, { method: next ? "PUT" : "DELETE" });
       if (!response.ok) throw new Error();
+      if (next) notifyPwaSaveSuccess();
       toast(next ? "나중에 볼 목록에 담았습니다." : "나중에 볼 목록에서 뺐습니다.", "success");
       router.refresh();
     } catch {

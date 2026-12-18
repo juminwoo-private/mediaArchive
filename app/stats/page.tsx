@@ -10,9 +10,12 @@ import LoginRequired from "@/components/LoginRequired";
 import StatsDisclosure from "@/components/StatsDisclosure";
 import WatchHeatmap from "@/components/WatchHeatmap";
 import StatsRecapExporter from "@/components/StatsRecapExporter";
+import StageCollectionReportExporter from "@/components/StageCollectionReportExporter";
 import FavoriteFourCard from "@/components/FavoriteFourCard";
 import styles from "@/components/StatsRecap.module.css";
 import { formatDuration } from "@/lib/format-media";
+import { koreanDay } from "@/lib/person-collection-shared";
+import { stagePersonFilter } from "@/lib/stage-guide-store";
 import { aggregateRecap, dateKey } from "@/lib/stats-recap";
 import { ensureActivitySchema, getShortsWeek, getVisitStreak } from "@/lib/user-activity";
 
@@ -30,7 +33,7 @@ interface PersonRank {
 }
 
 export default async function StatsPage({ searchParams }: {
-  searchParams: Promise<{ detail?: "day" | "month" | "week" | "artist" | "shorts"; artist?: string; date?: string; page?: string }>;
+  searchParams: Promise<{ detail?: "day" | "month" | "week" | "artist" | "shorts"; artist?: string; date?: string; page?: string; reportArtist?: string }>;
 }) {
   const user = await getSessionUser();
   if (!user) return <LoginRequired description="나의 시청 리포트를 보려면 먼저 로그인해 주세요." />;
@@ -123,7 +126,7 @@ export default async function StatsPage({ searchParams }: {
     </div>;
   }
 
-  const [favoriteCount, playlistCount, favRows, fallbackMedia] = await Promise.all([
+  const [favoriteCount, playlistCount, favRows, fallbackMedia, stagePeople] = await Promise.all([
     prisma.favorite.count({ where: { userId: user.id, media: visible } }),
     prisma.playlist.count({ where: { userId: user.id } }),
     prisma.favorite.findMany({
@@ -138,6 +141,13 @@ export default async function StatsPage({ searchParams }: {
       take: 24,
       select: { id: true, title: true, thumbnailPath: true, person: { select: { name: true } } },
     }),
+    typeof prisma.person?.findMany === "function"
+      ? prisma.person.findMany({
+          where: stagePersonFilter,
+          select: { id: true, name: true },
+          orderBy: { name: "asc" },
+        })
+      : Promise.resolve([]),
   ]);
   const fav4Candidates = [...new Map(
     [...favRows.map(f => f.media), ...fallbackMedia].map(m => [
@@ -195,6 +205,17 @@ export default async function StatsPage({ searchParams }: {
       </section>}
       <StatsRecapExporter data={{ ...(shareProgress === progress ? recap : aggregateRecap(shareProgress, now, streak)), username: user.username, streak, covers, hiddenExcluded: shareMonth.length !== month.length,
         monthlyMinutes: minutes(shareMonth), topPersons: shareTop.map(({ name, count }) => ({ name, count })) }} />
+      {stagePeople.length > 0 && (
+        <StageCollectionReportExporter
+          people={stagePeople}
+          initialPersonId={
+            query.reportArtist && stagePeople.some(p => p.id === query.reportArtist)
+              ? query.reportArtist
+              : shareTop[0]?.id ?? stagePeople[0]?.id
+          }
+          today={koreanDay(now.getTime())}
+        />
+      )}
       <StatsDisclosure className={styles.fold}>
         <summary>날짜별 시청 기록 · 5주 <Icon name="chevronDown" size={16} /></summary>
         <WatchHeatmap dailyCounts={recap.dailyCounts} />

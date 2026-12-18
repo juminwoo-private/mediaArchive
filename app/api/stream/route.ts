@@ -122,10 +122,22 @@ export async function GET(req: Request) {
     const trashThumb = type === "trash-thumb";
     const isThumbnail = type === "thumb" || trashThumb;
     const download = !trashThumb && searchParams.get("download") === "1";
+    const shareToken = searchParams.get("share")?.trim() ?? "";
 
     if (!id) return new NextResponse("ID required", { status: 400 });
 
-    const user = await getSessionUser();
+    if (shareToken) {
+      if (trashThumb) {
+        return new NextResponse("Not found", { status: 404, headers: { "Cache-Control": PRIVATE_NO_STORE } });
+      }
+      const { resolveActiveShareLink } = await import("@/lib/share-links");
+      const resolved = await resolveActiveShareLink(shareToken);
+      if (!resolved || resolved.media.id !== id) {
+        return new NextResponse("Not found", { status: 404, headers: { "Cache-Control": PRIVATE_NO_STORE } });
+      }
+    }
+
+    const user = shareToken ? null : await getSessionUser();
     if (trashThumb && !user) return new NextResponse("Not found", { status: 404 });
     const visibility = trashThumb && user ? trashMediaWhere(user) : visibleMediaWhere(user);
     const media = await prisma.media.findFirst({

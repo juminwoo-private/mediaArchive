@@ -33,10 +33,11 @@ interface PersonStoriesProps {
   media?: MindmapMediaItem[];
   listQuery?: string;
   deferPhotos?: boolean;
+  onOpenArtistPicker?: () => void;
 }
 
 /** 홈 인물 목록(3:4 멤버 카드 또는 한 화면 방사형 마인드맵). */
-export default function PersonStories({ stories, selected, onSelect, media, listQuery = "", deferPhotos = false }: PersonStoriesProps) {
+export default function PersonStories({ stories, selected, onSelect, media, listQuery = "", deferPhotos = false, onOpenArtistPicker }: PersonStoriesProps) {
   const { dragging, handlers } = useDragScroll();
   const railRef = useRef<HTMLUListElement>(null);
   const [edges, setEdges] = useState({ previous: false, next: false });
@@ -86,6 +87,12 @@ export default function PersonStories({ stories, selected, onSelect, media, list
           <h2 className="section-title"><Icon name="user" size={18} />인물별 보기</h2>
         </div>
         <div className="story-head-right">
+          {onOpenArtistPicker && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenArtistPicker}>
+              <Icon name="heart" size={14} />
+              관심 가수 선택
+            </button>
+          )}
           {media && media.length > 0 && (
             <div className="story-mode-switch" role="group" aria-label="인물별 보기 방식">
               <button

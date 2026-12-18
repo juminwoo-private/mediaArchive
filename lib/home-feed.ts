@@ -10,11 +10,16 @@ interface FeedSource {
   id: string;
   viewCount: number;
   thumbnailPath: string | null;
-  person: { name: string } | null;
+  person: { id?: string; name: string } | null;
   durationSec?: number | null;
   createdAt?: string | Date;
   title?: string;
   tags?: { tag: { name: string } }[];
+}
+
+export interface HomeFeedOptions {
+  pinnedArtistId?: string | null;
+  followedArtistIds?: readonly string[];
 }
 
 export type HomeRowKind = "latest" | "person" | "favorites" | "popular" | "unwatched";
@@ -63,6 +68,7 @@ export function buildHomeFeed(
   now = new Date(),
   rowSize = LATEST_LIMIT,
   hiddenSections: readonly string[] = [],
+  options?: HomeFeedOptions,
 ): HomeFeed {
   const day = archiveDay(now);
   const period = homeDaypart(now);
@@ -75,6 +81,25 @@ export function buildHomeFeed(
     : [];
   const fresh = withThumb(loggedIn ? unwatched : media);
   const timeSuitable = (item: FeedSource) => !!item.durationSec && period.fits(item.durationSec);
+  const pickFromCandidates = (pool: FeedSource[]) => {
+    const thumbPool = withThumb(pool);
+    if (!thumbPool.length) return undefined;
+    const poolUnwatched = thumbPool.filter(m => !progress.has(m.id));
+    return (
+      dailyShuffle(poolUnwatched.filter(timeSuitable), recommendationSeed)[0]
+      ?? dailyShuffle(poolUnwatched, recommendationSeed)[0]
+      ?? dailyShuffle(thumbPool.filter(timeSuitable), recommendationSeed)[0]
+      ?? dailyShuffle(thumbPool, recommendationSeed)[0]
+    );
+  };
+  const pinnedArtistId = loggedIn ? options?.pinnedArtistId?.trim() || null : null;
+  const pinnedArtistPick = pinnedArtistId
+    ? pickFromCandidates(media.filter(m => m.person?.id === pinnedArtistId))
+    : undefined;
+  const followedSet = loggedIn && options?.followedArtistIds?.length ? new Set(options.followedArtistIds) : null;
+  const followedArtistPick = !pinnedArtistPick && followedSet
+    ? pickFromCandidates(media.filter(m => m.person?.id && followedSet.has(m.person.id)))
+    : undefined;
   const recent = (item: FeedSource) => item.createdAt && new Date(item.createdAt).getTime() >= now.getTime() - 14 * 86_400_000;
   const music = (item: FeedSource) => [item.title ?? "", ...(item.tags?.map(({ tag }) => tag.name) ?? [])]
     .some(text => /라이브|뮤직비디오|뮤비|무대|직캠|공연|\blive\b|\bm\/?v\b|\bfancam\b|\bconcert\b/i.test(text));
@@ -87,14 +112,19 @@ export function buildHomeFeed(
         : null;
   const contextualPick = context ? dailyShuffle(context.items.filter(timeSuitable), recommendationSeed)[0]
     ?? dailyShuffle(context.items, recommendationSeed)[0] : undefined;
-  const featured = contextualPick
+  const preferredPick = pinnedArtistPick ?? followedArtistPick;
+  const featured = preferredPick
+    ?? contextualPick
     ?? dailyShuffle(fromFavoritePerson.filter(timeSuitable), recommendationSeed)[0]
     ?? dailyShuffle(fresh.filter(timeSuitable), recommendationSeed)[0]
     ?? dailyShuffle(fromFavoritePerson, recommendationSeed)[0]
     ?? dailyShuffle(fresh, recommendationSeed)[0]
     ?? dailyShuffle(withThumb(media), recommendationSeed)[0];
-  const reason = !featured ? null : contextualPick ? context?.reason : fromFavoritePerson.some(m => m.id === featured.id)
-    ? `즐겨찾기한 ${featured.person!.name}의 다른 영상`
+  const reason = !featured ? null
+    : pinnedArtistPick ? `고정 가수 ${pinnedArtistPick.person!.name}의 추천 무대`
+    : followedArtistPick ? `관심 가수 ${followedArtistPick.person!.name}의 추천 무대`
+    : contextualPick ? context?.reason
+    : fromFavoritePerson.some(m => m.id === featured.id) ? `즐겨찾기한 ${featured.person!.name}의 다른 영상`
     : loggedIn && !progress.has(featured.id) ? "아직 보지 않은 영상에서 골랐어요"
     : "라이브러리에서 고른 오늘의 영상";
   const featuredReason = featured && timeSuitable(featured) ? `${period.length} · ${reason}` : reason ?? null;

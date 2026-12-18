@@ -44,6 +44,8 @@ import { autoSubtitleInfo, autoSubtitlesAvailable } from "@/lib/auto-subtitles";
 import { libraryItemDbSelect, toLibraryItem } from "@/lib/library-query";
 import { playbackLibraryReturn, safePlaybackReturn } from "@/lib/library-navigation";
 import { pickSimilarMedia } from "@/lib/similar-media";
+import { pickStageNextRecommendations, type StageNextRecommendation } from "@/lib/stage-next";
+import { archivedStageMetadata } from "@/lib/stage-guide";
 import PersonAvatar from "@/components/PersonAvatar";
 import MediaRow from "@/components/MediaRow";
 import PlaylistPanel from "@/components/PlaylistPanel";
@@ -124,6 +126,7 @@ type RelatedMediaData = {
   sameDay: RelatedCandidate[];
   sameArtist: RelatedCandidate[];
   similarMedia: RelatedCandidate[];
+  stageNext: StageNextRecommendation<RelatedCandidate>[];
 };
 
 const EMPTY_RELATED: RelatedMediaData = {
@@ -133,11 +136,12 @@ const EMPTY_RELATED: RelatedMediaData = {
   sameDay: [],
   sameArtist: [],
   similarMedia: [],
+  stageNext: [],
 };
 
 async function loadRelatedMedia(media: PlayMediaRecord, user: SessionUser | null, fileExists: boolean): Promise<RelatedMediaData> {
   const tagIds = media.tags.map(t => t.tagId);
-  const song = featuredMusic(media.title, media.memo).song;
+  const song = featuredMusic(media.title, media.memo).song || archivedStageMetadata({ title: media.title, memo: media.memo }, media.person?.name).song || undefined;
   const songTerm = song?.match(/[\p{L}\p{N}]+/gu)?.sort((a, b) => b.length - a.length)[0];
   const dayStart = media.recordedAt ? new Date(media.recordedAt) : null;
   dayStart?.setHours(0, 0, 0, 0);
@@ -183,7 +187,9 @@ async function loadRelatedMedia(media: PlayMediaRecord, user: SessionUser | null
   const sameArtist = media.personId ? resolvedCandidates.filter(item => item.person?.id === media.personId
     && !sameSong.some(stage => stage.id === item.id) && !sameDay.some(stage => stage.id === item.id)).slice(0, 8) : [];
 
-  return { otherStage, otherStageLabel, sameSong, sameDay, sameArtist, similarMedia };
+  const stageNext = pickStageNextRecommendations(media, resolvedCandidates, 3);
+
+  return { otherStage, otherStageLabel, sameSong, sameDay, sameArtist, similarMedia, stageNext };
 }
 
 async function PlayRelatedInfo({
@@ -235,12 +241,46 @@ async function PlayRelatedNext({
   hasNextMedia: boolean;
   listQuery: string;
 }) {
-  const { sameArtist, similarMedia } = await relatedPromise;
+  const { stageNext, sameArtist, similarMedia } = await relatedPromise;
   return (
     <>
+      {stageNext.length > 0 && (
+        <section className="play-stage-next card card-body" aria-label="이어 볼 무대 추천">
+          <div className="play-stage-next-head">
+            <h2>이어서 감상할 무대</h2>
+            <small>최대 3개 제안</small>
+          </div>
+          <ul className="play-stage-next-list">
+            {stageNext.map(({ media: item, label, showLabel, dateLabel }) => {
+              const itemThumb = getThumbnailSrc(item.id, item.thumbnailPath);
+              const metaParts = [showLabel, dateLabel].filter(Boolean);
+              return (
+                <li key={item.id}>
+                  <Link href={`/play/${encodeURIComponent(item.id)}${listQuery}`} className="play-stage-next-card">
+                    <span className="play-stage-next-thumb">
+                      {itemThumb ? (
+                        <ResponsiveThumbnail src={itemThumb} alt="" sizes="(max-width: 768px) 96px, 160px" decoding="async" />
+                      ) : (
+                        <span className="thumb-placeholder">
+                          <Icon name="film" size={18} strokeWidth={1.5} />
+                        </span>
+                      )}
+                    </span>
+                    <span className="play-stage-next-info">
+                      <span className="play-stage-next-badge">{label}</span>
+                      <strong className="play-stage-next-title">{item.title}</strong>
+                      {metaParts.length > 0 && <small className="play-stage-next-meta">{metaParts.join(" · ")}</small>}
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       {sameArtist.length > 0 && <MediaRow kind="person" title={`${artistName}의 다른 영상`} items={sameArtist} listQuery={listQuery} />}
       {similarMedia.length > 0 && <MediaRow kind="related" title="이어서 볼 만한 영상" items={similarMedia} listQuery={listQuery} />}
-      {!hasNextMedia && !sameArtist.length && !similarMedia.length && (
+      {!hasNextMedia && !stageNext.length && !sameArtist.length && !similarMedia.length && (
         <p className="play-next-empty">이어서 추천할 영상이 없습니다.</p>
       )}
     </>

@@ -115,8 +115,52 @@
 .scanStatus, .scanError { margin: 0; font-size: 0.84rem; }
 .scanStatus { color: var(--text-secondary); }
 .scanError { color: var(--danger-text); }
-.summaryBar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.summaryPanel {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+}
+.summaryBar { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+.summaryMain { display: grid; gap: 0.55rem; min-width: 0; flex: 1 1 18rem; }
+.summaryHeadline { display: grid; gap: 0.4rem; }
+.summaryHeadline strong { font-size: 0.95rem; line-height: 1.45; overflow-wrap: anywhere; }
+.queuedLink { color: var(--primary-text); text-decoration: underline; }
+.progressTrack { height: 0.45rem; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.progressFill { display: block; height: 100%; border-radius: 999px; background: var(--primary); }
 .summary { display: flex; flex-wrap: wrap; gap: 0.5rem; font-size: 0.84rem; font-weight: 600; }
+.summaryActions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.summaryActions a { min-height: 44px; display: inline-flex; align-items: center; gap: 0.35rem; }
+.summaryActions a[aria-pressed="true"] {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary-text);
+  font-weight: 700;
+}
+.showBreakdown { border-top: 1px solid var(--border); padding-top: 0.6rem; }
+.showBreakdown summary { cursor: pointer; font-size: 0.86rem; font-weight: 600; color: var(--text-secondary); min-height: 36px; display: flex; align-items: center; }
+.showBreakdownList {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+  gap: 0.45rem;
+}
+.showBreakdownList li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 0.82rem;
+}
+.showBreakdownList small { width: 100%; color: var(--text-secondary); font-size: 0.75rem; }
 .bulkWrap { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
 .bulkActions { display: flex; flex-wrap: wrap; gap: 0.45rem; }
 .bulkActions button { display: inline-flex; align-items: center; gap: 0.35rem; }

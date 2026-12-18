@@ -5,6 +5,23 @@ import { classify, koreanDay, musicShows, showIds, startOfDay, trackNames, type 
 
 export type StageAppearance = { show: ShowId; song: string; date: string; mediaId?: string; sourceUrl?: string };
 export type StageCell = StageAppearance & { status: "owned" | "missing" };
+export type StageWeekRow = { monday: string; sunday: string; cells: Partial<Record<ShowId, StageCell[]>> };
+export type StageShowSummary = {
+  show: ShowId;
+  owned: number;
+  missing: number;
+  queued: number;
+  confirmed: number;
+  rate: number | null;
+};
+export type StageCollectionSummary = {
+  owned: number;
+  missing: number;
+  queued: number;
+  confirmed: number;
+  rate: number | null;
+  byShow: StageShowSummary[];
+};
 
 const allPrograms = { shows: showIds, tracks: "" };
 const datePattern = "(?:20\\d{2}[.\\-/년]\\s*\\d{1,2}[.\\-/월]\\s*\\d{1,2}(?:일)?|\\d{6}|20\\d{6})";
@@ -230,4 +247,83 @@ export function stageWeeks(appearances: StageAppearance[], song: string, range?:
     weeks.set(key, week);
   }
   return [...weeks.values()];
+}
+
+export function summarizeStageCollection(
+  weeks: readonly StageWeekRow[],
+  shows: readonly ShowId[],
+  isQueuedUrl?: (sourceUrl: string) => boolean,
+): StageCollectionSummary {
+  const counts = new Map<ShowId, { owned: number; missing: number; queued: number }>(
+    shows.map(show => [show, { owned: 0, missing: 0, queued: 0 }]),
+  );
+
+  for (const week of weeks) {
+    for (const show of shows) {
+      const cells = week.cells[show];
+      if (!cells?.length) continue;
+      const bucket = counts.get(show)!;
+      for (const cell of cells) {
+        if (cell.status === "owned") {
+          bucket.owned += 1;
+        } else {
+          bucket.missing += 1;
+          if (cell.sourceUrl && isQueuedUrl?.(cell.sourceUrl)) {
+            bucket.queued += 1;
+          }
+        }
+      }
+    }
+  }
+
+  let owned = 0;
+  let missing = 0;
+  let queued = 0;
+  const byShow: StageShowSummary[] = shows.map(show => {
+    const bucket = counts.get(show)!;
+    const confirmed = bucket.owned + bucket.missing;
+    owned += bucket.owned;
+    missing += bucket.missing;
+    queued += bucket.queued;
+    return {
+      show,
+      owned: bucket.owned,
+      missing: bucket.missing,
+      queued: bucket.queued,
+      confirmed,
+      rate: confirmed > 0 ? Math.round((bucket.owned / confirmed) * 100) : null,
+    };
+  });
+
+  const confirmed = owned + missing;
+  return {
+    owned,
+    missing,
+    queued,
+    confirmed,
+    rate: confirmed > 0 ? Math.round((owned / confirmed) * 100) : null,
+    byShow,
+  };
+}
+
+export function filterMissingStageWeeks(
+  weeks: readonly StageWeekRow[],
+  shows: readonly ShowId[],
+): StageWeekRow[] {
+  const filtered: StageWeekRow[] = [];
+  for (const week of weeks) {
+    const nextCells: Partial<Record<ShowId, StageCell[]>> = {};
+    let hasMissing = false;
+    for (const show of shows) {
+      const missingCells = week.cells[show]?.filter(cell => cell.status === "missing") ?? [];
+      if (missingCells.length > 0) {
+        nextCells[show] = missingCells;
+        hasMissing = true;
+      }
+    }
+    if (hasMissing) {
+      filtered.push({ monday: week.monday, sunday: week.sunday, cells: nextCells });
+    }
+  }
+  return filtered;
 }

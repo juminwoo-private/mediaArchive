@@ -14,13 +14,20 @@ export const stagePersonFilter = {
 const publicVideo = { isHidden: false, deletedAt: null, type: "VIDEO" };
 const videoSelect = { id: true, title: true, memo: true } as const;
 
-function confirmation(value: string): StageAppearance | null {
+function confirmation(value: string): (StageAppearance & { confirmedAt?: string }) | null {
   try {
-    const data = JSON.parse(value) as StageAppearance;
+    const data = JSON.parse(value) as StageAppearance & { confirmedAt?: unknown };
     const song = stageSong(data.song);
     const sourceUrl = guideEvidenceUrl(data.sourceUrl);
     if (song && sourceUrl && showIds.includes(data.show) && validStageDate(data.date)) {
-      return { show: data.show, song, date: data.date, sourceUrl, mediaId: typeof data.mediaId === "string" ? data.mediaId : undefined };
+      return {
+        show: data.show,
+        song,
+        date: data.date,
+        sourceUrl,
+        mediaId: typeof data.mediaId === "string" ? data.mediaId : undefined,
+        ...(typeof data.confirmedAt === "string" && Number.isFinite(Date.parse(data.confirmedAt)) ? { confirmedAt: data.confirmedAt } : {}),
+      };
     }
   } catch { /* A malformed confirmation can be entered again by an administrator. */ }
   return null;
@@ -50,7 +57,11 @@ export async function storeStageConfirmation(
           && stageSongsMatch(existing.song, episode.song);
       })) return "existing";
     }
-    const value = JSON.stringify(episode);
+    const prior = typeof tx.settings.findUnique === "function"
+      ? await tx.settings.findUnique({ where: { key }, select: { value: true } }).catch(() => null)
+      : null;
+    const priorConfirmedAt = prior?.value ? confirmation(prior.value)?.confirmedAt : undefined;
+    const value = JSON.stringify({ ...episode, confirmedAt: priorConfirmedAt ?? new Date().toISOString() });
     await tx.settings.upsert({ where: { key }, create: { key, value }, update: { value } });
     return "saved";
   });

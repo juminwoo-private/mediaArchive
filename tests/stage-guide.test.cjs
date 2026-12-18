@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { modules } = require("./helpers.cjs");
 
 const load = modules();
-const { archivedAppearance, archivedStageMetadata, collectedAppearance, guideEvidenceUrl, stageDate, stageSongSelection, stageSongsMatch, stageWeeks } = load("lib/stage-guide.ts");
+const { archivedAppearance, archivedStageMetadata, collectedAppearance, filterMissingStageWeeks, guideEvidenceUrl, stageDate, stageSongSelection, stageSongsMatch, stageWeeks, summarizeStageCollection } = load("lib/stage-guide.ts");
 const { possibleShows } = load("lib/broadcast-stages.ts");
 const { musicShows } = load("lib/person-collection-shared.ts");
 const person = { id: "artist-a", name: "가수이름" };
@@ -151,4 +151,67 @@ test("known private and trashed videos stay out of the guide, including pending 
   const { appearances } = await loadStageGuide(person, true);
   assert.deepEqual(appearances.map(row => [row.date, row.mediaId]), [["2024-03-03", "media2"], ["2024-03-04", undefined]]);
   assert.deepEqual(await loadStageGuide(person), { appearances: [], criteria: undefined, videos: [] });
+});
+
+test("summarizeStageCollection은 0건·전부 보유·일부 대기·복수 곡·한영 별칭·기간 변경·미보유 필터를 정확히 집계한다", () => {
+  const shows = ["kbs", "mbc", "sbs"];
+
+  // 1. 0건
+  const emptySummary = summarizeStageCollection([], shows);
+  assert.deepEqual(emptySummary.owned, 0);
+  assert.equal(emptySummary.confirmed, 0);
+  assert.equal(emptySummary.missing, 0);
+  assert.equal(emptySummary.queued, 0);
+  assert.equal(emptySummary.rate, null);
+
+  // 2. 전부 보유 (한영 별칭 중복 병합 + 같은 날 다른 곡 별도 집계)
+  const ownedAppearances = [
+    { show: "kbs", song: "Spring (봄날)", date: "2024-03-01", sourceUrl: "https://youtu.be/aaaaaaaaaaa" },
+    { show: "kbs", song: "봄날", date: "2024-03-01", mediaId: "m1" },
+    { show: "kbs", song: "다른 곡", date: "2024-03-01", mediaId: "m2" },
+    { show: "mbc", song: "봄날", date: "2024-03-02", mediaId: "m3" },
+  ];
+  const ownedWeeks = stageWeeks(ownedAppearances, "");
+  const allOwnedSummary = summarizeStageCollection(ownedWeeks, shows);
+  assert.equal(allOwnedSummary.confirmed, 3);
+  assert.equal(allOwnedSummary.owned, 3);
+  assert.equal(allOwnedSummary.missing, 0);
+  assert.equal(allOwnedSummary.rate, 100);
+  assert.deepEqual(filterMissingStageWeeks(ownedWeeks, shows), []);
+
+  // 3. 다수 주차(2페이지 분량 이상) + 일부 대기 + 기간 필터 + 미보유만 필터 시 전체 수집률 불변
+  const multiWeeksAppearances = [];
+  for (let i = 0; i < 15; i += 1) {
+    const day = String(1 + i).padStart(2, "0");
+    // 각 주 월요일 간격으로 15주 생성
+    const date = new Date(Date.UTC(2024, 0, 1 + i * 7)).toISOString().slice(0, 10);
+    multiWeeksAppearances.push({
+      show: "kbs",
+      song: "타이틀",
+      date,
+      ...(i < 10 ? { mediaId: `m-${day}` } : { sourceUrl: `https://youtu.be/miss${day.padEnd(7, "0")}` }),
+    });
+  }
+  const allMultiWeeks = stageWeeks(multiWeeksAppearances, "타이틀");
+  assert.equal(allMultiWeeks.length, 15);
+  const queuedUrls = new Set(["https://youtu.be/miss1100000"]);
+  const fullSummary = summarizeStageCollection(allMultiWeeks, shows, url => queuedUrls.has(url));
+  assert.equal(fullSummary.confirmed, 15);
+  assert.equal(fullSummary.owned, 10);
+  assert.equal(fullSummary.missing, 5);
+  assert.equal(fullSummary.queued, 1);
+  assert.equal(fullSummary.rate, 67);
+
+  // 미보유만 보기: 미보유 0건인 10주는 숨겨지고 5주만 남아 1페이지로 재계산되지만 전체 요약 분모/분자는 그대로 유지됨
+  const missingOnly = filterMissingStageWeeks(allMultiWeeks, shows);
+  assert.equal(missingOnly.length, 5);
+  assert.equal(Math.max(1, Math.ceil(missingOnly.length / 12)), 1);
+  assert.equal(fullSummary.confirmed, 15);
+  assert.equal(fullSummary.rate, 67);
+
+  // 기간 필터
+  const rangedWeeks = stageWeeks(multiWeeksAppearances, "타이틀", { from: "2024-03-01", to: "2024-04-30" });
+  const rangedSummary = summarizeStageCollection(rangedWeeks, shows, url => queuedUrls.has(url));
+  assert.ok(rangedSummary.confirmed < fullSummary.confirmed);
+  assert.equal(rangedSummary.byShow.find(s => s.show === "kbs").confirmed, rangedSummary.confirmed);
 });

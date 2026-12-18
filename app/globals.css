@@ -8503,6 +8503,13 @@ body:has(.action-bar) .persistent-player.is-mini {
 .scene-share-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .scene-share-option { display: flex; align-items: center; gap: .4rem; font-size: .85rem; cursor: pointer; }
 .scene-share-actions .btn { min-height: 44px; }
+.scene-share-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; }
+.scene-share-field { display: flex; align-items: center; gap: .45rem; font-size: .82rem; color: var(--text-secondary); }
+.scene-share-field select { width: auto; min-height: 38px; font-size: .84rem; }
+.scene-share-list { display: grid; gap: .4rem; padding-top: .5rem; border-top: 1px solid var(--border); font-size: .82rem; }
+.scene-share-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+.scene-share-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; color: var(--text-secondary); }
+.scene-share-note { margin: 0; font-size: .78rem; color: var(--text-secondary); line-height: 1.45; }
 .play-stage-compare { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; }
 .play-stage-compare p { color: var(--text-secondary); margin: .25rem 0 0; overflow-wrap: anywhere; }
 .artist-follow-button { min-height: 44px; }

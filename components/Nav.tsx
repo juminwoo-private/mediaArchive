@@ -17,6 +17,7 @@ import ThemeQuickSwitch from "@/components/ThemeQuickSwitch";
 
 import LoginLink from "@/components/LoginLink";
 import { activeNavHref } from "@/lib/nav-context";
+import { cleanupPwaOnLogout } from "@/lib/pwa-install";
 
 interface NavLink {
   href: string;
@@ -192,8 +193,14 @@ function NavContent({ search }: { search?: Pick<URLSearchParams, "get"> }) {
   const handleLogout = () => {
     if (loggingOut) return;
     setLoggingOut(true);
-    fetch("/api/auth/logout", { method: "POST", headers: { "ngrok-skip-browser-warning": "true" } })
-      .then(() => {
+    Promise.allSettled([
+      cleanupPwaOnLogout(),
+      fetch("/api/auth/logout", { method: "POST", headers: { "ngrok-skip-browser-warning": "true" } }).then(res => {
+        if (!res.ok) throw new Error();
+      }),
+    ])
+      .then(([, logoutRes]) => {
+        if (logoutRes.status === "rejected") throw logoutRes.reason;
         try { localStorage.setItem("media-privacy-change", String(Date.now())); } catch {}
         close(); window.location.reload();
       })

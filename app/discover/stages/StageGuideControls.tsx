@@ -9,17 +9,18 @@ import type { StageAddMode } from "@/lib/stage-guide-add";
 import { addMissingStagesAction, confirmStage, scanMissingStages, type AddMissingStagesResult } from "./actions";
 import styles from "./StageGuide.module.css";
 
-function buildStageHref(params: { person?: string; song?: string; from?: string; to?: string }) {
+function buildStageHref(params: { person?: string; song?: string; from?: string; to?: string; missing?: boolean }) {
   const qs = new URLSearchParams();
   if (params.person) qs.set("person", params.person);
   if (params.person && params.song) qs.set("song", params.song);
   if (params.from) qs.set("from", params.from);
   if (params.to) qs.set("to", params.to);
+  if (params.person && params.missing) qs.set("missing", "1");
   const q = qs.toString();
   return q ? `/discover/stages?${q}` : "/discover/stages";
 }
 
-export function StageGuidePicker({ people, person, songs, song, from, to, today }: {
+export function StageGuidePicker({ people, person, songs, song, from, to, today, onlyMissing = false }: {
   people: { id: string; name: string }[];
   person: string;
   songs: string[];
@@ -27,6 +28,7 @@ export function StageGuidePicker({ people, person, songs, song, from, to, today 
   from: string;
   to: string;
   today: string;
+  onlyMissing?: boolean;
 }) {
   const router = useRouter();
   const [customSong, setCustomSong] = useState("");
@@ -42,7 +44,7 @@ export function StageGuidePicker({ people, person, songs, song, from, to, today 
   const is1y = from === from1y && to === today;
   const isCustomRange = !isAll && !is3m && !is1y;
 
-  const navigate = (next: { person?: string; song?: string; from?: string; to?: string }) => {
+  const navigate = (next: { person?: string; song?: string; from?: string; to?: string; missing?: boolean }) => {
     router.push(buildStageHref(next));
   };
 
@@ -50,7 +52,7 @@ export function StageGuidePicker({ people, person, songs, song, from, to, today 
     event.preventDefault();
     const cleaned = customSong.trim().replace(/\s+/g, " ").slice(0, 80);
     if (!person) return;
-    navigate({ person, song: cleaned, from, to });
+    navigate({ person, song: cleaned, from, to, missing: onlyMissing });
   };
 
   const applyDateRange = (event: React.FormEvent) => {
@@ -60,7 +62,7 @@ export function StageGuidePicker({ people, person, songs, song, from, to, today 
     if (nextFrom && nextTo && nextFrom > nextTo) {
       [nextFrom, nextTo] = [nextTo, nextFrom];
     }
-    navigate({ person, song, from: nextFrom, to: nextTo });
+    navigate({ person, song, from: nextFrom, to: nextTo, missing: onlyMissing });
   };
 
   return <div className={styles.controls}>
@@ -78,7 +80,7 @@ export function StageGuidePicker({ people, person, songs, song, from, to, today 
       <label className="field" htmlFor="stage-song">
         <span className="field-label">보관함 곡</span>
         <select id="stage-song" className="input-field" value={song} disabled={!person} onChange={event => {
-          navigate({ person, song: event.target.value, from, to });
+          navigate({ person, song: event.target.value, from, to, missing: onlyMissing });
         }}>
           <option value="">전체 곡</option>
           {songs.map(title => <option key={title} value={title}>{title}</option>)}
@@ -107,9 +109,9 @@ export function StageGuidePicker({ people, person, songs, song, from, to, today 
     <div className={styles.periodRow}>
       <div className={styles.presetGroup} role="group" aria-label="조회 기간">
         <span className={styles.periodLabel}>기간</span>
-        <button type="button" className="btn btn-secondary btn-sm" aria-pressed={!customOpen && isAll} onClick={() => { setCustomOpen(false); navigate({ person, song }); }}>전체</button>
-        <button type="button" className="btn btn-secondary btn-sm" aria-pressed={!customOpen && is3m} onClick={() => { setCustomOpen(false); navigate({ person, song, from: from3m, to: today }); }}>최근 3개월</button>
-        <button type="button" className="btn btn-secondary btn-sm" aria-pressed={!customOpen && is1y} onClick={() => { setCustomOpen(false); navigate({ person, song, from: from1y, to: today }); }}>최근 1년</button>
+        <button type="button" className="btn btn-secondary btn-sm" aria-pressed={!customOpen && isAll} onClick={() => { setCustomOpen(false); navigate({ person, song, missing: onlyMissing }); }}>전체</button>
+        <button type="button" className="btn btn-secondary btn-sm" aria-pressed={!customOpen && is3m} onClick={() => { setCustomOpen(false); navigate({ person, song, from: from3m, to: today, missing: onlyMissing }); }}>최근 3개월</button>
+        <button type="button" className="btn btn-secondary btn-sm" aria-pressed={!customOpen && is1y} onClick={() => { setCustomOpen(false); navigate({ person, song, from: from1y, to: today, missing: onlyMissing }); }}>최근 1년</button>
         <button type="button" className="btn btn-secondary btn-sm" aria-pressed={customOpen || isCustomRange} onClick={() => setCustomOpen(v => !v)}>직접 지정</button>
       </div>
       {(customOpen || isCustomRange) && (

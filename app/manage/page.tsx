@@ -8,7 +8,11 @@ import TaxonomyManager from "@/components/TaxonomyManager";
 export const metadata: Metadata = { title: "분류 관리" };
 export const dynamic = "force-dynamic";
 
-export default async function ManagePage() {
+export default async function ManagePage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ collection?: string }>;
+}) {
   const user = await getSessionUser();
   if (!user) return <LoginRequired description="분류 관리는 관리자로 로그인해야 쓸 수 있습니다." />;
   if (!isAdmin(user)) {
@@ -24,6 +28,9 @@ export default async function ManagePage() {
     );
   }
 
+  const query = searchParams ? await searchParams : {};
+  const collectionPersonId = typeof query.collection === "string" && query.collection.trim() ? query.collection.trim() : undefined;
+
   return (
     <div className="page-narrow">
       <div className="page-header">
@@ -32,7 +39,7 @@ export default async function ManagePage() {
           <p className="page-subtitle">인물과 태그의 이름을 고치거나, 비슷한 항목을 하나로 합치거나, 지울 수 있습니다.</p>
         </div>
       </div>
-      <TaxonomyManager />
+      <TaxonomyManager key={collectionPersonId ?? "default"} initialCollectionPersonId={collectionPersonId} />
     </div>
   );
 }

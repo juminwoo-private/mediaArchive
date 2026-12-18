@@ -4,6 +4,100 @@
 
 ---
 
+## [2026-12-18] 인수인계서 5·6·7단계 구현 (관리형 공유 링크·모바일 PWA 설치·선택형 웹 푸시)
+
+- **대상 파일**:
+  - **5단계(관리형 공유 링크와 저장 동선)**: `lib/share-links.ts` (신규), `app/api/share-links/route.ts` (신규), `app/api/share-links/[id]/route.ts` (신규), `app/api/stream/route.ts`, `app/s/[token]/page.tsx` (신규), `app/s/[token]/page.module.css` (신규), `components/ShareWatchLaterAction.tsx` (신규), `components/ShareSceneButton.tsx`, `app/globals.css`, `tests/share-links.test.cjs` (신규)
+  - **6단계(모바일 설치 안내 및 최소 안전 SW)**: `public/sw.js` (신규), `lib/pwa-install.ts` (신규), `components/PwaInstallPrompt.tsx` (신규), `components/PwaInstallPrompt.module.css` (신규), `components/FavoriteButton.tsx`, `components/WatchLaterButton.tsx`, `app/layout.tsx`, `components/Nav.tsx`, `tests/pwa-install.test.cjs` (신규)
+  - **7단계(사용자 선택형 웹 푸시)**: `lib/web-push-crypto.ts` (신규), `lib/web-push.ts` (신규), `app/api/push/route.ts` (신규), `app/api/push/subscription/route.ts` (신규), `components/WebPushSettings.tsx` (신규), `components/WebPushSettings.module.css` (신규), `app/settings/page.tsx`, `tests/web-push.test.cjs` (신규)
+- **원인 및 수정 내용**:
+  1. **5단계 — 관리형 공유 링크와 저장 동선**:
+     - 로그인 사용자가 공개(비숨김·미삭제) 영상에 대해 만료 기간(`24h`/`7d`/`30d`/`none`)·관련 영상 노출 여부(기본 꺼짐)를 지정한 예측 불가 토큰 링크(`/s/[token]`)를 발급·조회·해제할 수 있도록 구현함(시크릿·휴지통 영상 발급 및 시크릿 권한 전파 차단).
+     - `/api/stream?share=...`가 매 요청마다 토큰 만료/해제 및 대상 영상의 공개 상태를 재검증하고, 다른 영상 ID 접근 시 `404`로 차단함.
+     - `/s/[token]`에서 로그인 전후 **나중에 보기**(`PUT /api/watch-later/[mediaId]`)를 공용 보관함 중복 없이 1회 저장하고, 가입이 닫힌 서버에서는 가입 유도를 숨김. 기존 `/v/[id]`·`/play/[id]` 공개 주소는 호환을 위해 별도 유지되며 메신저 캐시/비공개 주소 안내 문구를 표시함.
+  2. **6단계 — 모바일 설치 안내 및 최소 안전 서비스 워커**:
+     - `public/sw.js`는 `/manifest.webmanifest`, `/icon-192.png`, `/icon-512.png`, `/apple-icon.png`만 다루고 `/api/*`·`Range` 요청·HTML 내비게이션은 오프라인 캐시 대상에서 완전히 제외함.
+     - 첫 즐겨찾기 또는 나중에 보기 추가 성공 후, 지원되는 HTTPS 환경이면서 미설치·미닫힘 상태일 때만 1회 설치 안내 배너(`PwaInstallPrompt`)를 노출함(알림 권한 분리). 로그아웃 시 `cleanupPwaOnLogout()`으로 SW 캐시 정리 및 현재 기기 푸시 구독을 해제함.
+  3. **7단계 — 사용자 선택형 웹 푸시**:
+     - 외부 패키지 없이 Node.js 내장 `crypto`로 VAPID ES256 JWT(RFC 8292) 및 `aes128gcm` 페이로드 암호화(RFC 8291)를 구현함.
+     - 기본 상태는 꺼짐이며, 설정(`/settings#web-push-settings`)에서 관심 가수와 알림 종류를 선택한 뒤 직접 기기를 등록할 때만 권한을 요청함.
+     - 3단계 소식 이벤트를 재사용해 하루 최대 1회 비민감 요약만 전송하고, 발송 직전 팔로우 재검사, `sentEventIds` 중복 방지, `404`/`410` 만료 구독 자동 정리, 계정 전환 시 동일 기기 endpoint 이전 계정 제거를 적용함.
+- **검증 결과**:
+  - `node --test tests/share-links.test.cjs tests/pwa-install.test.cjs tests/web-push.test.cjs tests/stream.test.cjs tests/secret-mode.test.cjs tests/work-center-feed.test.cjs tests/playback-regressions.test.cjs tests/artist-onboarding.test.cjs tests/stage-guide.test.cjs tests/stage-next.test.cjs tests/stage-collection-report.test.cjs`: **55개 전부 통과**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 경고 10건만 유지)
+  - `git diff --check`: **통과 (exit 0)**
+  - `npm run build`: **성공 (exit 0, Next.js 16.2.7 프로덕션 빌드 완료)**
+
+---
+
+## [2026-12-18] 알림창 자동 수집 검토 건수 불일치 및 이동 경로(`/manage?collection=...`) 수정
+
+- **대상 파일**: `lib/work-center-feed.ts`, `app/manage/page.tsx`, `components/TaxonomyManager.tsx`, `tests/work-center-feed.test.cjs`
+- **원인 및 수정 내용**:
+  - `lib/person-collection.ts`의 `collectionOverview`/`collectionStatus`는 현재 규칙(`PersonCollectionRule`)과 일치하는(`override=1` 또는 `format` 및 `stage`/`stageFilter` 일치) 항목만 검토 대기(`waiting`)로 집계하지만, `lib/work-center-feed.ts`의 `listPendingReviewNotifications`는 규칙 조건 없이 `status = 'review'` 전체 행을 세어 예전 규칙의 잔여 후보까지 함께 표시(예: 실제 2건인데 10건으로 표기)되고 있었습니다.
+  - 또한 자동 수집 검토 알림이 `/persons/[id]` 인물 페이지로 이동해 바로 검토 화면으로 이어지지 않았습니다.
+  - `listPendingReviewNotifications`에서 `PersonCollectionRule`과 조인해 `collectionOverview`와 동일한 규칙 일치(`matchesRule`) 조건으로 `GROUP BY` 집계하고, 알림 링크를 `/manage?collection=${encodeURIComponent(personId)}`로 변경했습니다.
+  - `app/manage/page.tsx`와 `components/TaxonomyManager.tsx`가 `?collection=<personId>` 쿼리를 받아 해당 인물의 `PersonCollection` 검토 창을 바로 열도록 연결하고, `tests/work-center-feed.test.cjs` 회귀 테스트를 보강했습니다.
+- **검증 결과**:
+  - `node --test tests/work-center-feed.test.cjs tests/person-collection.test.cjs`: **12개 전부 통과**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 경고 10건만 유지)
+  - `git diff --check`: **통과 (exit 0)**
+  - `npm run build`: **성공 (exit 0)**
+
+---
+
+## [2026-12-18] 관심 가수 온보딩 카드 이미지 오버플로우 및 버튼 클릭 불가 수정
+
+- **대상 파일**: `components/ArtistOnboardingCard.tsx`, `components/ArtistOnboardingCard.module.css`, `tests/artist-onboarding.test.cjs`
+- **원인 및 수정 내용**:
+  - `PersonAvatar` 내부의 Next.js `<Image fill />`(`position: absolute; inset: 0`)은 전역 `.avatar.has-photo`의 `position: relative; overflow: hidden;`에 의존하는데, `ArtistOnboardingCard.tsx`가 `PersonThumbnail`에 `styles.avatar`만 전달하고 `ArtistOnboardingCard.module.css`의 `.avatar`에 `position: relative; overflow: hidden;`이 없어 가수 사진이 카드/화면 전체로 확대되어 가수 목록과 버튼을 가리고 있었습니다.
+  - `ArtistOnboardingCard.tsx`의 `PersonThumbnail`에 `className={\`avatar \${styles.avatar}\`}`를 전달하고, `ArtistOnboardingCard.module.css`의 `.card`, `.artistCard`, `.avatar`에 `position: relative; overflow: hidden;` 및 `.avatar img { object-fit: cover; }`를 명시해 이미지가 원형 아바타 안에만 격리되도록 수정했습니다.
+  - 또한 0명 선택 시 버튼이 비활성화 상태임을 즉시 알 수 있도록 버튼 문구(`가수를 1명 이상 선택하세요` → 선택 시 `내 취향으로 시작하기 (N명)`)와 `title` 안내를 보강했습니다.
+  - `tests/artist-onboarding.test.cjs`에 아바타 격리 클래스 및 CSS 규칙 회귀 테스트를 추가했습니다.
+- **검증 결과**:
+  - `node --test tests/artist-onboarding.test.cjs tests/home-feed.test.cjs`: **15개 전부 통과**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `git diff --check`: **통과 (exit 0)**
+  - `npm run build`: **성공 (exit 0)**
+
+---
+
+## [2026-12-18] 인수인계서 1·2·4·3·8단계 구현 (관심 가수 온보딩·도감 수집률·다음 무대 연결·알림 소식·수집 리포트 PNG)
+
+- **대상 파일**:
+  - **1단계(관심 가수 선택과 첫 추천)**: `lib/artist-follow.ts`, `lib/artist-onboarding.ts` (신규), `app/api/discover/artist-onboarding/route.ts` (신규), `components/ArtistOnboardingCard.tsx` (신규), `components/ArtistOnboardingCard.module.css` (신규), `lib/home-feed.ts`, `components/LibraryPage.tsx`, `components/PersonStories.tsx`, `components/MediaGrid.tsx`, `app/settings/page.tsx`, `tests/artist-onboarding.test.cjs` (신규)
+  - **2단계(무대 도감 수집 현황)**: `lib/stage-guide.ts`, `app/discover/stages/page.tsx`, `app/discover/stages/StageGuideControls.tsx`, `app/discover/stages/StageGuide.module.css`, `tests/stage-guide.test.cjs`
+  - **4단계(시청 이후 같은 곡 무대 연결)**: `lib/stage-next.ts` (신규), `app/play/[id]/page.tsx`, `app/play/compact-page.css`, `tests/stage-next.test.cjs` (신규)
+  - **3단계(기존 알림창에 개인 소식 추가)**: `lib/stage-guide-store.ts`, `lib/work-center-feed.ts` (신규), `app/api/work-center/feed/route.ts` (신규), `components/WorkCenterUnreadSync.tsx` (신규), `components/WorkCenter.tsx`, `components/WorkCenterDialog.tsx`, `components/WorkCenter.module.css`, `tests/work-center-feed.test.cjs` (신규)
+  - **8단계(수집 리포트와 이미지 내보내기)**: `lib/stage-collection-report.ts` (신규), `app/api/discover/stages/report/route.ts` (신규), `components/StageCollectionReportExporter.tsx` (신규), `components/StageCollectionReport.module.css` (신규), `app/stats/page.tsx`, `tests/stage-collection-report.test.cjs` (신규)
+- **원인 및 수정 내용**:
+  1. **1단계 — 관심 가수 선택과 첫 추천**:
+     - `isNewAccountForArtistOnboarding`으로 시청 기록(`WatchProgress`)·홈 설정(`HOME_PREFERENCES`)·팔로우(`ArtistFollow`)·온보딩 이력이 모두 없고 선택 가능한 가수가 1명 이상인 완전히 새 계정에만 홈 상단 온보딩 카드(`ArtistOnboardingCard`)를 자동 노출함.
+     - 검색·권장 3명(1명 이상 선택 가능)·`PUT`/`DELETE /api/persons/[id]/follow` 명시적 상태 저장·부분 실패 시 성공 항목 유지 및 실패 항목만 재시도·`나중에 선택` 건너뛰기를 계정별 `ONBOARDING_ARTISTS:{userId}`로 저장하고, 설정(`/settings#artist-onboarding-settings`) 및 홈 `인물별 보기`에서 언제든 다시 열 수 있게 함.
+     - `buildHomeFeed`의 `hero`(오늘의 한 장) 후보 우선순위를 `고정 가수(pinnedArtistId)` → `관심 가수(followedArtistIds)` → `기존 추천` 순으로 확장하고, 빈 보관함에서는 비관리자에게 폴더 가져오기 동선을 노출하지 않도록 분기함.
+  2. **2단계 — 무대 도감 수집 현황**:
+     - `lib/stage-guide.ts`에 `summarizeStageCollection`과 `filterMissingStageWeeks`를 추가해 페이지네이션/필터 이전의 전체 주차 기준으로 `확인된 무대 수집률 % · 보유 / 확인 · 미보유 (대기)`와 방송별 접이식 현황을 표시함.
+     - `미보유만 보기(missing=1)` 적용 시 미보유가 0건인 주간 행을 숨기고 `pageCount`를 재계산하되 상단 수집률 분모/분자는 전체 확인 기준을 유지함. 확인 0건 시 `아직 확인된 무대가 없습니다`와 검색 동선을 표시함.
+  3. **4단계 — 시청 이후 같은 곡의 다른 무대 연결**:
+     - `pickStageNextRecommendations`로 재생 화면 `다음 영상` 영역 상단에 최대 3개 무대 제안을 추가함: 1순위 `같은 곡 · 다른 무대`(이미 본 `watched` 무대 포함, 날짜·방송명·썸네일 표시) → 2순위 `같은 가수 · 안 본 영상` → 3순위 기존 `pickSimilarMedia`, 현재 영상 및 중복 원본 URL 제외.
+     - 링크에 `listQuery`를 그대로 유지해 도감 `return` 경로를 보존하며, 기존 재생목록·이전/다음·반복·자동재생·이어보기·PiP 동작은 변경하지 않음.
+  4. **3단계 — 기존 알림창에 개인 소식 추가**:
+     - 헤더 종 버튼 1개를 유지한 채 `WorkCenterDialog`를 `내 소식` / `작업` 탭으로 분리하고, `/api/work-center/feed`를 기존 `/api/work-center`와 격리해 소식 조회 오류가 작업 센터 및 재시도를 막지 않게 함.
+     - `ARTIST_FOLLOW_META:{userId}`로 최초 구독 기준 시각을 기록해 첫 구독 시 과거 영상이 한꺼번에 쏟아지지 않게 하고, 관심 가수 새 영상은 가수별로 묶고(`/persons/[id]`), 새로 확인된 미보유 무대는 도감 상태로 재검사해(`/discover/stages?...&missing=1`), 자동 수집 검토는 관리자(`ADMIN`)에게만 노출함. 읽음 상태는 계정별 `WORK_CENTER_FEED_READ:{userId}`로 관리함.
+  5. **8단계 — 수집 리포트와 이미지 내보내기**:
+     - `buildStageCollectionReport`가 2단계 집계 결과를 재사용해 계정명·프로필·NAS 경로·숨김 기록·외부 URL을 제외한 공개 요약만 구성하고, `renderStageCollectionCard`가 브라우저 Canvas에서 `1080×1350` 라이트/다크 PNG 카드를 로컬 생성(미리보기·확대 보기·PNG 저장, 자동 업로드 없음)하도록 구현함.
+- **검증 결과**:
+  - `node --test tests/artist-onboarding.test.cjs tests/home-feed.test.cjs tests/stage-guide.test.cjs tests/stage-guide-scan.test.cjs tests/stage-guide-add.test.cjs tests/stage-next.test.cjs tests/playback-regressions.test.cjs tests/work-center-feed.test.cjs tests/downloads-polling.test.cjs tests/nav-code-split.test.cjs tests/stage-collection-report.test.cjs tests/stats-recap.test.cjs`: **77개 전부 통과**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `git diff --check`: **통과 (exit 0)**
+  - `npm run build`: **성공 (exit 0, Next.js 16.2.7 프로덕션 빌드 완료)**
+
+---
+
 ## [2026-12-18] yt-dlp Node.js 런타임 자동 전달(403 해결) 및 다운로드 중 중복 실행·버튼 방지
 
 - **대상 파일**: `lib/downloader.ts`, `lib/download-queue.ts`, `app/api/media/route.ts`, `app/api/media/metadata/route.ts`, `app/api/media/[id]/redownload/route.ts`, `components/UpgradeToLocalButton.tsx`, `components/EditMediaForm.tsx`, `app/add/page.tsx`, `tests/stream-cancellation.test.cjs`, `tests/download-queue.test.cjs`

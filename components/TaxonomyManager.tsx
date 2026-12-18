@@ -28,7 +28,7 @@ const KIND_INFO: Record<Kind, { title: string; icon: IconName; api: string; filt
 };
 
 /** 분류 관리 — 인물·태그 이름 바꾸기(같은 이름이면 합치기), 삭제 */
-export default function TaxonomyManager() {
+export default function TaxonomyManager({ initialCollectionPersonId }: { initialCollectionPersonId?: string }) {
   const { persons, tags, loaded, reload } = useTaxonomy({ withImages: true });
 
   if (!loaded) {
@@ -42,13 +42,23 @@ export default function TaxonomyManager() {
 
   return (
     <div className="stack">
-      <TaxonomySection kind="person" items={persons} onChanged={reload} />
+      <TaxonomySection kind="person" items={persons} onChanged={reload} initialCollectionPersonId={initialCollectionPersonId} />
       <TaxonomySection kind="tag" items={tags} onChanged={reload} />
     </div>
   );
 }
 
-function TaxonomySection({ kind, items, onChanged }: { kind: Kind; items: TaxonomyItem[]; onChanged: () => Promise<void> }) {
+function TaxonomySection({
+  kind,
+  items,
+  onChanged,
+  initialCollectionPersonId,
+}: {
+  kind: Kind;
+  items: TaxonomyItem[];
+  onChanged: () => Promise<void>;
+  initialCollectionPersonId?: string;
+}) {
   const info = KIND_INFO[kind];
   const router = useRouter();
   const toast = useToast();
@@ -59,7 +69,11 @@ function TaxonomySection({ kind, items, onChanged }: { kind: Kind; items: Taxono
   const [busy, setBusy] = useState(false);
 
   const [newPerson, setNewPerson] = useState<string | null>(null);
-  const [selected, setSelected] = useState<TaxonomyItem | null>(null);
+  const [selected, setSelected] = useState<TaxonomyItem | null>(() =>
+    kind === "person" && initialCollectionPersonId
+      ? items.find(item => item.id === initialCollectionPersonId) ?? null
+      : null,
+  );
   const [overview, setOverview] = useState<Record<string, { enabled: boolean; waiting: number }>>({});
   const [revision, setRevision] = useState(0);
   useEffect(() => {
