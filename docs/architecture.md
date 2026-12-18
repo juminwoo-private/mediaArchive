@@ -257,7 +257,7 @@ D:\Myproject\
 │   ├── TagSuggestions.tsx      ← 태그 입력 자동완성 칩
 │   ├── PersonOptions.tsx       ← 인물 입력 자동완성 (datalist)
 │   ├── LoginRequired.tsx       ← 로그인 필요 안내
-│   ├── SaveMediaAs.tsx         ← 재생 화면의 "다른 이름으로 저장"
+│   ├── SaveMediaAs.tsx         ← 재생 화면 정보 탭의 "기기에 저장": 720p 사본·원본 중 고르기(크기 표시, 사본 있으면 720p 먼저, 원본이 720p 이하면 원본만), 파일 이름은 "파일 이름 바꾸기"로 펼침
 │   ├── EditMediaForm.tsx       ← 영상 수정 폼
 │   ├── CommentSection.tsx      ← 댓글 영역
 │   ├── ViewCounter.tsx         ← 조회수 카운터 (세션당 1회)
@@ -377,7 +377,7 @@ D:\Myproject\
 | GET / POST | `/api/library/fetch-chapters` | 기존 영상 챕터 가져오기 진행 상황 `{running, total, checked, found, failed}` / 시작 (영상은 다시 받지 않음) | ✓ |
 | GET | `/api/library/export` | 라이브러리 JSON 내보내기 (계정 정보 제외) | ✓ |
 | GET | `/api/library/backup` | DB 파일 내려받기 | ✓ (ADMIN) |
-| GET | `/api/stream?id=&type=` | 영상/썸네일/자막(`type=sub&lang=`)/탐색 미리보기(`type=preview`) 스트리밍. `type=video&q=720`이면 720p 사본(없으면 404 — 원본으로 바꿔 주지 않음, 이어 받던 Range가 어긋나므로). 내려받기(`download=1`)는 늘 원본. NAS 공유 폴더에 닿지 않으면 503과 안내 문구(플레이어가 읽어 720p 전환 대신 표시) | ✗ |
+| GET | `/api/stream?id=&type=` | 영상/썸네일/자막(`type=sub&lang=`)/탐색 미리보기(`type=preview`) 스트리밍. `type=video&q=720`이면 720p(`download=1`과 함께면 "제목 (720p).mp4"로 내려받기) 사본(없으면 404 — 원본으로 바꿔 주지 않음, 이어 받던 Range가 어긋나므로). 내려받기(`download=1`)는 늘 원본. NAS 공유 폴더에 닿지 않으면 503과 안내 문구(플레이어가 읽어 720p 전환 대신 표시) | ✗ |
 | GET | `/api/comments/[mediaId]` | 댓글 목록 (페이지네이션) | ✗ |
 | POST | `/api/comments/[mediaId]` | 댓글 작성 | ✓ |
 | DELETE | `/api/comments/[mediaId]/[commentId]` | 댓글 삭제 | ✓ (본인/ADMIN) |
@@ -565,7 +565,7 @@ play/[id]/page.tsx
   ├── PlaylistPanel.tsx    ← 재생목록으로 재생 중일 때 목록
   ├── CollapsibleText.tsx  ← 긴 메모 접기
   ├── FavoriteButton.tsx / AddToPlaylist.tsx
-  ├── SaveMediaAs.tsx      ← 파일로 저장
+  ├── SaveMediaAs.tsx      ← 기기에 저장 (720p·원본)
   ├── ViewCounter.tsx      ← 조회수 (sessionStorage로 중복 방지)
   └── CommentSection.tsx   ← 댓글 목록 + 작성 (삭제는 화면 내 확인)
 

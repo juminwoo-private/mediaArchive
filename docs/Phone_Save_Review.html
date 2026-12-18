@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>휴대폰에 영상 저장</title>
+<style>
+  @font-face {
+    font-family: "Pretendard Doc";
+    src: url("../node_modules/pretendard/dist/web/variable/woff2/PretendardVariable.woff2") format("woff2");
+    font-weight: 45 920;
+  }
+  :root {
+    --bg: #f7f3ec; --paper: #fffdf9; --ink: #24212a; --sub: #57515e; --line: #e6dfd3;
+    --primary: #e03a62; --primary-text: #c42d52; --primary-soft: #fbe6ec;
+    --ok-soft: #e3f3ea; --ok-text: #16704a;
+    --font: "Pretendard Doc", "Pretendard", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.6; word-break: keep-all; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; letter-spacing: -0.02em; }
+  h2.opt { font-size: 18px; margin: 36px 0 4px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .lead, .desc, .note { color: var(--sub); }
+  .lead { margin-top: 6px; }
+  .desc { margin-bottom: 12px; }
+  .note { font-size: 13px; margin-top: 8px; }
+  ul.points { margin: 8px 0 0 20px; color: var(--sub); }
+  ul.points li { margin: 3px 0; }
+  .tag { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 99px; background: #ece6db; color: var(--sub); }
+  .tag.rec { background: var(--primary-soft); color: var(--primary-text); }
+  .tag.now { background: var(--ok-soft); color: var(--ok-text); }
+  .pair { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+  .label { font-size: 12.5px; font-weight: 800; color: var(--sub); margin-bottom: 6px; }
+  table { width: 100%; border-collapse: collapse; background: var(--paper); border: 1px solid var(--line); font-size: 14px; margin-top: 12px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #f1ebe0; white-space: nowrap; }
+
+  /* ---------- 휴대폰 화면 흉내 ---------- */
+  .phone { width: 340px; max-width: 100%; border-radius: 26px; border: 8px solid #1d1b21; background: var(--bg); overflow: hidden; box-shadow: 0 12px 30px rgba(0,0,0,.18); }
+  .phone .bar { height: 22px; background: #1d1b21; }
+  .phone .screen { padding: 12px; display: grid; gap: 10px; }
+  .vid { aspect-ratio: 16 / 9; border-radius: 10px; background:
+      radial-gradient(ellipse at 30% 45%, #f4d6de, transparent 45%),
+      radial-gradient(ellipse at 75% 50%, #e7c9d9, transparent 45%),
+      linear-gradient(160deg, #7fb6e3, #c9a9c9 60%, #8aa0c0); position: relative; }
+  .vid .ctrl { position: absolute; left: 8px; right: 8px; bottom: 6px; height: 3px; background: rgba(255,255,255,.6); }
+  .tools { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 99px; background: var(--paper); border: 1px solid var(--line); color: var(--sub); display: inline-flex; gap: 4px; align-items: center; }
+  .chip.hl { border-color: var(--primary); color: var(--primary-text); background: var(--primary-soft); }
+  .tabs { display: flex; gap: 14px; font-size: 13px; font-weight: 800; color: var(--sub); border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  .tabs b { color: var(--ink); border-bottom: 2px solid var(--primary); padding-bottom: 5px; }
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; font-size: 13px; }
+  .badge { display: inline-block; font-size: 11.5px; padding: 1px 8px; border-radius: 99px; background: #efe8dc; color: var(--sub); margin-right: 4px; }
+  .muted { color: var(--sub); font-size: 12.5px; }
+  .field { font-size: 12px; font-weight: 800; color: var(--sub); }
+  .input { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font-size: 13px; background: #fff; display: flex; justify-content: space-between; }
+  .input span { color: var(--sub); }
+  .btn { border: 1px solid var(--line); background: #fff; border-radius: 9px; padding: 8px 12px; font: inherit; font-size: 13px; font-weight: 800; text-align: center; }
+  .btn.pri { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .choice { display: grid; gap: 6px; }
+  .opt-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; background: #fff; }
+  .opt-row.sel { border-color: var(--primary); background: var(--primary-soft); }
+  .opt-row strong { font-size: 13.5px; }
+  .opt-row small { display: block; color: var(--sub); font-size: 11.5px; }
+  .size { font-weight: 800; font-size: 13px; white-space: nowrap; }
+  .link { color: var(--primary-text); font-size: 12px; font-weight: 700; }
+  .sheet { border-radius: 14px 14px 0 0; background: var(--paper); border: 1px solid var(--line); padding: 12px; display: grid; gap: 8px; box-shadow: 0 -6px 18px rgba(0,0,0,.08); }
+  .sheet .grab { width: 36px; height: 4px; border-radius: 4px; background: #d8d0c3; margin: 0 auto 2px; }
+  .dim { opacity: .45; }
+  .bad { color: #a3361c; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>휴대폰에 영상 저장</h1>
+  <p class="lead">밖에서 데이터로 같은 영상을 여러 번 보면 볼 때마다 데이터가 나갑니다. 휴대폰에 한 번 저장해 두면 그다음부터는 데이터 없이 볼 수 있습니다.
+    저장 기능은 이미 있지만(정보 탭 아래 "다른 이름으로 저장") PC에 맞춰져 있어 휴대폰에서 쓰기 불편합니다.</p>
+  <p class="note">아래 크기는 이 라이브러리의 실제 예: 내 파일 영상 평균 505MB, 4K 직캠 원본 952MB → 720p 사본 101MB.</p>
+
+  <!-- ===================== 지금 ===================== -->
+  <h2 class="opt">지금 <span class="tag now">현재 화면</span></h2>
+  <p class="desc">재생 화면 → <b>정보</b> 탭 → 태그·메모 맨 아래.</p>
+  <div class="pair">
+    <div>
+      <div class="label">휴대폰 (정보 탭)</div>
+      <div class="phone"><div class="bar"></div><div class="screen">
+        <div class="vid"><div class="ctrl"></div></div>
+        <div class="tabs"><span>다음</span><b>정보</b><span>댓글</span></div>
+        <div class="card">
+          <div><span class="badge">#직캠</span><span class="badge">#아일릿</span></div>
+          <div class="muted">메모 …</div>
+          <div class="field">파일명</div>
+          <div class="input">아일릿(ILLIT) - 빌려온 고양이 직캠… <span>.mp4</span></div>
+          <div class="btn">⬇ 다른 이름으로 저장</div>
+        </div>
+      </div></div>
+    </div>
+    <div style="flex:1;min-width:260px">
+      <div class="label">불편한 점</div>
+      <ul class="points">
+        <li><span class="bad">원본만</span> 받을 수 있음. 4K면 1GB 가까이 받아 데이터·휴대폰 저장 공간을 많이 씀</li>
+        <li>받기 전에 <span class="bad">크기가 안 보임</span> (머리글 칩에만 있음)</li>
+        <li>휴대폰에선 쓸 일이 적은 <b>파일명 칸</b>이 큰 자리를 차지</li>
+        <li>정보 탭 맨 아래라 찾기 어려움</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ===================== A ===================== -->
+  <h2 class="opt">A. 같은 자리에서 화질 고르기 <span class="tag rec">2026-12-18 적용</span></h2>
+  <p class="desc">자리는 그대로 두고 "휴대폰에 저장" 상자로 바꿉니다. 원본과 720p 중 고르고 크기를 먼저 보여 줍니다.</p>
+  <div class="pair">
+    <div>
+      <div class="label">휴대폰 (정보 탭)</div>
+      <div class="phone"><div class="bar"></div><div class="screen">
+        <div class="vid"><div class="ctrl"></div></div>
+        <div class="tabs"><span>다음</span><b>정보</b><span>댓글</span></div>
+        <div class="card">
+          <div><span class="badge">#직캠</span><span class="badge">#아일릿</span></div>
+          <div class="field">기기에 저장 · 저장해 두면 데이터 없이 다시 볼 수 있어요</div>
+          <div class="choice">
+            <div class="opt-row sel"><div><strong>720p</strong><small>휴대폰으로 보기 충분</small></div><span class="size">101MB</span></div>
+            <div class="opt-row"><div><strong>원본 (2160p)</strong><small>화질 그대로</small></div><span class="size">952MB</span></div>
+          </div>
+          <div class="btn pri">⬇ 720p 저장 (101MB)</div>
+          <span class="link">파일 이름 바꾸기</span>
+        </div>
+      </div></div>
+    </div>
+    <div>
+      <div class="label">720p 사본이 아직 없을 때</div>
+      <div class="phone"><div class="bar"></div><div class="screen">
+        <div class="card">
+          <div class="field">기기에 저장</div>
+          <div class="choice">
+            <div class="opt-row dim"><div><strong>720p</strong><small>720p 사본이 아직 없어요</small></div><span class="size">—</span></div>
+            <div class="opt-row sel"><div><strong>원본 (1080p)</strong><small>화질 그대로</small></div><span class="size">410MB</span></div>
+          </div>
+          <div class="btn pri">⬇ 원본 저장 (410MB)</div>
+        </div>
+      </div></div>
+    </div>
+  </div>
+  <ul class="points">
+    <li>720p 사본이 있으면 720p를 먼저 골라 둠. 원본이 720p 이하면 원본 하나만 보임</li>
+    <li>파일명 칸은 "파일 이름 바꾸기"를 누를 때만 펼침 (PC에서 쓰던 기능 그대로 유지)</li>
+    <li>내려받는 진행은 휴대폰 브라우저의 다운로드 알림에 나옴</li>
+  </ul>
+
+  <!-- ===================== B ===================== -->
+  <h2 class="opt">B. A + 재생 화면 버튼 줄에 "저장" 버튼</h2>
+  <p class="desc">A를 그대로 두고, 영상 바로 아래 버튼 줄(속도·재생 방식 옆)에도 저장 버튼을 둡니다. 누르면 아래에서 같은 선택 창이 올라옵니다.</p>
+  <div class="pair">
+    <div>
+      <div class="label">휴대폰 (재생 화면)</div>
+      <div class="phone"><div class="bar"></div><div class="screen">
+        <div class="vid"><div class="ctrl"></div></div>
+        <div class="tools"><span class="chip">1x</span><span class="chip">순차</span><span class="chip">자막</span><span class="chip hl">⬇ 저장</span></div>
+        <div class="sheet">
+          <div class="grab"></div>
+          <div class="field">기기에 저장</div>
+          <div class="opt-row sel"><div><strong>720p</strong></div><span class="size">101MB</span></div>
+          <div class="opt-row"><div><strong>원본 (2160p)</strong></div><span class="size">952MB</span></div>
+          <div class="btn pri">⬇ 720p 저장 (101MB)</div>
+        </div>
+      </div></div>
+    </div>
+    <div style="flex:1;min-width:260px">
+      <ul class="points">
+        <li>찾기 쉬움. 대신 버튼 줄이 하나 더 길어짐</li>
+        <li>화면에 같은 기능이 두 군데 생김</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2 class="opt">비교</h2>
+  <table>
+    <tr><th></th><th>지금</th><th>A (추천)</th><th>B</th></tr>
+    <tr><td>720p로 받기</td><td>안 됨</td><td>됨</td><td>됨</td></tr>
+    <tr><td>받기 전 크기</td><td>안 보임</td><td>보임</td><td>보임</td></tr>
+    <tr><td>찾기 쉬움</td><td>정보 탭 맨 아래</td><td>정보 탭 (같은 자리)</td><td>영상 바로 아래</td></tr>
+    <tr><td>바뀌는 곳</td><td>—</td><td>저장 상자 하나 + 서버가 720p도 내려받게</td><td>A + 버튼 줄·아래 창</td></tr>
+  </table>
+  <p class="note">공통: 서버 쪽은 지금 원본만 "내려받기"로 보내고 720p 사본은 재생용으로만 보냄 → 720p도 내려받기로 보내도록 한 줄 고침. 유튜브 링크 영상(파일 없음)은 지금처럼 저장 상자가 안 보임.</p>
+</div>
+</body>
+</html>

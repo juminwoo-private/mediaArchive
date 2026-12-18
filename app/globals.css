@@ -2868,18 +2868,73 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
   gap: 0.45rem;
 }
 
-.save-as-row {
-  display: flex;
-  gap: 0.5rem;
-}
-
-.save-as-row .input-group {
-  flex: 1;
-}
-
-.save-as-row .input-field {
+.save-as .input-field {
   height: 2.5rem;
   padding-right: 4rem;
+}
+
+/* 기기에 저장: 720p·원본 고르기 (크기를 먼저 보여 줌) */
+.save-as-options {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.save-as-option {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  cursor: pointer;
+}
+
+.save-as-option.is-selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.save-as-option.is-disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.save-as-option input {
+  accent-color: var(--primary);
+}
+
+.save-as-option-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.save-as-option-text small {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+.save-as-size {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.save-as-submit {
+  min-height: 44px;
+}
+
+.save-as-rename {
+  justify-self: start;
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary-text);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .up-next {
@@ -6457,8 +6512,7 @@ body.pip-doc { margin: 0; overflow: hidden; background: #000; }
   }
 
   .url-row,
-  .path-row,
-  .save-as-row {
+  .path-row {
     flex-direction: column;
   }
 
@@ -7845,6 +7899,45 @@ body:has(.action-bar) .persistent-player.is-mini {
 
   .media-grid.is-small .media-card-footer {
     font-size: 0.64rem;
+  }
+
+  /* 크기 작게(한 줄 3칸)는 썸네일이 약 100×56px라 기본 32px 버튼 4개가 썸네일·제목을 가린다.
+     22px로 줄여 썸네일 윗줄에 왼쪽(즐겨찾기·다 봄)·오른쪽(나중에 보기·수정) 둘씩 놓는다 */
+  .media-grid.is-small .media-card > .glass-icon-btn {
+    top: 7px;
+    bottom: auto;
+    width: 22px;
+    min-width: 0;
+    height: 22px;
+    min-height: 0;
+    padding: 0;
+    border-radius: 6px;
+  }
+
+  .media-grid.is-small .media-card > .glass-icon-btn svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .media-grid.is-small .media-card > .media-card-fav {
+    left: 7px;
+  }
+
+  .media-grid.is-small .media-card > .media-card-watched {
+    left: 32px;
+  }
+
+  .media-grid.is-small .media-card > .media-card-edit {
+    right: 7px;
+  }
+
+  /* 나중에 보기: 수정 버튼이 있으면 그 왼쪽, 없으면 오른쪽 끝 */
+  .media-grid.is-small .media-card > .glass-icon-btn:not(.media-card-fav, .media-card-watched, .media-card-edit) {
+    inset: 7px 7px auto auto;
+  }
+
+  .media-grid.is-small .media-card:has(> .media-card-edit) > .glass-icon-btn:not(.media-card-fav, .media-card-watched, .media-card-edit) {
+    right: 32px;
   }
 
   .media-grid.is-large {

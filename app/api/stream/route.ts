@@ -149,7 +149,8 @@ export async function GET(req: Request) {
     const isHidden = Boolean(media.isHidden);
     const hasVersion = searchParams.has("v");
     const ifNoneMatch = req.headers.get("if-none-match");
-    const isLowQualityVideo = type === "video" && searchParams.get("q") === "720" && !download;
+    // 720p 사본은 재생과 기기에 저장(download=1) 모두에 쓴다
+    const isLowQualityVideo = type === "video" && searchParams.get("q") === "720";
     if (
       type !== "sub" &&
       type !== "preview" &&
@@ -248,6 +249,10 @@ export async function GET(req: Request) {
       const statResult = await statMediaFile(verifiedLowPath);
       if (statResult.kind !== "ok") return unavailableMediaResponse(statResult.kind === "unavailable", "Low quality copy not ready");
       const stat = statResult.value;
+      if (download) {
+        const filename = getDownloadFilename(searchParams.get("filename"), `${media.title || "video"} (720p)`, ".mp4");
+        return streamFile(null, verifiedLowPath, attachmentDisposition(filename), { "Cache-Control": PRIVATE_NO_STORE, Vary: "Cookie", "X-Content-Type-Options": "nosniff" }, stat.size);
+      }
       const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;
       return streamFile(req, verifiedLowPath, "inline", buildAssetCacheHeaders(isHidden, "media", false, etag), stat.size);
     }
@@ -298,9 +303,7 @@ export async function GET(req: Request) {
 
     // Sanitize title for use as filename
     const filename = getDownloadFilename(searchParams.get("filename"), media.title || "video", ext);
-    const disposition = download
-      ? `attachment; filename*=UTF-8''${encodeURIComponent(filename).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`
-      : `inline`;
+    const disposition = download ? attachmentDisposition(filename) : "inline";
 
     // 내려받기는 Range를 무시하고 파일 전체를 보낸다
     return streamFile(download ? null : req, fullPath, disposition, cacheHeaders, fileSize);
@@ -311,6 +314,10 @@ export async function GET(req: Request) {
 }
 
 /** 파일 보내기. 요청에 Range가 있으면 그 부분만 (영상 위치 이동) */
+function attachmentDisposition(filename: string) {
+  return `attachment; filename*=UTF-8''${encodeURIComponent(filename).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+}
+
 function streamFile(req: Request | null, fullPath: string, disposition: string, cacheHeaders: Record<string, string>, fileSize: number) {
   const contentType = CONTENT_TYPES[path.extname(fullPath).toLowerCase()] ?? "application/octet-stream";
   const range = req?.headers.get("range");

@@ -224,6 +224,22 @@
   color: var(--text-secondary);
 }
 
+/* 휴대폰 크기 작게(한 줄 3칸): 좁은 제목 칸을 차지하지 않게 i 버튼을 줄인다 */
+@media (max-width: 640px) {
+  :global(.media-grid.is-small) .detailToggle {
+    width: 24px;
+    min-width: 0;
+    height: 24px;
+    min-height: 0;
+    margin-block-start: 0;
+  }
+
+  :global(.media-grid.is-small) .detailToggle svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+
 .feed[data-compact-card] .titleRow { display: contents; }
 .feed[data-compact-card] .detailToggle {
   grid-area: 2 / 2;

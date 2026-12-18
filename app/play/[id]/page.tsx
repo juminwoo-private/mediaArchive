@@ -15,7 +15,8 @@ import { getThumbnailSrc } from "@/lib/media-url";
 import { getExternalPlaybackInfo, getLinkConversionPlayback } from "@/lib/external-media";
 import { type SearchParamsRecord } from "@/lib/media-filter";
 import { listImportedSubtitleNumbers } from "@/lib/imported-subtitles";
-import { findSubtitleFilesAsync } from "@/lib/media-files";
+import fs from "node:fs";
+import { findSubtitleFilesAsync, lowQualityPath } from "@/lib/media-files";
 import { getUserMediaState, resumePosition, watchState } from "@/lib/library-data";
 import { loadPlayQueueWindow, type QueueNeighbor } from "@/lib/play-queue";
 import { formatDuration, formatResolution, formatMediaDate } from "@/lib/format-media";
@@ -378,6 +379,8 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
     fileExists ? findSubtitleFilesAsync(media.filePath) : Promise.resolve([]),
     (fileExists || externalInfo?.kind === "direct-video") ? listImportedSubtitleNumbers(media.id) : Promise.resolve([]),
   ]);
+  // 기기에 저장 상자에 720p 크기를 미리 보여 준다
+  const lowQualitySize = lowQualityReady ? await fs.promises.stat(lowQualityPath(media.filePath)).then(stat => stat.size, () => null) : null;
   const { prevMedia, nextMedia, listQuery } = context;
   // 검색 결과의 장면 링크(?t=초)로 들어오면 그 시각부터 재생
   const requestedTime = typeof query.t === "string" && query.t.trim() ? Number(query.t) : NaN;
@@ -652,7 +655,7 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
             {media.memo && <CollapsibleText text={media.memo} className="play-memo" />}
             {fileExists && (
               <div className="play-save">
-                <SaveMediaAs mediaId={media.id} title={media.title} filePath={media.filePath} />
+                <SaveMediaAs mediaId={media.id} title={media.title} filePath={media.filePath} fileSize={media.fileSize} height={media.height} lowQualitySize={lowQualitySize} />
               </div>
             )}
           </section>

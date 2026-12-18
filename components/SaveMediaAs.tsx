@@ -2,25 +2,50 @@
 
 import { useState } from "react";
 import Icon from "@/components/Icon";
+import { formatFileSize } from "@/lib/format-file-size";
+import { formatResolution } from "@/lib/format-media";
 
 interface SaveMediaAsProps {
   mediaId: string;
   title: string;
   filePath: string;
+  fileSize?: number | null;
+  height?: number | null;
+  /** 720p 사본 크기 (사본이 없으면 null) */
+  lowQualitySize?: number | null;
 }
 
 type SaveFilePicker = (options: { suggestedName: string }) => Promise<{
   createWritable: () => Promise<WritableStream>;
 }>;
 
-export default function SaveMediaAs({ mediaId, title, filePath }: SaveMediaAsProps) {
-  const extension = filePath.match(/\.[^./\\]+$/)?.[0] || "";
+type Quality = "low" | "original";
+
+/** 기기에 저장: 720p 사본 또는 원본을 고른다. 휴대폰에 받아 두면 데이터 없이 다시 볼 수 있다 */
+export default function SaveMediaAs({ mediaId, title, filePath, fileSize = null, height = null, lowQualitySize = null }: SaveMediaAsProps) {
+  // 원본이 720p 이하면 720p를 따로 고를 까닭이 없다
+  const offersLow = !height || height > 720;
+  const lowReady = lowQualitySize !== null;
+  const [quality, setQuality] = useState<Quality>(offersLow && lowReady ? "low" : "original");
   const [filename, setFilename] = useState(title);
+  const [renaming, setRenaming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const getSuggestedName = () => {
+  const low = quality === "low";
+  const extension = low ? ".mp4" : filePath.match(/\.[^./\\]+$/)?.[0] || "";
+  const originalLabel = height ? `원본 (${formatResolution(height)})` : "원본";
+  const selectedLabel = low ? "720p" : offersLow ? "원본" : "영상";
+  const selectedSize = low ? lowQualitySize : fileSize;
+
+  const getBaseName = () => {
     const base = filename.trim() || title || "video";
+    // 이름을 바꾸지 않았으면 720p 파일인 것이 이름에 보이게 한다
+    return low && base === title ? `${base} (720p)` : base;
+  };
+
+  const getSuggestedName = () => {
+    const base = getBaseName();
     return extension && base.toLowerCase().endsWith(extension.toLowerCase())
       ? base
       : `${base}${extension}`;
@@ -31,8 +56,9 @@ export default function SaveMediaAs({ mediaId, title, filePath }: SaveMediaAsPro
     const url = new URL("/api/stream", window.location.origin);
     url.searchParams.set("id", mediaId);
     url.searchParams.set("type", "video");
+    if (low) url.searchParams.set("q", "720");
     url.searchParams.set("download", "1");
-    url.searchParams.set("filename", filename.trim() || title);
+    url.searchParams.set("filename", getBaseName());
 
     const pickerWindow = window as Window & { showSaveFilePicker?: SaveFilePicker };
     const showSaveFilePicker = pickerWindow.showSaveFilePicker;
@@ -63,10 +89,33 @@ export default function SaveMediaAs({ mediaId, title, filePath }: SaveMediaAsPro
     }
   };
 
+  const option = (value: Quality, label: string, hint: string, size: number | null, disabled = false) => (
+    <label className={`save-as-option${quality === value ? " is-selected" : ""}${disabled ? " is-disabled" : ""}`}>
+      <input type="radio" name={`save-quality-${mediaId}`} value={value} checked={quality === value} disabled={disabled || saving}
+        onChange={() => setQuality(value)} />
+      <span className="save-as-option-text"><strong>{label}</strong><small>{hint}</small></span>
+      <span className="save-as-size">{size !== null ? formatFileSize(size) : "—"}</span>
+    </label>
+  );
+
   return (
     <div className="save-as">
-      <label htmlFor={`save-name-${mediaId}`} className="field-label">파일명</label>
-      <div className="save-as-row">
+      <p className="field-label">기기에 저장 · 저장해 두면 데이터 없이 다시 볼 수 있어요</p>
+      {offersLow && (
+        <div className="save-as-options" role="radiogroup" aria-label="저장할 화질">
+          {option("low", "720p", lowReady ? "휴대폰으로 보기 충분" : "720p 사본이 아직 없어요", lowQualitySize, !lowReady)}
+          {option("original", originalLabel, "화질 그대로", fileSize)}
+        </div>
+      )}
+      <button type="button" className="btn btn-primary save-as-submit" onClick={handleSaveAs} disabled={saving}>
+        {saving ? <span className="spinner" /> : <Icon name="download" size={16} />}
+        {saving ? "저장 중..." : `${selectedLabel} 저장${selectedSize ? ` (${formatFileSize(selectedSize)})` : ""}`}
+      </button>
+      <button type="button" className="save-as-rename" aria-expanded={renaming} aria-controls={`save-name-${mediaId}`}
+        onClick={() => setRenaming(open => !open)}>
+        파일 이름 바꾸기
+      </button>
+      {renaming && (
         <div className="input-group">
           <Icon name="file" size={16} className="input-icon" />
           <input
@@ -80,11 +129,7 @@ export default function SaveMediaAs({ mediaId, title, filePath }: SaveMediaAsPro
           />
           {extension && <span className="input-suffix">{extension}</span>}
         </div>
-        <button type="button" className="btn btn-secondary" onClick={handleSaveAs} disabled={saving}>
-          {saving ? <span className="spinner" /> : <Icon name="download" size={16} />}
-          {saving ? "저장 중..." : "다른 이름으로 저장"}
-        </button>
-      </div>
+      )}
       {error && <p role="alert" className="field-error">{error}</p>}
     </div>
   );
