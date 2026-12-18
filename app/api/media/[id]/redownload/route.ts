@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { getSessionUser, canEditMedia, unauthorized, forbidden } from "@/lib/api-auth";
-import { activeRedownloadWhere, cancelJob, isEstimatedDownloadSize, kickQueue } from "@/lib/download-queue";
+import { activeRedownloadWhere, cancelJob, getDownloadStage, isEstimatedDownloadSize, kickQueue } from "@/lib/download-queue";
 import { ALLOWED_MEDIA_QUALITIES, validateExternalMediaUrl } from "@/lib/url-safety";
 
 type Params = { params: Promise<{ id: string }> };
@@ -54,7 +54,13 @@ export async function POST(req: Request, { params }: Params) {
       } else if (current.status === "CANCELED") {
         payload = { canceled: true };
       } else {
-        payload = { status: current.status, progress: current.progress, totalBytes: current.totalBytes, estimated: isEstimatedDownloadSize(job.id) };
+        payload = {
+          status: current.status,
+          stage: current.status === "RUNNING" ? (getDownloadStage?.(job.id) ?? null) : null,
+          progress: current.progress,
+          totalBytes: current.totalBytes,
+          estimated: isEstimatedDownloadSize(job.id),
+        };
       }
       if (stopped) return;
       controller.enqueue(encoder.encode(JSON.stringify(payload) + "\n"));

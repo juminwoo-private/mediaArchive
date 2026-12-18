@@ -4,6 +4,7 @@ import { fetchQuickLinkMetadata } from "@/lib/external-metadata";
 import { findDuplicateMedia } from "@/lib/media-db";
 import { getSessionUser, unauthorized } from "@/lib/api-auth";
 import { canViewMedia } from "@/lib/media-visibility";
+import { findActiveDownloadByUrl } from "@/lib/download-queue";
 import { validateExternalMediaUrl } from "@/lib/url-safety";
 
 export const dynamic = "force-dynamic";
@@ -20,15 +21,20 @@ export async function POST(req: Request) {
     const url = urlCheck.url;
     const saveMode = body?.saveMode === "link" ? "link" : "download";
 
-    // 미리보기 단계에서 이미 저장된 영상인지 알려 불필요한 등록·다운로드를 막는다
-    const [metadata, duplicate] = await Promise.all([
+    // 미리보기 단계에서 이미 저장된 영상·진행 중인 다운로드인지 알려 불필요한 등록·중복 다운로드를 막는다
+    const [metadata, duplicate, activeJob] = await Promise.all([
       saveMode === "link" ? fetchQuickLinkMetadata(url) : getMetadata(url),
       findDuplicateMedia(url),
+      findActiveDownloadByUrl ? findActiveDownloadByUrl(url) : Promise.resolve(null),
     ]);
+    const visibleActiveJob = activeJob && (user.role === "ADMIN" || activeJob.userId === user.id)
+      ? { id: activeJob.id, status: activeJob.status, title: activeJob.title }
+      : null;
     return NextResponse.json({
       ...metadata,
       type: "VIDEO",
       duplicate: duplicate && canViewMedia(user, duplicate) ? { id: duplicate.id, title: duplicate.title } : null,
+      activeJob: visibleActiveJob,
     });
   } catch (error: unknown) {
     console.error("[api/media/metadata POST]", error);

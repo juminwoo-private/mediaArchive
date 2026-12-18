@@ -199,3 +199,30 @@ test("링크 영상 소장 작업은 재요청·페이지 이탈 뒤에도 매�
   assert.equal(jobs[0].progress, 100);
   assert.equal(queue.getDownloadStage(jobs[0].id), null);
 });
+
+test("findActiveDownloadByUrl은 형식이 다른 동일 유튜브 URL의 중복 다운로드를 감지한다", async () => {
+  await addJob("yt-active", "2026-01-04T00:00:00Z", {
+    url: "https://www.youtube.com/watch?v=RjOk03pZN2o&feature=share",
+    status: "RUNNING",
+    title: "STEP 직캠",
+    userId: owner.id,
+  });
+  const hit = await queue.findActiveDownloadByUrl("https://youtu.be/RjOk03pZN2o?si=iLohar3NDVuEXyND");
+  assert.ok(hit);
+  assert.equal(hit.id, "yt-active");
+  assert.equal(await queue.findActiveDownloadByUrl("https://youtu.be/otherVideo11"), null);
+  await db.downloadJob.delete({ where: { id: "yt-active" } });
+});
+
+test("소장·다시받기·추가 화면은 진행 중인 다운로드가 있으면 중복 버튼을 비활성화한다", () => {
+  const upgradeSrc = fs.readFileSync(path.join(root, "components/UpgradeToLocalButton.tsx"), "utf8");
+  const editSrc = fs.readFileSync(path.join(root, "components/EditMediaForm.tsx"), "utf8");
+  const addSrc = fs.readFileSync(path.join(root, "app/add/page.tsx"), "utf8");
+
+  assert.match(upgradeSrc, /useDownloads\(/);
+  assert.match(upgradeSrc, /const isDownloading = downloading \|\| Boolean\(activeJob\)/);
+  assert.match(editSrc, /useDownloads\(/);
+  assert.match(editSrc, /const isRedownloading = redownloading \|\| Boolean\(activeJob\)/);
+  assert.match(addSrc, /matchedActiveJob/);
+  assert.match(addSrc, /Boolean\(matchedActiveJob\)/);
+});

@@ -287,3 +287,48 @@ test("copyFileWithProgress는 진행률을 보고하고 취소 시 오류를 던
   await assert.rejects(copyFileWithProgress(src, canceledDst, { signal: abortController.signal }), DownloadCanceledError);
   assert.equal(fs.existsSync(canceledDst), false);
 });
+
+test("ytDlpJsRuntimeArgs는 Node.js 실행 경로를 포함하고 downloadMedia의 dumpJson과 spawn 인자에 전달된다", async t => {
+  const { EventEmitter } = require("node:events");
+  const { promisify } = require("node:util");
+  const temp = fs.realpathSync(os.tmpdir());
+  const dir = fs.mkdtempSync(path.join(temp, "ytdlp-runtime-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const seenExecArgs = [];
+  const seenSpawnArgs = [];
+  const execFile = () => {};
+  execFile[promisify.custom] = async (_bin, args) => {
+    seenExecArgs.push(args);
+    return { stdout: JSON.stringify({ id: "RjOk03pZN2o", title: "Step", vcodec: "none", acodec: "none" }) };
+  };
+  const spawn = (_bin, args) => {
+    seenSpawnArgs.push(args);
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    const work = path.dirname(args[args.indexOf("-o") + 1]);
+    fs.writeFileSync(path.join(work, "step.mp4"), "video");
+    setImmediate(() => child.emit("close", 0));
+    return child;
+  };
+
+  const { downloadMedia, ytDlpJsRuntimeArgs } = modules({
+    child_process: { execFile, spawn },
+    "@/lib/prisma": { prisma: { settings: { findUnique: async () => ({ value: dir }) } } },
+    "@/lib/media-files": { PUBLIC_MEDIA_DIR: dir },
+    "./missav-resolver": {}, "./media-markers": { parseChapters: () => [] },
+    "ffmpeg-static": null,
+  })("lib/downloader.ts");
+
+  assert.deepEqual(ytDlpJsRuntimeArgs("C:\\Program Files\\nodejs\\node.exe"), ["--js-runtimes", "node:C:\\Program Files\\nodejs\\node.exe"]);
+  assert.deepEqual(ytDlpJsRuntimeArgs("/usr/bin/node"), ["--js-runtimes", "node:/usr/bin/node"]);
+
+  await downloadMedia("https://youtu.be/RjOk03pZN2o", "best", { directory: dir });
+  assert.ok(seenExecArgs.length >= 1);
+  assert.equal(seenExecArgs[0][0], "--js-runtimes");
+  assert.ok(seenExecArgs[0][1].startsWith("node"));
+  assert.ok(seenSpawnArgs.length >= 1);
+  assert.equal(seenSpawnArgs[0][0], "--js-runtimes");
+  assert.ok(seenSpawnArgs[0][1].startsWith("node"));
+});

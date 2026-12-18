@@ -155,6 +155,12 @@ export function findYtDlp(): string {
   return "yt-dlp";
 }
 
+export function ytDlpJsRuntimeArgs(execPath = process.execPath): string[] {
+  const base = path.basename(execPath).toLowerCase();
+  const target = base === "node" || base === "node.exe" ? `node:${execPath}` : "node";
+  return ["--js-runtimes", target];
+}
+
 /**
  * yt-dlp로 영상 정보(JSON)를 읽는다.
  * - 셸을 거치지 않고 인자 배열로 실행해 URL·포맷 문자열의 특수문자(<, >, &, ")가 해석되지 않게 한다.
@@ -164,7 +170,7 @@ export function findYtDlp(): string {
 async function dumpJson(ytDlp: string, url: string, extraArgs: string[] = [], signal?: AbortSignal) {
   const { stdout } = await execFileAsync(
     ytDlp,
-    [...extraArgs, "--dump-json", "--no-playlist", "--flat-playlist", "-I", "1:2", "--", url],
+    [...ytDlpJsRuntimeArgs(), ...extraArgs, "--dump-json", "--no-playlist", "--flat-playlist", "-I", "1:2", "--", url],
     { maxBuffer: DUMP_JSON_MAX_BUFFER, windowsHide: true, signal },
   );
   const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
@@ -544,6 +550,7 @@ async function downloadIntoWorkspace(
 
   const outputTemplate = path.join(workDir, `${baseNameTemplate}.%(ext)s`);
   const args: string[] = [
+    ...ytDlpJsRuntimeArgs(),
     ...formatArg,
     ...sortArg,
     "--no-playlist",
@@ -687,7 +694,7 @@ async function downloadIntoWorkspace(
   if (!thumbnail && meta.thumbnail) {
     const template = path.join(/* turbopackIgnore: true */ workDir, `${path.parse(videoFile).name.replace(/%/g, "%%")}.%(ext)s`);
     await new Promise<void>(resolve => {
-      const child = spawn(ytDlp, ["--skip-download", "--write-thumbnail", "--no-playlist", "-o", template, "--", url], { windowsHide: true, signal });
+      const child = spawn(ytDlp, [...ytDlpJsRuntimeArgs(), "--skip-download", "--write-thumbnail", "--no-playlist", "-o", template, "--", url], { windowsHide: true, signal });
       child.stderr?.on("data", (d: Buffer) => console.log("[yt-dlp thumb]", d.toString().trimEnd()));
       child.on("error", () => {});
       child.on("close", () => resolve());

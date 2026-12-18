@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser, unauthorized } from "@/lib/api-auth";
 import { createMediaWithRelations, findDuplicateMedia } from "@/lib/media-db";
-import { kickQueue, type JobOptions } from "@/lib/download-queue";
+import { findActiveDownloadByUrl, kickQueue, type JobOptions } from "@/lib/download-queue";
 import { canViewMedia, visibleMediaWhere } from "@/lib/media-visibility";
 import { ALLOWED_MEDIA_QUALITIES, validateExternalMediaUrl } from "@/lib/url-safety";
 import { fallbackTitleFromUrl } from "@/lib/external-media";
@@ -69,7 +69,9 @@ export async function POST(req: Request) {
         { status: 409 }
       );
     }
-    const pending = await prisma.downloadJob.findFirst({ where: { url, status: { in: ["QUEUED", "RUNNING"] } } });
+    const pending = findActiveDownloadByUrl
+      ? await findActiveDownloadByUrl(url)
+      : await prisma.downloadJob.findFirst({ where: { url, status: { in: ["QUEUED", "RUNNING"] } } });
     if (pending) {
       return NextResponse.json({ error: "이미 대기열에 있는 링크입니다." }, { status: 409 });
     }

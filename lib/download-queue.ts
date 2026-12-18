@@ -8,6 +8,7 @@ import { deleteMediaFiles, resolveMediaPath } from "@/lib/media-files";
 import { assertDownloadStorage, downloadDirectory, DownloadStorageFullError, getDownloadStorageStatus, InsufficientStorageError, StorageUnavailableError, STORAGE_OFFLINE_HINT } from "@/lib/media-storage";
 import { saveChapters } from "@/lib/media-markers";
 import { probeMediaInfo } from "@/lib/media-probe";
+import { getYouTubeVideoId } from "@/lib/media-url";
 import { validateExternalMediaUrl } from "@/lib/url-safety";
 import { prewarmDownloadedCover } from "@/lib/generate-media-cover";
 
@@ -32,6 +33,22 @@ export const activeRedownloadWhere = (id: string) => ({
   status: { in: ["QUEUED", "RUNNING"] },
   OR: [{ mediaId: id }, { options: JSON.stringify({ replaceMediaId: id }) }],
 });
+
+/** 이미 대기·진행 중인 같은 URL(유튜브 영상 ID 포함) 다운로드 작업이 있으면 반환한다 */
+export async function findActiveDownloadByUrl(url: string) {
+  const videoId = getYouTubeVideoId(url);
+  if (videoId) {
+    const candidates = await prisma.downloadJob.findMany({
+      where: { status: { in: ["QUEUED", "RUNNING"] }, url: { contains: videoId } },
+      select: { id: true, status: true, title: true, url: true, userId: true, mediaId: true },
+    });
+    return candidates.find(job => getYouTubeVideoId(job.url) === videoId) ?? null;
+  }
+  return prisma.downloadJob.findFirst({
+    where: { status: { in: ["QUEUED", "RUNNING"] }, url },
+    select: { id: true, status: true, title: true, url: true, userId: true, mediaId: true },
+  });
+}
 
 interface QueueState {
   running: boolean;

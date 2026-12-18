@@ -4,6 +4,41 @@
 
 ---
 
+## [2026-12-18] yt-dlp Node.js 런타임 자동 전달(403 해결) 및 다운로드 중 중복 실행·버튼 방지
+
+- **대상 파일**: `lib/downloader.ts`, `lib/download-queue.ts`, `app/api/media/route.ts`, `app/api/media/metadata/route.ts`, `app/api/media/[id]/redownload/route.ts`, `components/UpgradeToLocalButton.tsx`, `components/EditMediaForm.tsx`, `app/add/page.tsx`, `tests/stream-cancellation.test.cjs`, `tests/download-queue.test.cjs`
+- **원인 및 수정 내용**:
+  1. **`yt-dlp` YouTube 403 Forbidden 해결 (`lib/downloader.ts`)**:
+     - 최신 `yt-dlp`가 YouTube JS 챌린지 해독 시 기본으로 `deno`만 활성화해 `deno`가 없는 PC에서 `No supported JavaScript runtime could be found` 경고와 함께 `HTTP Error 403: Forbidden`이 발생함.
+     - `ytDlpJsRuntimeArgs()` 헬퍼를 추가해 서버의 Node.js 실행 경로(`--js-runtimes node:${process.execPath}`)를 `--dump-json`, 본 다운로드 `spawn`, 썸네일 폴백 `yt-dlp` 호출에 모두 전달하도록 수정(Deno 별도 설치 불필요).
+  2. **동일 영상 중복 대기열 차단 강화 (`lib/download-queue.ts`, `app/api/media/route.ts`, `app/api/media/metadata/route.ts`)**:
+     - `findActiveDownloadByUrl()`을 추가해 `youtube.com/watch?v=...`와 `youtu.be/...?si=...`처럼 URL 형식이 달라도 `getYouTubeVideoId`가 같으면 대기·진행 중(`QUEUED`/`RUNNING`) 중복으로 판별하도록 개선.
+     - `/api/media` POST는 동일 영상이 대기/진행 중일 때 `409`를 반환하고, `/api/media/metadata`는 권한 내 활성 작업이 있으면 `activeJob`을 함께 응답함.
+  3. **다운로드 중 중복 버튼/창 방지 및 진행 상태 동기화 (`components/UpgradeToLocalButton.tsx`, `components/EditMediaForm.tsx`, `app/add/page.tsx`, `app/api/media/[id]/redownload/route.ts`)**:
+     - `UpgradeToLocalButton`과 `EditMediaForm`이 전역 `useDownloads` 대기열과 `/api/media/[id]/redownload`의 `stage`를 함께 구독해, 페이지를 새로 열거나 다른 위치(더보기 메뉴·편집 화면)로 이동해도 이미 진행·대기 중인 작업이 있으면 다운로드 버튼을 비활성화하고 현재 단계·진행률·취소 버튼을 표시함.
+     - `/add` 화면에서도 입력 URL과 일치하는 `matchedActiveJob`(또는 `preview.activeJob`)이 있으면 안내 배너를 띄우고 `다운로드 시작` 버튼을 비활성화함.
+  4. **회귀 테스트 (`tests/stream-cancellation.test.cjs`, `tests/download-queue.test.cjs`)**:
+     - `ytDlpJsRuntimeArgs` 및 `downloadMedia` 인자 전달 검증, `findActiveDownloadByUrl` 유튜브 ID 중복 감지 검증, 프론트엔드 중복 방지 가드 회귀 테스트 추가.
+- **검증 결과**:
+  - `node --test tests/stream-cancellation.test.cjs tests/download-queue.test.cjs tests/media-storage.test.cjs tests/downloads-polling.test.cjs tests/playback-regressions.test.cjs tests/external-media.test.cjs tests/secret-mode.test.cjs`: **65개 전부 통과**
+  - `npx tsc --noEmit`: **통과**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `git diff --check`: **이상 없음**
+  - `npm run build`: **성공**
+
+---
+
+## [2026-12-18] 인수인계서(`mediaArchive-implementation-handoff.md`) 쉬운 그림 HTML 가이드 작성
+
+- **대상 파일**: `docs/Handoff_Easy_Guide.html`
+- **작업 내용**:
+  - `mediaArchive-implementation-handoff.md`의 8단계 계획과 실제 코드 대조 시 결정이 필요한 6가지 포인트를 비유, 인라인 SVG 다이어그램(전체 로드맵, HTTP/HTTPS 환경 비교), 화면 UI 미니 목업(홈 추천, 도감 수집률 및 미보유만 보기 A/B안, 알림창·소식 분리, 다음 영상 3칸 구성), 단계 필터 탭, 결정 문구 자동 생성기로 정리한 오프라인 단독 HTML 문서를 작성함.
+- **검증 결과**:
+  - Node 검증 스크립트로 HTML/SVG 태그 균형(SVG 2건) 및 인라인 `<script>` 문법(`vm.Script`) 검증 통과.
+  - `git diff --check`: 이상 없음.
+
+---
+
 ## [2026-12-18] 즐겨찾기 버튼 흰색 하트 충돌 수정 + 다운로드 병합/이동 단계 표시 및 NAS 로컬 임시 병합 최적화
 
 - **대상 파일**: `public/themes/chiikawa.css`, `public/themes/dragonball.css`, `lib/downloader.ts`, `lib/download-queue.ts`, `app/api/downloads/route.ts`, `lib/use-downloads.ts`, `components/DownloadList.tsx`, `components/WorkCenterDialog.tsx`, `tests/ui-theme.test.cjs`, `tests/download-queue.test.cjs`, `tests/stream-cancellation.test.cjs`

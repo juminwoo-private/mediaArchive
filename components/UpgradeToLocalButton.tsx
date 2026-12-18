@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import Link from "next/link";
-import { refreshDownloads } from "@/lib/use-downloads";
+import { refreshDownloads, useDownloads } from "@/lib/use-downloads";
+import type { DownloadStage } from "@/lib/downloader";
 import { useToast } from "@/components/Toast";
 
 interface UpgradeToLocalButtonProps {
@@ -20,13 +21,21 @@ interface UpgradeToLocalButtonProps {
 export default function UpgradeToLocalButton({ mediaId, compact = false, label = "파일로 소장" }: UpgradeToLocalButtonProps) {
   const router = useRouter();
   const toast = useToast();
+  const { jobs } = useDownloads(true, false, "full");
+  const activeJob = jobs.find(j => (j.status === "QUEUED" || j.status === "RUNNING") && j.mediaId === mediaId);
   const [downloading, setDownloading] = useState(false);
   const [canceling, setCanceling] = useState(false);
   const [queued, setQueued] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
+  const [streamStage, setStreamStage] = useState<DownloadStage | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const unmountedRef = useRef(false);
+  const isDownloading = downloading || Boolean(activeJob);
+  const effectiveJobId = jobId ?? activeJob?.id ?? null;
+  const effectiveQueued = activeJob ? activeJob.status === "QUEUED" : queued;
+  const effectiveProgress = activeJob ? Math.round(activeJob.progress) : (progress ?? 0);
+  const effectiveStage = activeJob?.stage ?? streamStage;
 
   // 페이지를 떠나면 진행률 받기만 멈춘다. 다운로드는 서버에서 끝까지 이어지고, 취소는 취소 버튼(DELETE)으로만 한다
   useEffect(() => {
@@ -38,26 +47,28 @@ export default function UpgradeToLocalButton({ mediaId, compact = false, label =
   }, [mediaId]);
 
   const handleCancel = async () => {
-    if (!jobId) return;
+    if (!effectiveJobId) return;
     setCanceling(true);
     try {
-      const res = await fetch(`/api/media/${encodeURIComponent(mediaId)}/redownload?job=${encodeURIComponent(jobId)}`, { method: "DELETE" });
+      const res = await fetch(`/api/media/${encodeURIComponent(mediaId)}/redownload?job=${encodeURIComponent(effectiveJobId)}`, { method: "DELETE" });
       if (!res.ok) throw new Error();
       await refreshDownloads();
     } catch {
       toast("취소 요청을 전달하지 못했습니다. 다시 시도해 주세요.", "error");
-      setCanceling(false);
+    } finally {
+      if (!unmountedRef.current) setCanceling(false);
     }
   };
 
   const handleUpgrade = async () => {
-    if (downloading) return;
+    if (isDownloading) return;
     const controller = new AbortController();
     abortRef.current = controller;
     setJobId(null);
     setDownloading(true);
     setCanceling(false);
     setProgress(0);
+    setStreamStage(null);
     setQueued(true);
     try {
       const res = await fetch(`/api/media/${encodeURIComponent(mediaId)}/redownload`, {
@@ -87,8 +98,9 @@ export default function UpgradeToLocalButton({ mediaId, compact = false, label =
       const handlePayloadLine = (rawLine: string) => {
         const line = rawLine.trim();
         if (!line) return;
-        const payload = JSON.parse(line) as { status?: string; progress?: number; success?: boolean; canceled?: boolean; error?: string };
+        const payload = JSON.parse(line) as { status?: string; stage?: DownloadStage | null; progress?: number; success?: boolean; canceled?: boolean; error?: string };
         setQueued(payload.status === "QUEUED");
+        setStreamStage(payload.stage ?? null);
         if (typeof payload.progress === "number") {
           setProgress(Math.max(0, Math.min(100, Math.round(payload.progress))));
         }
@@ -149,11 +161,17 @@ export default function UpgradeToLocalButton({ mediaId, compact = false, label =
         setDownloading(false);
         setCanceling(false);
         setProgress(null);
+        setStreamStage(null);
       }
     }
   };
 
-  if (downloading) {
+  const stageLabel = effectiveStage === "merging" ? "영상·음성 병합 중"
+    : effectiveStage === "transferring" ? `저장소 이동 중 ${effectiveProgress}%`
+    : effectiveStage === "finalizing" ? "마무리 중..."
+    : `소장 다운로드 중 ${effectiveProgress}%`;
+
+  if (isDownloading) {
     return (
       <span style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
         <button
@@ -163,13 +181,13 @@ export default function UpgradeToLocalButton({ mediaId, compact = false, label =
           title="소장 다운로드를 진행하고 있습니다. 페이지를 떠나도 다운로드는 계속됩니다"
         >
           <span className="spinner" />
-          {canceling ? "취소 중..." : queued ? "다운로드 대기 중" : `소장 다운로드 중 ${progress ?? 0}%`}
+          {canceling ? "취소 중..." : effectiveQueued ? "다운로드 대기 중" : stageLabel}
         </button>
         <button
           type="button"
           className={`btn btn-ghost${compact ? " btn-sm" : ""}`}
           onClick={handleCancel}
-          disabled={canceling || !jobId}
+          disabled={canceling || !effectiveJobId}
           title="진행 중인 소장 다운로드를 취소합니다"
         >
           <Icon name="x" size={compact ? 14 : 16} />

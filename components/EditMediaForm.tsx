@@ -12,7 +12,8 @@ import PersonOptions from "@/components/PersonOptions";
 import TagSuggestions from "@/components/TagSuggestions";
 import { useTaxonomy } from "@/lib/use-taxonomy";
 import { formatFileSize } from "@/lib/format-file-size";
-import { refreshDownloads } from "@/lib/use-downloads";
+import { refreshDownloads, useDownloads } from "@/lib/use-downloads";
+import type { DownloadStage } from "@/lib/downloader";
 import { getThumbnailSrc } from "@/lib/media-url";
 import { QUALITY_OPTIONS, parseTagInput } from "@/lib/media-form";
 import LyricsEditor from "@/components/LyricsEditor";
@@ -72,10 +73,13 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
   const [fsError, setFsError] = useState("");
   const [fsLoading, setFsLoading] = useState(false);
 
+  const { jobs } = useDownloads(Boolean(id && sourceUrl), false, "full");
+  const activeJob = id ? jobs.find(j => (j.status === "QUEUED" || j.status === "RUNNING") && j.mediaId === id) : undefined;
   const [redownloading, setRedownloading] = useState(false);
   const [redownloadCanceling, setRedownloadCanceling] = useState(false);
   const [redownloadProgress, setRedownloadProgress] = useState(0);
   const [redownloadQueued, setRedownloadQueued] = useState(false);
+  const [redownloadStage, setRedownloadStage] = useState<DownloadStage | null>(null);
   const [redownloadTotalBytes, setRedownloadTotalBytes] = useState<number | null>(null);
   const [redownloadSizeEstimated, setRedownloadSizeEstimated] = useState(false);
   const [redownloadQuality, setRedownloadQuality] = useState("best");
@@ -83,6 +87,13 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
   const redownloadAbortRef = useRef<AbortController | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const redownloadUnmountedRef = useRef(false);
+
+  const isRedownloading = redownloading || Boolean(activeJob);
+  const effectiveJobId = jobId ?? activeJob?.id ?? null;
+  const effectiveQueued = activeJob ? activeJob.status === "QUEUED" : redownloadQueued;
+  const effectiveProgress = activeJob ? activeJob.progress : redownloadProgress;
+  const effectiveTotalBytes = activeJob?.totalBytes ?? redownloadTotalBytes;
+  const effectiveStage = activeJob?.stage ?? redownloadStage;
 
   // 페이지를 떠나면 진행률 받기만 멈춘다. 다운로드는 서버에서 끝까지 이어지고, 취소는 취소 버튼(DELETE)으로만 한다
   useEffect(() => {
@@ -202,20 +213,21 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
   };
 
   const handleCancelRedownload = async () => {
-    if (!jobId) return;
+    if (!effectiveJobId) return;
     setRedownloadCanceling(true);
     try {
-      const res = await fetch(`/api/media/${encodeURIComponent(id)}/redownload?job=${encodeURIComponent(jobId)}`, { method: "DELETE" });
+      const res = await fetch(`/api/media/${encodeURIComponent(id)}/redownload?job=${encodeURIComponent(effectiveJobId)}`, { method: "DELETE" });
       if (!res.ok) throw new Error();
       await refreshDownloads();
     } catch {
       toast("취소 요청을 전달하지 못했습니다. 다시 시도해 주세요.", "error");
-      setRedownloadCanceling(false);
+    } finally {
+      if (!redownloadUnmountedRef.current) setRedownloadCanceling(false);
     }
   };
 
   const handleRedownload = async () => {
-    if (!id || !sourceUrl || redownloading) return;
+    if (!id || !sourceUrl || isRedownloading) return;
     const controller = new AbortController();
     redownloadAbortRef.current = controller;
     setJobId(null);
@@ -223,6 +235,7 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
     setRedownloadCanceling(false);
     setRedownloadError("");
     setRedownloadProgress(0);
+    setRedownloadStage(null);
     setRedownloadTotalBytes(null);
     setRedownloadSizeEstimated(false);
 
@@ -277,6 +290,7 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
             }
             if (data.progress !== undefined) {
               setRedownloadQueued(data.status === "QUEUED");
+              setRedownloadStage(data.stage ?? null);
               setRedownloadProgress(data.progress);
               setRedownloadTotalBytes(typeof data.totalBytes === "number" && data.totalBytes > 0 ? data.totalBytes : null);
               setRedownloadSizeEstimated(Boolean(data.estimated));
@@ -315,6 +329,7 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
       if (!redownloadUnmountedRef.current) {
         setRedownloading(false);
         setRedownloadCanceling(false);
+        setRedownloadStage(null);
       }
     }
   };
@@ -516,7 +531,7 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
                   className="input-field"
                   value={redownloadQuality}
                   onChange={e => setRedownloadQuality(e.target.value)}
-                  disabled={redownloading}
+                  disabled={isRedownloading}
                   aria-label="다시 받을 화질"
                 >
                   {QUALITY_OPTIONS.map(o => (
@@ -527,19 +542,31 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
                   type="button"
                   className="btn btn-secondary"
                   onClick={handleRedownload}
-                  disabled={redownloading}
+                  disabled={isRedownloading}
                 >
-                  {redownloading ? <span className="spinner" /> : <Icon name="download" size={16} />}
-                  {redownloading
-                    ? (redownloadCanceling ? "취소 중..." : redownloadQueued ? "다운로드 대기 중" : redownloadProgress > 0 ? `${redownloadProgress.toFixed(1)}%` : "준비 중... 0%")
+                  {isRedownloading ? <span className="spinner" /> : <Icon name="download" size={16} />}
+                  {isRedownloading
+                    ? (redownloadCanceling
+                        ? "취소 중..."
+                        : effectiveQueued
+                          ? "다운로드 대기 중"
+                          : effectiveStage === "merging"
+                            ? "영상·음성 병합 중"
+                            : effectiveStage === "transferring"
+                              ? (effectiveProgress > 0 ? `저장소 이동 중 ${effectiveProgress.toFixed(1)}%` : "저장소로 이동 중...")
+                              : effectiveStage === "finalizing"
+                                ? "마무리 중..."
+                                : effectiveProgress > 0
+                                  ? `${effectiveProgress.toFixed(1)}%`
+                                  : "준비 중... 0%")
                     : "다운로드"}
                 </button>
-                {redownloading && (
+                {isRedownloading && (
                   <button
                     type="button"
                     className="btn btn-ghost"
                     onClick={handleCancelRedownload}
-                    disabled={redownloadCanceling || !jobId}
+                    disabled={redownloadCanceling || !effectiveJobId}
                     title="진행 중인 다운로드를 취소합니다"
                   >
                     <Icon name="x" size={16} />
@@ -547,11 +574,11 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
                   </button>
                 )}
               </div>
-              {redownloading && (
+              {isRedownloading && (
                 <div className="download-progress">
                   <div className="download-progress-head">
                     <span>
-                      전체 용량: {redownloadTotalBytes === null ? "확인 중" : `${redownloadSizeEstimated ? "약 " : ""}${formatFileSize(redownloadTotalBytes)}`}
+                      전체 용량: {effectiveTotalBytes === null ? "확인 중" : `${redownloadSizeEstimated ? "약 " : ""}${formatFileSize(effectiveTotalBytes)}`}
                     </span>
                     <span>페이지를 떠나도 다운로드는 계속됩니다</span>
                   </div>
@@ -560,10 +587,10 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
                     aria-label="다시 받기 진행률"
                     aria-valuemin={0}
                     aria-valuemax={100}
-                    aria-valuenow={redownloadProgress}
-                    className={redownloadProgress > 0 ? "progress" : "progress is-indeterminate"}
+                    aria-valuenow={effectiveProgress}
+                    className={effectiveProgress > 0 && effectiveStage !== "merging" && effectiveStage !== "finalizing" ? "progress" : "progress is-indeterminate"}
                   >
-                    <div className="progress-bar" style={redownloadProgress > 0 ? { width: `${redownloadProgress}%` } : undefined} />
+                    <div className="progress-bar" style={effectiveProgress > 0 && effectiveStage !== "merging" && effectiveStage !== "finalizing" ? { width: `${effectiveProgress}%` } : undefined} />
                   </div>
                 </div>
               )}

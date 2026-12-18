@@ -11,6 +11,7 @@ import DownloadList from "@/components/DownloadList";
 import PersonOptions from "@/components/PersonOptions";
 import TagSuggestions from "@/components/TagSuggestions";
 import { QUALITY_OPTIONS, parseTagInput, parseUrlList } from "@/lib/media-form";
+import { getYouTubeVideoId } from "@/lib/media-url";
 import { toLocalDateString } from "@/lib/local-date";
 import { formatDuration } from "@/lib/format-media";
 import { getFriendlyErrorMessage } from "@/lib/download-errors";
@@ -31,6 +32,8 @@ interface Preview {
   durationSec?: number | null;
   /** 이미 라이브러리에 있는 같은 영상 */
   duplicate?: { id: string; title: string } | null;
+  /** 이미 대기·진행 중인 다운로드 작업 */
+  activeJob?: { id: string; status: string; title?: string | null } | null;
 }
 
 type AddMode = "single" | "multi";
@@ -71,6 +74,11 @@ export default function AddMedia() {
   const lastAutoPreviewRef = useRef("");
 
   const activeJobs = jobs.filter(j => j.status === "QUEUED" || j.status === "RUNNING");
+  const trimmedUrl = url.trim();
+  const inputVideoId = trimmedUrl ? getYouTubeVideoId(trimmedUrl) : null;
+  const matchedActiveJob = preview?.activeJob ?? (trimmedUrl
+    ? activeJobs.find(job => job.url === trimmedUrl || (inputVideoId !== null && getYouTubeVideoId(job.url) === inputVideoId)) ?? null
+    : null);
 
   const resetPreview = () => {
     previewAbortRef.current?.abort();
@@ -552,6 +560,16 @@ export default function AddMedia() {
                     </div>
                   </div>
                 )}
+
+                {matchedActiveJob && !preview?.duplicate && !loadingPreview && (
+                  <div className="alert alert-warning" role="status">
+                    <Icon name="clock" size={18} />
+                    <div className="alert-body">
+                      이미 다운로드 {matchedActiveJob.status === "QUEUED" ? "대기" : "진행"} 중인 영상입니다.{" "}
+                      <Link href="/downloads" className="text-link">다운로드 목록 보기</Link>
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -696,12 +714,12 @@ export default function AddMedia() {
               )}
             </button>
           ) : (
-          <button
-            type="button"
-            className="btn btn-primary btn-lg btn-block"
-            onClick={handleDownload}
-            disabled={submitting || !url || Boolean(preview?.duplicate)}
-          >
+            <button
+              type="button"
+              className="btn btn-primary btn-lg btn-block"
+              onClick={handleDownload}
+              disabled={submitting || !url || Boolean(preview?.duplicate) || Boolean(matchedActiveJob)}
+            >
             {submitting ? (
               <>
                 <span className="spinner" />
