@@ -4,7 +4,7 @@ import { followedArtistIds } from "@/lib/artist-follow";
 import { koreanDay } from "@/lib/person-collection-shared";
 import { prisma } from "@/lib/prisma";
 import { createVapidAuthHeader, encryptWebPushPayload } from "@/lib/web-push-crypto";
-import { getWorkCenterFeed } from "@/lib/work-center-feed";
+import { getWorkCenterFeed, type WorkCenterNewsItem } from "@/lib/work-center-feed";
 
 export const WEB_PUSH_KINDS = ["artist-new", "stage-missing"] as const;
 export type WebPushNewsKind = (typeof WEB_PUSH_KINDS)[number];
@@ -226,13 +226,23 @@ function defaultTransport(): PushTransport {
   };
 }
 
-function matchesSelectedArtist(href: string, selectedArtistIds: Set<string>): boolean {
-  if (href.startsWith("/persons/")) {
-    const artistId = decodeURIComponent(href.slice("/persons/".length).split(/[?#]/)[0]);
+function matchesSelectedArtist(
+  item: Pick<WorkCenterNewsItem, "id" | "href" | "artistId">,
+  selectedArtistIds: Set<string>,
+): boolean {
+  if (item.artistId) {
+    return selectedArtistIds.has(item.artistId);
+  }
+  if (item.id.startsWith("artist-new:") || item.id.startsWith("stage-missing:")) {
+    const artistId = item.id.split(":")[1];
+    if (artistId) return selectedArtistIds.has(artistId);
+  }
+  if (item.href.startsWith("/persons/")) {
+    const artistId = decodeURIComponent(item.href.slice("/persons/".length).split(/[?#]/)[0]);
     return selectedArtistIds.has(artistId);
   }
-  if (href.startsWith("/discover/stages")) {
-    const qs = href.split("?")[1] ?? "";
+  if (item.href.startsWith("/discover/stages")) {
+    const qs = item.href.split("?")[1] ?? "";
     const artistId = new URLSearchParams(qs).get("person") ?? "";
     return selectedArtistIds.has(artistId);
   }
@@ -281,7 +291,7 @@ export async function sendWebPushDigestForUser(
     item.unread &&
     !sentSet.has(item.id) &&
     (prefs.kinds as readonly string[]).includes(item.kind) &&
-    matchesSelectedArtist(item.href, allowedArtistIds),
+    matchesSelectedArtist(item, allowedArtistIds),
   );
 
   if (!pendingEvents.length) {
@@ -289,12 +299,14 @@ export async function sendWebPushDigestForUser(
   }
 
   // 잠금 화면에는 영상 제목이나 민감한 세부 내용이 드러나지 않는 일반 요약만 전송한다.
+  const singleHref = pendingEvents.length === 1 ? pendingEvents[0].href : "/";
+  const targetUrl = singleHref.startsWith("/") && !singleHref.startsWith("//") ? singleHref : "/";
   const payload = JSON.stringify({
     title: "Media Archive 새 소식",
     body: pendingEvents.length === 1
       ? "관심 가수의 새 소식 1건이 도착했습니다."
       : `관심 가수의 새 소식 ${pendingEvents.length}건이 도착했습니다.`,
-    url: "/",
+    url: targetUrl,
   });
 
   const send = options?.transport ?? defaultTransport();

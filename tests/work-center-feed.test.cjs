@@ -152,8 +152,9 @@ test("관심 가수 새 영상 2건은 1개 알림으로 묶이고, 읽음 처�
   const missingNewsA = feedA1.items.find(i => i.kind === "stage-missing");
   assert.ok(artistNewsA);
   assert.equal(artistNewsA.count, 2);
+  assert.equal(artistNewsA.artistId, "p1");
   assert.equal(artistNewsA.title, "아일릿 새 영상 2건");
-  assert.equal(artistNewsA.href, "/persons/p1");
+  assert.equal(artistNewsA.href, `/play/new-vid-2?person=${encodeURIComponent("아일릿")}`);
   assert.ok(missingNewsA);
   assert.match(missingNewsA.href, /^\/discover\/stages\?/);
   assert.match(missingNewsA.href, /missing=1/);
@@ -181,4 +182,58 @@ test("관심 가수 새 영상 2건은 1개 알림으로 묶이고, 읽음 처�
   const feedB2 = await getWorkCenterFeed(userB, now);
   assert.equal(feedB2.items.length, 0);
   assert.equal(feedB2.unreadCount, 0);
+});
+
+test("관심 가수 새 영상 1건이면 인물 필터 쿼리 없이 해당 영상 재생 링크로 바로 이동한다", async () => {
+  const settingsMap = new Map([
+    ["ARTIST_FOLLOW_META:user-single", JSON.stringify({ p1: "2026-12-12T12:00:00Z" })],
+  ]);
+  const mediaList = [
+    {
+      id: "only-new-vid",
+      personId: "p1",
+      title: "신규 단독 직캠",
+      memo: null,
+      type: "VIDEO",
+      isHidden: false,
+      deletedAt: null,
+      createdAt: new Date("2026-12-13T10:00:00Z"),
+    },
+  ];
+  const prisma = {
+    settings: {
+      findUnique: async ({ where }) => settingsMap.has(where.key) ? { key: where.key, value: settingsMap.get(where.key) } : null,
+      findMany: async () => [],
+      upsert: async ({ where, create, update }) => {
+        settingsMap.set(where.key, settingsMap.has(where.key) ? update.value : create.value);
+        return { key: where.key, value: settingsMap.get(where.key) };
+      },
+    },
+    person: {
+      findMany: async () => [{ id: "p1", name: "아일릿" }],
+    },
+    media: {
+      count: async () => 1,
+      findMany: async () => mediaList,
+    },
+  };
+
+  const { getWorkCenterFeed } = modules({
+    "@/lib/prisma": { prisma },
+    "@/lib/artist-follow": {
+      followedArtistIds: async () => ["p1"],
+      ensureArtistFollowMetaBaseline: async () => JSON.parse(settingsMap.get("ARTIST_FOLLOW_META:user-single")),
+    },
+    "@/lib/stage-guide-store": {
+      stagePersonFilter: {},
+      loadStageGuide: async () => ({ appearances: [], criteria: undefined, videos: [] }),
+    },
+  })("lib/work-center-feed.ts");
+
+  const feed = await getWorkCenterFeed({ id: "user-single", username: "s", role: "USER", secretMode: false }, new Date("2026-12-15T00:00:00Z"));
+  const artistNews = feed.items.find(item => item.kind === "artist-new");
+  assert.ok(artistNews);
+  assert.equal(artistNews.count, 1);
+  assert.equal(artistNews.artistId, "p1");
+  assert.equal(artistNews.href, "/play/only-new-vid");
 });

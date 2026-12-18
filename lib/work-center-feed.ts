@@ -18,6 +18,7 @@ export interface WorkCenterNewsItem {
   time: number;
   unread: boolean;
   count: number;
+  artistId?: string;
 }
 
 export interface WorkCenterFeedResult {
@@ -134,6 +135,7 @@ async function listPendingReviewNotifications(nowMs: number): Promise<Omit<WorkC
           href: `/manage?collection=${encodeURIComponent(row.personId)}`,
           time,
           count: row.waiting,
+          artistId: row.personId,
         };
       });
   } catch {
@@ -183,14 +185,19 @@ export async function getWorkCenterFeed(user: SessionUser, now = new Date()): Pr
       if (count <= 0 || !videos.length) continue;
       const latest = videos[0];
       const titlePreview = count === 1 ? latest.title : `${latest.title} 외 ${count - 1}건`;
+      const encodedId = encodeURIComponent(latest.id);
+      const href = count === 1
+        ? `/play/${encodedId}`
+        : `/play/${encodedId}?person=${encodeURIComponent(person.name)}`;
       items.push({
         id: `artist-new:${person.id}:${latest.id}`,
         kind: "artist-new",
         title: `${person.name} 새 영상 ${count}건`,
         detail: titlePreview,
-        href: `/persons/${encodeURIComponent(person.id)}`,
+        href,
         time: new Date(latest.createdAt).getTime(),
         count,
+        artistId: person.id,
       });
     }
 
@@ -270,6 +277,7 @@ export async function getWorkCenterFeed(user: SessionUser, now = new Date()): Pr
             href: `/discover/stages?${qs}`,
             time: latestTime,
             count: uniqueKeys.length,
+            artistId: person.id,
           };
         });
       }),
