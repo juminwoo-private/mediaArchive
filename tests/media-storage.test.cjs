@@ -133,6 +133,15 @@ test("연결 확인: 응답 없는 네트워크 폴더는 3초 안에 '닿지 �
   assert.equal(calls, 1);
 });
 
+test("연결 확인: 같은 NAS를 동시에 여러 요청이 확인해도 실제 확인은 한 번만 한다 (끊긴 NAS 확인은 작업 칸을 오래 붙잡는다)", async () => {
+  let calls = 0;
+  const hangingFs = { ...fs, promises: { ...fs.promises, stat: () => { calls++; return new Promise(() => {}); } } };
+  const { isFolderReachable } = storage({ fs: hangingFs });
+  const results = await Promise.all(Array.from({ length: 8 }, () => isFolderReachable("\\\\busy-nas\\media")));
+  assert.deepEqual([...new Set(results)], [false]);
+  assert.equal(calls, 1);
+});
+
 test("대기열: 저장 폴더에 닿지 않으면 작업을 실패시키지 않고 대기에 두며, 같은 작업을 헛돌며 다시 집지 않는다", async () => {
   await db.settings.upsert({ where: { key: "DOWNLOAD_PATH" }, update: { value: "\\\\offline-nas\\media" }, create: { key: "DOWNLOAD_PATH", value: "\\\\offline-nas\\media" } });
   await db.downloadJob.create({ data: { id: "wait", url: "https://example.com/wait", quality: "best", options: "{}", status: "QUEUED" } });

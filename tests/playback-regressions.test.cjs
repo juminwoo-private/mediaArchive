@@ -204,7 +204,8 @@ test("모바일 로컬 플레이어는 한 줄의 재생 버튼과 접히는 설
   const controls = byClass(tree, "local-player-controls");
   const items = controls.props.children;
   const settingsButton = items[4];
-  assert.deepEqual(items.map(item => item.props["aria-label"] ?? item.props.children[1].props["aria-label"]),
+  // 재생 순서는 <label> 안의 <select>가 이름을 가진다 (아이콘·글자 뒤)
+  assert.deepEqual(items.map(item => item.props["aria-label"] ?? [].concat(item.props.children).find(child => child?.props?.["aria-label"]).props["aria-label"]),
     ["이전 영상", "재생", "다음 영상", "재생 순서", "재생 설정"]);
   const flow = elements(tree, el => el.type === "h1" || el === controls || el.type === PlaybackTabs);
   assert.deepEqual(flow.map(el => el.type), ["h1", "div", PlaybackTabs]);

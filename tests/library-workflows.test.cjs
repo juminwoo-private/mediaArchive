@@ -326,11 +326,13 @@ test("NAS 공유에 연결된 상태에서 폴더가 없으면 누락으로 표�
   const offline = String.raw`\\off-nas\media\archived\video.mp4`;
   const rootPath = String.raw`\\NAS\media` + "\\";
   const calls = [];
-  const { mediaFileInspector, networkShareRoot } = modules({ "node:fs/promises": { stat: async file => {
+  const stat = async file => {
     calls.push(file);
     if (file === rootPath) return { isDirectory: () => true };
     throw Object.assign(new Error("unavailable"), { code: "ENOENT" });
-  } } })("lib/media-file-state.ts");
+  };
+  // 공유 루트 확인은 lib/media-storage.ts(isFolderReachable, "fs")가 맡는다
+  const { mediaFileInspector, networkShareRoot } = modules({ "node:fs/promises": { stat }, fs: { ...fs, promises: { ...fs.promises, stat } } })("lib/media-file-state.ts");
   assert.equal(networkShareRoot(online), rootPath);
   assert.equal(networkShareRoot("//NAS/media/archived/video.mp4"), rootPath);
   const inspector = mediaFileInspector();

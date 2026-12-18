@@ -17,15 +17,18 @@ const CACHE_MAX_ENTRIES = 128;
 const globalStorage = globalThis as typeof globalThis & {
   __mediaStorageCaches?: {
     reachableCache: Map<string, { ok: boolean; at: number }>;
+    reachablePending?: Map<string, Promise<boolean>>;
     statusCache: Map<string, { value: DownloadStorageStatus; at: number }>;
     statusPending: Map<string, Promise<DownloadStorageStatus>>;
   };
 };
-const storageCaches = globalStorage.__mediaStorageCaches ??= {
+const storageCaches: NonNullable<typeof globalStorage.__mediaStorageCaches> = globalStorage.__mediaStorageCaches ??= {
   reachableCache: new Map(),
   statusCache: new Map(),
   statusPending: new Map(),
 };
+// 개발 서버가 코드를 다시 읽을 때 예전 모양의 캐시 객체가 남아 있을 수 있다
+const reachablePending = storageCaches.reachablePending ??= new Map<string, Promise<boolean>>();
 const { reachableCache, statusCache, statusPending } = storageCaches;
 function setBoundedCache<K, V>(map: Map<K, V>, key: K, value: V) {
   map.delete(key);
@@ -79,9 +82,17 @@ export async function isFolderReachable(dir: string, fresh = false): Promise<boo
   const key = path.resolve(dir).toLowerCase();
   const hit = !fresh ? reachableCache.get(key) : undefined;
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.ok;
-  const ok = await withTimeout(fs.promises.stat(dir).then(stat => stat.isDirectory(), () => false), PROBE_TIMEOUT_MS, false);
-  setBoundedCache(reachableCache, key, { ok, at: Date.now() });
-  return ok;
+  // 응답 없는 NAS 확인은 끝날 때까지(약 21초) 파일 작업 칸 하나를 붙잡으므로, 같은 폴더를 동시에 여러 번 확인하지 않는다
+  const pending = reachablePending.get(key);
+  if (pending) return pending;
+  const work = withTimeout(fs.promises.stat(dir).then(stat => stat.isDirectory(), () => false), PROBE_TIMEOUT_MS, false)
+    .then(ok => {
+      setBoundedCache(reachableCache, key, { ok, at: Date.now() });
+      return ok;
+    })
+    .finally(() => reachablePending.delete(key));
+  reachablePending.set(key, work);
+  return work;
 }
 
 /** NAS 같은 네트워크 공유 경로(\\NAS\media)인지. 끊기면 동기 fs 호출이 오래 멈추므로 이런 경로만 먼저 짧게 확인한다 */

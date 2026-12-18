@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import { prisma } from "@/lib/prisma";
-import { autoSubtitleStatePath, findSubtitleFiles } from "@/lib/media-files";
+import { autoSubtitleStatePath, inspectSubtitleFiles, resolveMediaPath } from "@/lib/media-files";
+import { mediaFileInspector } from "@/lib/media-file-state";
+import { probeFileSystem } from "@/lib/filesystem-probe";
 import { readImportedSubtitles } from "@/lib/imported-subtitles";
 import { parseLyrics } from "@/lib/lyrics";
 import { visibleMediaWhere } from "@/lib/media-visibility";
@@ -16,27 +18,40 @@ async function ensureIndex() {
   return ready;
 }
 
-export async function indexMediaSubtitles(media: { id: string; filePath: string }) {
+/**
+ * 영상 하나의 자막을 검색 색인에 넣는다. 자막은 영상 옆(NAS)에 있어 모두 비동기로 3초까지만 기다린다.
+ * NAS에 닿지 않거나 확인이 늦으면 예전 색인을 그대로 둔다 (동기 확인은 NAS가 바쁠 때 서버 전체를 멈춘다)
+ */
+export async function indexMediaSubtitles(media: { id: string; filePath: string }, reachable = mediaFileInspector().reachable) {
   await ensureIndex();
+  if (media.filePath && !await reachable(resolveMediaPath(media.filePath))) return;
   const stored = await readImportedSubtitles(media.id);
   const byNumber = new Set(stored.map(track => `und-import${track.number}`));
   const stateFile = media.filePath ? autoSubtitleStatePath(media.filePath) : null;
-  const files = [
+  const subtitles = await inspectSubtitleFiles(media.filePath);
+  if (subtitles.kind !== "ok" && subtitles.kind !== "missing") return;
+  const candidates = [
     ...(stateFile ? [stateFile] : []),
-    ...findSubtitleFiles(media.filePath).filter(s => !s.lang.endsWith("-auto") && !byNumber.has(s.lang)).map(s => s.fullPath),
-  ].filter(file => fs.existsSync(file));
-  const fingerprint = files.map(file => { const stat = fs.statSync(file); return `${file}:${stat.size}:${stat.mtimeMs}`; }).concat(stored.map(track => `import:${track.number}`)).join("|");
+    ...(subtitles.kind === "ok" ? subtitles.value : []).filter(s => !s.lang.endsWith("-auto") && !byNumber.has(s.lang)).map(s => s.fullPath),
+  ];
+  const stats = await Promise.all(candidates.map(file => probeFileSystem(fs.promises.stat(file)
+    .then(stat => ({ file, size: stat.size, mtimeMs: stat.mtimeMs }), () => "missing" as const))));
+  if (stats.includes(null)) return;
+  const files = stats.filter((stat): stat is { file: string; size: number; mtimeMs: number } => typeof stat === "object" && stat !== null);
+  const fingerprint = files.map(({ file, size, mtimeMs }) => `${file}:${size}:${mtimeMs}`).concat(stored.map(track => `import:${track.number}`)).join("|");
   const previous = (await prisma.$queryRawUnsafe<{ fingerprint: string }[]>('SELECT fingerprint FROM "SubtitleIndexMeta" WHERE mediaId=?', media.id))[0];
   if (previous?.fingerprint === fingerprint) return;
   const cues: { id: string; start: number; original: string; translation: string }[] = [];
-  for (const file of files) {
-    if (fs.statSync(file).size > 10 * 1024 ** 2) continue;
+  for (const { file, size } of files) {
+    if (size > 10 * 1024 ** 2) continue;
+    const text = await probeFileSystem(fs.promises.readFile(file, "utf8").catch(() => ""));
+    if (text === null) return;
     try {
       if (file === stateFile) {
-        const data = JSON.parse(fs.readFileSync(file, "utf8"));
+        const data = JSON.parse(text);
         for (const c of data.cues || []) if (Number.isFinite(c.start) && typeof c.text === "string") cues.push({ id: `auto:${c.id}`, start: c.start, original: c.text, translation: typeof c.ko === "string" ? c.ko : "" });
       } else {
-        const data = parseLyrics(fs.readFileSync(file, "utf8"));
+        const data = parseLyrics(text);
         data.cues.forEach((c, i) => cues.push({ id: `${file}:${i}`, start: c.start, original: c.text, translation: "" }));
       }
     } catch { /* 손상된 자막 하나가 전체 검색을 막지 않게 한다. */ }
@@ -56,7 +71,8 @@ export async function searchSubtitles(query: string, user: SessionUser | null, p
   const q = query.trim().normalize("NFC").toLowerCase();
   if (q.length < 2 || q.length > 120) throw new Error("대사는 2~120자로 검색하세요");
   const media = await prisma.media.findMany({ where: visibleMediaWhere(user), select: { id: true, filePath: true } });
-  for (const m of media) await indexMediaSubtitles(m);
+  const { reachable } = mediaFileInspector();
+  for (const m of media) await indexMediaSubtitles(m, reachable);
   await ensureIndex();
   const like = "%" + q.replace(/[\\%_]/g, c => "\\" + c) + "%";
   const privacy = !user?.secretMode ? 'm.isHidden=0' : user.role === "ADMIN" ? '1=1' : '(m.isHidden=0 OR m.userId=?)';

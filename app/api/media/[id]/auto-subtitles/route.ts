@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { canEditMedia, forbidden, getSessionUser, notFound, unauthorized } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
-import { autoSubtitleInfo, cancelAutoSubtitles, requestAutoSubtitles } from "@/lib/auto-subtitles";
+import { autoSubtitleInfo, cancelAutoSubtitles, loadAutoSubtitleState, requestAutoSubtitles } from "@/lib/auto-subtitles";
 import { isSubtitleSourceLanguage } from "@/lib/subtitle-languages";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +24,7 @@ export async function GET(req: Request, { params }: Context) {
   const found = await findMedia(id, false);
   if (found.error) return found.error;
   const after = Number(new URL(req.url).searchParams.get("after") ?? 0);
-  return NextResponse.json(autoSubtitleInfo(found.media, Number.isFinite(after) ? after : 0), { headers: { "Cache-Control": "private, no-store" } });
+  return NextResponse.json(autoSubtitleInfo(found.media, Number.isFinite(after) ? after : 0, await loadAutoSubtitleState(found.media)), { headers: { "Cache-Control": "private, no-store" } });
 }
 
 /** 만들기 시작 (또는 이어서). body: { startSec } = 지금 보는 위치 */

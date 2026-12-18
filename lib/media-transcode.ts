@@ -47,8 +47,6 @@ function setLowQualityCache(key: string, value: boolean) {
   }
 }
 
-export const hasLowQuality = (filePath: string | null | undefined) => Boolean(filePath) && fs.existsSync(lowQualityPath(filePath!));
-
 export async function hasLowQualityAsync(filePath: string | null | undefined): Promise<boolean> {
   if (!filePath) return false;
   const target = lowQualityPath(filePath);
@@ -72,12 +70,13 @@ export async function hasLowQualityAsync(filePath: string | null | undefined): P
   return work;
 }
 
-/** 720p 사본이 없으면 만들기를 대기열에 넣는다 */
-export function requestLowQuality(media: TranscodeMedia, retry = false): LowQualityStatus {
-  if (hasLowQuality(media.filePath)) return "ready";
+/** 720p 사본이 없으면 만들기를 대기열에 넣는다 (사본·원본은 NAS에 있을 수 있어 비동기로 짧게 확인) */
+export async function requestLowQuality(media: TranscodeMedia, retry = false): Promise<LowQualityStatus> {
+  if (await hasLowQualityAsync(media.filePath)) return "ready";
   const videoPath = media.filePath ? resolveMediaPath(media.filePath) : "";
   const ffmpeg = findFfmpeg();
-  if (!videoPath || AUDIO_EXTENSIONS.has(path.extname(videoPath).toLowerCase()) || !fs.existsSync(videoPath) || !ffmpeg) return "unavailable";
+  if (!videoPath || AUDIO_EXTENSIONS.has(path.extname(videoPath).toLowerCase()) || !ffmpeg
+    || !await probeFileSystem(fs.promises.access(videoPath).then(() => true, () => false))) return "unavailable";
   if (retry) state.skipped.delete(media.id);
   if (state.skipped.has(media.id)) return "unavailable";
   if (state.pending.has(media.id)) return "pending";

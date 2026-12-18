@@ -93,18 +93,18 @@ test("탐색 미리보기: 간격은 길이/100(최소 2초), 처음 요청하�
   const video = path.join(tempDir, "clip.mp4");
   execFileSync(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=12:size=640x360:rate=24", "-g", "24", "-pix_fmt", "yuv420p", "-y", video]);
   const media = { id: "clip", filePath: video, durationSec: 12 };
-  assert.equal(preview.getPreviewInfo(media), null);
-  assert.equal(preview.requestPreview(media), "pending");
-  assert.equal(preview.requestPreview(media), "pending"); // 같은 영상을 두 번 만들지 않는다
+  assert.equal(await preview.getPreviewInfo(media), null);
+  assert.equal(await preview.requestPreview(media), "pending");
+  assert.equal(await preview.requestPreview(media), "pending"); // 같은 영상을 두 번 만들지 않는다
 
-  for (let i = 0; i < 200 && preview.requestPreview(media) !== "ready"; i++) await new Promise(r => setTimeout(r, 50));
-  const info = preview.getPreviewInfo(media);
+  for (let i = 0; i < 200 && await preview.requestPreview(media) !== "ready"; i++) await new Promise(r => setTimeout(r, 50));
+  const info = await preview.getPreviewInfo(media);
   assert.ok(info, "미리보기 이미지가 만들어져야 합니다");
   assert.equal(info.interval, 2);
   assert.match(info.src, /^\/api\/stream\?id=clip&type=preview&v=\d+$/);
   const image = fs.readFileSync(path.join(tempDir, "clip.preview.jpg"));
   assert.equal(image.readUInt16BE(0), 0xffd8, "JPG 파일이어야 합니다");
 
-  assert.equal(preview.requestPreview({ id: "audio", filePath: path.join(tempDir, "a.mp3"), durationSec: 10 }), "unavailable");
-  assert.equal(preview.requestPreview({ id: "nolen", filePath: video, durationSec: null }), "unavailable");
+  assert.equal(await preview.requestPreview({ id: "audio", filePath: path.join(tempDir, "a.mp3"), durationSec: 10 }), "unavailable");
+  assert.equal(await preview.requestPreview({ id: "nolen", filePath: video, durationSec: null }), "unavailable");
 });

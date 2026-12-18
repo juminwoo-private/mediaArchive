@@ -2,14 +2,14 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { canEditMedia, forbidden, getSessionUser, notFound } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
-import { autoSubtitleInfo, editTranscript, transcriptState } from "@/lib/auto-subtitles";
+import { autoSubtitleInfo, editTranscript, loadAutoSubtitleState } from "@/lib/auto-subtitles";
 type Context = { params: Promise<{ id: string }> };
 export async function GET(_req: Request, { params }: Context) {
   const user = await getSessionUser();
   const media = await prisma.media.findFirst({ where: { id: (await params).id, AND: visibleMediaWhere(user) } });
   if (!media) return notFound();
-  const state = transcriptState(media);
-  return NextResponse.json({ cues: state?.cues ?? [], glossary: state?.glossary ?? [], canEdit: canEditMedia(user, media), info: autoSubtitleInfo(media, Infinity) }, { headers: { "Cache-Control": "private, no-store" } });
+  const state = await loadAutoSubtitleState(media);
+  return NextResponse.json({ cues: state?.cues ?? [], glossary: state?.glossary ?? [], canEdit: canEditMedia(user, media), info: autoSubtitleInfo(media, Infinity, state) }, { headers: { "Cache-Control": "private, no-store" } });
 }
 export async function PATCH(req: Request, { params }: Context) {
   const user = await getSessionUser();

@@ -21,7 +21,7 @@ test("내보내기는 영상 공개 권한을 적용하고 현재 자막을 안�
     "@/lib/prisma": { prisma: { media: { findFirst: async query => { where = query.where; return visible ? { id: "video", title: "일본/영상", filePath: "a.mp4" } : null; } } } },
     "@/lib/api-auth": { getSessionUser: async () => ({ id: "reader" }), notFound: message => Response.json({ error: message }, { status: 404 }) },
     "@/lib/media-visibility": { visibleMediaWhere: user => ({ visibleTo: user.id }) },
-    "@/lib/auto-subtitles": { transcriptState: () => ({ cues }) },
+    "@/lib/auto-subtitles": { loadAutoSubtitleState: async () => ({ cues }) },
   })("app/api/media/[id]/auto-subtitles/export/route.ts");
   const get = () => route.GET(new Request("http://local"), { params: Promise.resolve({ id: "video" }) });
   const result = await get();

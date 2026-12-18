@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import { resolveMediaPath } from "@/lib/media-files";
-import { isNetworkPath, probeFileSystem } from "@/lib/media-storage";
+import { isFolderReachable, isNetworkPath, probeFileSystem } from "@/lib/media-storage";
 
 type StoredFileState = { kind: "present"; bytes: number; modifiedAt?: string } | { kind: "missing" | "unavailable" };
 type FileState = StoredFileState | { kind: "link" };
@@ -20,19 +20,15 @@ export async function inspectFile(pathname: string, includeModifiedAt = false): 
   return result ?? { kind: "unavailable" };
 }
 
-/** 공유 루트는 한 검사에서 한 번만 확인한다. 하위 폴더가 사라져도 NAS는 연결되어 있을 수 있다. */
+/**
+ * 공유 루트(NAS)에 닿는지 먼저 본다. 하위 폴더가 사라져도 NAS는 연결되어 있을 수 있다.
+ * 결과는 요청끼리 20초 동안 나눠 쓴다(isFolderReachable) — 끊긴 NAS를 요청마다 다시 확인하면 확인마다 작업 칸을 약 21초씩 붙잡는다
+ */
 export function mediaFileInspector() {
-  const shares = new Map<string, Promise<boolean>>();
   const reachable = (pathname: string) => {
     const share = networkShareRoot(pathname);
     if (!share) return Promise.resolve(!isNetworkPath(pathname));
-    const key = share.toLowerCase();
-    let probe = shares.get(key);
-    if (!probe) {
-      probe = probeFileSystem(fs.stat(share).then(stat => stat.isDirectory(), () => false)).then(Boolean);
-      shares.set(key, probe);
-    }
-    return probe;
+    return isFolderReachable(share);
   };
   return {
     reachable,

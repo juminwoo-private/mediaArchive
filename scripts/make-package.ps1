@@ -283,6 +283,7 @@ set "DATABASE_URL=file:!DF!prisma/dev.db"
 set JWT_SECRET=%_JWT%
 if exist "%D%yt-dlp.exe" set "PATH=%D%;%PATH%"
 set NEXT_TELEMETRY_DISABLED=1
+if not defined UV_THREADPOOL_SIZE set UV_THREADPOOL_SIZE=16
 cd /d "%D%"
 echo.
 echo  ==========================================

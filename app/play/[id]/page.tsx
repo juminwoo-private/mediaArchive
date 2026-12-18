@@ -41,7 +41,8 @@ import { visibleMediaWhere } from "@/lib/media-visibility";
 import { getMarkers } from "@/lib/media-markers";
 import { getPreviewInfo } from "@/lib/media-preview";
 import { hasLowQualityAsync } from "@/lib/media-transcode";
-import { autoSubtitleInfo, autoSubtitlesAvailable } from "@/lib/auto-subtitles";
+import { autoSubtitleInfo, autoSubtitlesAvailable, loadAutoSubtitleState } from "@/lib/auto-subtitles";
+import { probeFileSystem } from "@/lib/filesystem-probe";
 import { libraryItemDbSelect, toLibraryItem } from "@/lib/library-query";
 import { playbackLibraryReturn, safePlaybackReturn } from "@/lib/library-navigation";
 import { pickSimilarMedia } from "@/lib/similar-media";
@@ -370,7 +371,8 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
 
   const relatedPromise = loadRelatedMedia(media, user, fileExists).catch(() => EMPTY_RELATED);
 
-  const [userState, context, markers, outfits, lowQualityReady, legacySubtitleFiles, importedSubtitles] = await Promise.all([
+  // 미리보기·자동 자막 상태·720p 사본은 영상 옆(NAS)에 있어 모두 비동기로 짧게 확인한다 (동기 확인은 NAS가 바쁠 때 서버 전체를 멈춘다)
+  const [userState, context, markers, outfits, lowQualityReady, legacySubtitleFiles, importedSubtitles, preview, autoSubtitleState] = await Promise.all([
     getUserMediaState(user?.id ?? null, { mediaIds: [media.id], includeWatchLater: true }),
     loadPlayQueueWindow({ currentId: id, query, user }),
     getMarkers(media.id),
@@ -378,9 +380,11 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
     fileExists ? hasLowQualityAsync(media.filePath) : Promise.resolve(false),
     fileExists ? findSubtitleFilesAsync(media.filePath) : Promise.resolve([]),
     (fileExists || externalInfo?.kind === "direct-video") ? listImportedSubtitleNumbers(media.id) : Promise.resolve([]),
+    fileExists ? getPreviewInfo(media) : Promise.resolve(null),
+    fileExists ? loadAutoSubtitleState(media) : Promise.resolve(null),
   ]);
   // 기기에 저장 상자에 720p 크기를 미리 보여 준다
-  const lowQualitySize = lowQualityReady ? await fs.promises.stat(lowQualityPath(media.filePath)).then(stat => stat.size, () => null) : null;
+  const lowQualitySize = lowQualityReady ? await probeFileSystem(fs.promises.stat(lowQualityPath(media.filePath)).then(stat => stat.size, () => null)) : null;
   const { prevMedia, nextMedia, listQuery } = context;
   // 검색 결과의 장면 링크(?t=초)로 들어오면 그 시각부터 재생
   const requestedTime = typeof query.t === "string" && query.t.trim() ? Number(query.t) : NaN;
@@ -573,12 +577,12 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
             trackProgress={Boolean(user)}
             next={nextMedia ? { href: `/play/${nextMedia.id}${listQuery}`, title: nextMedia.title } : null}
             queue={context.queue}
-            autoSubtitles={fileExists ? { available: autoSubtitlesAvailable(), canStart: Boolean(canEdit), status: autoSubtitleInfo(media, Infinity).status } : undefined}
+            autoSubtitles={fileExists ? { available: autoSubtitlesAvailable(), canStart: Boolean(canEdit), status: autoSubtitleInfo(media, Infinity, autoSubtitleState).status } : undefined}
             markers={markers.segments}
             chapters={markers.chapters}
             hasSourceUrl={Boolean(media.sourceUrl)}
             canEditMarkers={Boolean(canEdit)}
-            preview={fileExists ? getPreviewInfo(media) : null}
+            preview={preview}
             bookmarkUserId={user?.secretMode ? undefined : user?.id}
             lowQualityReady={lowQualityReady}
             originalQuality={resolution}

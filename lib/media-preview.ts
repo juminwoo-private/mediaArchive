@@ -7,6 +7,7 @@ import { spawn } from "child_process";
 import { findFfmpeg } from "@/lib/downloader";
 import { AUDIO_EXTENSIONS, previewImagePath, resolveMediaPath } from "@/lib/media-files";
 import { scheduleWork } from "@/lib/background-work";
+import { probeFileSystem } from "@/lib/filesystem-probe";
 
 export const PREVIEW_COLUMNS = 10;
 export const PREVIEW_ROWS = 10;
@@ -33,13 +34,16 @@ interface PreviewMedia {
   durationSec: number | null;
 }
 
-/** 만들어 둔 미리보기가 있으면 화면에 넘길 정보 (주소에 파일 수정 시각을 붙여 다시 만들면 새로 받게 한다) */
-export function getPreviewInfo(media: PreviewMedia): PreviewInfo | null {
+/**
+ * 만들어 둔 미리보기가 있으면 화면에 넘길 정보 (주소에 파일 수정 시각을 붙여 다시 만들면 새로 받게 한다).
+ * 미리보기는 영상 옆(NAS)에 있어 비동기로 3초까지만 확인한다 — 동기 확인은 NAS가 바쁠 때 서버 전체를 멈춘다
+ */
+export async function getPreviewInfo(media: PreviewMedia): Promise<PreviewInfo | null> {
   if (!media.durationSec || !media.filePath) return null;
-  const file = previewImagePath(media.filePath);
-  if (!fs.existsSync(file)) return null;
+  const stat = await probeFileSystem(fs.promises.stat(previewImagePath(media.filePath)).catch(() => null));
+  if (!stat) return null;
   return {
-    src: `/api/stream?id=${media.id}&type=preview&v=${Math.round(fs.statSync(file).mtimeMs)}`,
+    src: `/api/stream?id=${media.id}&type=preview&v=${Math.round(stat.mtimeMs)}`,
     interval: previewInterval(media.durationSec),
     columns: PREVIEW_COLUMNS,
     rows: PREVIEW_ROWS,
@@ -61,11 +65,12 @@ if (!(state.failed instanceof Map)) state.failed = new Map<string, number>();
 export type PreviewStatus = "ready" | "pending" | "unavailable";
 
 /** 미리보기가 없으면 만들기를 대기열에 넣는다 */
-export function requestPreview(media: PreviewMedia, retry = false): PreviewStatus {
-  if (getPreviewInfo(media)) return "ready";
+export async function requestPreview(media: PreviewMedia, retry = false): Promise<PreviewStatus> {
+  if (await getPreviewInfo(media)) return "ready";
   const videoPath = media.filePath ? resolveMediaPath(media.filePath) : "";
   const ffmpeg = findFfmpeg();
-  if (!media.durationSec || !videoPath || AUDIO_EXTENSIONS.has(path.extname(videoPath).toLowerCase()) || !fs.existsSync(videoPath) || !ffmpeg) {
+  if (!media.durationSec || !videoPath || AUDIO_EXTENSIONS.has(path.extname(videoPath).toLowerCase()) || !ffmpeg
+    || !await probeFileSystem(fs.promises.access(videoPath).then(() => true, () => false))) {
     return "unavailable";
   }
   const failedMap = state.failed as Map<string, number>;

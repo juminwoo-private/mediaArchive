@@ -64,8 +64,8 @@ async function SavedScenes({ user, query }: { user: SessionUser; query: SearchPa
     if (number > 1) params.set("page", String(number));
     return `/history?${params}`;
   };
-  const items = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(({ media, mediaId, timeSec }) => {
-    const preview = media.filePath ? getPreviewInfo(media) : null;
+  const items = await Promise.all(filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(async ({ media, mediaId, timeSec }) => {
+    const preview = media.filePath ? await getPreviewInfo(media) : null;
     const playback = getExternalPlaybackInfo(media.sourceUrl);
     const cover = getThumbnailSrc(mediaId, media.thumbnailPath);
     const youtube = playback?.kind === "youtube" ? `https://i.ytimg.com/vi/${playback.videoId}/hqdefault.jpg` : null;
@@ -75,7 +75,7 @@ async function SavedScenes({ user, query }: { user: SessionUser; query: SearchPa
       mediaId, timeSec, title: media.title, person: media.person?.name ?? null, preview,
       images: [frame, youtube, cover].filter((image): image is string => Boolean(image)),
     };
-  });
+  }));
   return <div className="library-page">
     <HistoryHeader tab="scenes" />
     {people.size > 0 && <Form action="/history" className={styles.historyFilters}>

@@ -5,7 +5,7 @@ import { getSessionUser } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { getMarkers } from "@/lib/media-markers";
 import { getThumbnailSrc } from "@/lib/media-url";
-import { hasLowQuality } from "@/lib/media-transcode";
+import { hasLowQualityAsync } from "@/lib/media-transcode";
 import StageSplitCompare from "@/components/StageSplitCompare";
 
 export const dynamic = "force-dynamic";
@@ -26,7 +26,7 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
   if (!left || !right) notFound();
   const stages = await Promise.all([left, right].map(async item => ({
     id: item.id, title: item.title, poster: getThumbnailSrc(item.id, item.thumbnailPath) ?? undefined,
-    lowQualityReady: hasLowQuality(item.filePath),
+    lowQualityReady: await hasLowQualityAsync(item.filePath),
     portrait: Boolean(item.width && item.height && item.height > item.width),
     timing: { lyrics: item.lyrics, lyricsOffsetMs: item.lyricsOffsetMs, markers: (await getMarkers(item.id)).segments },
   })));

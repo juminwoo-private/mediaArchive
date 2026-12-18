@@ -17,5 +17,5 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   if (!media.filePath) return NextResponse.json({ status: "unavailable" });
   const check = await inspectAllowedMediaPath();
   if ((await check(media.filePath)).kind !== "available") return NextResponse.json({ status: "unavailable" });
-  return NextResponse.json({ status: requestPreview(media) });
+  return NextResponse.json({ status: await requestPreview(media) });
 }

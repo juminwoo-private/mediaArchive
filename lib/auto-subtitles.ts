@@ -12,6 +12,7 @@ import { probeMediaInfo } from "@/lib/media-probe";
 import { autoSubtitlePath, autoSubtitleStatePath, resolveMediaPath } from "@/lib/media-files";
 import { DiscoveryQuotaError, blockDiscoveryQuota, reserveDiscoveryQuota } from "@/lib/discovery-quota";
 import { scheduleWork } from "@/lib/background-work";
+import { probeFileSystem } from "@/lib/filesystem-probe";
 import { isSubtitleSourceLanguage, type SubtitleSourceLanguage } from "@/lib/subtitle-languages";
 
 export const WINDOW_SEC = 120;
@@ -98,11 +99,28 @@ const isUntranslated = (cue: AutoCue, lang: string | null) =>
 
 const emptyState = (): AutoSubtitleState => ({ version: 1, lang: null, windows: 0, windowsDone: [], cues: [], seq: 0, complete: false, notice: "" });
 
-function readState(filePath: string): AutoSubtitleState | null {
+function parseState(text: string | null): AutoSubtitleState | null {
+  if (text === null) return null;
   try {
-    const value = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ autoSubtitleStatePath(filePath), "utf8"));
+    const value = JSON.parse(text);
     return value?.version === 1 && Array.isArray(value.cues) ? value : null;
   } catch { return null; }
+}
+
+function readState(filePath: string): AutoSubtitleState | null {
+  try { return parseState(fs.readFileSync(/* turbopackIgnore: true */ autoSubtitleStatePath(filePath), "utf8")); } catch { return null; }
+}
+
+/**
+ * 요청 처리용 상태 읽기. 상태 파일은 영상 옆(NAS)에 있어 동기로 읽으면 NAS가 바쁘거나 끊겼을 때 서버 전체가 멈춘다.
+ * 비동기로 3초까지만 기다리고, 못 읽으면 저장된 상태가 없는 것으로 본다. 진행 중인 작업은 메모리 상태를 쓴다
+ */
+export async function loadAutoSubtitleState(media: { id: string; filePath: string }): Promise<AutoSubtitleState | null> {
+  const running = shared.jobs.get(media.id)?.state;
+  if (running) return running;
+  if (!media.filePath) return null;
+  const text = await probeFileSystem(fs.promises.readFile(/* turbopackIgnore: true */ autoSubtitleStatePath(media.filePath), "utf8").catch(() => null));
+  return parseState(text);
 }
 
 function writeState(filePath: string, state: AutoSubtitleState) {
@@ -121,10 +139,10 @@ function writeVttFiles(filePath: string, state: AutoSubtitleState) {
   fs.writeFileSync(/* turbopackIgnore: true */ autoSubtitlePath(filePath, state.lang), toVtt(state.cues));
 }
 
-/** 지금 상태와 플레이어가 받아 가지 않은 번역 줄 (seq > after) */
-export function autoSubtitleInfo(media: { id: string; filePath: string; durationSec?: number | null }, after = 0) {
+/** 지금 상태와 플레이어가 받아 가지 않은 번역 줄 (seq > after). 요청 처리에서는 loadAutoSubtitleState로 미리 읽은 saved를 넘긴다 */
+export function autoSubtitleInfo(media: { id: string; filePath: string; durationSec?: number | null }, after = 0, saved?: AutoSubtitleState | null) {
   const job = shared.jobs.get(media.id);
-  const state: AutoSubtitleState | null = job?.state ?? readState(media.filePath);
+  const state: AutoSubtitleState | null = job?.state ?? (saved !== undefined ? saved : readState(media.filePath));
   const cues: AutoCue[] = state?.cues ?? [];
   const status: AutoSubtitleStatus = job?.status ?? (!state ? "none" : state.complete ? "done" : "paused");
   return {

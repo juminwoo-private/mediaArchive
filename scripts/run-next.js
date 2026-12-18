@@ -48,7 +48,9 @@ async function start() {
     // Keep fast development builds by default, with an explicit Webpack fallback.
     const bundler = args.includes('--webpack') ? '--webpack' : '--turbopack';
     const result = spawnSync(process.execPath, [require.resolve('next/dist/bin/next'), command, ...(command === 'dev' ? [bundler] : []), '-p', String(port), '-H', '0.0.0.0'], {
-      stdio: 'inherit', windowsHide: true, cwd: root, env: { ...process.env, PORT: String(port) },
+      // 파일 읽기·확인은 libuv 작업 칸(기본 4개)을 함께 쓴다. 응답 없는 NAS 확인 하나가 칸 하나를 약 21초 붙잡아,
+      // 4개가 겹치면 화면 파일까지 기다려 접속이 끊긴 것처럼 보인다. 칸을 넉넉히 둔다 (값을 직접 정했으면 그대로)
+      stdio: 'inherit', windowsHide: true, cwd: root, env: { UV_THREADPOOL_SIZE: '16', ...process.env, PORT: String(port) },
     });
     if (result.error) console.error(result.error.message);
     process.exit(result.status ?? 1);
