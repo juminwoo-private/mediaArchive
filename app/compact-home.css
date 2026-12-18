@@ -341,6 +341,10 @@ body:has(.home-shortcuts dialog[open]) { overflow: hidden; }
     padding-block: .15rem .4rem;
   }
   .discovery-home[data-home-feed] .continue-list { --continue-columns: 2; --shelf-gap: 10px; }
+  .discovery-home[data-home-feed] [data-rail-size="small"] .continue-list { --continue-columns: 3; --shelf-gap: 6px; }
+  .discovery-home[data-home-feed] [data-rail-size="large"] .continue-list { --continue-columns: 1; }
+  .discovery-home[data-home-feed] [data-rail-size="small"] .media-card[data-compact-card] .media-card-title { font-size: .8rem; line-height: 1.25; }
+  .discovery-home[data-home-feed] [data-rail-size="small"] .media-card[data-compact-card] :is(.media-card-person, .media-card-duration) { font-size: .72rem; }
   .discovery-home[data-home-feed] .continue-resume {
     padding: 2px 5px;
     font-size: .8rem;

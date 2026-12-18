@@ -205,7 +205,7 @@
 }
 
 .section[data-rail-size="small"] :global(.media-row-list) {
-  grid-auto-columns: clamp(10rem, 24vw, 14rem);
+  grid-auto-columns: clamp(7rem, 29vw, 12rem);
 }
 
 .section[data-rail-size="large"] :global(.media-row-list) {

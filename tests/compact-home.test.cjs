@@ -106,3 +106,22 @@ test("나의 시청은 첫 탭의 카드만 렌더링하고 세 탭을 제공한
   assert.match(later, /aria-pressed="true"[^>]*>나중에 볼/);
   assert.match(later, /aria-label="나중에 볼 목록에서 빼기"/);
 });
+
+test("모바일 크기 작게 보기는 보관함 3열 격자와 홈 작은 카드 폭을 적용한다", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const root = path.resolve(__dirname, "..");
+
+  const globals = fs.readFileSync(path.join(root, "app", "globals.css"), "utf8");
+  const homeModule = fs.readFileSync(path.join(root, "components", "HomeArchive.module.css"), "utf8");
+  const compactHome = fs.readFileSync(path.join(root, "app", "compact-home.css"), "utf8");
+
+  assert.match(globals, /@media \(max-width: 640px\)\s*\{\s*\.media-grid\.is-small\s*\{\s*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(globals, /@media \(max-width: 380px\)\s*\{\s*\.media-grid\.is-small\s*\{\s*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+
+  const railSmallMatch = homeModule.match(/\.section\[data-rail-size="small"\]\s*:global\(\.media-row-list\)\s*\{[^}]*clamp\(([^,]+)rem,/);
+  assert.ok(railSmallMatch, "small rail-size rule should use clamp(...)");
+  assert.ok(Number(railSmallMatch[1]) < 10, `expected small rail min width < 10rem, got ${railSmallMatch[1]}`);
+
+  assert.match(compactHome, /\[data-rail-size="small"\]\s*\.continue-list\s*\{[^}]*--continue-columns:\s*3/);
+});

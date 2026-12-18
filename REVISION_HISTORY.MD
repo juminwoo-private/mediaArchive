@@ -4,6 +4,23 @@
 
 ---
 
+## [2026-12-18] 모바일 '크기 작게' 보기(3열 격자·홈 작은 카드) 미축소 수정
+
+- **대상 파일**: `app/globals.css`, `components/HomeArchive.module.css`, `app/compact-home.css`, `tests/compact-home.test.cjs`
+- **원인 및 수정 내용**:
+  - `app/globals.css`의 `@media (max-width: 640px)`에서 기본(`.media-grid`, 보통)과 `.media-grid.is-small`(작게)이 둘 다 2열(`repeat(2, minmax(0, 1fr))`)로 지정돼 있고, `@media (max-width: 380px)`에서는 오히려 `.media-grid.is-small`이 1열(`minmax(0, 1fr)`)로 덮어쓰여 모바일에서 '작게'로 바꿔도 카드가 작아지지 않았습니다.
+  - 홈 화면의 `[data-rail-size="small"]` 가로 줄도 최소 폭이 `10rem`(160px)으로 잡혀 모바일 보통 크기(2열)와 차이가 거의 없었고, `나의 시청(.continue-list)`은 모바일에서 `--continue-columns: 2`로 고정돼 있었습니다.
+  - `app/globals.css`: `640px` 및 `380px` 이하에서 `.media-grid.is-small`이 `repeat(3, minmax(0, 1fr))` 3열로 줄어들고(340px 이하 초소형 화면에서만 2열), 3열 카드 본문 여백·제목·인물·메타 폰트를 컴팩트하게 조정했습니다.
+  - `components/HomeArchive.module.css` & `app/compact-home.css`: 홈 `[data-rail-size="small"]` 가로 줄 폭을 `clamp(7rem, 29vw, 12rem)`으로 낮추고, 모바일 `[data-rail-size="small"] .continue-list`는 3열(`--continue-columns: 3`), `large`는 1열로 연동했습니다.
+  - `tests/compact-home.test.cjs`에 모바일 '크기 작게' CSS 회귀 테스트를 추가했습니다.
+- **검증 결과**:
+  - `node --test tests/compact-home.test.cjs`: **8개 전부 통과**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 경고 10건만 유지)
+  - `git diff --check`: **통과 (exit 0)**
+  - `npm run build`: **성공 (exit 0)**
+
+---
+
 ## [2026-12-18] 인수인계서 5·6·7단계 구현 (관리형 공유 링크·모바일 PWA 설치·선택형 웹 푸시)
 
 - **대상 파일**:
