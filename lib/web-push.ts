@@ -3,6 +3,7 @@ import type { SessionUser } from "@/lib/api-auth";
 import { followedArtistIds } from "@/lib/artist-follow";
 import { koreanDay } from "@/lib/person-collection-shared";
 import { prisma } from "@/lib/prisma";
+import { validateExternalMediaUrl } from "@/lib/url-safety";
 import { createVapidAuthHeader, encryptWebPushPayload } from "@/lib/web-push-crypto";
 import { getWorkCenterFeed, type WorkCenterNewsItem } from "@/lib/work-center-feed";
 
@@ -134,10 +135,14 @@ function parseSubscriptions(raw: string | undefined): StoredPushSubscription[] {
 }
 
 export function isValidPushEndpoint(endpoint: unknown): endpoint is string {
-  if (typeof endpoint !== "string" || endpoint.length > 1000) return false;
+  if (typeof endpoint !== "string") return false;
+  const trimmed = endpoint.trim();
+  if (!trimmed || trimmed.length > 1000) return false;
+  const checked = validateExternalMediaUrl(trimmed, { httpsOnly: true });
+  if (!checked.ok) return false;
   try {
-    const parsed = new URL(endpoint);
-    return parsed.protocol === "https:";
+    const parsed = new URL(checked.url);
+    return !parsed.port || parsed.port === "443";
   } catch {
     return false;
   }
@@ -221,6 +226,8 @@ function defaultTransport(): PushTransport {
       method: "POST",
       headers,
       body: new Uint8Array(body),
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
     });
     return { status: res.status };
   };
@@ -253,7 +260,7 @@ export async function sendWebPushDigestForUser(
   user: SessionUser,
   options?: { now?: Date; transport?: PushTransport; config?: WebPushServerConfig },
 ): Promise<{
-  status: "sent" | "disabled" | "rate_limited" | "no_subscriptions" | "no_events" | "unconfigured";
+  status: "sent" | "failed" | "disabled" | "rate_limited" | "no_subscriptions" | "no_events" | "unconfigured";
   delivered: number;
   expiredRemoved: number;
 }> {
@@ -285,7 +292,7 @@ export async function sendWebPushDigestForUser(
     return { status: "no_events", delivered: 0, expiredRemoved: 0 };
   }
 
-  const feed = await getWorkCenterFeed(user, now);
+  const feed = await getWorkCenterFeed({ ...user, secretMode: false }, now);
   const sentSet = new Set(prefs.sentEventIds);
   const pendingEvents = feed.items.filter(item =>
     item.unread &&
@@ -360,8 +367,69 @@ export async function sendWebPushDigestForUser(
   }
 
   return {
-    status: delivered > 0 ? "sent" : "no_events",
+    status: delivered > 0 ? "sent" : "failed",
     delivered,
     expiredRemoved: expiredEndpoints.size,
   };
+}
+
+/**
+ * 특정 가수의 새 소식/미보유 무대가 발생했을 때 해당 가수와 알림 종류를 구독 중인
+ * 사용자들에게 웹 푸시 다이제스트를 발송한다(하루 최대 1회, 비시크릿 모드 기준).
+ */
+export async function triggerWebPushDigestsForArtist(
+  artistId: string,
+  kind: WebPushNewsKind,
+  options?: { now?: Date; transport?: PushTransport; config?: WebPushServerConfig },
+): Promise<{ attempted: number; sent: number }> {
+  const cleanArtistId = artistId.trim();
+  if (!cleanArtistId) return { attempted: 0, sent: 0 };
+
+  const config = options?.config ?? getWebPushServerConfig();
+  if (!config.configured || !config.publicKey || !config.privateKey) {
+    return { attempted: 0, sent: 0 };
+  }
+
+  const now = options?.now ?? new Date();
+  const today = koreanDay(now.getTime());
+  const rows = await prisma.settings.findMany({
+    where: { key: { startsWith: PREFS_PREFIX } },
+    select: { key: true, value: true },
+  });
+
+  const targetUserIds: string[] = [];
+  for (const row of rows) {
+    const userId = row.key.slice(PREFS_PREFIX.length);
+    if (!userId) continue;
+    try {
+      const prefs = normalizePrefs(JSON.parse(row.value));
+      if (!prefs.enabled) continue;
+      if (prefs.lastSentDay === today) continue;
+      if (!prefs.kinds.includes(kind)) continue;
+      if (!prefs.artistIds.includes(cleanArtistId)) continue;
+      targetUserIds.push(userId);
+    } catch { /* ignore malformed row */ }
+  }
+
+  if (!targetUserIds.length) return { attempted: 0, sent: 0 };
+
+  const users = await prisma.user.findMany({
+    where: { id: { in: targetUserIds } },
+    select: { id: true, username: true, role: true },
+  });
+
+  let attempted = 0;
+  let sent = 0;
+  for (const u of users) {
+    attempted += 1;
+    try {
+      const res = await sendWebPushDigestForUser(
+        { id: u.id, username: u.username, role: u.role, secretMode: false },
+        { now, transport: options?.transport, config },
+      );
+      if (res.status === "sent" && res.delivered > 0) sent += 1;
+    } catch { /* 개별 사용자 발송 실패가 다른 사용자를 막지 않게 함 */ }
+  }
+
+  return { attempted, sent };
 }

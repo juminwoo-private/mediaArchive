@@ -35,7 +35,7 @@ const KIND_LABELS: { value: WebPushNewsKind; label: string }[] = [
   { value: "stage-missing", label: "새로 확인된 미보유 무대" },
 ];
 
-export default function WebPushSettings() {
+export default function WebPushSettings({ refreshKey = 0 }: { refreshKey?: number }) {
   const session = useSession();
   const [data, setData] = useState<PushStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -55,19 +55,22 @@ export default function WebPushSettings() {
       ? Notification.permission
       : "default";
 
-  const refresh = useCallback(async (signal?: AbortSignal) => {
+  const refresh = useCallback(async (signal?: AbortSignal): Promise<PushStatusResponse | null> => {
     try {
       const res = await fetch("/api/push", { cache: "no-store", signal });
-      if (!res.ok) return;
+      if (!res.ok) return null;
       const body = await res.json() as PushStatusResponse;
-      if (signal?.aborted) return;
+      if (signal?.aborted) return null;
       setData(body);
       if ("serviceWorker" in navigator) {
         const reg = await navigator.serviceWorker.getRegistration();
         const sub = await reg?.pushManager?.getSubscription();
         if (!signal?.aborted) setHasBrowserSub(Boolean(sub));
       }
-    } catch { /* ignore */ }
+      return body;
+    } catch {
+      return null;
+    }
     finally {
       if (!signal?.aborted) setLoading(false);
     }
@@ -92,7 +95,7 @@ export default function WebPushSettings() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [session]);
+  }, [session, refreshKey]);
 
   if (!session) return null;
 
@@ -172,11 +175,12 @@ export default function WebPushSettings() {
         }),
       });
       if (!res.ok) throw new Error();
-      await fetch("/api/push", {
+      const prefRes = await fetch("/api/push", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: true, artistIds: prefs.artistIds, kinds: prefs.kinds }),
       });
+      if (!prefRes.ok) throw new Error();
       setHasBrowserSub(true);
       await refresh();
       setMessage({ type: "success", text: "이 기기에 선택형 웹 푸시 알림을 켰습니다. 하루 최대 1회 요약으로 전달됩니다." });
@@ -193,7 +197,7 @@ export default function WebPushSettings() {
     setMessage(null);
     try {
       let endpoint: string | undefined;
-      if (!all && "serviceWorker" in navigator) {
+      if ("serviceWorker" in navigator) {
         const reg = await navigator.serviceWorker.getRegistration();
         const sub = await reg?.pushManager?.getSubscription();
         if (sub) {
@@ -201,20 +205,26 @@ export default function WebPushSettings() {
           await sub.unsubscribe().catch(() => {});
         }
       }
-      await fetch("/api/push/subscription", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(all ? { all: true } : { endpoint }),
-      });
-      if (all) {
-        await fetch("/api/push", {
+      if (all || endpoint) {
+        const delRes = await fetch("/api/push/subscription", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(all ? { all: true } : { endpoint }),
+        });
+        if (!delRes.ok) throw new Error();
+      }
+      const nextStatus = await refresh();
+      const remainingCount = nextStatus ? nextStatus.devices.length : (data?.devices.length ?? 0);
+      if (all || (remainingCount === 0 && prefs.enabled)) {
+        const prefRes = await fetch("/api/push", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ enabled: false }),
         });
+        if (!prefRes.ok) throw new Error();
+        await refresh();
       }
       setHasBrowserSub(false);
-      await refresh();
       setMessage({ type: "success", text: all ? "모든 기기의 웹 푸시 구독을 해제했습니다." : "이 기기의 웹 푸시 구독을 해제했습니다." });
     } catch {
       setMessage({ type: "error", text: "푸시 구독을 해제하지 못했습니다." });

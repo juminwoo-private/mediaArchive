@@ -195,4 +195,108 @@ test("웹 푸시 모의 발송: 초기 꺼짐·하루 1회 제한·만료 구독
   // 8. 구독 취소 시 기기 삭제
   assert.equal(await webPush.removePushSubscription(userB.id, "https://push.example/device-1"), 1);
   assert.equal((await webPush.listPushSubscriptions(userB.id)).length, 0);
+
+  // 9. SSRF 및 비표준 포트 차단
+  assert.equal(webPush.isValidPushEndpoint("https://127.0.0.1/push"), false);
+  assert.equal(webPush.isValidPushEndpoint("https://192.168.0.10/push"), false);
+  assert.equal(webPush.isValidPushEndpoint("https://100.64.0.1/push"), false);
+  assert.equal(webPush.isValidPushEndpoint("https://push.example:8443/sub"), false);
+  assert.equal(webPush.isValidPushEndpoint("https://fcm.googleapis.com/fcm/send/ok-token"), true);
+  assert.equal(webPush.isValidPushEndpoint("https://fcm.googleapis.com:443/fcm/send/ok-token"), true);
+});
+
+test("웹 푸시 트리거: 발송 실패 시 failed 반환·secretMode=false 강제·DELETE 빈 endpoint 400 차단을 검증한다", async () => {
+  const settingsMap = new Map();
+  const seenSecretModes = [];
+  const day3 = new Date("2026-12-20T01:00:00Z");
+
+  const { generateVapidKeys } = modules()("lib/web-push-crypto.ts");
+  const vapid = generateVapidKeys();
+  const config = {
+    configured: true,
+    publicKey: vapid.publicKey,
+    privateKey: vapid.privateKey,
+    subject: "mailto:admin@example.com",
+  };
+
+  const prisma = {
+    settings: {
+      findUnique: async ({ where }) => settingsMap.has(where.key) ? { key: where.key, value: settingsMap.get(where.key) } : null,
+      findMany: async ({ where }) => {
+        const prefix = where?.key?.startsWith ?? "";
+        return [...settingsMap.entries()]
+          .filter(([key]) => key.startsWith(prefix))
+          .map(([key, value]) => ({ key, value }));
+      },
+      upsert: async ({ where, create, update }) => {
+        settingsMap.set(where.key, settingsMap.has(where.key) ? update.value : create.value);
+        return { key: where.key, value: settingsMap.get(where.key) };
+      },
+    },
+    user: {
+      findMany: async ({ where }) => (where?.id?.in ?? []).map(id => ({ id, username: id, role: "ADMIN" })),
+    },
+  };
+
+  const webPush = modules({
+    "@/lib/prisma": { prisma },
+    "@/lib/artist-follow": { followedArtistIds: async () => ["p1"] },
+    "@/lib/work-center-feed": {
+      getWorkCenterFeed: async user => {
+        seenSecretModes.push(user.secretMode);
+        return {
+          items: [{
+            id: "artist-new:p1:v1",
+            kind: "artist-new",
+            title: "새 영상 1건",
+            detail: "미리보기",
+            href: "/play/v1",
+            artistId: "p1",
+            time: day3.getTime(),
+            unread: true,
+            count: 1,
+          }],
+          unreadCount: 1,
+        };
+      },
+    },
+  })("lib/web-push.ts");
+
+  const client = clientSubscriptionKeys();
+  await webPush.saveWebPushPrefs("u1", { enabled: true, artistIds: ["p1"], kinds: ["artist-new"] });
+  await webPush.upsertPushSubscription("u1", { endpoint: "https://push.example/d1", ...client, now: day3 });
+
+  // 발송이 모두 실패하면 failed 반환
+  const failRes = await webPush.sendWebPushDigestForUser(
+    { id: "u1", username: "u1", role: "ADMIN", secretMode: true },
+    { now: day3, config, transport: async () => ({ status: 502 }) },
+  );
+  assert.equal(failRes.status, "failed");
+  assert.deepEqual(seenSecretModes, [false]);
+
+  // triggerWebPushDigestsForArtist가 대상 사용자에게 발송 수행
+  const trigRes = await webPush.triggerWebPushDigestsForArtist("p1", "artist-new", {
+    now: day3,
+    config,
+    transport: async () => ({ status: 201 }),
+  });
+  assert.deepEqual(trigRes, { attempted: 1, sent: 1 });
+
+  // DELETE /api/push/subscription에서 all !== true일 때 빈 endpoint는 400 거부
+  const subRoute = modules({
+    "@/lib/api-auth": {
+      getSessionUser: async () => ({ id: "u1", username: "u1", role: "USER", secretMode: false }),
+      unauthorized: () => new Response("Unauthorized", { status: 401 }),
+    },
+    "@/lib/web-push": webPush,
+  })("app/api/push/subscription/route.ts");
+
+  const emptyDelete = await subRoute.DELETE(new Request("http://local/api/push/subscription", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  }));
+  assert.equal(emptyDelete.status, 400);
+  // 기존 기기 구독이 지워지지 않았어야 함
+  assert.equal((await webPush.listPushSubscriptions("u1")).length, 1);
 });

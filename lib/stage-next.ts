@@ -2,7 +2,7 @@ import { featuredMusic } from "@/lib/featured-caption";
 import { formatMediaDate } from "@/lib/format-media";
 import type { WatchState } from "@/lib/media-filter";
 import { getYouTubeVideoId } from "@/lib/media-url";
-import { musicShows } from "@/lib/person-collection-shared";
+import { koreanDay, musicShows } from "@/lib/person-collection-shared";
 import { pickSimilarMedia } from "@/lib/similar-media";
 import { archivedStageMetadata, stageDate, stageSongsMatch } from "@/lib/stage-guide";
 
@@ -43,9 +43,17 @@ function extractStageDescriptor(item: Pick<StageNextSource, "title" | "memo" | "
   const caption = featuredMusic(item.title, item.memo);
   const showLabel = (meta.show ? musicShows[meta.show] : caption.stage) || null;
   const broadcastDate = stageDate(item.memo ?? "") ?? stageDate(item.title, true);
+  let recordedDate: string | null = null;
+  if (!broadcastDate && item.recordedAt) {
+    const parsed = item.recordedAt instanceof Date ? item.recordedAt : new Date(item.recordedAt);
+    if (Number.isFinite(parsed.getTime())) {
+      recordedDate = koreanDay(parsed.getTime());
+    }
+  }
+  const compareDate = broadcastDate ?? recordedDate;
   const dateLabel = broadcastDate ? broadcastDate.replaceAll("-", ".") : formatMediaDate(item.recordedAt);
   const song = meta.song || caption.song || "";
-  return { show: meta.show, song, showLabel, broadcastDate, dateLabel };
+  return { show: meta.show, song, showLabel, broadcastDate, compareDate, dateLabel };
 }
 
 /**
@@ -102,9 +110,9 @@ export function pickStageNextRecommendations<T extends StageNextSource>(
         if (candidate.person?.id !== artistId) return false;
         if (!info.song || !stageSongsMatch(info.song, currentInfo.song)) return false;
         if (info.show && currentInfo.show && info.show !== currentInfo.show) return true;
-        if (info.show && info.broadcastDate && currentInfo.broadcastDate && info.broadcastDate !== currentInfo.broadcastDate) return true;
+        if (info.show && info.compareDate && currentInfo.compareDate && info.compareDate !== currentInfo.compareDate) return true;
         if (info.showLabel && currentInfo.showLabel && info.showLabel !== currentInfo.showLabel) return true;
-        return Boolean(info.broadcastDate && currentInfo.broadcastDate && info.broadcastDate !== currentInfo.broadcastDate);
+        return Boolean(info.compareDate && currentInfo.compareDate && info.compareDate !== currentInfo.compareDate);
       })
       .sort((a, b) => {
         const aDiffShow = a.info.show && currentInfo.show && a.info.show !== currentInfo.show ? 1 : 0;
@@ -113,8 +121,8 @@ export function pickStageNextRecommendations<T extends StageNextSource>(
         const aUnwatched = a.candidate.watchState !== "watched" ? 1 : 0;
         const bUnwatched = b.candidate.watchState !== "watched" ? 1 : 0;
         if (aUnwatched !== bUnwatched) return bUnwatched - aUnwatched;
-        const aDate = a.info.broadcastDate ?? "";
-        const bDate = b.info.broadcastDate ?? "";
+        const aDate = a.info.compareDate ?? "";
+        const bDate = b.info.compareDate ?? "";
         if (aDate !== bDate) return bDate.localeCompare(aDate);
         return new Date(b.candidate.createdAt).getTime() - new Date(a.candidate.createdAt).getTime();
       });
@@ -125,7 +133,7 @@ export function pickStageNextRecommendations<T extends StageNextSource>(
     }
   }
 
-  // 2순위: 같은 가수의 미시청 영상
+  // 2순위: 같은 가수의 미시청 영상 (비로그인/공유 화면에서는 중립 라벨 사용)
   if (picked.length < limit && artistId) {
     const sameArtistUnwatched = eligible
       .filter(candidate => !seenIds.has(candidate.id) && candidate.person?.id === artistId && candidate.watchState !== "watched")
@@ -133,7 +141,8 @@ export function pickStageNextRecommendations<T extends StageNextSource>(
 
     for (const candidate of sameArtistUnwatched) {
       if (picked.length >= limit) break;
-      accept(candidate, "same-artist-unwatched", "같은 가수 · 안 본 영상");
+      const label = candidate.watchState === undefined ? "같은 가수의 다른 영상" : "같은 가수 · 안 본 영상";
+      accept(candidate, "same-artist-unwatched", label);
     }
   }
 

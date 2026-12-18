@@ -73,13 +73,19 @@ export default function StageCollectionReportExporter({
         } | null;
         if (controller.signal.aborted) return;
         if (!res.ok || !data?.report) {
+          setReport(null);
+          setSongs([]);
           setError(data?.error || "수집 현황을 불러오지 못했습니다.");
           return;
         }
         setSongs(Array.isArray(data.songs) ? data.songs : []);
         setReport(data.report);
       } catch {
-        if (!controller.signal.aborted) setError("수집 현황을 불러오지 못했습니다.");
+        if (!controller.signal.aborted) {
+          setReport(null);
+          setSongs([]);
+          setError("수집 현황을 불러오지 못했습니다.");
+        }
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
@@ -144,6 +150,8 @@ export default function StageCollectionReportExporter({
             onChange={e => {
               setPersonId(e.target.value);
               setSong("");
+              setSongs([]);
+              setReport(null);
             }}
           >
             {people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -185,7 +193,7 @@ export default function StageCollectionReportExporter({
 
       {error && <p className={styles.error} role="alert">{error}</p>}
 
-      {loading && !report ? (
+      {loading ? (
         <p role="status" className={styles.empty}>수집 현황을 불러오는 중…</p>
       ) : report && report.summary.confirmed === 0 ? (
         <div className={styles.emptyBox}>

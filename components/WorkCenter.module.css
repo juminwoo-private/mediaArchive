@@ -1,5 +1,5 @@
 .trigger { position:relative; }
-.trigger b { position:absolute; top:-3px; right:-3px; border-radius:999px; background:var(--primary); color:var(--primary-contrast,white); padding:.05rem .25rem; font-size:.65rem; }
+.trigger b { position:absolute; top:-3px; right:-3px; border-radius:999px; background:var(--primary); color:var(--primary-ink,white); padding:.05rem .25rem; font-size:.65rem; }
 .trigger b.warning { background:var(--danger); color:white; }
 .list .storage { background:var(--surface-2); padding:.7rem; border-radius:var(--radius); margin-bottom:.65rem; }
 .list .storage[data-warning=true] { color:var(--danger); }

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import Icon from "@/components/Icon";
+import { loginDestination } from "@/lib/login-return";
 
 export default function Register() {
   const [username, setUsername] = useState("");
@@ -39,7 +40,7 @@ export default function Register() {
         return;
       }
 
-      window.location.href = "/";
+      window.location.href = loginDestination(new URLSearchParams(window.location.search));
     } catch (err: unknown) {
       console.error("Caught error during register/login:", err);
       setError((err as Error).message || String(err));

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Icon from "@/components/Icon";
 import PersonThumbnail from "@/components/PersonThumbnail";
 import styles from "./ArtistOnboardingCard.module.css";
@@ -31,6 +31,9 @@ export default function ArtistOnboardingCard({
   onClose?: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
+  const bodyId = `${baseId}-body`;
   const [fetchedArtists, setFetchedArtists] = useState<OnboardingArtist[]>([]);
   const [loadingList, setLoadingList] = useState(initialArtists === undefined);
   const [savedFollowed, setSavedFollowed] = useState<Set<string>>(() => new Set(initialFollowedIds ?? []));
@@ -187,7 +190,7 @@ export default function ArtistOnboardingCard({
       <div className={styles.header}>
         <div className={styles.titleBlock}>
           <span className={styles.kicker}>FIRST PICK</span>
-          <h2 id="artist-onboarding-title" className={styles.title}>
+          <h2 id={titleId} className={styles.title}>
             <Icon name="heart" size={18} />
             좋아하는 가수를 골라보세요
           </h2>
@@ -201,7 +204,7 @@ export default function ArtistOnboardingCard({
               type="button"
               className="btn btn-ghost btn-sm"
               aria-expanded={!collapsed}
-              aria-controls="artist-onboarding-body"
+              aria-controls={bodyId}
               onClick={() => setCollapsed(prev => !prev)}
             >
               {collapsed ? "펼치기" : "접기"}
@@ -221,7 +224,7 @@ export default function ArtistOnboardingCard({
       </div>
 
       {!collapsed && (
-        <div id="artist-onboarding-body" className={styles.body}>
+        <div id={bodyId} className={styles.body}>
           <div className={styles.toolbar}>
             <div className={`input-group ${styles.searchWrap}`}>
               <Icon name="search" size={16} className="input-icon" />
@@ -345,7 +348,7 @@ export default function ArtistOnboardingCard({
       <dialog
         ref={dialogRef}
         className={styles.dialog}
-        aria-labelledby="artist-onboarding-title"
+        aria-labelledby={titleId}
         onClose={() => onClose?.()}
         onClick={event => {
           if (event.target === dialogRef.current) dialogRef.current?.close();
@@ -357,7 +360,7 @@ export default function ArtistOnboardingCard({
   }
 
   return (
-    <section className={`card ${styles.card}`} aria-labelledby="artist-onboarding-title">
+    <section className={`card ${styles.card}`} aria-labelledby={titleId}>
       {content}
     </section>
   );

@@ -33,7 +33,14 @@ export async function DELETE(request: Request) {
   if (!user) return unauthorized();
 
   const body = await request.json().catch(() => null) as { endpoint?: unknown; all?: unknown } | null;
-  const endpoint = body?.all === true ? null : typeof body?.endpoint === "string" ? body.endpoint.trim() : null;
+  if (body?.all === true) {
+    const removed = await removePushSubscription(user.id, null);
+    return NextResponse.json({ ok: true, removed }, { headers: { "Cache-Control": "private, no-store" } });
+  }
+  const endpoint = typeof body?.endpoint === "string" ? body.endpoint.trim() : "";
+  if (!endpoint) {
+    return NextResponse.json({ error: "해제할 기기 구독 정보가 필요합니다." }, { status: 400 });
+  }
   const removed = await removePushSubscription(user.id, endpoint);
   return NextResponse.json({ ok: true, removed }, { headers: { "Cache-Control": "private, no-store" } });
 }

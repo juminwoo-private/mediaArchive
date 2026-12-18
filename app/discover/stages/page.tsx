@@ -51,7 +51,10 @@ export default async function StageGuide({ searchParams }: { searchParams: Promi
   const weeks = stageWeeks(appearances, song, range);
   const shows = showIds.filter(show => showGroups[0].ids.includes(show) || criteria?.shows.includes(show) || weeks.some(week => week.cells[show]?.length));
   const activeJobs = weeks.length > 0 && person
-    ? await prisma.downloadJob.findMany({ where: { status: { in: ["QUEUED", "RUNNING"] } }, select: { url: true } })
+    ? await prisma.downloadJob.findMany({
+        where: { status: { in: ["QUEUED", "RUNNING"] }, ...(admin ? {} : { userId: user.id }) },
+        select: { url: true },
+      })
     : [];
   const activeQueue = buildActiveQueueLookup(activeJobs.map(job => job.url));
   const summary = summarizeStageCollection(weeks, shows, url => isUrlInActiveQueue(url, activeQueue));

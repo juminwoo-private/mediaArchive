@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { SessionUser } from "@/lib/api-auth";
 import { libraryItemDbSelect, toLibraryItem } from "@/lib/library-query";
-import { visibleMediaWhere } from "@/lib/media-visibility";
+import { canViewMedia, visibleMediaWhere } from "@/lib/media-visibility";
 import { prisma } from "@/lib/prisma";
 import { pickStageNextRecommendations, type StageNextRecommendation } from "@/lib/stage-next";
 
@@ -124,9 +124,9 @@ export async function createManagedShareLink(
 ): Promise<{ status: "ok"; token: string; path: string; link: ManagedShareLinkView } | { status: "not_found" | "hidden" }> {
   const media = await prisma.media.findUnique({
     where: { id: input.mediaId },
-    select: { id: true, type: true, isHidden: true, deletedAt: true },
+    select: { id: true, type: true, isHidden: true, deletedAt: true, userId: true },
   });
-  if (!media || media.deletedAt || media.type !== "VIDEO") {
+  if (!media || media.deletedAt || media.type !== "VIDEO" || !canViewMedia(user, media)) {
     return { status: "not_found" };
   }
   // 시크릿 영상 권한은 공유 링크 수신자에게 절대 전달하지 않는다.

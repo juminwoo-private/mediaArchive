@@ -38,6 +38,7 @@ export default function SettingsPage() {
   const [message, setMessage] = useState<SaveMessage | null>(null);
   const [storageRevision, setStorageRevision] = useState(0);
   const [artistPickerOpen, setArtistPickerOpen] = useState(false);
+  const [followRevision, setFollowRevision] = useState(0);
 
   const relocateSources = savedPath.trim() && relocateScan?.target === savedPath.trim() ? relocateScan.sources : [];
 
@@ -191,9 +192,13 @@ export default function SettingsPage() {
         </section>
       )}
       {artistPickerOpen && session && (
-        <ArtistOnboardingCard mode="dialog" onClose={() => setArtistPickerOpen(false)} />
+        <ArtistOnboardingCard
+          mode="dialog"
+          onComplete={() => setFollowRevision(v => v + 1)}
+          onClose={() => setArtistPickerOpen(false)}
+        />
       )}
-      <WebPushSettings />
+      <WebPushSettings refreshKey={followRevision} />
       <PlayerGestureSettings />
       {isAdmin && <form className="card" onSubmit={e => { e.preventDefault(); handleSave(); }}>
         <div className="card-header">

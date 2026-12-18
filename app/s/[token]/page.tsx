@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { getSessionUser } from "@/lib/api-auth";
 import { registrationAllowed } from "@/lib/auth-policy";
 import { getExternalPlaybackInfo } from "@/lib/external-media";
 import { formatDuration, formatMediaDate } from "@/lib/format-media";
 import { getThumbnailSrc } from "@/lib/media-url";
+import { playbackFileState } from "@/lib/playback-file";
 import { loadShareRelatedVideos, resolveActiveShareLink } from "@/lib/share-links";
+import { publicShareOrigin } from "@/lib/share-url";
 import { getWatchLaterIds } from "@/lib/watch-shelf";
 import ExternalMediaPlayer from "@/components/ExternalMediaPlayer";
 import Icon from "@/components/Icon";
@@ -28,10 +31,17 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     return { title: "공유 링크를 사용할 수 없음", robots: { index: false, follow: false } };
   }
   const { media } = resolved;
+  const requestHeaders = await headers();
+  const host = (requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host"))?.split(",")[0].trim();
+  const protocol = requestHeaders.get("x-forwarded-proto")?.split(",")[0].trim() === "https" ? "https" : "http";
+  const origin = publicShareOrigin() ?? (host && /^[a-z0-9.:[\]-]+$/i.test(host) ? `${protocol}://${host}` : undefined);
+  let metadataBase: URL | undefined;
+  try { if (origin) metadataBase = new URL(origin); } catch {}
   const thumb = `/api/stream?id=${encodeURIComponent(media.id)}&type=thumb&share=${encodeURIComponent(token)}`;
   const description = media.person?.name ? `${media.person.name} · 미디어 아카이브 공유 영상` : "미디어 아카이브 공유 영상";
   return {
     title: media.title,
+    metadataBase,
     openGraph: {
       title: media.title,
       description,
@@ -65,19 +75,21 @@ export default async function ManagedSharePage({ params, searchParams }: PagePro
   const requestedTime = typeof query.t === "string" && /^\d+(?:\.\d+)?$/.test(query.t) ? Math.floor(Number(query.t)) : NaN;
   const startSec = Number.isFinite(requestedTime) && requestedTime >= 0 ? requestedTime : record.startSec;
 
-  const [user, regOpen, relatedVideos] = await Promise.all([
+  const [user, regOpen, relatedVideos, fileState] = await Promise.all([
     getSessionUser(),
     registrationAllowed(),
     loadShareRelatedVideos(media, record.allowRelated),
+    media.filePath?.trim() ? playbackFileState(media.filePath) : Promise.resolve("link"),
   ]);
 
   const watchLaterIds = user ? await getWatchLaterIds(user.id) : [];
   const initialSaved = watchLaterIds.includes(media.id);
-  const externalInfo = media.filePath ? null : getExternalPlaybackInfo(media.sourceUrl);
+  const fileExists = fileState === "available";
+  const externalInfo = !fileExists ? getExternalPlaybackInfo(media.sourceUrl) : null;
   const shareParam = `share=${encodeURIComponent(token)}`;
   const streamQuery = `id=${encodeURIComponent(media.id)}&${shareParam}`;
   const posterUrl = `/api/stream?${streamQuery}&type=thumb`;
-  const directVideoSrc = media.filePath
+  const directVideoSrc = fileExists
     ? `/api/stream?${streamQuery}&type=video${startSec > 0 ? `#t=${startSec}` : ""}`
     : externalInfo?.kind === "direct-video"
       ? `${externalInfo.url}${startSec > 0 ? `#t=${startSec}` : ""}`

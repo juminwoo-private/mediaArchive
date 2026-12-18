@@ -27,28 +27,39 @@ export default function ShareWatchLaterAction({
   const session = useSession();
   const router = useRouter();
   const toast = useToast();
-  const [saved, setSaved] = useState(initialSaved);
+  const [savedOverride, setSavedOverride] = useState<{ base: boolean; value: boolean } | null>(null);
+  const saved = savedOverride && savedOverride.base === initialSaved ? savedOverride.value : initialSaved;
+  const setSaved = (value: boolean) => setSavedOverride({ base: initialSaved, value });
   const [pending, setPending] = useState(false);
   const autoRanRef = useRef(false);
 
   const returnPath = `/s/${encodeURIComponent(token)}${startSec > 0 ? `?t=${startSec}&saveLater=1` : "?saveLater=1"}`;
   const loginUrl = loginHref(returnPath);
+  const registerUrl = `/register?${new URLSearchParams({ next: returnPath })}`;
 
   useEffect(() => {
     if (!autoSaveLater || !session || autoRanRef.current) return;
-    autoRanRef.current = true;
-    // URL에서 saveLater=1을 즉시 제거해 새로고침 시 중복 요청을 방지한다.
-    try {
-      const nextUrl = new URL(window.location.href);
-      nextUrl.searchParams.delete("saveLater");
-      window.history.replaceState(null, "", nextUrl.pathname + nextUrl.search + nextUrl.hash);
-    } catch { /* ignore */ }
+    if (saved) {
+      autoRanRef.current = true;
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete("saveLater");
+        window.history.replaceState(null, "", nextUrl.pathname + nextUrl.search + nextUrl.hash);
+      } catch { /* ignore */ }
+      return;
+    }
 
-    if (saved) return;
     let active = true;
     Promise.resolve()
       .then(() => {
-        if (!active) return null;
+        if (!active || autoRanRef.current) return null;
+        autoRanRef.current = true;
+        // 실제 요청 직전에만 saveLater=1을 제거해 StrictMode 이중 실행에서도 요청이 유실되지 않게 한다.
+        try {
+          const nextUrl = new URL(window.location.href);
+          nextUrl.searchParams.delete("saveLater");
+          window.history.replaceState(null, "", nextUrl.pathname + nextUrl.search + nextUrl.hash);
+        } catch { /* ignore */ }
         setPending(true);
         return fetch(`/api/watch-later/${encodeURIComponent(mediaId)}`, { method: "PUT" });
       })
@@ -56,7 +67,7 @@ export default function ShareWatchLaterAction({
         if (!res) return;
         if (!res.ok) throw new Error();
         if (!active) return;
-        setSaved(true);
+        setSavedOverride({ base: initialSaved, value: true });
         notifyPwaSaveSuccess();
         toast("나중에 볼 목록에 담았습니다.", "success");
         router.refresh();
@@ -68,7 +79,7 @@ export default function ShareWatchLaterAction({
         if (active) setPending(false);
       });
     return () => { active = false; };
-  }, [autoSaveLater, mediaId, router, saved, session, toast]);
+  }, [autoSaveLater, initialSaved, mediaId, router, saved, session, toast]);
 
   async function toggleSave() {
     if (!session || pending) return;
@@ -108,7 +119,7 @@ export default function ShareWatchLaterAction({
           로그인하고 나중에 보기
         </Link>
         {registrationOpen && (
-          <Link href="/register" className="btn btn-secondary">
+          <Link href={registerUrl} className="btn btn-secondary">
             회원가입
           </Link>
         )}

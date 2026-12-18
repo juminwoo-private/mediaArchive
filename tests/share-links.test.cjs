@@ -122,9 +122,11 @@ test("관리형 공유 링크 발급·만료·해제·숨김 전환·관련 영�
   const otherUser = { id: "user-2", username: "u2", role: "USER", secretMode: false };
   const now = new Date("2026-12-18T00:00:00Z");
 
-  // 1. 시크릿 영상은 secretMode 관리자에게도 공유 발급 거부
+  // 1. 시크릿 영상은 권한 없는 일반 사용자에게는 404(not_found), 열람 권한이 있는 secretMode 관리자에게는 403(hidden)
   const hiddenDenied = await createManagedShareLink(secretAdmin, { mediaId: "hidden-1", now });
   assert.equal(hiddenDenied.status, "hidden");
+  const hiddenNotFoundForOther = await createManagedShareLink(otherUser, { mediaId: "hidden-1", now });
+  assert.equal(hiddenNotFoundForOther.status, "not_found");
 
   // 2. 일반 로그인 사용자가 공개 영상 공유 링크 발급 (관련 영상 기본 꺼짐)
   const issued = await createManagedShareLink(issuer, {
@@ -192,11 +194,31 @@ test("관리형 공유 링크 발급·만료·해제·숨김 전환·관련 영�
   const revokedRes = await streamRoute.GET(new Request("http://local/api/stream?id=public-1&type=video&share=badtoken"));
   assert.equal(revokedRes.status, 404);
 
-  // 8. 로그인 복귀 경로 검증 (내부 경로만 허용, 외부 차단)
+  // 8. 로그인/회원가입 복귀 경로 검증 (내부 경로만 허용, 외부 차단)
   const backPath = `/s/${issuedWithRelated.token}?t=42&saveLater=1`;
   const href = loginHref(backPath);
   const qs = new URLSearchParams(href.split("?")[1]);
   assert.equal(loginDestination(qs), backPath);
   assert.equal(loginDestination(new URLSearchParams("next=https://evil.example/phish")), "/");
   assert.equal(loginDestination(new URLSearchParams("next=//evil.example")), "/");
+
+  // 9. ?share= 정상 응답에서도 Cache-Control: private, no-store 강제 (해제 후 캐시 잔존 방지)
+  mediaById.set("public-1", {
+    ...mediaById.get("public-1"),
+    isHidden: false,
+    deletedAt: null,
+    thumbnailPath: "https://i.ytimg.com/vi/public001/hqdefault.jpg",
+  });
+  const sharedThumbRes = await streamRoute.GET(new Request("http://local/api/stream?id=public-1&type=thumb&share=tok-public-1"));
+  assert.equal(sharedThumbRes.status, 307);
+  assert.equal(sharedThumbRes.headers.get("Cache-Control"), "private, no-store");
+
+  // 10. 회원가입 복귀·공유 URL 해제 상태 정합성 확인
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const root = path.resolve(__dirname, "..");
+  const watchLaterSrc = fs.readFileSync(path.join(root, "components", "ShareWatchLaterAction.tsx"), "utf8");
+  const registerSrc = fs.readFileSync(path.join(root, "app", "register", "page.tsx"), "utf8");
+  assert.match(watchLaterSrc, /\/register\?/);
+  assert.match(registerSrc, /loginDestination/);
 });

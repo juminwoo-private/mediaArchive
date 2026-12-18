@@ -147,6 +147,8 @@ export async function GET(req: Request) {
     if (!media) return new NextResponse("Not found", { status: 404 });
     const storedPath = isThumbnail ? media.thumbnailPath : media.filePath;
     const isHidden = Boolean(media.isHidden);
+    const disableCache = isHidden || Boolean(shareToken);
+    const noStore = disableCache || trashThumb;
     const hasVersion = searchParams.has("v");
     const ifNoneMatch = req.headers.get("if-none-match");
     // 720p 사본은 재생과 기기에 저장(download=1) 모두에 쓴다
@@ -162,7 +164,7 @@ export async function GET(req: Request) {
         return new NextResponse("Invalid redirect target", { status: 400 });
       }
       const response = NextResponse.redirect(storedPath);
-      response.headers.set("Cache-Control", isHidden || trashThumb ? PRIVATE_NO_STORE : "public, max-age=3600");
+      response.headers.set("Cache-Control", noStore ? PRIVATE_NO_STORE : "public, max-age=3600");
       return response;
     }
     const checkAllowed =
@@ -203,7 +205,7 @@ export async function GET(req: Request) {
       return new NextResponse(data, {
         headers: {
           "Content-Type": "text/vtt; charset=utf-8",
-          "Cache-Control": isHidden ? PRIVATE_NO_STORE : "private, max-age=300",
+          "Cache-Control": disableCache ? PRIVATE_NO_STORE : "private, max-age=300",
           "X-Content-Type-Options": "nosniff",
         },
       });
@@ -222,8 +224,8 @@ export async function GET(req: Request) {
       if (statResult.kind !== "ok") return unavailableMediaResponse(statResult.kind === "unavailable", "Preview not found");
       const stat = statResult.value;
       const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;
-      const headers = buildAssetCacheHeaders(isHidden, "preview", hasVersion, etag);
-      if (!isHidden && ifNoneMatch === etag) {
+      const headers = buildAssetCacheHeaders(disableCache, "preview", hasVersion, etag);
+      if (!disableCache && ifNoneMatch === etag) {
         return new NextResponse(null, { status: 304, headers });
       }
       const result = await readFileAsync(verifiedPreviewPath);
@@ -254,7 +256,7 @@ export async function GET(req: Request) {
         return streamFile(null, verifiedLowPath, attachmentDisposition(filename), { "Cache-Control": PRIVATE_NO_STORE, Vary: "Cookie", "X-Content-Type-Options": "nosniff" }, stat.size);
       }
       const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;
-      return streamFile(req, verifiedLowPath, "inline", buildAssetCacheHeaders(isHidden, "media", false, etag), stat.size);
+      return streamFile(req, verifiedLowPath, "inline", buildAssetCacheHeaders(disableCache, "media", false, etag), stat.size);
     }
 
     // Resolve full path
@@ -279,11 +281,11 @@ export async function GET(req: Request) {
     const kind = isThumbnail ? "thumb" : "media";
     const cacheHeaders: Record<string, string> = download || trashThumb
       ? { "Cache-Control": PRIVATE_NO_STORE, Vary: "Cookie", "X-Content-Type-Options": "nosniff" }
-      : buildAssetCacheHeaders(isHidden, kind, hasVersion, etag);
+      : buildAssetCacheHeaders(disableCache, kind, hasVersion, etag);
 
     if (width) {
-      if (!isHidden) cacheHeaders["Cache-Control"] = "private, no-cache";
-      if (!isHidden && ifNoneMatch === etag) return new NextResponse(null, { status: 304, headers: cacheHeaders });
+      if (!disableCache) cacheHeaders["Cache-Control"] = "private, no-cache";
+      if (!disableCache && ifNoneMatch === etag) return new NextResponse(null, { status: 304, headers: cacheHeaders });
       if (fileSize <= MAX_THUMBNAIL_INPUT_BYTES && [".jpg", ".jpeg", ".png", ".webp"].includes(ext)) {
         const result = await readFileAsync(fullPath);
         if (result.kind !== "ok") return unavailableMediaResponse(result.kind === "unavailable", "File not found on disk");

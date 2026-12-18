@@ -642,14 +642,14 @@ async function addLink(tx: Tx, video: Candidate, personId: string, userId: strin
 
 export async function decideCandidates(personId: string, ids: string[], approve: boolean, userId: string) {
   await ensureTables();
-  return prisma.$transaction(async tx => {
+  const outcomes = await prisma.$transaction(async tx => {
     const items = await tx.$queryRaw<{videoId: string; payload: string}[]>`
       SELECT videoId,payload FROM PersonCollectionItem WHERE personId=${personId}
       AND videoId IN (${Prisma.join(ids)}) AND status='review' AND ${matchesRule}`;
     const { alreadySaved, activeDownload } = approve
       ? await loadExistingStates(tx, items.map(item => item.videoId))
       : { alreadySaved: new Set<string>(), activeDownload: new Set<string>() };
-    const outcomes = { saved: 0, ignored: 0, duplicate: 0, missing: ids.length - items.length, undoToken: "" };
+    const result = { saved: 0, ignored: 0, duplicate: 0, missing: ids.length - items.length, undoToken: "" };
     const actionAt = iso();
     const undoToken = approve ? "" : randomUUID();
     const [rule] = approve ? [] : await tx.$queryRaw<{ config: string }[]>`SELECT config FROM PersonCollectionRule WHERE personId=${personId}`;
@@ -661,11 +661,15 @@ export async function decideCandidates(personId: string, ids: string[], approve:
       await tx.$executeRaw`UPDATE PersonCollectionItem SET status=${status},actionAt=${actionAt},
         payload=${approve ? "" : JSON.stringify({ ...payload, undoToken, undoConfig: rule?.config })}
         WHERE personId=${personId} AND videoId=${item.videoId}`;
-      outcomes[status]++;
+      result[status]++;
     }
-    if (outcomes.ignored) outcomes.undoToken = undoToken;
-    return outcomes;
+    if (result.ignored) result.undoToken = undoToken;
+    return result;
   }, { timeout: 20000 });
+  if (outcomes.saved > 0) {
+    void import("./web-push").then(m => m.triggerWebPushDigestsForArtist(personId, "artist-new")).catch(() => {});
+  }
+  return outcomes;
 }
 
 export async function decideCandidate(personId: string, videoId: string, approve: boolean, userId: string) {
@@ -811,6 +815,7 @@ export async function runCollection(personId: string, force = false) {
     });
     const candidates = await filterCollectionFormat(unchecked, config.format, exclusions);
     const currentConfig = config;
+    let autoAdded = 0;
     await prisma.$transaction(async tx => {
       // A pause or edit while fetching invalidates this lease before any link is saved.
       if (!await tx.$executeRaw`UPDATE PersonCollectionRule SET leaseUntil=NULL WHERE personId=${personId} AND lease=${lease}`) return;
@@ -862,7 +867,11 @@ export async function runCollection(personId: string, force = false) {
       const updatedConfig = completedFixedRange ? JSON.stringify({ ...currentConfig, enabled: false }) : rule.config;
       await tx.$executeRaw`UPDATE PersonCollectionRule SET config=${updatedConfig},cursor=${JSON.stringify({ ...next, filterVersion: 2 })},note=${note},lastAt=${iso()},
         nextAt=${completedFixedRange ? null : iso(nextAt)},lease=NULL,leaseUntil=NULL WHERE lease=${lease}`;
+      autoAdded = added;
     }, { timeout: 20000 });
+    if (autoAdded > 0) {
+      void import("./web-push").then(m => m.triggerWebPushDigestsForArtist(personId, "artist-new")).catch(() => {});
+    }
   } catch (error) {
     if (error instanceof RoleRevokedError && config) {
       await prisma.$executeRaw`UPDATE PersonCollectionRule SET nextAt=NULL,lease=NULL,leaseUntil=NULL,

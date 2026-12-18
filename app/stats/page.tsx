@@ -205,17 +205,20 @@ export default async function StatsPage({ searchParams }: {
       </section>}
       <StatsRecapExporter data={{ ...(shareProgress === progress ? recap : aggregateRecap(shareProgress, now, streak)), username: user.username, streak, covers, hiddenExcluded: shareMonth.length !== month.length,
         monthlyMinutes: minutes(shareMonth), topPersons: shareTop.map(({ name, count }) => ({ name, count })) }} />
-      {stagePeople.length > 0 && (
-        <StageCollectionReportExporter
-          people={stagePeople}
-          initialPersonId={
-            query.reportArtist && stagePeople.some(p => p.id === query.reportArtist)
-              ? query.reportArtist
-              : shareTop[0]?.id ?? stagePeople[0]?.id
-          }
-          today={koreanDay(now.getTime())}
-        />
-      )}
+      {stagePeople.length > 0 && (() => {
+        const reportArtistId =
+          query.reportArtist && stagePeople.some(p => p.id === query.reportArtist)
+            ? query.reportArtist
+            : shareTop[0]?.id ?? stagePeople[0]?.id;
+        return (
+          <StageCollectionReportExporter
+            key={reportArtistId}
+            people={stagePeople}
+            initialPersonId={reportArtistId}
+            today={koreanDay(now.getTime())}
+          />
+        );
+      })()}
       <StatsDisclosure className={styles.fold}>
         <summary>날짜별 시청 기록 · 5주 <Icon name="chevronDown" size={16} /></summary>
         <WatchHeatmap dailyCounts={recap.dailyCounts} />

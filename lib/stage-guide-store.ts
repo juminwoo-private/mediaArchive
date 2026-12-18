@@ -38,7 +38,7 @@ export async function storeStageConfirmation(
   episode: StageAppearance,
   preserveExisting = false,
 ): Promise<"saved" | "existing"> {
-  return prisma.$transaction(async tx => {
+  const result = await prisma.$transaction(async tx => {
     const person = await tx.person.findUnique({ where: { id: personId, ...stagePersonFilter }, select: { id: true } });
     if (!person) throw new Error("인물을 확인해 주세요.");
     if (episode.mediaId && !await tx.media.findFirst({ where: { ...publicVideo, id: episode.mediaId, personId }, select: { id: true } })) {
@@ -65,6 +65,10 @@ export async function storeStageConfirmation(
     await tx.settings.upsert({ where: { key }, create: { key, value }, update: { value } });
     return "saved";
   });
+  if (result === "saved" && !episode.mediaId) {
+    void import("./web-push").then(m => m.triggerWebPushDigestsForArtist(personId, "stage-missing")).catch(() => {});
+  }
+  return result;
 }
 
 async function collectionEvidence(personId: string) {

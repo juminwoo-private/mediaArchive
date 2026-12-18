@@ -1372,7 +1372,10 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
           mode="dialog"
           artists={facets?.persons}
           initialFollowedIds={artistOnboarding?.followedIds}
-          onComplete={() => router.refresh()}
+          onComplete={() => {
+            setInlineOnboardingDismissed(true);
+            router.refresh();
+          }}
           onClose={() => setArtistPickerOpen(false)}
         />
       )}

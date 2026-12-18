@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSessionUser, unauthorized } from "@/lib/api-auth";
+import { getSessionUser, isAdmin, unauthorized } from "@/lib/api-auth";
 import { getThumbnailSrc, personImageSrc } from "@/lib/media-url";
 import { koreanDay, showGroups, showIds } from "@/lib/person-collection-shared";
 import { prisma } from "@/lib/prisma";
@@ -27,9 +27,9 @@ export async function GET(request: Request) {
       name: true,
       profileImage: true,
       medias: {
-        where: { isHidden: false, deletedAt: null, type: "VIDEO", thumbnailPath: { not: null } },
+        where: { isHidden: false, deletedAt: null, type: "VIDEO", thumbnailPath: { not: null }, NOT: { thumbnailPath: "" } },
         orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-        take: 1,
+        take: 10,
         select: { id: true, thumbnailPath: true },
       },
     },
@@ -60,13 +60,19 @@ export async function GET(request: Request) {
   const shows = showIds.filter(
     show => showGroups[0].ids.includes(show) || weeks.some(week => week.cells[show]?.length),
   );
+  const admin = isAdmin(user);
   const activeJobs = weeks.length > 0
-    ? await prisma.downloadJob.findMany({ where: { status: { in: ["QUEUED", "RUNNING"] } }, select: { url: true } })
+    ? await prisma.downloadJob.findMany({
+        where: { status: { in: ["QUEUED", "RUNNING"] }, ...(admin ? {} : { userId: user.id }) },
+        select: { url: true },
+      })
     : [];
   const activeQueue = buildActiveQueueLookup(activeJobs.map(job => job.url));
   const summary = summarizeStageCollection(weeks, shows, url => isUrlInActiveQueue(url, activeQueue));
 
-  const fallbackThumb = person.medias[0] ? getThumbnailSrc(person.medias[0].id, person.medias[0].thumbnailPath) : null;
+  const fallbackThumb = person.medias
+    .map(m => getThumbnailSrc(m.id, m.thumbnailPath))
+    .find(src => Boolean(src && src.startsWith("/"))) ?? null;
   const coverUrl = personImageSrc(person) ?? fallbackThumb;
   const report = buildStageCollectionReport({
     artistName: person.name,

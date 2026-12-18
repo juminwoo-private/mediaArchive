@@ -128,4 +128,6 @@ test("ArtistOnboardingCard 아바타는 fill 이미지가 카드 전체로 넘�
   assert.match(avatarBlock[0], /position:\s*relative/);
   assert.match(avatarBlock[0], /overflow:\s*hidden/);
   assert.match(avatarBlock[0], /border-radius:\s*50%/);
+  assert.match(tsx, /\buseId\(/);
+  assert.doesNotMatch(tsx, /id="artist-onboarding-title"|id="artist-onboarding-body"/);
 });

@@ -122,6 +122,9 @@ export async function createMediaWithRelations(input: NewMediaInput) {
     return created;
   });
   scheduleLibrarySearchWarmup();
+  if (media.personId && !media.isHidden) {
+    void import("./web-push").then(m => m.triggerWebPushDigestsForArtist(media.personId!, "artist-new")).catch(() => {});
+  }
   return media;
 }
 

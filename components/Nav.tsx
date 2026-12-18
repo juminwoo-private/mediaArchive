@@ -145,7 +145,14 @@ function NavContent({ search }: { search?: Pick<URLSearchParams, "get"> }) {
     const title = job.title ?? "새 영상";
     toast(`저장 완료: ${title}`, "success");
     if (document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      new Notification("저장 완료", { body: title, icon: "/icon-192.png" });
+      const notification = new Notification("저장 완료", { body: title, icon: "/icon-192.png" });
+      notification.onclick = () => {
+        window.focus();
+        if (job.mediaId) {
+          router.push(`/play/${encodeURIComponent(job.mediaId)}`);
+        }
+        notification.close();
+      };
     }
     router.refresh();
   }), [onSharedVideo, toast, router]);
@@ -190,24 +197,26 @@ function NavContent({ search }: { search?: Pick<URLSearchParams, "get"> }) {
 
   const close = () => setOpen(false);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (loggingOut) return;
     setLoggingOut(true);
-    Promise.allSettled([
-      cleanupPwaOnLogout(),
-      fetch("/api/auth/logout", { method: "POST", headers: { "ngrok-skip-browser-warning": "true" } }).then(res => {
-        if (!res.ok) throw new Error();
-      }),
-    ])
-      .then(([, logoutRes]) => {
-        if (logoutRes.status === "rejected") throw logoutRes.reason;
-        try { localStorage.setItem("media-privacy-change", String(Date.now())); } catch {}
-        close(); window.location.reload();
-      })
-      .catch(() => {
-        setLoggingOut(false);
-        toast("로그아웃에 실패했습니다. 다시 시도해 주세요.", "error");
+    try {
+      await Promise.race([
+        cleanupPwaOnLogout(),
+        new Promise<void>(resolve => setTimeout(resolve, 2500)),
+      ]).catch(() => {});
+      const res = await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { "ngrok-skip-browser-warning": "true" },
       });
+      if (!res.ok) throw new Error();
+      try { localStorage.setItem("media-privacy-change", String(Date.now())); } catch {}
+      close();
+      window.location.reload();
+    } catch {
+      setLoggingOut(false);
+      toast("로그아웃에 실패했습니다. 다시 시도해 주세요.", "error");
+    }
   };
 
   const activeHref = activeNavHref(pathname, search);

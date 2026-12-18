@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionUser, unauthorized } from "@/lib/api-auth";
 import { followedArtistIds } from "@/lib/artist-follow";
 import { prisma } from "@/lib/prisma";
+import { stagePersonFilter } from "@/lib/stage-guide-store";
 import {
   WEB_PUSH_KINDS,
   getWebPushPrefs,
@@ -26,7 +27,7 @@ export async function GET() {
 
   const artists = followedIds.length
     ? await prisma.person.findMany({
-        where: { id: { in: followedIds } },
+        where: { id: { in: followedIds }, ...stagePersonFilter },
         select: { id: true, name: true },
         orderBy: { name: "asc" },
       })

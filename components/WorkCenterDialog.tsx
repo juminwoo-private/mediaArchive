@@ -82,11 +82,17 @@ export default function WorkCenterDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        setNewsError(true);
+        return;
+      }
       const data = await res.json() as { items?: WorkCenterNewsItem[]; unreadCount?: number };
       if (Array.isArray(data.items)) setNewsItems(data.items);
       if (typeof data.unreadCount === "number") onUnreadChange?.(data.unreadCount);
-    } catch { /* ignore read error */ }
+      setNewsError(false);
+    } catch {
+      setNewsError(true);
+    }
     finally { setMarkingRead(false); }
   }
 

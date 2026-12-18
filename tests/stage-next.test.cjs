@@ -137,3 +137,35 @@ test("무대 도감에서 들어온 return 쿼리 경로가 안전하게 유지�
   const returnPath = "/discover/stages?person=artist-1&song=Magnetic&from=2024-04-01&to=2024-05-01&missing=1&page=2";
   assert.equal(safePlaybackReturn(returnPath), returnPath);
 });
+
+test("비로그인·공유 화면(watchState=undefined)에서는 안 본 영상 대신 중립 라벨을 사용하고 recordedAt 날짜 차이도 1순위로 묶는다", () => {
+  const current = makeMedia({
+    id: "cur-recorded",
+    title: "아일릿 - Magnetic [뮤직뱅크] KBS 방송",
+    memo: "음악방송 · KBS 뮤직뱅크 · Magnetic",
+    recordedAt: "2024-04-12T05:00:00Z",
+    watchState: undefined,
+  });
+  const otherWeekSameShow = makeMedia({
+    id: "other-week",
+    title: "아일릿 - Magnetic [뮤직뱅크] KBS 방송",
+    memo: "음악방송 · KBS 뮤직뱅크 · Magnetic",
+    recordedAt: "2024-04-19T05:00:00Z",
+    watchState: undefined,
+  });
+  const otherSongGuest = makeMedia({
+    id: "other-song-guest",
+    title: "아일릿 - Lucky Girl Syndrome 연습",
+    memo: null,
+    recordedAt: "2024-04-20T05:00:00Z",
+    createdAt: "2024-04-21T00:00:00Z",
+    watchState: undefined,
+  });
+
+  const picked = pickStageNextRecommendations(current, [otherSongGuest, otherWeekSameShow], 3);
+  assert.equal(picked.length, 2);
+  assert.deepEqual(picked.map(p => [p.media.id, p.kind, p.label]), [
+    ["other-week", "same-song-stage", "같은 곡 · 다른 무대"],
+    ["other-song-guest", "same-artist-unwatched", "같은 가수의 다른 영상"],
+  ]);
+});

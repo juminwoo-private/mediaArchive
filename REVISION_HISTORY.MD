@@ -4,6 +4,76 @@
 
 ---
 
+## [2026-12-18] 감사 Medium·Low(8~17번) 캐시·가시성·공유/리포트 상태·UI 겹침 일괄 수정
+
+- **대상 파일**:
+  - `app/api/stream/route.ts`, `app/api/push/route.ts`, `app/api/persons/[id]/follow/route.ts`
+  - `components/ShareWatchLaterAction.tsx`, `app/register/page.tsx`, `components/ShareSceneButton.tsx`, `app/s/[token]/page.tsx`
+  - `app/settings/page.tsx`, `components/WebPushSettings.tsx`
+  - `app/stats/page.tsx`, `components/StageCollectionReportExporter.tsx`, `app/api/discover/stages/report/route.ts`
+  - `lib/stage-next.ts`, `components/WorkCenter.module.css`, `components/PwaInstallPrompt.module.css`
+  - `app/discover/stages/page.tsx`, `components/ArtistOnboardingCard.tsx`, `components/MediaGrid.tsx`
+  - `tests/share-links.test.cjs`, `tests/stage-next.test.cjs`, `tests/artist-onboarding.test.cjs`, `tests/pwa-install.test.cjs`
+- **원인 및 수정 내용**:
+  1. **공유 스트림 캐시 차단 (#8 — `app/api/stream/route.ts`)**: `?share=` 토큰 요청에서는 공개 영상이라도 모든 응답(리다이렉트·자막·프리뷰·720p·원본/썸네일)에 `Cache-Control: private, no-store`를 적용하고 ETag `304` 단축 응답을 비활성화해 해제·만료 후 캐시 잔존을 방지했습니다.
+  2. **인물 팔로우·푸시 목록 가시성 필터 (#9 — `app/api/push/route.ts`, `app/api/persons/[id]/follow/route.ts`)**: `GET /api/push`에 `stagePersonFilter`를 적용해 숨김/삭제 영상만 남은 인물을 제외하고, `PUT /api/persons/[id]/follow`는 현재 사용자에게 보이는 영상이 1건 이상 있는 인물만 팔로우할 수 있도록 검증을 추가했습니다.
+  3. **공유 화면 "나중에 보기"·회원가입 복귀·폐기 링크·OG/오프라인 폴백 (#10, #11 — `ShareWatchLaterAction.tsx`, `app/register/page.tsx`, `ShareSceneButton.tsx`, `app/s/[token]/page.tsx`)**:
+     - `ShareWatchLaterAction`: `initialSaved` 변경과 상태를 동기화하고, StrictMode 재실행 시 자동 저장 `fetch`가 건너뛰어지지 않도록 요청 직전으로 `autoRanRef`/`saveLater=1` 제거 시점을 조정했습니다. 회원가입 버튼에 `next` 쿼리를 전달하고 `/register` 완료 시 `loginDestination`으로 복귀합니다.
+     - `ShareSceneButton`: 발급 링크 `{ id, url }`을 저장해 해당 링크 해제 시 화면에 남은 URL을 즉시 지웁니다.
+     - `app/s/[token]/page.tsx`: `publicShareOrigin()`·요청 호스트 기반 `metadataBase`를 지정하고, `playbackFileState(media.filePath)`로 실제 파일 가용성을 검사해 누락/오프라인 시 외부 플레이어로 폴백합니다.
+  4. **설정·수집 리포트 카드 상태 동기화 (#12, #13 — `app/settings/page.tsx`, `WebPushSettings.tsx`, `app/stats/page.tsx`, `StageCollectionReportExporter.tsx`, `app/api/discover/stages/report/route.ts`)**:
+     - `/settings`에서 관심 가수를 저장하면 `refreshKey` 증가로 `WebPushSettings`가 즉시 재조회됩니다.
+     - `/stats`에서 `StageCollectionReportExporter`에 `key={reportArtistId}`를 부여하고, 가수 변경/에러 시 이전 리포트와 PNG 버튼을 비우며, 리포트 API가 빈 문자열·외부 URL 썸네일을 건너뛰고 로컬/스트림 썸네일을 선택하도록 수정했습니다.
+  5. **같은 곡 다른 무대 라벨·날짜 비교 개선 (#14 — `lib/stage-next.ts`)**: `watchState === undefined`(게스트/공유 화면)에서는 `"같은 가수의 다른 영상"` 중립 라벨을 사용하고, 제목/메모에 방송일이 없을 때 `recordedAt` 날짜를 보조 비교에 반영했습니다.
+  6. **UI 토큰·고정 배너 겹침·도감 대기열·온보딩 ID (#15, #16, #17 — `WorkCenter.module.css`, `PwaInstallPrompt.module.css`, `app/discover/stages/page.tsx`, `report/route.ts`, `ArtistOnboardingCard.tsx`, `MediaGrid.tsx`)**:
+     - 알림 배지 글자색을 `--primary-ink`로 교정하고, `PwaInstallPrompt`를 데스크톱 좌측 하단(모바일 미니 플레이어 활성 시 상단 이동)으로 배치해 겹침을 해소했습니다.
+     - 무대 도감/리포트의 `DownloadJob` 조회를 일반 사용자에게 본인 `userId` 범위로 제한했습니다.
+     - `ArtistOnboardingCard`에 `useId()`를 적용해 DOM ID 중복을 없애고, 다이얼로그 저장 시 홈 인라인 카드도 함께 닫히도록 연결했습니다.
+- **검증 결과**:
+  - `node --test tests/share-links.test.cjs tests/stage-next.test.cjs tests/artist-onboarding.test.cjs tests/stage-collection-report.test.cjs tests/stage-guide.test.cjs tests/pwa-install.test.cjs tests/web-push.test.cjs tests/work-center-feed.test.cjs`: **29개 전부 통과**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `npm run build`: **성공 (exit 0)**
+  - `git diff --check`: **통과 (exit 0)**
+
+---
+
+## [2026-12-18] 새 영상 알림 재생 직행 연결 및 감사 Critical·High(1~7번) 보안·알림·구독 동기화 수정
+
+- **대상 파일**:
+  - `lib/work-center-feed.ts`, `lib/web-push.ts`
+  - `lib/media-db.ts`, `lib/person-collection.ts`, `lib/stage-guide-store.ts`
+  - `lib/share-links.ts`, `app/api/push/subscription/route.ts`, `components/WebPushSettings.tsx`
+  - `components/Nav.tsx`, `components/WorkCenterUnreadSync.tsx`, `components/WorkCenterDialog.tsx`
+  - `tests/work-center-feed.test.cjs`, `tests/web-push.test.cjs`, `tests/share-links.test.cjs`, `tests/pwa-install.test.cjs`
+- **원인 및 수정 내용**:
+  1. **새 영상 알림 클릭 시 재생 화면 직행 (`lib/work-center-feed.ts`, `lib/web-push.ts`)**:
+     - `artist-new` 알림 `href`가 `/persons/[id]`로 고정되어 있던 문제를 수정해, 새 영상이 1건이면 `/play/[id]`, 여러 건이면 `/play/[최신id]?person=[가수명]`(해당 가수 최신순 재생)으로 바로 이동하도록 변경했습니다.
+     - 알림 객체에 `artistId`를 포함하고 `lib/web-push.ts`의 `matchesSelectedArtist`가 `artistId` → `id` 접두사 → `href` 순으로 판별하며, 단일 웹 푸시 이벤트의 `url`도 해당 안전 경로로 연결했습니다.
+  2. **웹 푸시 발송 배선 및 상태 분리 (`lib/web-push.ts`, `lib/media-db.ts`, `lib/person-collection.ts`, `lib/stage-guide-store.ts`)**:
+     - 호출처가 없던 `sendWebPushDigestForUser`를 위해 `triggerWebPushDigestsForArtist`를 추가하고, 새 영상 등록(`createMediaWithRelations`), 자동 수집 등록·승인(`decideCandidates`·`runCollection`), 미보유 무대 확정(`storeStageConfirmation`) 시 비동기 발송을 연결했습니다.
+     - `sendWebPushDigestForUser` 내부에서 `secretMode: false`를 강제하고, 발송 대상이 있는데 모두 실패(`delivered === 0`)한 경우 `"failed"` 상태를 반환하도록 분리했습니다.
+  3. **푸시 엔드포인트 SSRF 차단 (`lib/web-push.ts`)**:
+     - `isValidPushEndpoint`가 `validateExternalMediaUrl(..., { httpsOnly: true })`로 루프백·사설망·Tailscale(`100.64.x.x`)·로컬 호스트 및 비표준 포트(`443` 외)를 차단하도록 강화하고, `defaultTransport()`에 `redirect: "error"`와 `AbortSignal.timeout(10_000)`을 추가했습니다.
+  4. **공유 링크 발급 시 타인 시크릿 영상 존재 여부 노출 차단 (`lib/share-links.ts`)**:
+     - `createManagedShareLink`에서 `userId`까지 조회해 `canViewMedia(user, media)`가 거짓인 경우 `hidden`(403) 대신 `not_found`(404)를 반환하도록 수정했습니다.
+  5. **로그아웃 시 푸시 구독 정리 레이스 컨디션 해소 (`components/Nav.tsx`)**:
+     - `cleanupPwaOnLogout()`(최대 2.5초 타임아웃 가드)을 먼저 완료한 뒤 `POST /api/auth/logout`을 호출해 세션 만료 `401`로 서버 구독 정리가 누락되는 문제를 해결했습니다.
+  6. **기기 구독 해제 API 전체 오삭제 방지 및 설정 UI 동기화 (`app/api/push/subscription/route.ts`, `components/WebPushSettings.tsx`)**:
+     - `DELETE /api/push/subscription`에서 `all !== true`인데 `endpoint`가 비어 있으면 `400`을 반환하도록 차단했습니다.
+     - `WebPushSettings`에서 `"모든 기기 끄기"` 시에도 현재 브라우저 구독(`sub.unsubscribe()`)을 해제하고, 모든 `fetch` 응답의 `res.ok`를 확인하며, 남은 기기가 0대이면 `enabled: false`로 동기화합니다.
+  7. **알림 배지 재동기화 및 다운로드 시스템 알림 클릭 이동 (`components/WorkCenterUnreadSync.tsx`, `components/WorkCenterDialog.tsx`, `components/Nav.tsx`)**:
+     - `WorkCenterUnreadSync`가 탭 전환(`visibilitychange`), 창 포커스(5초 스로틀), 다운로드 완료(`onDownloadDone`) 시 `/api/work-center/feed`를 다시 조회하도록 개선했고, `WorkCenterDialog`는 읽음 처리 실패 시 오류 안내를 표시합니다.
+     - `Nav.tsx`의 다운로드 완료 시스템 알림(`Notification`) 클릭 시 창 포커스 후 `/play/[mediaId]`로 이동하도록 연결했습니다.
+- **검증 결과**:
+  - `node --test tests/web-push.test.cjs tests/work-center-feed.test.cjs tests/share-links.test.cjs tests/pwa-install.test.cjs tests/downloads-polling.test.cjs tests/stage-guide.test.cjs`: **23개 전부 통과**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `npm run build`: **성공 (exit 0)**
+  - `git diff --check`: **통과 (exit 0)**
+
+---
+
 ## [2026-12-18] 모바일 '크기 작게'와 '보통' 동일 표시 추가 원인 수정 (`compact-home.css`, `WatchShelf`, 홈 설정 즉시 반영)
 
 - **대상 파일**: `app/compact-home.css`, `components/HomeArchive.module.css`, `app/globals.css`, `components/MediaGrid.tsx`, `tests/compact-home.test.cjs`

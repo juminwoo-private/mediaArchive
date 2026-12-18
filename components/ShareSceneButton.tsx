@@ -26,7 +26,7 @@ export default function ShareSceneButton({ mediaId, title, origin, getTime, vide
   const [scene, setScene] = useState<{ seconds: number; timeLabel: string; canShare: boolean } | null>(null);
   const [expiresIn, setExpiresIn] = useState<ShareExpiryOption>("7d");
   const [allowRelated, setAllowRelated] = useState(false);
-  const [issuedUrl, setIssuedUrl] = useState<string | null>(null);
+  const [issuedLink, setIssuedLink] = useState<{ id: string; url: string } | null>(null);
   const [creating, setCreating] = useState(false);
   const [links, setLinks] = useState<ManagedShareLinkView[]>([]);
   const [revokingId, setRevokingId] = useState<string | null>(null);
@@ -74,7 +74,7 @@ export default function ShareSceneButton({ mediaId, title, origin, getTime, vide
     }
     const time = getTime();
     const seconds = Number.isFinite(time) ? Math.max(0, Math.floor(time)) : 0;
-    setIssuedUrl(null);
+    setIssuedLink(null);
     setScene({ seconds, timeLabel: formatDuration(seconds), canShare: typeof navigator.share === "function" });
   }
 
@@ -82,7 +82,7 @@ export default function ShareSceneButton({ mediaId, title, origin, getTime, vide
   const fallbackPlayUrl = scene && baseOrigin
     ? new URL(`/play/${encodeURIComponent(mediaId)}?t=${scene.seconds}`, baseOrigin).href
     : "";
-  const activeUrl = session ? (issuedUrl ?? "") : fallbackPlayUrl;
+  const activeUrl = session ? (issuedLink?.url ?? "") : fallbackPlayUrl;
 
   async function issueManagedLink() {
     if (!scene || !session || creating) return;
@@ -98,7 +98,7 @@ export default function ShareSceneButton({ mediaId, title, origin, getTime, vide
           expiresIn,
         }),
       });
-      const data = await res.json().catch(() => null) as { path?: string; error?: string } | null;
+      const data = await res.json().catch(() => null) as { path?: string; link?: ManagedShareLinkView; error?: string } | null;
       if (!res.ok || !data?.path) {
         toast(data?.error || "공유 링크를 만들지 못했습니다.", "error");
         return;
@@ -107,7 +107,7 @@ export default function ShareSceneButton({ mediaId, title, origin, getTime, vide
         `${data.path}${scene.seconds > 0 ? `?t=${scene.seconds}` : ""}`,
         origin ?? window.location.origin,
       ).href;
-      setIssuedUrl(url);
+      setIssuedLink({ id: data.link?.id ?? "", url });
       toast("만료·해제 가능한 공유 링크를 발급했습니다.", "success");
       await loadLinks();
     } catch {
@@ -128,6 +128,7 @@ export default function ShareSceneButton({ mediaId, title, origin, getTime, vide
         toast("공유 링크를 해제하지 못했습니다.", "error");
         return;
       }
+      setIssuedLink(current => (current?.id === id ? null : current));
       toast("공유 링크를 해제했습니다.", "success");
       await loadLinks();
     } catch {
@@ -198,7 +199,7 @@ export default function ShareSceneButton({ mediaId, title, origin, getTime, vide
 
           <div className="scene-share-actions">
             <button type="button" className="btn btn-primary btn-sm" disabled={creating} onClick={() => void issueManagedLink()}>
-              <Icon name="link" size={15} />{creating ? "발급 중…" : issuedUrl ? "새 링크 다시 발급" : "만료·해제 링크 만들기"}
+              <Icon name="link" size={15} />{creating ? "발급 중…" : issuedLink ? "새 링크 다시 발급" : "만료·해제 링크 만들기"}
             </button>
           </div>
 

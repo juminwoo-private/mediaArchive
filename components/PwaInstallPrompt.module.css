@@ -1,8 +1,8 @@
 .banner {
   position: fixed;
-  right: max(1rem, env(safe-area-inset-right));
+  left: max(1rem, env(safe-area-inset-left));
   bottom: max(1rem, env(safe-area-inset-bottom));
-  z-index: 45;
+  z-index: 48;
   width: min(24rem, calc(100vw - 2rem));
   padding: 0.9rem 1rem;
   border: 1px solid var(--border-strong);
@@ -59,6 +59,11 @@
     left: 0.75rem;
     right: 0.75rem;
     width: auto;
-    bottom: calc(4.75rem + env(safe-area-inset-bottom));
+    bottom: calc(var(--tabbar-space, 4rem) + 0.75rem);
+  }
+
+  :global(body:has(.persistent-player.is-mini)) .banner {
+    top: 4.5rem;
+    bottom: auto;
   }
 }
