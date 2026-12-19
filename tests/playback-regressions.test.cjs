@@ -566,3 +566,15 @@ test("모바일 재생 탭 패널은 내부 max-height로 페이지 상하 스�
   // FourCutExporter 모바일 하단 시트 헤더는 스크롤을 막지 않는다
   assert.match(fourCutCss, /@media \(max-width: 760px\)[\s\S]*?\.header\s*\{[^}]*touch-action:\s*auto;/);
 });
+
+test("자동 화질이 끊김으로 720p·480p까지 내려가면 같은 주소에서 다시 열 때 그 단계부터 튼다", () => {
+  const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "../components/VideoPlayer.tsx"), "utf8");
+  // 내릴 때 기억하고(주소별·6시간), 열 때 읽어 시작 단계로 쓴다
+  assert.match(source, /setStruggling480\(true\);\s*saveAutoLow\(480\)/);
+  assert.match(source, /setStruggling\(true\);\s*saveAutoLow\(720\)/);
+  assert.match(source, /const autoLowTier = loadAutoLow\(\);[\s\S]{0,120}setStruggling480\(current => current \|\| autoLowTier === 480\)/);
+  assert.match(source, /saved\.host !== location\.host/);
+  assert.match(source, /AUTO_LOW_TTL_MS = 6 \* 60 \* 60 \* 1000/);
+  // 화질을 직접 고르면 기억을 지운다
+  assert.match(source, /savePrefs\(\{ quality: value \}\);[\s\S]{0,120}saveAutoLow\(null\)/);
+});

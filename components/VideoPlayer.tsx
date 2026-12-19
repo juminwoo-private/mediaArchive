@@ -208,6 +208,34 @@ function loadPrefs(): PlayerPrefs {
   }
 }
 
+/**
+ * 자동 화질이 끊김 때문에 내린 단계(720p·480p). 같은 주소로 다시 열면 처음부터 그 화질로 틀어
+ * 영상마다 다시 두 번씩 끊긴 뒤에야 내려가는 일을 막는다. 회선이 나아졌을 수 있어 6시간 뒤에는 잊는다.
+ * 주소(host)별로 기억한다: 집 안(192.168.x)과 밖(ts.net)은 회선이 다르다
+ */
+const AUTO_LOW_KEY = "player-auto-low";
+const AUTO_LOW_TTL_MS = 6 * 60 * 60 * 1000;
+type AutoLowTier = 720 | 480;
+
+function loadAutoLow(): AutoLowTier | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(AUTO_LOW_KEY) ?? "null");
+    if (!saved || saved.host !== location.host || !(Date.now() - saved.at < AUTO_LOW_TTL_MS)) return null;
+    return saved.tier === 480 || saved.tier === 720 ? saved.tier : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveAutoLow(tier: AutoLowTier | null) {
+  try {
+    if (tier) localStorage.setItem(AUTO_LOW_KEY, JSON.stringify({ host: location.host, tier, at: Date.now() }));
+    else localStorage.removeItem(AUTO_LOW_KEY);
+  } catch {
+    // 기억하지 못하면 예전처럼 끊길 때 다시 내린다
+  }
+}
+
 function savePrefs(prefs: Partial<PlayerPrefs>) {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({ ...loadPrefs(), ...prefs }));
@@ -495,6 +523,10 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     setPlayMode(loadPlayMode());
     setTheater(prefs.theater);
     setQuality(QUALITY_PREFS.includes(prefs.quality) ? prefs.quality : "auto");
+    // 이 주소에서 최근 자동 화질이 끊김으로 내려갔으면 그 단계부터 시작한다 (자동일 때만 쓰임)
+    const autoLowTier = loadAutoLow();
+    setStruggling(current => current || autoLowTier !== null);
+    setStruggling480(current => current || autoLowTier === 480);
     setCaptionChoice(prefs.captions ? "default" : "off");
     setCaptionBg(isCaptionBg(prefs.captionBg) ? prefs.captionBg : "solid");
     if (!prefs.muted) {
@@ -1161,6 +1193,9 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const changeQuality = (value: QualityPref) => {
     setQuality(value);
     savePrefs({ quality: value });
+    // 직접 고르면 끊김으로 내린 기억은 지운다. 자동을 다시 고르면 720p부터 다시 판단한다
+    saveAutoLow(null);
+    if (value === "auto") setStruggling480(false);
     if (value === "480p" && (low480 === "idle" || low480 === "pending")) setQualityNotice("480p를 만드는 중입니다. 다 되면 바꿔 드릴게요");
   };
 
@@ -1351,10 +1386,12 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     stallsRef.current = [];
     if (to720) {
       setStruggling(true);
+      saveAutoLow(720);
       setQualityNotice(effectiveLowStatus === "ready" ? "끊김이 있어 720p로 바꿉니다" : "끊김이 있어 720p를 만드는 중입니다. 다 되면 바꿔 드릴게요");
       return;
     }
     setStruggling480(true);
+    saveAutoLow(480);
     const from = lowTier === 720 ? "720p도 끊겨" : "끊김이 있어";
     setQualityNotice(low480 === "ready" ? `${from} 480p로 바꿉니다` : `${from} 480p를 만드는 중입니다. 다 되면 바꿔 드릴게요`);
   };
