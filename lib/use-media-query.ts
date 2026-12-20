@@ -55,3 +55,5 @@ export function useMediaQuery(query: string): boolean {
 export const MOTION_OK = "(prefers-reduced-motion: no-preference)";
 // 마우스를 올려 미리보기를 볼 수 있는 기기 (터치 기기 제외)
 export const HOVER_PREVIEW_OK = `(hover: hover) and ${MOTION_OK}`;
+// 휴대폰 폭 (CSS의 @media (max-width: 640px)와 같은 기준)
+export const PHONE_WIDTH = "(max-width: 640px)";

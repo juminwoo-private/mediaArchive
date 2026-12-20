@@ -651,6 +651,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
       matchedMarker={matchedMarker(media)}
       albumEdge={albumEdge}
       onCoverLoad={albumGrid ? recordCover : undefined}
+      phoneShortTitle={binder}
     />;
   });
 

@@ -49,7 +49,7 @@ export default function WatchLaterButton({ mediaId, initialSaved, card = false }
   const label = saved ? "나중에 볼 목록에서 빼기" : "나중에 볼 목록에 담기";
   return (
     <button type="button"
-      className={card ? `glass-icon-btn ${styles.cardSave}` : "btn btn-secondary btn-sm"}
+      className={card ? `glass-icon-btn media-card-later ${styles.cardSave}` : "btn btn-secondary btn-sm"}
       disabled={pending} onClick={() => void save(!saved)} aria-pressed={saved} aria-label={label} title={label}>
       <Icon name="bookmark" size={15} fill={saved ? "currentColor" : "none"} />
       {!card && (saved ? "나중에 볼 목록에 담김" : "나중에 볼")}

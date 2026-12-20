@@ -13,9 +13,9 @@ import { getThumbnailSrc } from "@/lib/media-url";
 import { useQualityCover } from "@/lib/use-quality-cover";
 import type { UnavailableMedia } from "@/lib/use-media-availability";
 import { displayTitle, formatAddedAgo, formatDuration, formatMediaDate, formatStampDate } from "@/lib/format-media";
-import { featuredMusic } from "@/lib/featured-caption";
+import { featuredMusic, shortCardTitle } from "@/lib/featured-caption";
 import type { SceneMarker, WatchState } from "@/lib/media-filter";
-import { MOTION_OK, useMediaQuery } from "@/lib/use-media-query";
+import { MOTION_OK, PHONE_WIDTH, useMediaQuery } from "@/lib/use-media-query";
 import MediaVisibilityButton from "@/components/MediaVisibilityButton";
 import PersonAvatar from "@/components/PersonAvatar";
 import SceneMatchLink from "@/components/SceneMatchLink";
@@ -86,9 +86,11 @@ interface MediaCardProps {
   cleanTitle?: boolean;
   /** 외곽 박스·테두리를 제거한 갤러리형 카드 */
   borderless?: boolean;
+  /** 휴대폰 폭에서 짧은 제목(곡명 또는 날짜·방송 정보를 뗀 제목)을 쓴다. 칸이 아주 좁은 바인더 보기용 */
+  phoneShortTitle?: boolean;
 }
 
-function MediaCard({ media, eager = false, priority = false, isNew = false, showAdded = false, variant = "library", listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker, albumEdge, onCoverLoad, rank, cleanTitle = false, borderless = false }: MediaCardProps) {
+function MediaCard({ media, eager = false, priority = false, isNew = false, showAdded = false, variant = "library", listQuery = "", selectMode = false, selected = false, onToggleSelect, matchedMarker, albumEdge, onCoverLoad, rank, cleanTitle = false, borderless = false, phoneShortTitle = false }: MediaCardProps) {
   const router = useRouter();
   const session = useSession();
   const canEdit = session?.role === "ADMIN" || (!!media.userId && media.userId === session?.id);
@@ -193,7 +195,10 @@ function MediaCard({ media, eager = false, priority = false, isNew = false, show
   const personName = media.person?.name ?? "인물 미상";
   const duration = formatDuration(media.durationSec);
   const music = cleanTitle || inFeed ? featuredMusic(media.title, media.memo) : null;
-  const cardTitle = music?.song || displayTitle(media.title);
+  const phone = useMediaQuery(PHONE_WIDTH);
+  const fullCardTitle = music?.song || displayTitle(media.title);
+  // 짧은 제목은 카드 칸에만 쓰고, 상세 창에는 전체 제목을 보인다
+  const cardTitle = phoneShortTitle && phone ? shortCardTitle(media.title, media.memo) : fullCardTitle;
   const stageSub = music?.song && music.stage && music.stage !== music.song ? music.stage : "";
 
   // 선택 모드에서는 카드의 링크 이동을 막고 선택만 바꾼다. 일반 이동 시에는 View Transitions 모핑 이름을 지정한다.
@@ -459,7 +464,7 @@ function MediaCard({ media, eager = false, priority = false, isNew = false, show
         thumbnailSrc={thumb}
         portrait={portrait}
         vertical={vertical}
-        cardTitle={cardTitle}
+        cardTitle={fullCardTitle}
         stage={stageSub}
         date={date}
         dateLabel={dateLabel}

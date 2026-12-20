@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>바인더 보기 휴대폰 제목 시안</title>
+<style>
+  :root {
+    --bg: #faf7f2; --surface-2: #f3eee6; --paper: #fff; --ink: #24212a; --sub: #57515e;
+    --line: rgba(36,33,42,.15); --primary: #c42d52; --green: #1f4d3a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--ink); font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif; line-height: 1.5; }
+  h1 { font-size: 1.35rem; margin: 0 0 .4rem; }
+  .lead { color: var(--sub); margin: 0 0 1.5rem; max-width: 60rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+  .col { width: 308px; }
+  .col h2 { font-size: 1.05rem; margin: 0 0 .25rem; }
+  .col h2 .tag { font-size: .72rem; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: #fde4ea; color: var(--primary); margin-left: 6px; vertical-align: 2px; }
+  .col .why { font-size: .84rem; color: var(--sub); margin: 0 0 .7rem; min-height: 4.6em; }
+  ul.notes { font-size: .82rem; color: var(--sub); padding-left: 1.1rem; margin: .7rem 0 0; }
+  ul.notes li { margin-bottom: .25rem; }
+  ul.notes b { color: var(--ink); }
+
+  /* 휴대폰 화면 틀 (폭 308px = 실제 휴대폰 화면 폭) */
+  .phone { width: 308px; border: 1px solid var(--line); border-radius: 22px; background: var(--bg); padding: 10px 0 14px; box-shadow: 0 6px 24px rgba(36,33,42,.08); }
+
+  /* 바인더 (실제 BinderView.module.css 값) */
+  .binder { margin: 0 8px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface-2); }
+  .nav { display: flex; justify-content: center; align-items: center; gap: 10px; padding: 6px; border-bottom: 1px solid rgba(36,33,42,.08); font-size: .8rem; font-weight: 650; color: var(--sub); }
+  .nav span.btn { width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 10px; display: grid; place-items: center; background: var(--surface-2); }
+  .sheet { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 5px; padding: 8px; padding-left: calc(20px + 11px); border-radius: 0 0 18px 18px; }
+  .sheet.two { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+  .spine { position: absolute; inset: 0 auto 0 0; width: 20px; border-bottom-left-radius: 18px; background: repeating-linear-gradient(98deg, #69505a 0 3px, #644a54 3px 5px); box-shadow: 2px 0 4px #24192236; }
+
+  .card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); overflow: hidden; position: relative; }
+  .thumb { position: relative; aspect-ratio: 5/4; border-radius: 6px; margin: 5px 5px 0; overflow: hidden; }
+  .two .thumb { aspect-ratio: 4/3; }
+  .dur { position: absolute; right: 3px; bottom: 3px; background: var(--green); color: #fff; font-size: .62rem; font-weight: 700; padding: 1px 4px; border-radius: 5px; }
+  .body { padding: 4px 5px 6px; }
+  .person { color: var(--primary); font-size: .7rem; font-weight: 800; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .icon-i { display: grid; place-items: center; border: 1.6px solid var(--sub); border-radius: 50%; color: var(--sub); font: 700 .62rem/1 serif; }
+  .later { display: grid; place-items: center; background: rgba(36,33,42,.62); color: #fff; border-radius: 6px; }
+  .later svg { display: block; }
+
+  /* 지금: i 버튼이 44px라 제목 칸이 없음, 북마크가 제목을 덮음 */
+  .now .titleRow { display: flex; gap: 2px; align-items: flex-start; min-height: 40px; }
+  .now .title { flex: 1; min-width: 0; font-size: .78rem; font-weight: 800; line-height: 1.32; overflow-wrap: anywhere; max-height: 2.64em; overflow: hidden; }
+  .now .icon-wrap { flex: 0 0 44px; height: 44px; display: grid; place-items: center; margin-top: -6px; }
+  .now .icon-i { width: 17px; height: 17px; }
+  .now .later { position: absolute; left: 6px; top: 37px; width: 26px; height: 26px; }
+
+  /* A: 버튼을 사진 모서리로, 제목은 카드 폭 전체·2줄 */
+  .a .title { font-size: .72rem; font-weight: 800; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; min-height: 2.6em; }
+  .a .thumb .icon-i, .b .thumb .icon-i { position: absolute; right: 3px; top: 3px; width: 20px; height: 20px; background: rgba(255,255,255,.92); border-color: rgba(36,33,42,.35); font-size: .58rem; }
+  .a .thumb .later, .b .thumb .later { position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 5px; }
+  .a .thumb .later.on, .b .thumb .later.on { background: #f6c445; color: #3a2a00; }
+
+  /* B: 휴대폰에서만 두 칸 */
+  .b .title { font-size: .8rem; font-weight: 800; line-height: 1.32; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; min-height: 2.64em; }
+  .b .thumb .icon-i { width: 24px; height: 24px; }
+  .b .thumb .later { width: 24px; height: 24px; }
+  .b .person { font-size: .76rem; }
+  .pocket { border: 1px dashed var(--line); border-radius: 8px; background: repeating-linear-gradient(122deg, transparent 0 22px, rgba(255,255,255,.4) 22px 30px, transparent 30px 50px); min-height: 60px; }
+
+  .g1 { background: linear-gradient(135deg,#4a63c9,#c9d6ff 55%,#2b2f6e); }
+  .g2 { background: linear-gradient(135deg,#c06ad8,#f1c2f5 50%,#7b3fa0); }
+  .g3 { background: linear-gradient(135deg,#7f61e0,#e9d8ff 45%,#3c2b7a); }
+  .g4 { background: linear-gradient(135deg,#d23bb8,#ff9be6 50%,#5b1a6b); }
+  .g5 { background: linear-gradient(135deg,#3060c0,#a9c8ff 50%,#c12f55); }
+  .g6 { background: linear-gradient(135deg,#1a1d3a,#6a72a8 55%,#c62f45); }
+  .legend { margin-top: 2rem; max-width: 60rem; font-size: .86rem; color: var(--sub); }
+  .legend b { color: var(--ink); }
+  .legend table { border-collapse: collapse; margin-top: .5rem; }
+  .legend td, .legend th { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+  .legend th { background: var(--surface-2); color: var(--ink); }
+</style>
+</head>
+<body>
+<h1>바인더 보기 · 휴대폰에서 제목이 안 보이는 문제</h1>
+<p class="lead">
+  휴대폰(터치 화면)에서는 i 버튼이 손가락 크기(44px)로 커져서, 폭이 73px밖에 안 되는 바인더 카드의 제목 칸이 거의 0이 됩니다.
+  북마크 버튼도 사진 아래로 내려와 제목 첫 줄을 덮습니다. 아래 화면은 실제 휴대폰 폭(308px)으로 그렸습니다.
+</p>
+
+<div class="row">
+  <!-- 지금 -->
+  <div class="col">
+    <h2>지금</h2>
+    <p class="why">제목이 2~3글자씩 끊겨 나옵니다. 날짜(260502 …)가 제목 앞에 있어 그나마 보이는 글자도 숫자입니다.</p>
+    <div class="phone now">
+      <div class="binder">
+        <div class="nav"><span class="btn">‹</span>1 / 18페이지<span class="btn">›</span></div>
+        <div class="sheet"><div class="spine"></div>
+          <div class="card"><div class="thumb g1"><span class="dur">3:12</span></div><span class="later"><svg width="12" height="14" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.6"/></svg></span><div class="body"><div class="titleRow"><div class="title">NMIXX(엔믹스) - Heavy Serenade</div><span class="icon-wrap"><span class="icon-i">i</span></span></div><div class="person">엔믹스</div></div></div>
+          <div class="card"><div class="thumb g2"><span class="dur">3:11</span></div><span class="later"><svg width="12" height="14" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.6"/></svg></span><div class="body"><div class="titleRow"><div class="title">220930 프로미스나인</div><span class="icon-wrap"><span class="icon-i">i</span></span></div><div class="person">백지헌</div></div></div>
+          <div class="card"><div class="thumb g3"><span class="dur">2:57</span></div><span class="later"><svg width="12" height="14" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.6"/></svg></span><div class="body"><div class="titleRow"><div class="title">261218 이나경 직캠</div><span class="icon-wrap"><span class="icon-i">i</span></span></div><div class="person">이나경</div></div></div>
+          <div class="card"><div class="thumb g4"><span class="dur">2:57</span></div><span class="later"><svg width="12" height="14" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.6"/></svg></span><div class="body"><div class="titleRow"><div class="title">미스터 (원곡 카라)</div><span class="icon-wrap"><span class="icon-i">i</span></span></div><div class="person">프로미스나인</div></div></div>
+          <div class="card"><div class="thumb g5"><span class="dur">3:01</span></div><span class="later"><svg width="12" height="14" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.6"/></svg></span><div class="body"><div class="titleRow"><div class="title">260529 'FOCUS' 직캠</div><span class="icon-wrap"><span class="icon-i">i</span></span></div><div class="person">이안</div></div></div>
+          <div class="card"><div class="thumb g6"><span class="dur">3:00</span></div><span class="later"><svg width="12" height="14" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.6"/></svg></span><div class="body"><div class="titleRow"><div class="title">260502 키키 키야 'Delulu' 직캠</div><span class="icon-wrap"><span class="icon-i">i</span></span></div><div class="person">키키</div></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- A -->
+  <div class="col">
+    <h2>A. 버튼을 사진 위로 <span class="tag">추천 · 12-20 적용</span></h2>
+    <p class="why">한 장에 9장(3칸)은 그대로. i·북마크를 사진 모서리의 작은 버튼으로 올리고, 제목은 카드 폭 전체로 2줄. 앞의 날짜·괄호는 떼고 곡명이 있으면 곡명을 보입니다.</p>
+    <div class="phone a">
+      <div class="binder">
+        <div class="nav"><span class="btn">‹</span>1 / 18페이지<span class="btn">›</span></div>
+        <div class="sheet"><div class="spine"></div>
+          <div class="card"><div class="thumb g1"><span class="later"><svg width="10" height="12" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.8"/></svg></span><span class="icon-i">i</span><span class="dur">3:12</span></div><div class="body"><div class="title">NMIXX(엔믹스) - Heavy Serenade</div><div class="person">엔믹스</div></div></div>
+          <div class="card"><div class="thumb g2"><span class="later"><svg width="10" height="12" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.8"/></svg></span><span class="icon-i">i</span><span class="dur">3:11</span></div><div class="body"><div class="title">프로미스나인 백지헌 직캠</div><div class="person">백지헌</div></div></div>
+          <div class="card"><div class="thumb g3"><span class="later"><svg width="10" height="12" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.8"/></svg></span><span class="icon-i">i</span><span class="dur">2:57</span></div><div class="body"><div class="title">이나경 직캠</div><div class="person">이나경</div></div></div>
+          <div class="card"><div class="thumb g4"><span class="later"><svg width="10" height="12" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.8"/></svg></span><span class="icon-i">i</span><span class="dur">2:57</span></div><div class="body"><div class="title">미스터 (원곡 카라) - fromis_9</div><div class="person">프로미스나인</div></div></div>
+          <div class="card"><div class="thumb g5"><span class="later"><svg width="10" height="12" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.8"/></svg></span><span class="icon-i">i</span><span class="dur">3:01</span></div><div class="body"><div class="title">FOCUS</div><div class="person">이안</div></div></div>
+          <div class="card"><div class="thumb g6"><span class="later on"><svg width="10" height="12" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="#3a2a00"/></svg></span><span class="icon-i">i</span><span class="dur">3:00</span></div><div class="body"><div class="title">Delulu</div><div class="person">키키</div></div></div>
+        </div>
+      </div>
+    </div>
+    <ul class="notes">
+      <li><b>바뀌는 곳</b>: 휴대폰 폭(640px 이하) 바인더 보기만. PC·다른 보기는 그대로.</li>
+      <li>사진 위 버튼은 20px로 보이지만 누르는 범위는 사진 모서리까지 넓혀 잘못 누름을 줄입니다.</li>
+      <li>사진의 나머지 부분을 누르면 지금처럼 재생으로 갑니다.</li>
+    </ul>
+  </div>
+
+  <!-- B -->
+  <div class="col">
+    <h2>B. 휴대폰에서는 두 칸</h2>
+    <p class="why">카드 폭이 73px → 115px로 커져 제목이 한 줄에 7~8글자 보입니다. 버튼 위치는 A와 같고, 한 장 9개는 그대로라 마지막 줄은 한 칸이 비어 빈 포켓으로 보입니다.</p>
+    <div class="phone b">
+      <div class="binder">
+        <div class="nav"><span class="btn">‹</span>1 / 18페이지<span class="btn">›</span></div>
+        <div class="sheet two"><div class="spine"></div>
+          <div class="card"><div class="thumb g1"><span class="later"><svg width="11" height="13" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.8"/></svg></span><span class="icon-i">i</span><span class="dur">3:12</span></div><div class="body"><div class="title">NMIXX(엔믹스) - Heavy Serenade</div><div class="person">엔믹스</div></div></div>
+          <div class="card"><div class="thumb g2"><span class="later"><svg width="11" height="13" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.8"/></svg></span><span class="icon-i">i</span><span class="dur">3:11</span></div><div class="body"><div class="title">프로미스나인 백지헌 직캠</div><div class="person">백지헌</div></div></div>
+          <div class="card"><div class="thumb g3"><span class="later"><svg width="11" height="13" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.8"/></svg></span><span class="icon-i">i</span><span class="dur">2:57</span></div><div class="body"><div class="title">이나경 직캠</div><div class="person">이나경</div></div></div>
+          <div class="card"><div class="thumb g4"><span class="later"><svg width="11" height="13" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.8"/></svg></span><span class="icon-i">i</span><span class="dur">2:57</span></div><div class="body"><div class="title">미스터 (원곡 카라) - fromis_9</div><div class="person">프로미스나인</div></div></div>
+          <div class="card"><div class="thumb g5"><span class="later"><svg width="11" height="13" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="none" stroke="#fff" stroke-width="1.8"/></svg></span><span class="icon-i">i</span><span class="dur">3:01</span></div><div class="body"><div class="title">FOCUS</div><div class="person">이안</div></div></div>
+          <div class="card"><div class="thumb g6"><span class="later on"><svg width="11" height="13" viewBox="0 0 12 14"><path d="M1 1h10v12l-5-3.5L1 13z" fill="#3a2a00"/></svg></span><span class="icon-i">i</span><span class="dur">3:00</span></div><div class="body"><div class="title">Delulu</div><div class="person">키키</div></div></div>
+        </div>
+      </div>
+    </div>
+    <ul class="notes">
+      <li>한 화면에 보이는 카드 수는 6장 → 4장 정도로 줄고, 한 장을 보려면 더 내려야 합니다.</li>
+      <li>"포토카드 3×3 바인더" 모양은 휴대폰에서 덜 살아납니다.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="legend">
+  <b>제목 정리 규칙 (A·B 공통, 바인더 휴대폰 화면에서만)</b>
+  <table>
+    <tr><th>지금 제목</th><th>보이는 글자</th><th>규칙</th></tr>
+    <tr><td>260502 키키 키야 'Delulu' 직캠</td><td>Delulu</td><td>따옴표 속 곡명이 있으면 곡명만 (재생 화면·홈에서 이미 쓰는 규칙과 같음). 인물은 아래 줄에 있음</td></tr>
+    <tr><td>[4K] NMIXX(엔믹스) - Heavy Serenade [불후의 명곡2 …] | KBS 261031 방송</td><td>NMIXX(엔믹스) - Heavy Serenade</td><td>앞의 [4K]·날짜 숫자, 뒤의 [ … ]·| 뒤 방송 정보는 뗌</td></tr>
+    <tr><td>220930 프로미스나인 백지헌 직캠</td><td>프로미스나인 백지헌 직캠</td><td>앞의 6~8자리 날짜는 뗌 (촬영일은 정보 창에 있음)</td></tr>
+  </table>
+  <p>메모에 "곡명: …"을 적어 둔 영상은 그 곡명을 먼저 씁니다. 전체 제목은 i 버튼을 누르면 뜨는 정보 창에서 그대로 볼 수 있습니다.</p>
+</div>
+</body>
+</html>
