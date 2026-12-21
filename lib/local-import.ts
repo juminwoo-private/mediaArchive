@@ -10,6 +10,8 @@ import { inspectFile, inspectInBatches, mediaFileInspector } from "@/lib/media-f
 import { indexRegisteredPaths, RECOVERABLE_MEDIA, recoveryCandidates, registeredMedia, workingFolder } from "@/lib/media-reconnect";
 import { probeListing } from "@/lib/media-storage";
 import { canViewMedia } from "@/lib/media-visibility";
+import { infoFromFileName, queueOnlineInfo } from "@/lib/import-info";
+import { prisma } from "@/lib/prisma";
 import type { SessionUser } from "@/lib/api-auth";
 
 export { reconnectLocalFile, reconnectLocalFiles } from "@/lib/media-reconnect";
@@ -72,8 +74,9 @@ export async function importLocalFiles(files: unknown, user: SessionUser) {
   const imported: string[] = [], duplicates: string[] = [], errors: { file: string; error: string }[] = [];
   const registered = await registeredMedia();
   const inspector = mediaFileInspector();
-  const [resolveFile, claims] = await Promise.all([existingMediaPathResolver(), indexRegisteredPaths(registered, inspector, user)]);
+  const [resolveFile, claims, persons] = await Promise.all([existingMediaPathResolver(), indexRegisteredPaths(registered, inspector, user), prisma.person.findMany({ select: { id: true, name: true } })]);
   const hashes = new Map<string, string>();
+  const online: string[] = [];
   for (const file of [...new Set(files as string[])]) {
     try {
       const full = await resolveFile(file);
@@ -82,22 +85,31 @@ export async function importLocalFiles(files: unknown, user: SessionUser) {
       if (state.kind !== "present") throw new Error("새 파일을 읽을 수 없습니다.");
       const bytes = state.bytes;
       if (claims.occupied(full) || claims.protectedCandidate(full, bytes)) { duplicates.push(file); continue; }
-      const hash = await fileContentHash(full);
+      // 내용 지문은 파일 전체를 읽어야 해(NAS에서는 내려받는 것과 같은 시간) 크기가 같은 등록 영상이 있을 때만 계산한다.
+      // 새 영상은 비교할 대상이 없으므로 앞부분의 영상 정보만 읽고 바로 등록한다
+      let hash: string | undefined;
       let duplicate = false;
       for (const m of registered) {
         if (m.fileSize !== bytes || (await inspector.inspect(m.filePath)).kind !== "present") continue;
+        hash ??= await fileContentHash(full);
         let oldHash = hashes.get(m.id); if (!oldHash) { oldHash = await fileContentHash(resolveMediaPath(m.filePath)); hashes.set(m.id, oldHash); }
         if (oldHash === hash) { duplicate = true; break; }
       }
       if (duplicate) { duplicates.push(file); continue; }
       const info = await probeMediaInfo(full);
-      const media = await createMediaWithRelations({ title: path.basename(full, path.extname(full)), filePath: full, thumbnailPath: null, sourceUrl: "", userId: user.id, durationSec: info.durationSec, width: info.width, height: info.height, fileSize: bytes });
+      // 앱이 받은 영상이면 파일 이름에서 원본 링크·제목·날짜·인물을 되살린다 (유튜브 제목·썸네일은 아래에서 뒤이어 받음)
+      const named = infoFromFileName(full, persons);
+      const media = await createMediaWithRelations({ title: named?.title ?? path.basename(full, path.extname(full)), filePath: full, thumbnailPath: null,
+        sourceUrl: named?.sourceUrl ?? "", recordedAt: named?.recordedAt ?? null, personName: named?.person?.name ?? null,
+        userId: user.id, durationSec: info.durationSec, width: info.width, height: info.height, fileSize: bytes });
+      if (named) online.push(media.id);
       registered.push(media);
       claims.claim(full);
-      hashes.set(media.id, hash);
+      if (hash) hashes.set(media.id, hash);
       imported.push(file);
     } catch (error) { errors.push({ file, error: error instanceof Error ? error.message : "등록 실패" }); }
   }
   if (imported.length > 0) scheduleLibrarySearchWarmup();
-  return { imported, duplicates, errors };
+  queueOnlineInfo(online);
+  return { imported, duplicates, errors, filled: online.length };
 }

@@ -271,6 +271,81 @@ test("폴더 등록은 원본을 유지하고 같은 내용의 다른 파일을 
   await assert.rejects(local.importLocalFiles([video], { ...owner, role: "USER" }), /선택/);
 });
 
+test("크기가 같은 등록 영상이 없는 새 영상은 파일 전체를 읽지 않고 등록한다 (NAS에서 내용 지문 계산은 내려받기만큼 오래 걸림)", async t => {
+  const local = load("lib/local-import.ts");
+  const video = path.join(folder, "unique-size-new.mp4");
+  fs.writeFileSync(video, "a-new-video-with-a-size-nobody-else-has-1234567");
+  const reads = [];
+  const original = fs.createReadStream;
+  t.mock.method(fs, "createReadStream", (file, ...rest) => { reads.push(String(file)); return original.call(fs, file, ...rest); });
+  const result = await local.importLocalFiles([video], owner);
+  assert.equal(result.imported.length, 1);
+  assert.deepEqual(reads.filter(file => file === video), [], "내용 지문을 계산하려고 파일 전체를 읽지 않는다");
+});
+
+test("앱이 받은 영상 파일 이름에서 날짜·제목·유튜브 주소를 읽고, 인물은 이름이 하나만 맞을 때만 고른다", () => {
+  const info = load("lib/import-info.ts");
+  assert.deepEqual(info.parseArchivedName(path.join("nas", "2026-02-14_260214 ITZY 류진 WANNABE 직캠 4K60p_2160p_LHQakoRYeYk_9e8814d6-e28.mkv")), {
+    stem: "2026-02-14_260214 ITZY 류진 WANNABE 직캠 4K60p_2160p_LHQakoRYeYk_9e8814d6-e28",
+    title: "260214 ITZY 류진 WANNABE 직캠 4K60p", recordedAt: "2026-02-14", videoId: "LHQakoRYeYk",
+    sourceUrl: "https://www.youtube.com/watch?v=LHQakoRYeYk",
+  });
+  assert.equal(info.parseArchivedName("2025-12-02_title_1080p__EfRa_ywkEw_5851560b-992.mp4").videoId, "_EfRa_ywkEw", "id가 _로 시작해도 읽는다");
+  assert.equal(info.parseArchivedName("내가 찍은 영상.mp4"), null);
+  const persons = [{ id: "a", name: "아린" }, { id: "g", name: "프로미스나인" }, { id: "n", name: "이나경" }, { id: "x", name: "안" }];
+  assert.equal(info.guessPerson("250420 오마이걸 아린 (Arin) - Sway", persons).id, "a");
+  assert.equal(info.guessPerson("261218 프로미스나인 이나경 미스터 직캠", persons), null, "이름이 둘 걸리면 비워 둔다");
+  assert.equal(info.guessPerson("안녕 직캠", persons), null, "한 글자 이름은 보지 않는다");
+});
+
+test("가져올 때 파일 이름에서 원본 링크·제목·날짜·인물을 넣고, 유튜브 제목·썸네일은 뒤에서 받으며 예전 영상도 고친 제목은 그대로 채운다", async t => {
+  const stem = "2026-02-14_260214 Artist WANNABE 직캠_2160p_LHQakoRYeYk_9e8814d6-e28";
+  const video = path.join(folder, stem + ".mkv");
+  fs.writeFileSync(video, "archived-download-from-the-other-server-0001");
+  const calls = [];
+  const savedKey = process.env.YOUTUBE_API_KEY;
+  delete process.env.YOUTUBE_API_KEY;
+  t.mock.method(globalThis, "fetch", async url => {
+    calls.push(String(url));
+    if (String(url).includes("/oembed")) return Response.json({ title: "260214 ITZY 류진 \"WANNABE\" 직캠 4K60p", thumbnail_url: "https://i.ytimg.com/vi/LHQakoRYeYk/hqdefault.jpg" });
+    if (String(url).includes("i.ytimg.com")) return new Response(Buffer.from([0xff, 0xd8, 0xff]), { headers: { "content-type": "image/jpeg" } });
+    return new Response("", { status: 404 });
+  });
+  t.after(() => { if (savedKey !== undefined) process.env.YOUTUBE_API_KEY = savedKey; });
+  const local = load("lib/local-import.ts");
+  const result = await local.importLocalFiles([video], owner);
+  assert.equal(result.imported.length, 1);
+  assert.equal(result.filled, 1);
+  let media = await db.media.findFirst({ where: { filePath: video } });
+  assert.equal(media.sourceUrl, "https://www.youtube.com/watch?v=LHQakoRYeYk");
+  assert.equal(media.recordedAt.toISOString().slice(0, 10), "2026-02-14");
+  assert.equal(media.personId, "person", "제목의 인물 이름 하나로 인물을 넣는다");
+  await globalThis.__importInfoChain;
+  media = await db.media.findUnique({ where: { id: media.id } });
+  assert.equal(media.title, "260214 ITZY 류진 \"WANNABE\" 직캠 4K60p", "유튜브의 정확한 제목");
+  assert.equal(media.thumbnailPath, `/media/${stem}.jpg`);
+  assert.ok(fs.existsSync(path.join(folder, stem + ".jpg")), "썸네일은 이 서버 사진 폴더에 저장");
+  assert.ok(calls.some(url => url.includes("maxresdefault")), "큰 썸네일부터 받는다");
+
+  // 예전에 가져온 영상: 제목을 고치지 않은 것과 고친 것
+  const oldStem = "2025-04-20_250420 오마이걸 Artist - Sway_3840p_J-8P3cy7qkY_388c0d36-687";
+  const editedStem = "2025-04-21_어떤 영상_1080p_RMSQcFqznwc_5c1bdcfd-258";
+  await db.media.create({ data: { id: "old-import", type: "VIDEO", title: oldStem, filePath: path.join(folder, oldStem + ".mkv"), sourceUrl: "", userId: owner.id } });
+  await db.media.create({ data: { id: "edited-import", type: "VIDEO", title: "내가 고친 제목", filePath: path.join(folder, editedStem + ".mkv"), sourceUrl: "", userId: owner.id } });
+  t.mock.method(globalThis, "fetch", async () => new Response("", { status: 404 }));
+  const info = load("lib/import-info.ts");
+  assert.equal(await info.countFillableMedia(owner), 2);
+  assert.deepEqual(await info.fillImportedInfo(owner), { filled: 2, persons: 1 }, "인물 이름은 첫 영상 제목에만 있다");
+  await globalThis.__importInfoChain;
+  const old = await db.media.findUnique({ where: { id: "old-import" } });
+  assert.equal(old.title, "250420 오마이걸 Artist - Sway", "유튜브에 못 물으면 파일 이름에서 뽑은 제목");
+  assert.equal(old.sourceUrl, "https://www.youtube.com/watch?v=J-8P3cy7qkY");
+  assert.equal(old.thumbnailPath, null, "썸네일을 못 받으면 비워 두어 카드가 영상 장면으로 표지를 만든다");
+  assert.equal((await db.media.findUnique({ where: { id: "edited-import" } })).title, "내가 고친 제목", "고친 제목은 덮어쓰지 않는다");
+  assert.equal(await info.countFillableMedia(owner), 0);
+  await db.media.deleteMany({ where: { id: { in: [media.id, "old-import", "edited-import"] } } });
+});
+
 test("경로 복구는 옮긴 원본과 표지를 연결하고 재생 순서, 이어보기, 인물·태그를 유지한다", async () => {
   const local = load("lib/local-import.ts");
   const old = path.join(folder, "move-old"), current = path.join(folder, "move-new");

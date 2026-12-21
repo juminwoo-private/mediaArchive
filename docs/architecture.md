@@ -255,7 +255,7 @@ D:\Myproject\
 │   ├── DownloadList.tsx        ← 다운로드 대기열 목록 (받는 중 → 대기(받을 순서, 맨 앞으로) → 끝난 작업, 진행률·취소·다시 시도)
 │   ├── TaxonomyManager.tsx     ← 분류 관리 화면
 │   ├── LibraryTools.tsx        ← 설정 화면의 저장 공간·라이브러리 도구 (영상 정보 새로고침, 챕터 가져오기 진행 표시, 내보내기)
-│   ├── LocalImportTools.tsx    ← 설정 화면 맨 아래 두 카드, 폴더를 한 번 읽은 결과(`GET /api/library/import?path=`)를 함께 씀: "NAS에서 새 영상 가져오기"(NAS·저장 폴더에 직접 올리거나 다른 PC의 서버가 받은 영상 등록, 새 영상·이미 있는 영상(중복 파일: 등록된 영상과 크기가 같은 다른 이름 파일, 같은 영상을 두 번 받아 작업 번호만 다른 경우)·이미 등록 개수, 이미 등록·중복 파일은 기본 숨김이고 "새 영상 N개 선택"에도 안 넣음(보기를 켜면 직접 체크해 가져올 수 있고 가져올 때 내용 비교), 50개씩 선택해 가져온 뒤 "오늘 추가한 영상 보기"(`/?days=1`)) · "옮긴 영상 다시 연결"(등록된 영상의 옮긴 파일을 찾아 연결)
+│   ├── LocalImportTools.tsx    ← 설정 화면 맨 아래 두 카드, 폴더를 한 번 읽은 결과(`GET /api/library/import?path=`)를 함께 씀: "NAS에서 새 영상 가져오기"(NAS·저장 폴더에 직접 올리거나 다른 PC의 서버가 받은 영상 등록, 새 영상·이미 있는 영상(중복 파일: 등록된 영상과 크기가 같은 다른 이름 파일, 같은 영상을 두 번 받아 작업 번호만 다른 경우)·이미 등록 개수, 이미 등록·중복 파일은 기본 숨김이고 "새 영상 N개 선택"에도 안 넣음(보기를 켜면 직접 체크해 가져올 수 있고 가져올 때 내용 비교. 내용 지문 SHA-256은 파일 전체를 읽어야 해 크기가 같은 등록 영상이 있을 때만 계산하고, 새 영상은 앞부분 영상 정보만 읽어 바로 등록), 50개씩 선택해 가져온 뒤 "오늘 추가한 영상 보기"(`/?days=1`), 원본 링크가 빈 가져온 영상이 있으면 "N개 정보 채우기"(`GET /api/library/import?info=1` 개수, `POST action:"fill-info"`)) · "옮긴 영상 다시 연결"(등록된 영상의 옮긴 파일을 찾아 연결)
 │   ├── TagSuggestions.tsx      ← 태그 입력 자동완성 칩
 │   ├── PersonOptions.tsx       ← 인물 입력 자동완성 (datalist)
 │   ├── LoginRequired.tsx       ← 로그인 필요 안내
@@ -275,6 +275,7 @@ D:\Myproject\
 │   ├── download-errors.ts      ← 다운로드 오류 → 한국어 안내 문구
 │   ├── media-db.ts             ← 인물·태그 이름 정리/연결, 중복 영상 찾기, 영상 저장 트랜잭션, 다시 받은 파일로 바꾸기(replaceMediaFile)
 │   ├── media-files.ts          ← 저장 경로 해석, 자막 파일 찾기, 탐색 미리보기 경로(`영상이름.preview.jpg`)·720p·480p 사본 경로(`영상이름.720p.mp4`·`영상이름.480p.mp4`)·음성만 듣기 소리 파일 경로(`영상이름.audio.m4a`, 사본 전부는 mediaCopyPaths, 폴더에서 영상을 찾을 때 빼는 이름 규칙 MEDIA_COPY_FILE, 만드는 중인 `.part-PC이름` 임시 파일 포함)·사본·미리보기·자동 자막 상태의 임시 파일 이름 `partPath`(PC 이름을 붙여 두 PC의 서버가 같은 NAS에서 같은 영상의 사본을 동시에 만들어도 겹치지 않음)·`publishPart`(다 만든 뒤 다른 서버가 먼저 만들었으면 덮어쓰지 않고 내 임시 파일을 버림)·자동 번역 상태·자막 경로(`영상이름.auto-subtitles.json`·`영상이름.ko-auto.vtt`), 영상 파일 삭제(자막·미리보기·720p·480p·소리 사본·자동 번역 파일 포함, 다시 받을 때도 두 파생 파일 삭제), 인물 사진 폴더(public/media/persons)·삭제, DB 파일 위치
+│   ├── import-info.ts          ← (서버) NAS에서 가져온 영상 정보 채우기: 앱이 받은 파일 이름 `올린날짜_제목_화질_유튜브id_작업번호`에서 원본 링크·제목·날짜(parseArchivedName), 제목에 등록된 인물 이름이 하나만 있으면 인물(guessPerson)을 가져올 때 넣고, 유튜브 제목(fetchQuickLinkMetadata, 고치지 않은 제목만)·썸네일(i.ytimg.com maxres→hq를 사진 폴더 `/media/파일이름.jpg`에 저장, 실패하면 비워 두어 카드가 영상 장면 표지)은 작업 센터 "영상 정보 채우기 (N개)"로 하나씩 받음(queueOnlineInfo). 예전에 가져온 영상 채우기(fillImportedInfo·countFillableMedia, 고친 제목·인물은 그대로)
 │   ├── media-storage.ts        ← 저장 폴더 연결 확인. 끊긴 네트워크 경로에 동기 fs 호출을 하면 서버 전체가 수십 초 멈추므로 NAS 공유 경로(isNetworkPath)만 비동기로 3초 안에 확인하고 20초 기억(isFolderReachable), 새 영상 받을 폴더(downloadDirectory), 설정 저장 전 쓰기 검사(writableFolderProblem, 10초 제한), 파일 짧게 확인(fileExistsSoon). 폴더 목록 읽기는 따로 30초까지 기다림(probeListing, `filesystem-probe.ts` LIST_TIMEOUT_MS: NAS 공유 폴더에 파일이 수백 개면 4~5초 걸려 3초 한도로는 새 영상 가져오기·휴지통 폴더 확인이 늘 실패했음)
 │   ├── media-relocate.ts       ← NAS 주소 변경 등으로 저장 경로가 바뀌었을 때 DB의 영상·썸네일 경로 앞부분을 새 경로로 바꿈 (대소문자 무시·폴더 경계 기준, 숨김·휴지통 포함, 미리 세기 때 새 경로에서 5개까지 실제 파일 확인, 적용 전 DB 백업, 파일은 옮기지 않음)
 │   ├── media-probe.ts          ← ffmpeg로 길이·해상도, 파일 크기 읽기

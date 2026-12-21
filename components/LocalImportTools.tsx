@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import Icon from "@/components/Icon";
 import { useSession } from "@/app/providers";
@@ -30,7 +30,20 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
   const [showRegistered, setShowRegistered] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-  if (session?.role !== "ADMIN") return null;
+  // 정보가 비어 있는 가져온 영상 수 (예전에 가져온 영상의 "N개 정보 채우기"). 가져오기·채우기 뒤에 다시 센다
+  const [fillable, setFillable] = useState<{ count: number; revision: number } | null>(null);
+  const [fillRevision, setFillRevision] = useState(0);
+  const isAdmin = session?.role === "ADMIN";
+  useEffect(() => {
+    if (!isAdmin) return;
+    const controller = new AbortController();
+    fetch("/api/library/import?info=1", { cache: "no-store", signal: controller.signal })
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => { if (typeof data?.fillable === "number") setFillable({ count: data.fillable, revision: fillRevision }); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [isAdmin, fillRevision]);
+  if (!isAdmin) return null;
 
   const folder = draft ?? savedPath;
   const scan = result?.folder === folder.trim() ? result.data : null;
@@ -121,6 +134,15 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
         <div className="card-body stack">
           {folderForm("import", "찾을 폴더", "새 영상 찾기")}
           {noticeFor("import")}
+          {fillable && fillable.count > 0 && <div className="alert alert-warning stack" role="status">
+            <div><strong>정보가 비어 있는 가져온 영상 {fillable.count}개</strong></div>
+            <p className="field-hint">예전에 가져온 영상도 파일 이름에 유튜브 주소가 있으면 원본 링크·제목·날짜·인물을 채우고, 썸네일과 유튜브 제목은 뒤에서 받습니다. 직접 고친 제목·인물은 덮어쓰지 않습니다.</p>
+            <div><button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => run("import", async () => {
+              const data: { filled: number; persons: number } = await post({ action: "fill-info" });
+              setFillRevision(revision => revision + 1);
+              setNotice({ text: `영상 ${data.filled}개의 원본 링크·제목·날짜를 채웠습니다 (인물 ${data.persons}개).\n썸네일과 유튜브 제목은 작업 센터 "영상 정보 채우기"에서 받는 중입니다.`, card: "import", imported: data.filled > 0 });
+            })}>{fillable.count}개 정보 채우기</button></div>
+          </div>}
           {scan && <div className="stack">
             {incompleteHint}
             <div className="btn-group" role="status">
@@ -130,7 +152,7 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
               {count("reconnect") > 0 && <span className="badge badge-neutral">다시 연결 후보 {count("reconnect")}개</span>}
             </div>
             {fresh.length || showRegistered ? <>
-              <p className="field-hint">가져온 영상은 제목이 파일 이름이고 인물·태그가 비어 있습니다.{showRegistered && " \"이미 있는 영상(중복 파일)\"은 등록된 영상과 크기가 같은 다른 이름의 파일로, 같은 영상을 두 번 받은 경우가 대부분입니다. 체크해 가져오면 파일 내용을 비교해 같은 영상이면 건너뜁니다."}</p>
+              <p className="field-hint">앱이 받은 영상(파일 이름에 유튜브 주소가 있는 것)은 원본 링크·제목·날짜와, 제목에 인물 이름이 하나만 있으면 인물을 채웁니다. 썸네일과 유튜브 제목은 가져온 뒤 뒤에서 받습니다. 태그·메모는 비어 있습니다.{showRegistered && " \"이미 있는 영상(중복 파일)\"은 등록된 영상과 크기가 같은 다른 이름의 파일로, 같은 영상을 두 번 받은 경우가 대부분입니다. 체크해 가져오면 파일 내용을 비교해 같은 영상이면 건너뜁니다."}</p>
               <ul className="stack" style={{ maxHeight: 320, overflow: "auto", overflowWrap: "anywhere" }}>
                 {listed.map(item => <li key={item.path}><label>
                   <input type="checkbox" disabled={busy || !eligibleForImport(item)} checked={selected.has(item.path)} onChange={event => {
@@ -155,7 +177,9 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
                 const data = await post({ action: "import", files: [...selected] });
                 // 다시 읽으면 가져온 파일은 "이미 등록"이 되어, 50개가 넘을 때 위 선택 버튼이 다음 50개를 고른다
                 await preview();
-                setNotice({ text: `등록 ${data.imported.length}개 · 내용 중복 ${data.duplicates.length}개 · 실패 ${data.errors.length}개${data.errors.length ? "\n" + data.errors.map((error: { error: string }) => error.error).join("\n") : ""}`,
+                setFillRevision(revision => revision + 1);
+                const filledNote = data.filled ? `\n${data.filled}개는 파일 이름에서 원본 링크·제목·날짜를 채웠고, 썸네일과 유튜브 제목은 작업 센터 "영상 정보 채우기"에서 받는 중입니다.` : "";
+                setNotice({ text: `등록 ${data.imported.length}개 · 내용 중복 ${data.duplicates.length}개 · 실패 ${data.errors.length}개${data.errors.length ? "\n" + data.errors.map((error: { error: string }) => error.error).join("\n") : ""}${filledNote}`,
                   error: Boolean(data.errors.length), card: "import", imported: data.imported.length > 0 });
               })}>선택한 {selected.size}개 가져오기</button>
             </div>}

@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>가져온 영상 정보 채우기 시안</title>
+<style>
+  :root { --primary:#d6335a; --primary-soft:#fde8ee; --text:#2b2024; --muted:#8a7a80; --border:#eadfe2; --bg:#faf6f4; --ok:#1f8a5b; --ok-soft:#eef6f1; --warn:#9a5b10; --warn-soft:#fbf1e2; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px 16px 48px; background:var(--bg); color:var(--text); font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",sans-serif; }
+  h1 { font-size:1.35rem; margin:0 0 6px; }
+  h2 { font-size:1.05rem; margin:28px 0 10px; }
+  .lead { color:#5a4b50; margin:0 0 18px; font-size:.92rem; line-height:1.65; max-width:920px; }
+  table { border-collapse:collapse; background:#fff; border:1px solid var(--border); border-radius:14px; overflow:hidden; font-size:.85rem; max-width:920px; }
+  th, td { padding:8px 12px; border-top:1px solid var(--border); text-align:left; vertical-align:top; line-height:1.55; }
+  th { background:#f6eff1; color:#5a4b50; font-weight:700; border-top:0; }
+  td.from { color:var(--muted); font-size:.78rem; overflow-wrap:anywhere; max-width:300px; }
+  .grid { display:flex; flex-wrap:wrap; gap:22px; align-items:flex-start; }
+  .col { flex:1 1 340px; max-width:450px; }
+  .col h3 { font-size:.98rem; margin:0 0 8px; display:flex; gap:8px; align-items:center; }
+  .tag { font-size:.72rem; padding:2px 8px; border-radius:999px; background:#eee; color:#555; font-weight:600; }
+  .tag.rec { background:var(--primary-soft); color:var(--primary); }
+  .tag.now { background:#eef3f0; color:var(--ok); }
+  .panel { background:#fff; border:1px solid var(--border); border-radius:16px; padding:16px; box-shadow:0 6px 18px rgba(80,30,40,.06); font-size:.85rem; line-height:1.6; }
+  .panel h4 { margin:0 0 2px; font-size:.98rem; }
+  .desc { color:var(--muted); font-size:.8rem; margin:0 0 10px; }
+  .hint { color:var(--muted); font-size:.76rem; margin:6px 0 0; }
+  .btn { display:inline-block; font-size:.8rem; font-weight:700; padding:7px 12px; border-radius:10px; border:1px solid var(--border); background:#fff; color:#5a4b50; margin-top:8px; }
+  .btn.primary { background:var(--primary); border-color:var(--primary); color:#fff; }
+  .alert { padding:9px 11px; border-radius:10px; font-size:.8rem; margin-top:8px; }
+  .alert.ok { background:var(--ok-soft); color:#1d5c40; }
+  .alert.warn { background:var(--warn-soft); color:var(--warn); }
+  .new-mark { outline:2px dashed var(--primary); outline-offset:3px; border-radius:12px; padding:8px 10px; margin-top:10px; background:#fffafb; }
+  .card-media { display:flex; gap:10px; align-items:flex-start; padding:8px 0; border-top:1px solid var(--border); }
+  .card-media:first-child { border-top:0; }
+  .thumb { flex:none; width:96px; aspect-ratio:16/9; border-radius:8px; background:#ece4e7; display:flex; align-items:center; justify-content:center; color:#b7a6ac; font-size:.7rem; }
+  .thumb.real { background:linear-gradient(135deg,#3b2a5c,#1d3a54 60%,#2d5a46); color:#fff; }
+  .meta { min-width:0; font-size:.8rem; line-height:1.45; }
+  .meta b { display:block; font-size:.82rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .meta small { color:var(--muted); }
+  .pill { display:inline-block; font-size:.7rem; font-weight:700; padding:1px 7px; border-radius:999px; background:var(--primary-soft); color:var(--primary); margin-right:4px; }
+  .pill.grey { background:#f1eaec; color:#7a6a70; }
+  .note { margin:10px 2px 0; font-size:.83rem; line-height:1.6; color:#5a4b50; max-width:920px; }
+  .cards { display:flex; flex-wrap:wrap; gap:14px; }
+  .card { flex:1 1 280px; max-width:450px; background:#fff; border:1px solid var(--border); border-radius:16px; padding:14px 16px; font-size:.86rem; line-height:1.65; }
+  .card h4 { margin:0 0 6px; font-size:.95rem; display:flex; gap:8px; align-items:center; }
+  .card ul { margin:0; padding-left:18px; }
+</style>
+</head>
+<body>
+<h1>가져온 영상 정보 자동으로 채우기 시안</h1>
+<p class="lead">앱이 받은 영상은 파일 이름이 <code>올린날짜_제목_화질_유튜브id_작업번호</code> 모양이라, NAS에서 가져와도 원본 링크·제목·날짜를 되살릴 수 있습니다. 방금 가져온 23개는 모두 이 모양이었습니다. 썸네일은 NAS에 없어 원본 링크로 유튜브에서 받습니다.</p>
+
+<h2>1. 무엇을 어디서 채우나</h2>
+<table>
+  <tr><th>정보</th><th>어디서</th><th>예 (파일 <code>2026-02-14_260214 ITZY 류진 WANNABE 직캠 4K60p_2160p_LHQakoRYeYk_9e8814d6-e28.mkv</code>)</th></tr>
+  <tr><td>원본 링크</td><td>파일 이름의 유튜브 id</td><td>https://www.youtube.com/watch?v=LHQakoRYeYk</td></tr>
+  <tr><td>제목</td><td>유튜브에서 받은 제목 (못 받으면 파일 이름에서 날짜·화질·id·작업 번호를 뺀 것)</td><td>260214 ITZY 류진 WANNABE 직캠 4K60p</td></tr>
+  <tr><td>올린 날짜</td><td>파일 이름 앞 날짜</td><td>2026-02-14</td></tr>
+  <tr><td>썸네일</td><td>유튜브에서 받아 이 서버에 저장 (영상 파일 옆에 두지 않음)</td><td>LHQakoRYeYk 썸네일</td></tr>
+  <tr><td>챕터</td><td>원본 링크가 생기면 기존 "챕터 가져오기"로</td><td>(있으면)</td></tr>
+  <tr><td>인물</td><td>제목에 등록된 인물 이름이 <b>하나만</b> 있을 때만. 여럿이면(예: 프로미스나인·이나경) 비워 두고 "인물 확인 필요"로 표시</td><td>"류진"이 인물로 등록돼 있으면 류진</td></tr>
+  <tr><td>태그·메모·시크릿</td><td colspan="2">채우지 않음 (다른 PC 서버의 DB에만 있음). 시크릿 영상은 가져온 뒤 직접 숨김으로 바꿔야 함</td></tr>
+</table>
+
+<h2>2. 화면</h2>
+<div class="grid">
+  <div class="col">
+    <h3>지금 <span class="tag now">현재</span></h3>
+    <div class="panel">
+      <h4>📥 NAS에서 새 영상 가져오기</h4>
+      <div class="alert ok">등록 23개 · 내용 중복 2개 · 실패 0개 <u>오늘 추가한 영상 보기</u></div>
+      <p class="hint" style="margin-top:12px">보관함에서 보이는 모습</p>
+      <div class="card-media"><div class="thumb">썸네일 없음</div><div class="meta"><b>2026-02-14_260214 ITZY 류진 WANNABE 직캠 4K60p_2160p_LHQakoRYeYk_9e8814d6-e28</b><small>인물 없음 · 원본 링크 없음</small></div></div>
+      <div class="card-media"><div class="thumb">썸네일 없음</div><div class="meta"><b>2025-04-20_250420 오마이걸 아린 (Arin) - Sway_3840p_J-8P3cy7qkY_388c0d36-687</b><small>인물 없음 · 원본 링크 없음</small></div></div>
+    </div>
+  </div>
+  <div class="col">
+    <h3>바뀐 뒤 <span class="tag rec">A안 · 추천</span></h3>
+    <div class="panel">
+      <h4>📥 NAS에서 새 영상 가져오기</h4>
+      <div class="alert ok">등록 23개 · 내용 중복 2개 · 실패 0개 <u>오늘 추가한 영상 보기</u><br>원본 링크·제목·날짜를 채웠습니다. 썸네일과 유튜브 제목은 뒤에서 받는 중입니다 (작업 센터 "영상 정보 채우기").</div>
+      <div class="new-mark">
+        <b>정보가 비어 있는 가져온 영상 23개</b>
+        <p class="hint" style="margin-top:2px">예전에 가져온 영상도 파일 이름에 유튜브 id가 있으면 채울 수 있습니다. 직접 고친 제목·인물은 덮어쓰지 않습니다.</p>
+        <span class="btn primary">23개 정보 채우기</span>
+      </div>
+      <p class="hint" style="margin-top:12px">채운 뒤 보관함</p>
+      <div class="card-media"><div class="thumb real">썸네일</div><div class="meta"><b>260214 ITZY 류진 WANNABE 직캠 4K60p</b><small><span class="pill">류진</span>2026-02-14 · YouTube</small></div></div>
+      <div class="card-media"><div class="thumb real">썸네일</div><div class="meta"><b>250420 오마이걸 아린 (Arin) - Sway (YOU &amp; I)</b><small><span class="pill">아린</span>2025-04-20 · YouTube</small></div></div>
+      <div class="card-media"><div class="thumb real">썸네일</div><div class="meta"><b>261218 프로미스나인 이나경 미스터 직캠 4K60p</b><small><span class="pill grey">인물 확인 필요</span>2026-12-18 · YouTube</small></div></div>
+    </div>
+  </div>
+</div>
+<p class="note">· 가져오기 버튼을 누르면 파일 이름에서 바로 알 수 있는 원본 링크·제목·날짜·인물은 등록할 때 같이 넣습니다(바로 끝남). 썸네일과 유튜브 정확한 제목은 유튜브에 물어야 해서 작업 센터에서 하나씩 받습니다(영상마다 몇 초, 영상 파일은 받지 않음).<br>· 유튜브에서 지워진 영상이면 썸네일은 영상 중간 장면으로 만들고, 제목은 파일 이름에서 뽑은 것을 그대로 씁니다.<br>· "인물 확인 필요"는 그 영상의 편집 화면에서 고르면 됩니다.</p>
+
+<h2>3. 방식 비교</h2>
+<div class="cards">
+  <div class="card">
+    <h4>A. 가져올 때 자동 + 예전 것은 버튼 <span class="tag rec">추천 · 12-21 적용</span></h4>
+    <ul>
+      <li>앞으로 가져오는 영상은 따로 할 일이 없습니다.</li>
+      <li>이미 가져온 23개는 "23개 정보 채우기" 한 번으로 끝납니다.</li>
+      <li>인물은 이름이 하나만 걸릴 때만 넣어 잘못 붙는 일을 줄입니다.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h4>B. 파일 이름에서만 채우기 (유튜브에 묻지 않음)</h4>
+    <ul>
+      <li>원본 링크·제목·날짜·인물만, 썸네일은 영상 중간 장면으로 만듭니다.</li>
+      <li>바깥 접속이 없어 빠르고 단순합니다.</li>
+      <li>단점: 제목이 파일 이름 그대로라 <code>/ : * ? " # |</code> 같은 글자가 빠져 있고, 썸네일이 유튜브 표지와 다릅니다.</li>
+    </ul>
+  </div>
+</div>
+</body>
+</html>
