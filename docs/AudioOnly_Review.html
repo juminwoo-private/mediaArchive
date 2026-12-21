@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>음성만 듣기 시안</title>
+<style>
+  :root { --primary:#d6335a; --primary-soft:#fde8ee; --text:#2b2024; --muted:#8a7a80; --border:#eadfe2; --bg:#faf6f4; --ok:#1f8a5b; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px 16px 48px; background:var(--bg); color:var(--text); font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",sans-serif; }
+  h1 { font-size:1.35rem; margin:0 0 6px; }
+  h2 { font-size:1.05rem; margin:28px 0 10px; }
+  .lead { color:#5a4b50; margin:0 0 18px; font-size:.92rem; line-height:1.65; max-width:880px; }
+  table { border-collapse:collapse; background:#fff; border:1px solid var(--border); border-radius:14px; overflow:hidden; font-size:.88rem; }
+  th, td { padding:9px 14px; border-top:1px solid var(--border); text-align:left; }
+  th { background:#f6eff1; color:#5a4b50; font-weight:700; border-top:0; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  tr.new td { background:var(--primary-soft); font-weight:700; }
+  .grid { display:flex; flex-wrap:wrap; gap:22px; }
+  .col { flex:1 1 300px; max-width:380px; }
+  .col h3 { font-size:.98rem; margin:0 0 8px; display:flex; gap:8px; align-items:center; }
+  .tag { font-size:.72rem; padding:2px 8px; border-radius:999px; background:#eee; color:#555; font-weight:600; }
+  .tag.rec { background:var(--primary-soft); color:var(--primary); }
+  .tag.now { background:#eef3f0; color:var(--ok); }
+  .phone { background:#fff; border:1px solid var(--border); border-radius:22px; padding:12px; box-shadow:0 6px 18px rgba(80,30,40,.07); }
+  .video { position:relative; aspect-ratio:16/9; border-radius:14px; overflow:hidden; background:linear-gradient(135deg,#3b2a5c,#1d3a54 60%,#2d5a46); }
+  .video .figure { position:absolute; inset:18% 38% 0 38%; border-radius:40% 40% 0 0; background:linear-gradient(#f0b3c4,#c7577a); opacity:.85; }
+  /* 음성만 듣기: 썸네일을 흐리게 깔고 가운데에 정사각 앨범 그림 */
+  .audio { position:relative; aspect-ratio:16/9; border-radius:14px; overflow:hidden; background:linear-gradient(135deg,#f6d7e0,#e8dff3 55%,#dcebe5); display:flex; align-items:center; justify-content:center; gap:14px; }
+  .audio .art { width:34%; aspect-ratio:1; border-radius:12px; background:linear-gradient(135deg,#3b2a5c,#1d3a54 60%,#2d5a46); box-shadow:0 8px 20px rgba(60,20,40,.22); position:relative; overflow:hidden; }
+  .audio .art::after { content:""; position:absolute; inset:22% 30% 0 30%; border-radius:40% 40% 0 0; background:linear-gradient(#f0b3c4,#c7577a); opacity:.85; }
+  .audio .info { max-width:48%; font-size:.78rem; line-height:1.5; color:#4a3b40; }
+  .audio .info b { display:block; font-size:.86rem; color:var(--text); }
+  .audio .chip { display:inline-flex; align-items:center; gap:4px; margin-top:6px; font-size:.7rem; font-weight:700; padding:3px 8px; border-radius:999px; background:#fff; color:var(--primary); border:1px solid #f3c6d2; }
+  .audio .bars { display:inline-flex; gap:2px; align-items:flex-end; height:10px; }
+  .audio .bars i { width:2px; background:var(--primary); border-radius:1px; }
+  .audio .watch { position:absolute; right:8px; bottom:8px; font-size:.72rem; font-weight:700; padding:4px 9px; border-radius:999px; background:#fff; color:var(--text); border:1px solid var(--border); }
+  .title { font-weight:700; font-size:.92rem; margin:10px 2px 2px; }
+  .sub { color:var(--muted); font-size:.76rem; margin:0 2px 8px; }
+  .controls { display:flex; align-items:center; gap:8px; padding:4px 2px; }
+  .ctl { width:34px; height:34px; border-radius:50%; border:1px solid var(--border); display:flex; align-items:center; justify-content:center; font-size:.8rem; color:#5a4b50; background:#fff; }
+  .ctl.play { width:40px; height:40px; background:var(--primary); color:#fff; border:0; }
+  .pill { font-size:.76rem; font-weight:700; padding:6px 10px; border-radius:999px; border:1px solid var(--border); background:#fff; color:#5a4b50; white-space:nowrap; }
+  .pill.on { background:var(--primary-soft); border-color:#f3c6d2; color:var(--primary); }
+  .pill.new { outline:2px dashed var(--primary); outline-offset:2px; }
+  .spacer { flex:1; }
+  .lock { background:#1f1a2e; color:#fff; border-radius:22px; padding:16px 14px; box-shadow:0 6px 18px rgba(30,20,40,.18); }
+  .lock .time { text-align:center; font-size:2rem; font-weight:300; margin:4px 0 14px; letter-spacing:.02em; }
+  .lock .media { background:rgba(255,255,255,.12); border-radius:16px; padding:10px; display:flex; gap:10px; align-items:center; }
+  .lock .thumb { width:46px; height:46px; border-radius:8px; background:linear-gradient(135deg,#3b2a5c,#1d3a54 60%,#2d5a46); flex:none; }
+  .lock .meta { flex:1; font-size:.78rem; line-height:1.4; } .lock .meta small { color:#cbbfd6; }
+  .lock .btns { display:flex; gap:12px; font-size:.95rem; }
+  .lock .bar { height:3px; border-radius:2px; background:rgba(255,255,255,.25); margin-top:10px; position:relative; }
+  .lock .bar::after { content:""; position:absolute; left:0; top:0; bottom:0; width:38%; background:#fff; border-radius:2px; }
+  .note { margin:10px 2px 0; font-size:.83rem; line-height:1.6; color:#5a4b50; }
+  .note b { color:var(--text); }
+  .cards { display:flex; flex-wrap:wrap; gap:14px; }
+  .card { flex:1 1 260px; max-width:420px; background:#fff; border:1px solid var(--border); border-radius:16px; padding:14px 16px; font-size:.86rem; line-height:1.65; }
+  .card h4 { margin:0 0 6px; font-size:.95rem; display:flex; gap:8px; align-items:center; }
+  .card ul { margin:0; padding-left:18px; }
+</style>
+</head>
+<body>
+<h1>음성만 듣기 시안</h1>
+<p class="lead">유튜브의 "소리만 듣기"처럼, 영상 화면 대신 썸네일을 보여 주고 <b>소리만 받아</b> 재생합니다. 휴대폰 데이터를 아끼고, 화면을 끄거나 다른 앱을 써도 계속 들을 수 있게 하는 것이 목적입니다. 음악 파일을 틀 때 이미 썸네일을 보여 주는 화면이 있어 그 모양을 그대로 씁니다.</p>
+
+<h2>1. 데이터 비교 (지금 보관함 평균 기준)</h2>
+<table>
+  <tr><th>재생 방식</th><th>속도</th><th>1시간 들을 때</th><th>4분 35초 직캠</th></tr>
+  <tr><td>원본</td><td class="num">3.8Mbps</td><td class="num">약 1.7GB</td><td class="num">약 130MB</td></tr>
+  <tr><td>720p</td><td class="num">3.1Mbps</td><td class="num">약 1.4GB</td><td class="num">약 105MB</td></tr>
+  <tr><td>480p</td><td class="num">약 1.2Mbps</td><td class="num">약 0.55GB</td><td class="num">약 40MB</td></tr>
+  <tr class="new"><td>음성만 (AAC 128kbps)</td><td class="num">0.13Mbps</td><td class="num">약 58MB</td><td class="num">약 4.4MB</td></tr>
+</table>
+<p class="note">음성만 들으면 720p보다 <b>약 24배</b> 적게 씁니다. 회선이 좁아도 소리는 거의 끊기지 않습니다.</p>
+
+<h2>2. 화면</h2>
+<div class="grid">
+  <div class="col">
+    <h3>지금 <span class="tag">영상</span></h3>
+    <div class="phone">
+      <div class="video"><div class="figure"></div></div>
+      <div class="title">260502 키키 키야 'Delulu' 직캠</div>
+      <div class="sub">키키 · 4:35</div>
+      <div class="controls">
+        <div class="ctl">⏮</div><div class="ctl play">❚❚</div><div class="ctl">⏭</div>
+        <div class="spacer"></div>
+        <span class="pill on">↻ 반복</span><div class="ctl">⚙</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col">
+    <h3>음성만 듣기 켬 <span class="tag rec">새로</span></h3>
+    <div class="phone">
+      <div class="audio">
+        <div class="art"></div>
+        <div class="info"><b>Delulu</b>키키 · 직캠
+          <div class="chip"><span class="bars"><i style="height:5px"></i><i style="height:10px"></i><i style="height:7px"></i></span>음성만 듣는 중</div>
+        </div>
+        <span class="watch">▶ 영상 보기</span>
+      </div>
+      <div class="title">260502 키키 키야 'Delulu' 직캠</div>
+      <div class="sub">키키 · 4:35</div>
+      <div class="controls">
+        <div class="ctl">⏮</div><div class="ctl play">❚❚</div><div class="ctl">⏭</div>
+        <div class="spacer"></div>
+        <span class="pill on new">🎧 음성만</span><span class="pill on">↻ 반복</span><div class="ctl">⚙</div>
+      </div>
+    </div>
+    <p class="note">재생 버튼 줄의 <b>"🎧 음성만"</b> 버튼으로 켜고 끕니다(점선은 새로 생기는 자리). PC에서는 화질 옆 툴바 버튼입니다. 켜고 끌 때 <b>듣던 위치 그대로</b> 이어지고, 다음 영상으로 넘어가도 음성만 상태가 유지됩니다(이 기기에 기억).</p>
+  </div>
+
+  <div class="col">
+    <h3>화면 꺼짐·다른 앱 <span class="tag rec">새로</span></h3>
+    <div class="lock">
+      <div class="time">9:41</div>
+      <div class="media">
+        <div class="thumb"></div>
+        <div class="meta">260502 키키 키야 'Delulu' 직캠<br><small>키키 · 미디어 아카이브</small></div>
+        <div class="btns">⏮ ❚❚ ⏭</div>
+      </div>
+      <div class="bar"></div>
+    </div>
+    <p class="note">잠금 화면·알림창에 <b>제목·인물·썸네일</b>과 이전/재생/다음 버튼이 보입니다. 지금도 이전·다음 버튼은 있지만, 영상은 화면을 끄면 브라우저가 멈추는 경우가 많습니다. 소리만 받는 재생은 휴대폰이 음악처럼 다뤄 계속 재생됩니다. <b>(안드로이드 크롬·아이폰 사파리에서 실제 기기 확인 필요)</b></p>
+  </div>
+</div>
+
+<h2>3. 만드는 방식</h2>
+<div class="cards">
+  <div class="card">
+    <h4>A. 소리 파일을 필요할 때 따로 만들기 <span class="tag rec">추천 · 12-21 적용</span></h4>
+    <ul>
+      <li>음성만을 처음 켤 때 서버가 영상 옆에 <b>영상이름.audio.m4a</b>를 만듭니다(480p와 같은 "필요할 때만" 방식).</li>
+      <li>720p 사본이 있으면 그 소리를 <b>다시 압축하지 않고 그대로 복사</b> → 4분 영상이 몇 초면 끝납니다. 없으면 원본 소리를 AAC 128kbps로 바꿉니다.</li>
+      <li>만드는 동안은 지금 화질로 소리를 들려 주고, 다 되면 소리 파일로 바꿉니다.</li>
+      <li>데이터 절약 + 화면 꺼도 재생, 두 가지를 모두 얻습니다.</li>
+      <li>영상 지우기·링크로 바꾸기·저장 공간 합계에 소리 파일도 넣습니다.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h4>B. 화면만 가리기</h4>
+    <ul>
+      <li>서버는 그대로, 플레이어가 영상 위에 썸네일만 덮습니다. 바로 만들 수 있습니다.</li>
+      <li>하지만 <b>영상 데이터는 그대로</b> 받습니다(720p면 시간당 1.4GB).</li>
+      <li>화면을 끄면 영상처럼 멈출 수 있어 "음성만"의 장점이 거의 없습니다.</li>
+    </ul>
+  </div>
+</div>
+<p class="note">음악 파일(mp3 등)은 원래 소리만 있으므로 버튼을 보이지 않습니다. 쇼츠·대결·비교 화면은 그대로 둡니다.</p>
+</body>
+</html>

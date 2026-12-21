@@ -4,7 +4,7 @@ import path from "node:path";
 import { prisma } from "@/lib/prisma";
 import { allowedMediaRoots, canonicalMediaPath, isAllowedMediaPath } from "@/lib/allowed-paths";
 import { getLinkConversionPlayback, isExternalLinkPath } from "@/lib/external-media";
-import { autoSubtitleStatePath, LOW_QUALITY_HEIGHTS, lowQualityPath, previewImagePath, resolveMediaPath } from "@/lib/media-files";
+import { autoSubtitleStatePath, mediaCopyPaths, previewImagePath, resolveMediaPath } from "@/lib/media-files";
 import { validateExternalMediaUrl } from "@/lib/url-safety";
 import { archiveImportedSubtitles } from "@/lib/imported-subtitles";
 import { checkSourceAvailable } from "@/lib/source-availability";
@@ -30,7 +30,7 @@ function safeCanonicalPath(file: string): string {
 }
 
 function localFiles(filePath: string) {
-  return [resolveMediaPath(filePath), previewImagePath(filePath), ...LOW_QUALITY_HEIGHTS.map(height => lowQualityPath(filePath, height)), autoSubtitleStatePath(filePath)];
+  return [resolveMediaPath(filePath), previewImagePath(filePath), ...mediaCopyPaths(filePath), autoSubtitleStatePath(filePath)];
 }
 
 /** 요청 단위로만 유지한다. 공유 파일은 소유자가 둘 이상이면 보수적으로 남긴다. */

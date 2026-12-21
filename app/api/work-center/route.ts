@@ -3,7 +3,7 @@ import { backgroundWorkStatus } from "@/lib/background-work";
 import { getMediaBackupStatus } from "@/lib/media-backup-service";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { requestPreview } from "@/lib/media-preview";
-import { requestLowQuality } from "@/lib/media-transcode";
+import { requestAudioOnly, requestLowQuality } from "@/lib/media-transcode";
 import { refreshChart } from "@/lib/music-charts";
 import { prisma } from "@/lib/prisma";
 import { diagnosticLabel, mediaWorkId, type TaskView } from "@/lib/work-center";
@@ -72,6 +72,7 @@ export async function POST(req: Request) {
     return image ? Response.json({ status: "ready" }) : Response.json({ error: "표지로 쓸 장면을 찾지 못했습니다." }, { status: 422 });
   }
   const status = job.id.startsWith("preview:") ? await requestPreview(media, true)
-    : job.id.startsWith("transcode:") ? await requestLowQuality(media, true, job.id.endsWith(":480") ? 480 : 720) : "unavailable";
+    : job.id.startsWith("transcode:") ? await (job.id.endsWith(":audio") ? requestAudioOnly(media, true)
+      : requestLowQuality(media, true, job.id.endsWith(":480") ? 480 : 720)) : "unavailable";
   return status === "unavailable" ? Response.json({ error: "원본 파일과 연결 상태를 확인하세요." }, { status: 409 }) : Response.json({ status });
 }

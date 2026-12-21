@@ -286,3 +286,24 @@ test("영구 삭제는 폴더 단위로 공유 경로를 검사하고 이름이 
   assert.equal((await purge("shared-target")).status, 200);
   assert.ok(!fs.existsSync(target));
 });
+
+test("선택 영구 삭제: 확인 문구가 있어야 하고, 고른 영상을 한 번에 지우되 삭제 당시 파일 정보가 없는 예전 항목은 건너뛴다", async () => {
+  const fileA = await trashFixture("bulk-a");
+  const fileB = await trashFixture("bulk-b");
+  const legacy = path.join(process.env.MEDIA_ARCHIVE_MEDIA_DIR, "bulk-legacy.mp4");
+  fs.writeFileSync(legacy, "legacy");
+  await db.media.create({ data: { id: "bulk-legacy", userId: user.id, title: "bulk-legacy", type: "VIDEO", filePath: legacy, deletedAt: new Date(Date.now() + 60000) } });
+  const rows = await db.media.findMany({ where: { id: { in: ["bulk-a", "bulk-b", "bulk-legacy"] } }, select: { id: true, deletedAt: true } });
+  const items = rows.map(row => ({ id: row.id, deletedAt: row.deletedAt.toISOString() }));
+
+  assert.equal((await trashApi().DELETE(req({ items }, "DELETE"))).status, 400, "확인 문구 없이는 지우지 않는다");
+  assert.equal((await trashApi().DELETE(req({ items: [{ ...items[0], deletedAt: "stale" }, ...items.slice(1)], confirm: "PERMANENT_DELETE" }, "DELETE"))).status, 409);
+  assert.equal(await db.media.count({ where: { id: { in: ["bulk-a", "bulk-b", "bulk-legacy"] } } }), 3);
+
+  const response = await trashApi().DELETE(req({ items, confirm: "PERMANENT_DELETE" }, "DELETE"));
+  assert.deepEqual(await response.json(), { success: true, deleted: 2, pending: 0, skipped: 1 });
+  assert.equal(fs.existsSync(fileA), false);
+  assert.equal(fs.existsSync(fileB), false);
+  assert.equal(fs.readFileSync(legacy, "utf8"), "legacy", "예전 항목의 파일은 그대로 둔다");
+  assert.deepEqual((await db.media.findMany({ where: { id: { startsWith: "bulk-" } }, select: { id: true } })).map(row => row.id), ["bulk-legacy"]);
+});

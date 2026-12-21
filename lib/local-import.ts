@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { existingMediaPathResolver } from "@/lib/allowed-paths";
 import { scheduleLibrarySearchWarmup } from "@/lib/library-search";
-import { LOW_QUALITY_FILE, resolveMediaPath } from "@/lib/media-files";
+import { MEDIA_COPY_FILE, resolveMediaPath } from "@/lib/media-files";
 import { createMediaWithRelations } from "@/lib/media-db";
 import { probeMediaInfo } from "@/lib/media-probe";
 import { inspectFile, inspectInBatches, mediaFileInspector } from "@/lib/media-file-state";
@@ -43,7 +43,7 @@ export async function scanLocalFolder(folder: string, user: SessionUser) {
         if (dirs.length < 1000) dirs.push(file);
         else truncated = true;
       }
-      if (entry.isFile() && RECOVERABLE_MEDIA.test(file) && !LOW_QUALITY_FILE.test(file) && !claims.excluded(file)) files.push({ path: file, name: entry.name });
+      if (entry.isFile() && RECOVERABLE_MEDIA.test(file) && !MEDIA_COPY_FILE.test(file) && !claims.excluded(file)) files.push({ path: file, name: entry.name });
     }
     const remaining = 1000 - items.length;
     if (files.length > remaining) truncated = true;

@@ -473,9 +473,12 @@ test("480p 사본: 720p와 같은 폴더에 높이만 다른 이름으로 두고
   const deleted = files.mediaDeletionPaths({ filePath: video, thumbnailPath: null }, new Map([[os.tmpdir(), []]]));
   assert.ok(deleted.includes(path.join(os.tmpdir(), "clip.720p.mp4")));
   assert.ok(deleted.includes(path.join(os.tmpdir(), "clip.480p.mp4")));
-  assert.equal(files.LOW_QUALITY_FILE.test("clip.480p.mp4"), true);
-  assert.equal(files.LOW_QUALITY_FILE.test("clip.720p.mp4"), true);
-  assert.equal(files.LOW_QUALITY_FILE.test("clip-480p.mp4"), false);
+  assert.ok(deleted.includes(path.join(os.tmpdir(), "clip.audio.m4a")));
+  assert.equal(files.MEDIA_COPY_FILE.test("clip.480p.mp4"), true);
+  assert.equal(files.MEDIA_COPY_FILE.test("clip.audio.m4a"), true, "음성만 듣기 소리 파일도 영상으로 잡지 않는다");
+  assert.equal(files.MEDIA_COPY_FILE.test("song.m4a"), false);
+  assert.equal(files.MEDIA_COPY_FILE.test("clip.720p.mp4"), true);
+  assert.equal(files.MEDIA_COPY_FILE.test("clip-480p.mp4"), false);
 });
 
 test("480p 사본: 720p를 만들 필요 없는 720p H.264 원본도 480p는 만들고, 원본이 480p 이하면 만들지 않는다", async t => {
@@ -512,4 +515,40 @@ test("480p 사본: 720p를 만들 필요 없는 720p H.264 원본도 480p는 만
   }
   assert.equal(status, "unavailable", "360p 원본은 480p로 줄일 게 없다");
   assert.equal(fs.existsSync(path.join(dir, "small.480p.mp4")), false);
+});
+
+test("음성만 듣기 소리 파일: 영상의 소리만 m4a로 만들고, 소리 없는 영상은 만들지 않는다", async t => {
+  const ffmpegPath = require("ffmpeg-static");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "audio-only-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const make = (name, withAudio) => {
+    const file = path.join(dir, name);
+    execFileSync(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=640x360:rate=24",
+      ...(withAudio ? ["-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:a", "libopus"] : []),
+      "-pix_fmt", "yuv420p", "-c:v", "libvpx-vp9", "-b:v", "200k", "-y", file]);
+    return file;
+  };
+  const withSound = make("with-sound.webm", true);
+  const silent = make("silent.webm", false);
+  const transcode = modules({
+    "@/lib/downloader": { findFfmpeg: () => ffmpegPath },
+    "@/lib/media-storage": { probeFileSystem: work => work },
+    "@/lib/background-work": { scheduleWork: (_id, _label, work) => work() },
+  })("lib/media-transcode.ts");
+  const settle = async (media, want) => {
+    let status = await transcode.requestAudioOnly(media);
+    for (let i = 0; i < 200 && status !== want; i++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      status = await transcode.requestAudioOnly(media);
+    }
+    return status;
+  };
+
+  assert.equal(await settle({ id: "with-sound", filePath: withSound }, "ready"), "ready");
+  const probe = (() => { try { execFileSync(ffmpegPath, ["-hide_banner", "-i", path.join(dir, "with-sound.audio.m4a")], { stdio: "pipe" }); } catch (error) { return String(error.stderr); } })();
+  assert.match(probe, /Audio: aac/, "opus 소리는 AAC로 바꿔 아이폰에서도 열리게 한다");
+  assert.doesNotMatch(probe, /Video:/, "영상은 넣지 않는다");
+
+  assert.equal(await settle({ id: "silent", filePath: silent }, "unavailable"), "unavailable");
+  assert.equal(fs.existsSync(path.join(dir, "silent.audio.m4a")), false);
 });

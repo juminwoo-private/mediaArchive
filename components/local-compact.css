@@ -34,6 +34,30 @@
     font-weight: 700;
   }
 
+  /* 음성만 듣기 버튼이 있으면 6칸: 글자가 붙은 두 알약(음성만·재생 순서)은 글자만큼, 나머지 버튼이 남는 폭을 나눈다 */
+  .local-player-compact > .local-player-controls:has(> .local-player-audio) {
+    grid-template-columns: repeat(3, minmax(44px, 1fr)) auto auto minmax(44px, 1fr);
+  }
+
+  .local-player-controls:has(> .local-player-audio) > :is(.local-player-audio, .local-player-mode) {
+    padding: 0 10px;
+  }
+
+  .local-player-controls > .local-player-audio {
+    gap: 4px;
+    min-height: 36px;
+    align-self: center;
+    border-radius: 999px;
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    font-weight: 700;
+  }
+
+  .local-player-controls > .local-player-audio[aria-pressed="true"] {
+    background: var(--primary-soft);
+    color: var(--primary-text);
+  }
+
   .local-player-mode:focus-within {
     outline: 2px solid var(--primary);
     outline-offset: -2px;

@@ -20,6 +20,7 @@ export default function RecoveryTools() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [preview, setPreview] = useState<{ item: TrashItem; info: Preview; owner: typeof session } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const bulkDialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [restore, setRestore] = useState<Restore | null>(null); const [notice, setNotice] = useState("");
@@ -62,6 +63,7 @@ export default function RecoveryTools() {
   const selectable = rows.filter(item => !pending.has(item.id));
   const selection = selectable.filter(item => selected.has(item.id));
   const selectAll = selection.length === Math.min(selectable.length, 50);
+  const selectedBytes = selection.reduce((sum, item) => sum + (item.fileSize ?? 0), 0);
   const run = async (work: () => Promise<void>) => { setBusy(true); try { await work(); } catch (error) { toast(error instanceof Error ? error.message : "작업 실패", "error"); } finally { setBusy(false); } };
   const request = async (url: string, init: RequestInit) => {
     const res = await fetch(url, init);
@@ -114,7 +116,30 @@ export default function RecoveryTools() {
             toast(`영상 ${result.restored}개를 복원했습니다.`, "success");
           } finally { await refresh(); }
         })}>선택 복원 ({selection.length})</button>
+        <button type="button" className="btn btn-danger-ghost btn-sm" disabled={busy || !selection.length}
+          onClick={() => bulkDialog.current?.showModal()}>선택 영구 삭제 ({selection.length})</button>
       </div>}
+      <dialog ref={bulkDialog} className={styles.preview} aria-labelledby="trash-bulk-title">
+        <h3 id="trash-bulk-title">선택한 영상 영구 삭제</h3>
+        {/* 크기를 모르는 영상(링크로 받은 것 등)만 고르면 0 B로 보이지 않게 합계를 뺀다 */}
+        <p>영상 {selection.length}개{selectedBytes > 0 && ` · 원본 합계 ${formatFileSize(selectedBytes)}`}</p>
+        <p>영상 파일과 관련 기록이 모두 삭제되며 되돌릴 수 없습니다. 삭제 당시 파일 정보가 없는 예전 항목은 건너뛰니, 남으면 하나씩 영구 삭제로 파일을 확인해 주세요.</p>
+        <div className="btn-group">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={() => bulkDialog.current?.close()}>취소</button>
+          <button type="button" className="btn btn-danger-ghost" onClick={() => {
+            bulkDialog.current?.close();
+            void run(async () => {
+              try {
+                const result = await request("/api/library/trash", { method: "DELETE", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ items: selection.map(({ id, deletedAt }) => ({ id, deletedAt })), confirm: "PERMANENT_DELETE" }) });
+                setSelected(new Set());
+                const notes = [result.pending && `임시 파일 정리 남음 ${result.pending}개`, result.skipped && `건너뜀 ${result.skipped}개`].filter(Boolean).join(" · ");
+                toast(`영상 ${result.deleted}개를 영구 삭제했습니다.${notes ? ` (${notes})` : ""}`, result.skipped || result.pending ? "error" : "success");
+              } finally { await refresh(); }
+            });
+          }}>{selection.length}개 영구 삭제</button>
+        </div>
+      </dialog>
       {loadError ? <button className="btn btn-secondary" disabled={busy} onClick={() => void run(() => refresh())}>휴지통 다시 불러오기</button>
         : !listing ? <p role="status">휴지통 확인 중…</p> : rows.length ? <ul className="trash-list">{rows.map(item => (
         <li key={item.id} className="trash-item">

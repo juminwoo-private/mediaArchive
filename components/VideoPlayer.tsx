@@ -77,7 +77,9 @@ export interface VideoPlayerProps {
   /** 720p 사본이 이미 있는지. 없으면 처음 재생할 때 서버에 만들어 달라고 한다 (lib/media-transcode.ts) */
   lowQualityReady?: boolean;
   /** 480p 사본: ready = 있음, idle = 없지만 만들 수 있음(720p도 끊기거나 480p를 고르면 그때 만든다), unavailable = 원본이 480p 이하 등 */
-  low480Status?: Low480Status;
+  low480Status?: CopyStatus;
+  /** 음성만 듣기 소리 파일(`영상이름.audio.m4a`): ready = 있음, idle = 음성만을 켜면 그때 만든다, unavailable = 손님·음악 파일 등 */
+  audioOnlyStatus?: CopyStatus;
   /** 원본 화질 표시 ("4K", "1080p"). 화질 선택 목록에 쓴다 */
   originalQuality?: string;
   outfits?: Outfit[];
@@ -114,7 +116,8 @@ type CaptionBg = "solid" | "half" | "light" | "none";
 const CAPTION_BGS: Record<CaptionBg, string> = { solid: "자막 배경 진하게", half: "자막 배경 보통", light: "자막 배경 연하게", none: "자막 배경 없음" };
 const isCaptionBg = (value: unknown): value is CaptionBg => typeof value === "string" && Object.hasOwn(CAPTION_BGS, value);
 type LowQualityStatus = "ready" | "pending" | "unavailable";
-type Low480Status = LowQualityStatus | "idle";
+/** 필요할 때만 만드는 사본(480p·소리 파일): idle = 아직 없지만 만들 수 있음 */
+type CopyStatus = LowQualityStatus | "idle";
 
 // 자동 화질: 원본이 이 시간 안에 이만큼 끊기면 720p로 내린다 (위치를 옮긴 직후의 끊김은 세지 않음)
 const STALL_WINDOW_MS = 30_000;
@@ -122,6 +125,19 @@ const STALLS_TO_DOWNGRADE = 2;
 const SEEK_GRACE_MS = 2_000;
 // 720p 사본을 만드는 동안 다 됐는지 다시 물어보는 간격
 const LOW_QUALITY_POLL_MS = 20_000;
+// 소리 파일은 몇 초면 만들어지므로 더 자주 물어본다
+const AUDIO_COPY_POLL_MS = 5_000;
+
+/** 잠금 화면·알림창 재생 정보. 음성만 듣기로 화면을 꺼도 무엇을 듣는지 보이게 썸네일과 인물도 넣는다 */
+function setSessionMetadata(title: string, artwork?: string | null, artist?: string) {
+  try {
+    if (!navigator.mediaSession || typeof MediaMetadata === "undefined") return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title, artist: artist || "미디어 아카이브",
+      artwork: artwork ? [{ src: new URL(artwork, location.href).href }] : [],
+    });
+  } catch { /* 제목 표시만 못 할 뿐 */ }
+}
 
 /**
  * 밖에서 열었는지: 이 PC·같은 공유기(사설 주소)면 원본도 충분히 빠르다.
@@ -159,13 +175,15 @@ interface PlayerPrefs {
   theater: boolean;
   quality: QualityPref;
   captionBg?: CaptionBg;
+  /** 음성만 듣기: 영상 대신 썸네일을 보이고 소리 파일만 받는다 (다음 영상에도 이어짐) */
+  audioOnly?: boolean;
 }
 
 const DEFAULT_PREFS: PlayerPrefs = { speed: 1, volume: 1, muted: true, captions: false, theater: false, quality: "auto" };
 
 type PlayTarget = { id?: string; href: string; title: string };
-/** 화면 밖(화면 속 화면 창·다른 창)에서 같은 <video>로 이어 트는 영상. low = 720p 사본, directUrl = 직링크 외부 영상 */
-type InPlaceVideo = { id: string; href: string; title: string; low: boolean; directUrl?: string };
+/** 화면 밖(화면 속 화면 창·다른 창)에서 같은 <video>로 이어 트는 영상. low = 720p 사본, audio = 음성만 듣기 소리 파일, directUrl = 직링크 외부 영상 */
+type InPlaceVideo = { id: string; href: string; title: string; low: boolean; audio?: boolean; directUrl?: string };
 
 // 크롬·엣지 PC의 문서 화면 속 화면(lib/doc-pip.ts)은 영상만 띄우는 기본 PiP와 달리 가사를 함께 그릴 수 있다
 /** 기본 화면 속 화면 또는 문서 화면 속 화면 창(영상이 그 창 문서로 옮겨 감)에 이 영상이 떠 있는지 */
@@ -272,7 +290,7 @@ const SHORTCUTS: [string, string][] = [
 // TypeScript 기본 타입에 아직 없는 Media Session 동작 (크롬 계열 자동 화면 속 화면)
 const ENTER_PIP_ACTION = "enterpictureinpicture" as string as MediaSessionAction;
 
-export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], hasSourceUrl = false, preview = null, bookmarkUserId, startAt, shareScene, lowQualityReady = false, low480Status = "unavailable", originalQuality = "", outfits = NO_OUTFITS, isLocalVideo = true, outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, sleepTimer, pauseForShorts = false, onPlaybackChange, onMiniLinkTarget, hasQueuedNext, takeQueuedNext, registerPip, registerFullscreen, onMinimize, onRestoreMini, queueOnly = false, header }: VideoPlayerProps) {
+export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], hasSourceUrl = false, preview = null, bookmarkUserId, startAt, shareScene, lowQualityReady = false, low480Status = "unavailable", audioOnlyStatus = "unavailable", originalQuality = "", outfits = NO_OUTFITS, isLocalVideo = true, outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, sleepTimer, pauseForShorts = false, onPlaybackChange, onMiniLinkTarget, hasQueuedNext, takeQueuedNext, registerPip, registerFullscreen, onMinimize, onRestoreMini, queueOnly = false, header }: VideoPlayerProps) {
   const router = useRouter();
   const frameRef = useRef<HTMLDivElement>(null);
   const miniTitleRef = useRef<HTMLButtonElement>(null);
@@ -375,7 +393,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const remote = useSyncExternalStore(subscribeNothing, isRemoteHost, () => false);
   const autoLow = remote || struggling;
   // 480p 사본은 필요할 때만 만든다: 직접 고르거나, 자동인데 720p(또는 720p를 만들 수 없는 원본)도 자꾸 끊길 때
-  const [low480, setLow480] = useState<Low480Status>(isLocalVideo ? low480Status : "unavailable");
+  const [low480, setLow480] = useState<CopyStatus>(isLocalVideo ? low480Status : "unavailable");
   const [struggling480, setStruggling480] = useState(false);
   const wants480 = isLocalVideo && (quality === "480p" || (quality === "auto" && struggling480));
   // 지금 틀 사본 높이 (null = 원본). 480p가 아직 없으면 720p로, 그것도 없으면 원본으로 본다
@@ -383,9 +401,17 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     : effectiveLowStatus === "ready" && (quality === "720p" || quality === "480p" || (quality === "auto" && autoLow)) ? 720 : null;
   const useLow = lowTier !== null;
   const waitingFor480 = wants480 && low480 !== "ready" && low480 !== "unavailable";
+  // 음성만 듣기: 켜면 소리 파일을 만들고(이미 있으면 바로), 다 될 때까지는 지금 화질 그대로 들려 준다
+  const [audioOnly, setAudioOnly] = useState(false);
+  const [audioCopy, setAudioCopy] = useState<CopyStatus>(isLocalVideo ? audioOnlyStatus : "unavailable");
+  const wantsAudio = isLocalVideo && audioOnly && audioCopy !== "unavailable";
+  const useAudio = wantsAudio && audioCopy === "ready";
+  const waitingForAudio = wantsAudio && !useAudio;
+  /** 지금 소리 파일을 틀고 있는지 (화면 밖에서 이어 트는 영상 포함) */
+  const playingAudioCopy = inPlace ? Boolean(inPlace.audio) : useAudio;
   const videoSrc = inPlace
-    ? (inPlace.directUrl ?? `/api/stream?id=${encodeURIComponent(inPlace.id)}&type=video${inPlace.low ? "&q=720" : ""}`)
-    : quality === null ? undefined : useLow ? `${src}&q=${lowTier}` : src;
+    ? (inPlace.directUrl ?? `/api/stream?id=${encodeURIComponent(inPlace.id)}&type=video${inPlace.audio ? "&q=audio" : inPlace.low ? "&q=720" : ""}`)
+    : quality === null ? undefined : useAudio ? `${src}&q=audio` : useLow ? `${src}&q=${lowTier}` : src;
   const recoveryKey = `${currentId}\n${videoSrc ?? ""}`;
   const [recovery, setRecovery] = useState<{ key: string; state: PlaybackRecoveryState } | null>(null);
   const recoveryRequest = useRef<AbortController | null>(null);
@@ -438,6 +464,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     setSavedOffsetMs(lyricsOffsetMs);
     setLowStatus(!isLocalVideo ? "unavailable" : lowQualityReady ? "ready" : "pending");
     setLow480(isLocalVideo ? low480Status : "unavailable");
+    setAudioCopy(isLocalVideo ? audioOnlyStatus : "unavailable");
   }
   const parsedLyrics = useMemo(() => parseLyrics(lyricsDraft ?? lyrics ?? ""), [lyricsDraft, lyrics]);
   const lyricIndex = activeLyricIndex(parsedLyrics.cues, currentTime, offsetMs);
@@ -523,6 +550,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     setPlayMode(loadPlayMode());
     setTheater(prefs.theater);
     setQuality(QUALITY_PREFS.includes(prefs.quality) ? prefs.quality : "auto");
+    setAudioOnly(prefs.audioOnly === true);
     // 이 주소에서 최근 자동 화질이 끊김으로 내려갔으면 그 단계부터 시작한다 (자동일 때만 쓰임)
     const autoLowTier = loadAutoLow();
     setStruggling(current => current || autoLowTier !== null);
@@ -1015,15 +1043,19 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       setUpNext(null);
       setInPlace({ id: finalTarget.id, href: finalTarget.href, title: finalTarget.title, low: false, directUrl: queueItem.directUrl });
       countView(finalTarget.id);
-      try {
-        if (navigator.mediaSession && typeof MediaMetadata !== "undefined") navigator.mediaSession.metadata = new MediaMetadata({ title: finalTarget.title });
-      } catch { /* 제목 표시만 못 할 뿐 */ }
+      setSessionMetadata(finalTarget.title, queueItem.poster);
       return;
     }
 
+    // 음성만 듣는 중이면 새 영상도 소리 파일로 (보통 미리 만들어 둠, 없으면 아래 화질 규칙대로 영상)
+    let audio = false;
+    if (audioOnly) {
+      const response = await fetch(`/api/media/${finalTarget.id}/low-quality?audio=1`, { method: "POST" }).catch(() => null);
+      audio = (await response?.json().catch(() => null))?.status === "ready";
+    }
     // 720p로 보는 중(밖에서 보는 휴대폰 등)이면 새 영상도 사본이 준비돼 있을 때만 720p
     let low = false;
-    if (useLow) {
+    if (useLow && !audio) {
       const response = await fetch(`/api/media/${finalTarget.id}/low-quality`, { method: "POST" }).catch(() => null);
       low = (await response?.json().catch(() => null))?.status === "ready";
     }
@@ -1033,12 +1065,10 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     segmentRef.current = null;
     setCountdown(null);
     setUpNext(null);
-    setInPlace({ id: finalTarget.id, href: finalTarget.href, title: finalTarget.title, low });
+    setInPlace({ id: finalTarget.id, href: finalTarget.href, title: finalTarget.title, low, audio });
     countView(finalTarget.id);
-    try {
-      if (navigator.mediaSession && typeof MediaMetadata !== "undefined") navigator.mediaSession.metadata = new MediaMetadata({ title: finalTarget.title });
-    } catch { /* 제목 표시만 못 할 뿐 */ }
-  }, [resolveBoundaryTarget, liveQueue?.items, saveProgress, router, useLow, showOsd, onMiniLinkTarget, mediaId, listQuery, sleepTimer]);
+    setSessionMetadata(finalTarget.title, queueItem?.poster);
+  }, [resolveBoundaryTarget, liveQueue?.items, saveProgress, router, useLow, audioOnly, showOsd, onMiniLinkTarget, mediaId, listQuery, sleepTimer]);
 
   // 영상이 하나뿐인 목록(영상 1개인 가수의 앨범 등)이면 작은 창의 다음·이전·끝난 뒤는 전체 목록 기준으로 넘어간다
   const singleList = mini && isSingleItemList(liveQueue);
@@ -1092,6 +1122,19 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const hasNextTarget = hasQueuedNext || (playMode === "shuffle" ? shuffleItems.length > 0 || (mini && Boolean(sequentialTarget(true))) : Boolean(sequentialTarget(true)));
   const canSkipPrevious = !pauseForShorts && (singleList || Boolean(previousTarget));
   const canSkipNext = !pauseForShorts && (singleList || hasNextTarget);
+  // 음성만 듣는 중이면 다음 영상의 소리 파일을 미리 만들어 둔다: 화면이 꺼진 채 다음 곡으로 넘어갈 때 바로 소리 파일로 이어 틀도록
+  const nextAudioId = useAudio && playMode !== "shuffle" ? sequentialTarget(true)?.id : undefined;
+  useEffect(() => {
+    if (!nextAudioId || nextAudioId.startsWith("__")) return;
+    fetch(`/api/media/${nextAudioId}/low-quality?audio=1`, { method: "POST" }).catch(() => {});
+  }, [nextAudioId]);
+
+  // 잠금 화면·알림창에 이 페이지 영상의 제목·인물·썸네일 (화면 밖에서 이어 트는 영상은 넘길 때 따로 넣음)
+  useEffect(() => {
+    if (!inPlace) setSessionMetadata(title, poster, outfitArtist);
+  }, [inPlace, title, poster, outfitArtist]);
+  /** 음성만 버튼은 소리 파일을 만들 수 있거나 이미 있는 영상에만 (음악 파일·손님 등은 숨김) */
+  const canAudioOnly = isLocalVideo && !inPlace && audioCopy !== "unavailable";
   const miniNextLabel = singleList ? "다음 곡 재생" : !liveQueue?.hasNextBeyond && liveQueue?.items.at(-1)?.id === currentId && (playMode !== "shuffle" || liveQueue.items.length === 1) ? "처음 곡으로 돌아가기" : "다음 곡 재생";
   const miniPreviousLabel = singleList ? "이전 곡 재생" : !liveQueue?.hasPrevBeyond && liveQueue?.items[0]?.id === currentId ? "마지막 곡으로 돌아가기" : "이전 곡 재생";
   useEffect(() => {
@@ -1201,10 +1244,40 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
 
   // 화질을 바꾼 뒤 안내는 잠깐만 보여 준다 (만드는 중 안내는 바뀔 때까지 남김)
   useEffect(() => {
-    if (!qualityNotice || !useLow || waitingFor480) return;
+    if (!qualityNotice || !(useLow || useAudio) || waitingFor480 || waitingForAudio) return;
     const timer = setTimeout(() => setQualityNotice(""), 4000);
     return () => clearTimeout(timer);
-  }, [qualityNotice, useLow, waitingFor480]);
+  }, [qualityNotice, useLow, useAudio, waitingFor480, waitingForAudio]);
+
+  // 음성만 듣기를 켜면 소리 파일을 그때 만들고, 다 될 때까지 가끔 물어본다 (720p 사본이 있으면 몇 초면 끝남)
+  const audioCopySettled = audioCopy === "ready" || audioCopy === "unavailable";
+  useEffect(() => {
+    if (!wantsAudio || audioCopySettled) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      const res = await fetch(`/api/media/${mediaId}/low-quality?audio=1`, { method: "POST" }).catch(() => null);
+      const data = await res?.json().catch(() => null);
+      if (stopped) return;
+      const status: LowQualityStatus = data?.status === "ready" || data?.status === "pending" ? data.status : "unavailable";
+      setAudioCopy(status);
+      if (status === "unavailable") setQualityNotice("이 영상은 소리 파일을 만들 수 없어 영상으로 재생합니다");
+      // 짧은 영상이 많아 화질 사본보다 자주 물어본다
+      if (status === "pending") timer = setTimeout(check, AUDIO_COPY_POLL_MS);
+    };
+    check();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [mediaId, wantsAudio, audioCopySettled]);
+
+  const changeAudioOnly = (on: boolean) => {
+    setAudioOnly(on);
+    savePrefs({ audioOnly: on });
+    if (on && (audioCopy === "idle" || audioCopy === "pending")) setQualityNotice("소리 파일을 만드는 중입니다. 다 되면 음성만 듣기로 바꿔 드릴게요");
+    else if (!on && waitingForAudio) setQualityNotice("");
+  };
 
   // ── 키보드 단축키 ──────────────────────────────────────────────
   useEffect(() => {
@@ -1374,7 +1447,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const handleWaiting = () => {
     const video = videoRef.current;
     // 화면 밖에서 이어 트는 영상은 이 페이지 영상의 화질 판단과 섞지 않는다
-    if (!video || activeRecovery || recoveryRequest.current || inPlace || quality !== "auto" || struggling480 || video.currentTime < 1 || Date.now() - lastSeekRef.current < SEEK_GRACE_MS) return;
+    // 음성만 듣는 중에는 영상 화질을 내릴 일이 없다
+    if (!video || activeRecovery || recoveryRequest.current || inPlace || useAudio || quality !== "auto" || struggling480 || video.currentTime < 1 || Date.now() - lastSeekRef.current < SEEK_GRACE_MS) return;
     const to720 = lowTier === null && effectiveLowStatus !== "unavailable";
     if (!to720 && low480 === "unavailable") return;
     // 720p를 만드는 중이면 다 될 때까지 기다린다 (그 사이 끊김으로 480p까지 건너뛰지 않음)
@@ -1400,8 +1474,18 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const applyCodecFallback = () => {
     // 화면 밖에서 이어 트는 영상: 720p 사본이 안 열리면 원본으로 한 번만 다시 시도한다
     if (inPlace) {
+      if (inPlace.audio) {
+        setInPlace({ ...inPlace, audio: false });
+        return true;
+      }
       if (!inPlace.low) return false;
       setInPlace({ ...inPlace, low: false });
+      return true;
+    }
+    // 소리 파일이 열리지 않으면 영상으로 돌아간다
+    if (useAudio) {
+      setAudioCopy("unavailable");
+      setQualityNotice("소리 파일을 열 수 없어 영상으로 재생합니다");
       return true;
     }
     if (useLow || quality === "original" || effectiveLowStatus === "unavailable") return false;
@@ -1772,7 +1856,17 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           </button>
         )}
 
-        {useLow && <span className="player-quality-badge">{lowTier}p</span>}
+        {useLow && !playingAudioCopy && <span className="player-quality-badge">{lowTier}p</span>}
+        {playingAudioCopy && (
+          // 음성만 듣는 중: 썸네일(음악 파일과 같은 화면) 위에 상태와 돌아가기 버튼
+          <div className="audio-only-status" role="group" aria-label="음성만 듣기">
+            <span className="audio-only-chip"><Icon name="headphones" size={14} />음성만 듣는 중</span>
+            <button type="button" className="audio-only-exit" onClick={() => {
+              if (inPlace) setInPlace({ ...inPlace, audio: false });
+              changeAudioOnly(false);
+            }}><Icon name="play" size={12} />영상 보기</button>
+          </div>
+        )}
 
         {resumeNotice && (
           <div className="player-notice" role="status">
@@ -1820,6 +1914,13 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           <button type="button" className="btn btn-ghost" onClick={goNext} disabled={!canSkipNext} aria-label={playMode === "shuffle" ? "랜덤 영상" : "다음 영상"}>
             <Icon name="skipForward" size={20} />
           </button>
+          {canAudioOnly && (
+            <button type="button" className="btn btn-ghost local-player-audio" aria-pressed={audioOnly} onClick={() => changeAudioOnly(!audioOnly)}
+              title="음성만 듣기: 화면 대신 썸네일, 소리만 받아 데이터를 아낌">
+              <Icon name="headphones" size={17} />
+              <span>음성만</span>
+            </button>
+          )}
           <label className="btn btn-ghost local-player-mode">
             <Icon name={PLAY_MODE_ICONS[playMode]} size={17} />
             <span aria-hidden="true">{PLAY_MODE_SHORT[playMode]}</span>
@@ -1919,6 +2020,12 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
                   {(low480 !== "unavailable" || quality === "480p") && <option value="480p" disabled={low480 === "unavailable"}>{low480 === "ready" ? "480p · 데이터 절약" : low480 === "pending" ? "480p 만드는 중" : low480 === "idle" ? "480p · 고르면 만들기" : "480p (이 영상은 없음)"}</option>}
                 </select>
               </label>
+            )}
+            {!compactPlayer && canAudioOnly && (
+              <button type="button" className="btn btn-ghost btn-sm" aria-pressed={audioOnly} onClick={() => changeAudioOnly(!audioOnly)}
+                title="음성만 듣기: 화면 대신 썸네일, 소리만 받아 데이터를 아낌">
+                <Icon name="headphones" size={16} />음성만 듣기
+              </button>
             )}
             {captionOptions.length > 0 && (
               <label className="player-control">

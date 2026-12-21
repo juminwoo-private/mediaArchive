@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser, unauthorized } from "@/lib/api-auth";
-import { LOW_QUALITY_HEIGHTS, PUBLIC_MEDIA_DIR, lowQualityPath } from "@/lib/media-files";
+import { PUBLIC_MEDIA_DIR, mediaCopyPaths } from "@/lib/media-files";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { getDownloadStorageStatus } from "@/lib/media-storage";
 import { inspectInBatches, mediaFileInspector } from "@/lib/media-file-state";
@@ -26,9 +26,9 @@ export async function GET() {
   const inspector = mediaFileInspector();
   const files = await inspectInBatches(medias, async ({ filePath }) => {
     const original = await inspector.inspect(filePath);
-    // 720p·480p 사본도 용량에 넣는다
+    // 720p·480p·소리 사본도 용량에 넣는다
     const copies = original.kind === "present" || original.kind === "missing"
-      ? await Promise.all(LOW_QUALITY_HEIGHTS.map(height => inspector.inspect(lowQualityPath(filePath, height)))) : [];
+      ? await Promise.all(mediaCopyPaths(filePath).map(copy => inspector.inspect(copy))) : [];
     return { original, copies };
   });
   for (const { original, copies } of files) {

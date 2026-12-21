@@ -66,28 +66,52 @@ export async function GET(req?: Request) {
   return NextResponse.json({ items, pending, more: rows.length > limit }, { headers });
 }
 
+/** 여러 개 선택(`items: [{id, deletedAt}]`, 최대 50개)을 확인해 id → 삭제 시각으로 돌려준다. 올바르지 않으면 null */
+function selectedVersions(entries: unknown): Map<string, string> | null {
+  const versions = new Map<string, string>();
+  if (!Array.isArray(entries) || entries.length === 0 || entries.length > limit) return null;
+  for (const entry of entries) {
+    if (entry && typeof entry === "object" && "id" in entry && "deletedAt" in entry &&
+      typeof entry.id === "string" && entry.id.length && typeof entry.deletedAt === "string") {
+      versions.set(entry.id, entry.deletedAt);
+    }
+  }
+  return versions.size === entries.length ? versions : null;
+}
+
 async function act(req: Request, permanent: boolean) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
   const body = await req.json().catch(() => null);
-  if (!permanent && body?.items !== undefined) {
-    const entries: unknown[] = body.items;
-    const versions = new Map<string, string>();
-    if (Array.isArray(entries) && entries.length > 0 && entries.length <= limit) {
-      for (const entry of entries) {
-        if (entry && typeof entry === "object" && "id" in entry && "deletedAt" in entry &&
-          typeof entry.id === "string" && entry.id.length && typeof entry.deletedAt === "string") {
-          versions.set(entry.id, entry.deletedAt);
-        }
-      }
-    }
-    if (!versions.size || versions.size !== entries.length) return NextResponse.json({ error: "복원할 영상을 1개부터 50개까지 선택하세요." }, { status: 400, headers });
+  if (body?.items !== undefined) {
+    const versions = selectedVersions(body.items);
+    if (!versions) return NextResponse.json({ error: `${permanent ? "영구 삭제" : "복원"}할 영상을 1개부터 50개까지 선택하세요.` }, { status: 400, headers });
+    if (permanent && body.confirm !== "PERMANENT_DELETE") return NextResponse.json({ error: "영구 삭제 확인이 필요합니다" }, { status: 400, headers });
     try {
       const rows = await prisma.media.findMany({ where: { ...trashMediaWhere(user), id: { in: [...versions.keys()] } } });
       if (rows.length !== versions.size) return notFound();
       if (rows.some(row => row.deletedAt?.toISOString() !== versions.get(row.id))) throw new TrashError("휴지통 상태가 변경되었습니다.");
-      await restoreTrashBatch(rows);
-      return NextResponse.json({ success: true, restored: rows.length }, { headers });
+      if (!permanent) {
+        await restoreTrashBatch(rows);
+        return NextResponse.json({ success: true, restored: rows.length }, { headers });
+      }
+      // 하나씩 지운다. 삭제 당시 파일 정보가 없는 예전 항목(파일 목록을 직접 봐야 함)·파일이 바뀐 항목·NAS에 닿지 않는 항목은
+      // 건너뛰고 개수만 알린다 (purgeTrash가 실패한 항목의 파일은 원래대로 돌려 둔다)
+      let deleted = 0, pending = 0, skipped = 0;
+      for (const media of rows) {
+        try {
+          const result = await observeWork(
+            `trash:${user.id}:${media.isHidden ? "private" : "normal"}:${media.id}`,
+            "영구 삭제", () => purgeTrash(media), outcome => outcome.pending,
+          );
+          deleted++;
+          if (result.pending) pending++;
+        } catch (error) {
+          if (!(error instanceof TrashError)) console.error("[trash] 영구 삭제 건너뜀:", media.id, (error as NodeJS.ErrnoException)?.code);
+          skipped++;
+        }
+      }
+      return NextResponse.json({ success: true, deleted, pending, skipped }, { headers });
     } catch (error) { return failure(error); }
   }
   if (!body?.id || typeof body.id !== "string") return NextResponse.json({ error: "영상을 선택하세요" }, { status: 400 });

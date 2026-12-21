@@ -4906,6 +4906,40 @@ video.short-media {
   animation: fade-in 0.12s ease;
 }
 
+/* 음성만 듣는 중 (왼쪽 위, 화질 표시 자리): 상태 알약과 영상으로 돌아가는 버튼 */
+.audio-only-status {
+  position: absolute;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.audio-only-chip,
+.audio-only-exit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.audio-only-chip {
+  background: #fff;
+  color: var(--primary-text);
+  border: 1px solid var(--primary-soft);
+}
+.audio-only-exit {
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  cursor: pointer;
+}
+.audio-only-exit:hover { background: rgba(0, 0, 0, 0.7); }
+.persistent-player.is-mini .audio-only-status { display: none; }
+
 /* 720p 사본으로 재생 중 표시 (왼쪽 위, 소리 켜기 버튼과 겹치지 않게) */
 .player-quality-badge {
   position: absolute;

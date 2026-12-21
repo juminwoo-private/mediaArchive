@@ -5,7 +5,7 @@ import path from "path";
 import { promisify } from "util";
 import { fileResponseStream } from "@/lib/file-response-stream";
 import { readImportedSubtitle } from "@/lib/imported-subtitles";
-import { inspectSubtitleFiles, lowQualityPath, previewImagePath, resolveMediaPath, SUBTITLE_FILE } from "@/lib/media-files";
+import { audioOnlyPath, inspectSubtitleFiles, lowQualityPath, previewImagePath, resolveMediaPath, SUBTITLE_FILE } from "@/lib/media-files";
 import { getSessionUser } from "@/lib/api-auth";
 import { trashMediaWhere, visibleMediaWhere } from "@/lib/media-visibility";
 import { STORAGE_OFFLINE_HINT, STORAGE_OFFLINE_MESSAGE } from "@/lib/media-storage";
@@ -151,9 +151,12 @@ export async function GET(req: Request) {
     const noStore = disableCache || trashThumb;
     const hasVersion = searchParams.has("v");
     const ifNoneMatch = req.headers.get("if-none-match");
-    // 720p·480p 사본은 재생과 기기에 저장(download=1) 모두에 쓴다
-    const lowHeight = type === "video" ? ({ "720": 720, "480": 480 } as const)[searchParams.get("q") ?? ""] : undefined;
-    const isLowQualityVideo = lowHeight !== undefined;
+    // 720p·480p 사본·음성만 듣기 소리 파일은 재생과 기기에 저장(download=1) 모두에 쓴다
+    const q = searchParams.get("q");
+    const copy = type !== "video" ? undefined
+      : q === "720" || q === "480" ? { path: (file: string) => lowQualityPath(file, q === "720" ? 720 : 480), name: `${q}p`, extension: ".mp4" }
+      : q === "audio" ? { path: audioOnlyPath, name: "소리", extension: ".m4a" } : undefined;
+    const isLowQualityVideo = copy !== undefined;
     if (
       type !== "sub" &&
       type !== "preview" &&
@@ -239,10 +242,10 @@ export async function GET(req: Request) {
     const targetPath = storedPath;
     if (!targetPath) return new NextResponse("Path not found in DB", { status: 404 });
 
-    // q=720·480: 미리 만들어 둔 사본 (lib/media-transcode.ts). 없으면 원본으로 바꿔 주지 않는다 —
+    // q=720·480·audio: 미리 만들어 둔 사본 (lib/media-transcode.ts). 없으면 원본으로 바꿔 주지 않는다 —
     // 같은 주소가 중간에 다른 파일을 가리키면 이어 받던 범위(Range)가 어긋나기 때문
-    if (lowHeight) {
-      const lowPath = lowQualityPath(targetPath, lowHeight);
+    if (copy) {
+      const lowPath = copy.path(targetPath);
       let verifiedLowPath = lowPath;
       if (checkAllowed) {
         const checked = await checkAllowed(lowPath);
@@ -253,7 +256,7 @@ export async function GET(req: Request) {
       if (statResult.kind !== "ok") return unavailableMediaResponse(statResult.kind === "unavailable", "Low quality copy not ready");
       const stat = statResult.value;
       if (download) {
-        const filename = getDownloadFilename(searchParams.get("filename"), `${media.title || "video"} (${lowHeight}p)`, ".mp4");
+        const filename = getDownloadFilename(searchParams.get("filename"), `${media.title || "video"} (${copy.name})`, copy.extension);
         return streamFile(null, verifiedLowPath, attachmentDisposition(filename), { "Cache-Control": PRIVATE_NO_STORE, Vary: "Cookie", "X-Content-Type-Options": "nosniff" }, stat.size);
       }
       const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;

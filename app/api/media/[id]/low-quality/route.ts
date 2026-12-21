@@ -2,12 +2,12 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser, notFound, unauthorized } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
-import { requestLowQuality } from "@/lib/media-transcode";
+import { requestAudioOnly, requestLowQuality } from "@/lib/media-transcode";
 import { inspectAllowedMediaPath } from "@/lib/allowed-paths";
 
 export const dynamic = "force-dynamic";
 
-/** 사본이 없으면 만들기 시작 (?height=480이면 480p, 기본 720p) → { status: ready | pending | unavailable } */
+/** 사본이 없으면 만들기 시작 (?height=480이면 480p, ?audio=1이면 음성만 듣기 소리 파일, 기본 720p) → { status: ready | pending | unavailable } */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const user = await getSessionUser();
@@ -17,6 +17,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!media.filePath) return NextResponse.json({ status: "unavailable" });
   const check = await inspectAllowedMediaPath();
   if ((await check(media.filePath)).kind !== "available") return NextResponse.json({ status: "unavailable" });
-  const height = new URL(req.url).searchParams.get("height") === "480" ? 480 : 720;
-  return NextResponse.json({ status: await requestLowQuality(media, false, height) });
+  const query = new URL(req.url).searchParams;
+  if (query.get("audio") === "1") return NextResponse.json({ status: await requestAudioOnly(media) });
+  return NextResponse.json({ status: await requestLowQuality(media, false, query.get("height") === "480" ? 480 : 720) });
 }

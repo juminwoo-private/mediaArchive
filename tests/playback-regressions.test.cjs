@@ -202,7 +202,8 @@ test("모바일 로컬 플레이어는 한 줄의 재생 버튼과 접히는 설
 
   let tree = hooks.render(Player, props);
   const controls = byClass(tree, "local-player-controls");
-  const items = controls.props.children;
+  // 음성만 듣기 버튼은 로컬 영상에만 있어 음악 파일에서는 빈 자리(false)로 빠진다
+  const items = [].concat(controls.props.children).filter(Boolean);
   const settingsButton = items[4];
   // 재생 순서는 <label> 안의 <select>가 이름을 가진다 (아이콘·글자 뒤)
   assert.deepEqual(items.map(item => item.props["aria-label"] ?? [].concat(item.props.children).find(child => child?.props?.["aria-label"]).props["aria-label"]),
@@ -215,7 +216,7 @@ test("모바일 로컬 플레이어는 한 줄의 재생 버튼과 접히는 설
   settingsButton.props.onClick();
   tree = hooks.render(Player, props);
   assert.equal(byClass(tree, "player-toolbar").props.hidden, false);
-  assert.equal(byClass(tree, "local-player-controls").props.children[4].props["aria-expanded"], true);
+  assert.equal([].concat(byClass(tree, "local-player-controls").props.children).filter(Boolean)[4].props["aria-expanded"], true);
 
   elements(tree, el => el.type === PlaybackTabs)[0].props.setSettingsOpen(false);
   tree = hooks.render(Player, props);

@@ -16,7 +16,7 @@ import { getExternalPlaybackInfo, getLinkConversionPlayback } from "@/lib/extern
 import { type SearchParamsRecord } from "@/lib/media-filter";
 import { listImportedSubtitleNumbers } from "@/lib/imported-subtitles";
 import fs from "node:fs";
-import { findSubtitleFilesAsync, lowQualityPath, type LowQualityHeight } from "@/lib/media-files";
+import { audioOnlyPath, findSubtitleFilesAsync, lowQualityPath } from "@/lib/media-files";
 import { getUserMediaState, resumePosition, watchState } from "@/lib/library-data";
 import { loadPlayQueueWindow, type QueueNeighbor } from "@/lib/play-queue";
 import { formatDuration, formatResolution, formatMediaDate } from "@/lib/format-media";
@@ -370,18 +370,19 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
 
   const relatedPromise = loadRelatedMedia(media, user, fileExists).catch(() => EMPTY_RELATED);
 
-  // 미리보기·자동 자막 상태·720p·480p 사본은 영상 옆(NAS)에 있어 모두 비동기로 짧게 확인한다 (동기 확인은 NAS가 바쁠 때 서버 전체를 멈춘다).
+  // 미리보기·자동 자막 상태·720p·480p·소리 사본은 영상 옆(NAS)에 있어 모두 비동기로 짧게 확인한다 (동기 확인은 NAS가 바쁠 때 서버 전체를 멈춘다).
   // 사본 크기는 기기에 저장 상자에 보여 주고, 크기가 있으면 사본이 있는 것이다
-  const copySize = (height: LowQualityHeight) => fileExists
-    ? probeFileSystem(fs.promises.stat(lowQualityPath(media.filePath, height)).then(stat => stat.size, () => null))
+  const copySize = (copyPath: (videoPath: string) => string) => fileExists
+    ? probeFileSystem(fs.promises.stat(copyPath(media.filePath)).then(stat => stat.size, () => null))
     : Promise.resolve(null);
-  const [userState, context, markers, outfits, lowQualitySize, low480Size, legacySubtitleFiles, importedSubtitles, preview, autoSubtitleState] = await Promise.all([
+  const [userState, context, markers, outfits, lowQualitySize, low480Size, audioOnlySize, legacySubtitleFiles, importedSubtitles, preview, autoSubtitleState] = await Promise.all([
     getUserMediaState(user?.id ?? null, { mediaIds: [media.id], includeWatchLater: true }),
     loadPlayQueueWindow({ currentId: id, query, user }),
     getMarkers(media.id),
     getOutfits(media.id),
-    copySize(720),
-    copySize(480),
+    copySize(file => lowQualityPath(file, 720)),
+    copySize(file => lowQualityPath(file, 480)),
+    copySize(audioOnlyPath),
     fileExists ? findSubtitleFilesAsync(media.filePath) : Promise.resolve([]),
     (fileExists || externalInfo?.kind === "direct-video") ? listImportedSubtitleNumbers(media.id) : Promise.resolve([]),
     fileExists ? getPreviewInfo(media) : Promise.resolve(null),
@@ -391,6 +392,8 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
   // 480p는 필요할 때만 만든다(720p도 끊기거나 직접 고를 때). 원본이 480p 이하거나, 만들기를 요청할 수 없는 손님이면 고를 수 없다
   const low480Status = low480Size !== null ? "ready"
     : user && fileExists && !(media.width && media.height && Math.min(media.width, media.height) <= 480) ? "idle" : "unavailable";
+  // 음성만 듣기 소리 파일도 켤 때 만든다. 손님은 만들기를 요청할 수 없어 이미 있을 때만 쓸 수 있다
+  const audioOnlyStatus = audioOnlySize !== null ? "ready" : user && fileExists && media.type === "VIDEO" ? "idle" : "unavailable";
   const { prevMedia, nextMedia, listQuery } = context;
   // 검색 결과의 장면 링크(?t=초)로 들어오면 그 시각부터 재생
   const requestedTime = typeof query.t === "string" && query.t.trim() ? Number(query.t) : NaN;
@@ -592,6 +595,7 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
             bookmarkUserId={user?.secretMode ? undefined : user?.id}
             lowQualityReady={lowQualityReady}
             low480Status={low480Status}
+            audioOnlyStatus={audioOnlyStatus}
             originalQuality={resolution}
             startAt={startAt}
             shareScene={media.isHidden ? undefined : { title: sceneTitle(media), origin: publicShareOrigin() }}
