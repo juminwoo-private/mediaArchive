@@ -255,6 +255,7 @@ D:\Myproject\
 │   ├── DownloadList.tsx        ← 다운로드 대기열 목록 (받는 중 → 대기(받을 순서, 맨 앞으로) → 끝난 작업, 진행률·취소·다시 시도)
 │   ├── TaxonomyManager.tsx     ← 분류 관리 화면
 │   ├── LibraryTools.tsx        ← 설정 화면의 저장 공간·라이브러리 도구 (영상 정보 새로고침, 챕터 가져오기 진행 표시, 내보내기)
+│   ├── LocalImportTools.tsx    ← 설정 화면 맨 아래 두 카드, 폴더를 한 번 읽은 결과(`GET /api/library/import?path=`)를 함께 씀: "NAS에서 새 영상 가져오기"(NAS·저장 폴더에 직접 올리거나 다른 PC의 서버가 받은 영상 등록, 새 영상·같은 크기 있음·이미 등록 개수, 이미 등록은 기본 숨김, 50개씩 선택해 가져온 뒤 "오늘 추가한 영상 보기"(`/?days=1`)) · "옮긴 영상 다시 연결"(등록된 영상의 옮긴 파일을 찾아 연결)
 │   ├── TagSuggestions.tsx      ← 태그 입력 자동완성 칩
 │   ├── PersonOptions.tsx       ← 인물 입력 자동완성 (datalist)
 │   ├── LoginRequired.tsx       ← 로그인 필요 안내
@@ -273,8 +274,8 @@ D:\Myproject\
 │   ├── download-queue.ts       ← 다운로드 대기열 실행기 (한 번에 1개, 추가 시각 순, 서버 시작 시 재개, 일시정지(메모리)·맨 앞으로, options.replaceMediaId면 기존 영상 파일 바꾸기). 저장 폴더(NAS)에 닿지 않으면 작업을 실패시키지 않고 대기에 둔 채 루프를 빠져나와 60초 뒤 다시 시도(queueStorageProblem)
 │   ├── download-errors.ts      ← 다운로드 오류 → 한국어 안내 문구
 │   ├── media-db.ts             ← 인물·태그 이름 정리/연결, 중복 영상 찾기, 영상 저장 트랜잭션, 다시 받은 파일로 바꾸기(replaceMediaFile)
-│   ├── media-files.ts          ← 저장 경로 해석, 자막 파일 찾기, 탐색 미리보기 경로(`영상이름.preview.jpg`)·720p·480p 사본 경로(`영상이름.720p.mp4`·`영상이름.480p.mp4`)·음성만 듣기 소리 파일 경로(`영상이름.audio.m4a`, 사본 전부는 mediaCopyPaths, 폴더에서 영상을 찾을 때 빼는 이름 규칙 MEDIA_COPY_FILE)·자동 번역 상태·자막 경로(`영상이름.auto-subtitles.json`·`영상이름.ko-auto.vtt`), 영상 파일 삭제(자막·미리보기·720p·480p·소리 사본·자동 번역 파일 포함, 다시 받을 때도 두 파생 파일 삭제), 인물 사진 폴더(public/media/persons)·삭제, DB 파일 위치
-│   ├── media-storage.ts        ← 저장 폴더 연결 확인. 끊긴 네트워크 경로에 동기 fs 호출을 하면 서버 전체가 수십 초 멈추므로 NAS 공유 경로(isNetworkPath)만 비동기로 3초 안에 확인하고 20초 기억(isFolderReachable), 새 영상 받을 폴더(downloadDirectory), 설정 저장 전 쓰기 검사(writableFolderProblem, 10초 제한), 파일 짧게 확인(fileExistsSoon)
+│   ├── media-files.ts          ← 저장 경로 해석, 자막 파일 찾기, 탐색 미리보기 경로(`영상이름.preview.jpg`)·720p·480p 사본 경로(`영상이름.720p.mp4`·`영상이름.480p.mp4`)·음성만 듣기 소리 파일 경로(`영상이름.audio.m4a`, 사본 전부는 mediaCopyPaths, 폴더에서 영상을 찾을 때 빼는 이름 규칙 MEDIA_COPY_FILE, 만드는 중인 `.part-PC이름` 임시 파일 포함)·사본·미리보기·자동 자막 상태의 임시 파일 이름 `partPath`(PC 이름을 붙여 두 PC의 서버가 같은 NAS에서 같은 영상의 사본을 동시에 만들어도 겹치지 않음)·`publishPart`(다 만든 뒤 다른 서버가 먼저 만들었으면 덮어쓰지 않고 내 임시 파일을 버림)·자동 번역 상태·자막 경로(`영상이름.auto-subtitles.json`·`영상이름.ko-auto.vtt`), 영상 파일 삭제(자막·미리보기·720p·480p·소리 사본·자동 번역 파일 포함, 다시 받을 때도 두 파생 파일 삭제), 인물 사진 폴더(public/media/persons)·삭제, DB 파일 위치
+│   ├── media-storage.ts        ← 저장 폴더 연결 확인. 끊긴 네트워크 경로에 동기 fs 호출을 하면 서버 전체가 수십 초 멈추므로 NAS 공유 경로(isNetworkPath)만 비동기로 3초 안에 확인하고 20초 기억(isFolderReachable), 새 영상 받을 폴더(downloadDirectory), 설정 저장 전 쓰기 검사(writableFolderProblem, 10초 제한), 파일 짧게 확인(fileExistsSoon). 폴더 목록 읽기는 따로 30초까지 기다림(probeListing, `filesystem-probe.ts` LIST_TIMEOUT_MS: NAS 공유 폴더에 파일이 수백 개면 4~5초 걸려 3초 한도로는 새 영상 가져오기·휴지통 폴더 확인이 늘 실패했음)
 │   ├── media-relocate.ts       ← NAS 주소 변경 등으로 저장 경로가 바뀌었을 때 DB의 영상·썸네일 경로 앞부분을 새 경로로 바꿈 (대소문자 무시·폴더 경계 기준, 숨김·휴지통 포함, 미리 세기 때 새 경로에서 5개까지 실제 파일 확인, 적용 전 DB 백업, 파일은 옮기지 않음)
 │   ├── media-probe.ts          ← ffmpeg로 길이·해상도, 파일 크기 읽기
 │   ├── media-filter.ts         ← 검색·필터·정렬 (URL 쿼리 ↔ 필터, 목록·재생 화면 공용). 검색 문법(모두 포함·a|b·-빼기·"구절", 제목·인물·태그·메모·구간·챕터 이름), 맞은 장면 고르기(findMatchedMarker), 시청 상태 필터(?watched=), 해상도 필터(?res= sd·fhd·qhd·uhd), 정렬 12가지(추가·조회·날짜·길이·용량·해상도 × 오름·내림)
@@ -376,6 +377,7 @@ D:\Myproject\
 | POST | `/api/library/relocate` | `{from, to, apply}` 옛 저장 경로 안의 영상·썸네일 경로를 새 경로로 바꿈. `apply:false`면 개수와 새 경로에서 확인한 파일 수 `{count, sampled, found}`(설정 화면은 found=0이면 "그대로 두기"를 권함), `true`면 DB 백업 후 한 트랜잭션으로 바꿈 `{count, backup}` | ✓ (ADMIN) |
 | POST | `/api/library/refresh-info` | 길이·해상도·용량이 빈 영상을 파일에서 읽어 채움 | ✓ |
 | GET / POST | `/api/library/fetch-chapters` | 기존 영상 챕터 가져오기 진행 상황 `{running, total, checked, found, failed}` / 시작 (영상은 다시 받지 않음) | ✓ |
+| GET | `/api/library/shared-storage` | `{shared}` 다른 PC의 서버와 저장 폴더를 같이 쓰는지 (영구 삭제·링크로 바꾸기 확인 창이 "파일은 남깁니다"로 안내, `lib/use-shared-storage.ts`) | ✓ |
 | GET | `/api/library/export` | 라이브러리 JSON 내보내기 (계정 정보 제외) | ✓ |
 | GET | `/api/library/backup` | DB 파일 내려받기 | ✓ (ADMIN) |
 | GET | `/api/stream?id=&type=` | 영상/썸네일/자막(`type=sub&lang=`)/탐색 미리보기(`type=preview`) 스트리밍. `type=video&q=720`·`q=480`·`q=audio`이면 그 사본(소리 파일은 audio/mp4, `download=1`과 함께면 "제목 (720p).mp4"·"제목 (480p).mp4"·"제목 (소리).m4a"로 내려받기, 없으면 404 — 원본으로 바꿔 주지 않음, 이어 받던 Range가 어긋나므로). 내려받기(`download=1`)는 늘 원본. NAS 공유 폴더에 닿지 않으면 503과 안내 문구(플레이어가 읽어 720p 전환 대신 표시) | ✗ |
@@ -383,7 +385,7 @@ D:\Myproject\
 | POST | `/api/comments/[mediaId]` | 댓글 작성 | ✓ |
 | DELETE | `/api/comments/[mediaId]/[commentId]` | 댓글 삭제 | ✓ (본인/ADMIN) |
 | GET | `/api/settings` | 앱 설정 조회 | ✓ (ADMIN) |
-| POST | `/api/settings` | 앱 설정 저장 (`DOWNLOAD_PATH`·`REGISTRATION_OPEN`만). 저장 경로가 바뀌면 폴더에 검사 파일을 실제로 쓰고 지워 본 뒤 저장. 설정 화면은 저장 뒤 옛 경로를 가리키는 영상이 있으면 `/api/library/relocate`로 바꿀지 물음 | ✓ (ADMIN) |
+| POST | `/api/settings` | 앱 설정 저장 (`DOWNLOAD_PATH`·`REGISTRATION_OPEN`·`SHARED_STORAGE`만. `SHARED_STORAGE`="true"는 설정 화면 "다른 PC의 서버와 이 폴더를 같이 씀": 영구 삭제·링크로 바꾸기·다시 받기가 NAS 파일을 지우지 않고 이 서버 목록에서만 뺌, `media-storage.ts` `sharesStorage()`). 저장 경로가 바뀌면 폴더에 검사 파일을 실제로 쓰고 지워 본 뒤 저장. 설정 화면은 저장 뒤 옛 경로를 가리키는 영상이 있으면 `/api/library/relocate`로 바꿀지 물음 | ✓ (ADMIN) |
 | GET | `/api/fs?path=` | 서버 폴더 목록 탐색 | ✗ |
 
 ---

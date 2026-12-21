@@ -3,11 +3,11 @@ import { prisma } from "@/lib/prisma";
 import path from "node:path";
 import { getSessionUser, forbidden } from "@/lib/api-auth";
 import { invalidateAllowedMediaRootsCache } from "@/lib/allowed-paths";
-import { isNetworkPath, writableFolderProblem } from "@/lib/media-storage";
+import { isNetworkPath, SHARED_STORAGE_KEY, writableFolderProblem } from "@/lib/media-storage";
 
 export const dynamic = "force-dynamic";
 
-const ALLOWED_SETTINGS_KEYS = ["DOWNLOAD_PATH", "REGISTRATION_OPEN"] as const;
+const ALLOWED_SETTINGS_KEYS = ["DOWNLOAD_PATH", "REGISTRATION_OPEN", SHARED_STORAGE_KEY] as const;
 const ALLOWED_SETTINGS_SET = new Set<string>(ALLOWED_SETTINGS_KEYS);
 
 // 드라이브 전체(D:\)는 막는다. NAS 공유 폴더(\\NAS\media\)는 path.parse가 그 자체를 root로 보므로 뺀다
@@ -44,6 +44,7 @@ export async function POST(req: Request) {
     const problem = downloadPath && downloadPath !== saved?.value?.trim() ? await writableFolderProblem(downloadPath) : null;
     if (problem) return NextResponse.json({ error: `저장 경로를 쓸 수 없습니다: ${problem}` }, { status: 400 });
     if (body.REGISTRATION_OPEN !== undefined && !["true", "false"].includes(body.REGISTRATION_OPEN)) return NextResponse.json({ error: "잘못된 가입 설정입니다" }, { status: 400 });
+    if (body[SHARED_STORAGE_KEY] !== undefined && !["true", "false"].includes(body[SHARED_STORAGE_KEY])) return NextResponse.json({ error: "잘못된 폴더 같이 쓰기 설정입니다" }, { status: 400 });
     for (const [key, value] of Object.entries(body)) {
       if (typeof value === "string") {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

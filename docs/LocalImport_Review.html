@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NAS 새 영상 가져오기 시안</title>
+<style>
+  :root { --primary:#d6335a; --primary-soft:#fde8ee; --text:#2b2024; --muted:#8a7a80; --border:#eadfe2; --bg:#faf6f4; --ok:#1f8a5b; --ok-soft:#eef6f1; --warn:#9a5b10; --warn-soft:#fbf1e2; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px 16px 48px; background:var(--bg); color:var(--text); font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",sans-serif; }
+  h1 { font-size:1.35rem; margin:0 0 6px; }
+  h2 { font-size:1.05rem; margin:28px 0 10px; }
+  .lead { color:#5a4b50; margin:0 0 18px; font-size:.92rem; line-height:1.65; max-width:900px; }
+  .grid { display:flex; flex-wrap:wrap; gap:22px; align-items:flex-start; }
+  .col { flex:1 1 340px; max-width:440px; }
+  .col h3 { font-size:.98rem; margin:0 0 8px; display:flex; gap:8px; align-items:center; }
+  .tag { font-size:.72rem; padding:2px 8px; border-radius:999px; background:#eee; color:#555; font-weight:600; }
+  .tag.rec { background:var(--primary-soft); color:var(--primary); }
+  .tag.now { background:#eef3f0; color:var(--ok); }
+  .panel { background:#fff; border:1px solid var(--border); border-radius:16px; padding:16px; box-shadow:0 6px 18px rgba(80,30,40,.06); font-size:.85rem; line-height:1.6; }
+  .panel + .panel { margin-top:14px; }
+  .panel h4 { margin:0 0 2px; font-size:.98rem; }
+  .desc { color:var(--muted); font-size:.8rem; margin:0 0 12px; }
+  .label { font-weight:700; font-size:.8rem; margin:0 0 4px; }
+  .input { border:1px solid var(--border); border-radius:10px; padding:8px 10px; background:#fff; color:#5a4b50; font-size:.82rem; }
+  .hint { color:var(--muted); font-size:.76rem; margin:6px 0 0; }
+  .btn { display:inline-block; font-size:.8rem; font-weight:700; padding:7px 12px; border-radius:10px; border:1px solid var(--border); background:#fff; color:#5a4b50; margin-top:10px; }
+  .btn.primary { background:var(--primary); border-color:var(--primary); color:#fff; }
+  .btn.ghost { border-color:transparent; background:#f6eff1; }
+  .warn { margin-top:10px; padding:9px 11px; border-radius:10px; background:var(--warn-soft); color:var(--warn); font-size:.8rem; }
+  .fold { margin-top:12px; color:#5a4b50; font-size:.82rem; border-top:1px dashed var(--border); padding-top:10px; }
+  .fold.hidden-hint { outline:2px dashed #e0a3b3; outline-offset:4px; border-radius:6px; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+  .chip { font-size:.74rem; font-weight:700; padding:3px 9px; border-radius:999px; background:#f6eff1; color:#5a4b50; }
+  .chip.new { background:var(--primary-soft); color:var(--primary); }
+  .chip.ok { background:var(--ok-soft); color:var(--ok); }
+  .list { margin-top:10px; border:1px solid var(--border); border-radius:12px; overflow:hidden; }
+  .row { display:flex; gap:8px; align-items:center; padding:8px 10px; font-size:.8rem; border-top:1px solid var(--border); }
+  .row:first-child { border-top:0; }
+  .box { flex:none; width:15px; height:15px; border-radius:4px; border:2px solid #c9b8be; }
+  .box.on { background:var(--primary); border-color:var(--primary); }
+  .row .name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row small { color:var(--muted); white-space:nowrap; }
+  .st { font-size:.7rem; font-weight:700; padding:1px 7px; border-radius:999px; white-space:nowrap; }
+  .st.new { background:var(--primary-soft); color:var(--primary); }
+  .st.dup { background:#fff4e5; color:#9a5b10; }
+  .new-mark { outline:2px dashed var(--primary); outline-offset:3px; border-radius:16px; }
+  .note { margin:10px 2px 0; font-size:.83rem; line-height:1.6; color:#5a4b50; max-width:900px; }
+  .cards { display:flex; flex-wrap:wrap; gap:14px; }
+  .card { flex:1 1 280px; max-width:440px; background:#fff; border:1px solid var(--border); border-radius:16px; padding:14px 16px; font-size:.86rem; line-height:1.65; }
+  .card h4 { margin:0 0 6px; font-size:.95rem; display:flex; gap:8px; align-items:center; }
+  .card ul { margin:0; padding-left:18px; }
+</style>
+</head>
+<body>
+<h1>NAS에 올린 새 영상 가져오기 시안</h1>
+<p class="lead">지금은 "새 파일 가져오기"가 <b>"옮긴 영상 다시 연결"</b> 카드 맨 아래에 접혀 있어 찾기 어렵습니다. 다시 연결할 후보가 없으면 "후보를 찾지 못했습니다"만 크게 보여 새 영상이 없는 것처럼 읽힙니다. 새 영상 가져오기를 따로 꺼내 먼저 보이게 합니다.</p>
+
+<h2>1. 지금과 바뀐 뒤 (설정 화면)</h2>
+<div class="grid">
+  <div class="col">
+    <h3>지금 <span class="tag now">현재</span></h3>
+    <div class="panel">
+      <h4>📁 옮긴 영상 다시 연결</h4>
+      <p class="desc">영상을 옮긴 폴더를 확인한 뒤 기존 항목에 연결하세요.</p>
+      <p class="label">영상이 옮겨진 폴더</p>
+      <div class="input">\\192.168.133.102\mediaArchive</div>
+      <span class="btn">🔍 폴더 확인</span>
+      <p style="margin:12px 0 0"><b>다시 연결할 후보 0개</b></p>
+      <p class="hint">이 폴더에서 연결할 후보를 찾지 못했습니다.</p>
+      <div class="fold hidden-hint">▸ 새 파일 가져오기 · 파일 121개</div>
+      <p class="hint">↑ 새 영상은 여기를 펼쳐야 보임</p>
+    </div>
+  </div>
+
+  <div class="col">
+    <h3>바뀐 뒤 <span class="tag rec">A안 · 추천</span></h3>
+    <div class="panel new-mark">
+      <h4>📥 NAS에서 새 영상 가져오기</h4>
+      <p class="desc">NAS나 저장 폴더에 직접 올린 영상을 보관함에 등록합니다. 다른 PC의 서버가 받은 영상도 여기서 가져옵니다.</p>
+      <p class="label">찾을 폴더</p>
+      <div class="input">\\192.168.133.102\mediaArchive</div>
+      <span class="btn">🔍 새 영상 찾기</span>
+      <div class="chips"><span class="chip new">새 영상 30개</span><span class="chip">같은 크기 있음 2개</span><span class="chip ok">이미 등록 56개</span></div>
+      <div class="list">
+        <div class="row"><span class="box on"></span><span class="name">2025-11-28_아일릿 NOT CUTE ANYMORE_2160p…</span><small>412 MB</small><span class="st new">새 영상</span></div>
+        <div class="row"><span class="box on"></span><span class="name">2025-12-02_프로미스나인 직캠_1080p…</span><small>188 MB</small><span class="st new">새 영상</span></div>
+        <div class="row"><span class="box"></span><span class="name">2025-09-20_이나경 실물_1920p…</span><small>51 MB</small><span class="st dup">같은 크기 있음</span></div>
+      </div>
+      <p class="hint">이미 등록된 영상은 목록에서 뺍니다(필요하면 "이미 등록된 것도 보기").</p>
+      <span class="btn ghost">새 영상 30개 모두 선택</span> <span class="btn primary">선택한 30개 가져오기</span>
+    </div>
+    <div class="panel">
+      <h4>📁 옮긴 영상 다시 연결</h4>
+      <p class="desc">등록된 영상의 파일을 다른 폴더로 옮겼을 때, 새 위치를 찾아 기존 항목에 연결합니다.</p>
+      <p class="hint">(지금 카드와 같고, 새 파일 가져오기 부분만 위 카드로 옮김)</p>
+    </div>
+  </div>
+</div>
+<p class="note">· "새 영상 찾기"는 위 카드와 아래 카드가 한 번의 검사 결과를 같이 씁니다. 폴더를 한 번만 읽어(NAS에서 4~5초) 두 카드에 함께 보여 줍니다.<br>· 가져온 영상은 제목이 파일 이름이고 인물·태그가 비어 있습니다. 가져오기가 끝나면 "가져온 영상 30개 보기" 링크로 바로 이동해 고칠 수 있게 합니다.<br>· 한 번에 50개까지 가져오는 제한은 그대로입니다. 50개가 넘으면 "다음 50개 선택"으로 이어서 고릅니다.</p>
+
+<h2>2. 방식 비교</h2>
+<div class="cards">
+  <div class="card">
+    <h4>A. 새 영상 가져오기를 따로 카드로 <span class="tag rec">추천 · 12-21 적용</span></h4>
+    <ul>
+      <li>무엇을 하는 곳인지 제목만 보고 알 수 있습니다.</li>
+      <li>새 영상 개수가 바로 보이고, 목록도 처음부터 펼쳐져 있습니다.</li>
+      <li>"이미 등록"은 기본으로 숨겨 새 영상만 고르기 쉽습니다.</li>
+      <li>카드가 하나 늘어납니다 (설정 화면 맨 아래 두 카드).</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h4>B. 한 카드에서 순서만 바꾸기</h4>
+    <ul>
+      <li>카드 제목을 "폴더에서 가져오기·다시 연결"로 바꾸고, 새 파일 목록을 위로 올려 펼쳐 둡니다.</li>
+      <li>바꾸는 양이 적습니다.</li>
+      <li>단점: 두 가지 일이 한 카드에 있어 여전히 헷갈리고, 후보가 많으면 길어집니다.</li>
+    </ul>
+  </div>
+</div>
+
+<h2>3. 이미 고친 것 (화면 변화 없음)</h2>
+<p class="note">"선택한 폴더를 읽지 못했습니다" 오류: NAS 폴더(파일 428개) 목록을 읽는 데 4~5초 걸리는데 앱이 3초만 기다렸습니다. 폴더 목록 읽기만 30초까지 기다리게 고쳤습니다. 휴지통 영구 삭제의 폴더 확인도 같은 문제가 있어 함께 고쳤습니다.</p>
+</body>
+</html>

@@ -11,6 +11,15 @@ export function probeFileSystem<T>(work: Promise<T>) {
   return withTimeout(work, PROBE_TIMEOUT_MS, null);
 }
 
+/**
+ * 폴더 목록 읽기는 파일 하나 확인보다 오래 걸린다. NAS 공유 폴더에 파일이 수백 개면 4~5초 걸려(12-21 측정, 428개)
+ * 3초 한도로는 늘 실패하므로 따로 길게 기다린다. 비동기라 기다리는 동안 서버가 멈추지는 않는다
+ */
+export const LIST_TIMEOUT_MS = 30_000;
+export function probeListing<T>(work: Promise<T>) {
+  return withTimeout(work, LIST_TIMEOUT_MS, null);
+}
+
 export type FileSystemResult<T> =
   | { kind: "ok"; value: T }
   | { kind: "missing" | "forbidden" | "unavailable" };

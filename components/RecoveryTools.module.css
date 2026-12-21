@@ -35,3 +35,11 @@
 .path {
   overflow-wrap: anywhere;
 }
+
+/* 다른 PC의 서버와 저장 폴더를 같이 쓸 때: 파일은 남긴다는 안내 */
+.keep {
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.6rem;
+  background: var(--success-soft);
+  color: var(--success-text);
+}

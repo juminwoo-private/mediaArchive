@@ -307,3 +307,27 @@ test("선택 영구 삭제: 확인 문구가 있어야 하고, 고른 영상을 
   assert.equal(fs.readFileSync(legacy, "utf8"), "legacy", "예전 항목의 파일은 그대로 둔다");
   assert.deepEqual((await db.media.findMany({ where: { id: { startsWith: "bulk-" } }, select: { id: true } })).map(row => row.id), ["bulk-legacy"]);
 });
+
+test("다른 PC의 서버와 저장 폴더를 같이 쓰면 영구 삭제(하나·선택)는 목록과 기록만 지우고 파일은 남긴다", async t => {
+  await db.settings.create({ data: { key: "SHARED_STORAGE", value: "true" } });
+  t.after(() => db.settings.deleteMany({ where: { key: "SHARED_STORAGE" } }));
+  const single = await trashFixture("shared-one", true);
+  const bulk = await trashFixture("shared-bulk");
+  const legacy = path.join(process.env.MEDIA_ARCHIVE_MEDIA_DIR, "shared-legacy.mp4");
+  fs.writeFileSync(legacy, "legacy");
+  await db.media.create({ data: { id: "shared-legacy", userId: user.id, title: "shared-legacy", type: "VIDEO", filePath: legacy, deletedAt: new Date(Date.now() + 60000) } });
+
+  const one = await purge("shared-one");
+  assert.equal(one.status, 200);
+  assert.deepEqual(await one.json(), { success: true, pending: false, keptFiles: true });
+  assert.equal(fs.readFileSync(single, "utf8"), "original", "다른 서버가 쓰는 원본은 지우지 않는다");
+  assert.ok(fs.existsSync(single.slice(0, -4) + ".preview.jpg"), "미리보기도 남긴다");
+
+  const rows = await db.media.findMany({ where: { id: { in: ["shared-bulk", "shared-legacy"] } }, select: { id: true, deletedAt: true } });
+  const response = await trashApi().DELETE(req({ items: rows.map(row => ({ id: row.id, deletedAt: row.deletedAt.toISOString() })), confirm: "PERMANENT_DELETE" }, "DELETE"));
+  assert.deepEqual(await response.json(), { success: true, deleted: 2, pending: 0, skipped: 0 }, "파일을 건드리지 않으므로 예전 항목도 지울 수 있다");
+  assert.equal(fs.readFileSync(bulk, "utf8"), "original");
+  assert.equal(fs.readFileSync(legacy, "utf8"), "legacy");
+  assert.equal(await db.media.count({ where: { id: { startsWith: "shared-" } } }), 0);
+  assert.equal(await db.settings.count({ where: { key: { startsWith: "TRASH_PENDING:shared-" } } }), 0);
+});

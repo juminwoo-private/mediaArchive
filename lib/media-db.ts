@@ -11,6 +11,7 @@ import { archiveImportedSubtitles } from "@/lib/imported-subtitles";
 import { DownloadCanceledError } from "@/lib/downloader";
 import { probeMediaInfo } from "@/lib/media-probe";
 import { scheduleLibrarySearchWarmup } from "@/lib/library-search";
+import { sharesStorage } from "@/lib/media-storage";
 import type { DownloadResult } from "@/lib/downloader";
 
 type Tx = Prisma.TransactionClient;
@@ -182,6 +183,8 @@ export async function replaceMediaFile(
 }
 
 async function removeUnreferencedMediaFiles(previous: { filePath: string | null; thumbnailPath: string | null }) {
+  // 다른 PC의 서버와 저장 폴더를 같이 쓰는 중이면 그 서버는 아직 예전 파일을 가리키고 있어 남겨 둔다
+  if (await sharesStorage()) return;
   const directoryEntries = new Map<string, string[]>();
   const rawPrevious = mediaDeletionPaths(previous, directoryEntries);
   const existsChecks = await Promise.all(rawPrevious.map(async file => {

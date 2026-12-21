@@ -1,5 +1,6 @@
 // 영상·썸네일·자막 파일 경로 처리 (서버 전용)
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { databasePath, mediaDirectory } from "@/lib/runtime-paths";
 import { inspectFileSystem, type FileSystemResult } from "@/lib/filesystem-probe";
@@ -115,8 +116,23 @@ export function previewImagePath(videoPath: string): string {
 /** 가벼운 H.264 사본 높이. 720p는 밖에서 볼 때, 480p는 720p도 끊길 때·데이터를 아낄 때 (lib/media-transcode.ts) */
 export type LowQualityHeight = 720 | 480;
 const LOW_QUALITY_HEIGHTS: readonly LowQualityHeight[] = [720, 480];
-/** 사본 파일 이름 끝 (`영상이름.720p.mp4`·`영상이름.480p.mp4`·`영상이름.audio.m4a`). 폴더에서 영상·음악을 찾을 때 사본은 뺀다 */
-export const MEDIA_COPY_FILE = /\.((720|480)p\.mp4|audio\.m4a)$/i;
+/** 사본 파일 이름 끝 (`영상이름.720p.mp4`·`영상이름.480p.mp4`·`영상이름.audio.m4a`, 만드는 중인 `.part-서버.mp4`도). 폴더에서 영상·음악을 찾을 때 사본은 뺀다 */
+export const MEDIA_COPY_FILE = /\.((720|480)p(\.part(-[\w-]+)?)?\.mp4|audio(\.part(-[\w-]+)?)?\.m4a)$/i;
+
+/**
+ * 두 PC의 서버가 같은 NAS를 쓰면 같은 영상의 사본·미리보기를 동시에 만들 수 있다.
+ * 임시 파일이 서로 덮어쓰지 않도록 PC 이름을 붙인다 (`영상이름.720p.part-PC이름.mp4`)
+ */
+const SERVER_TAG = os.hostname().replace(/[^\w-]/g, "_").slice(0, 40) || "server";
+export function partPath(outPath: string): string {
+  return outPath.replace(/(\.[^.\\/]+)$/, `.part-${SERVER_TAG}$1`);
+}
+
+/** 다 만든 임시 파일을 제 이름으로 바꾼다. 그사이 다른 서버가 먼저 만들었으면 그쪽에서 틀고 있을 수 있어 덮어쓰지 않고 내 것을 버린다 */
+export function publishPart(tempPath: string, outPath: string) {
+  if (fs.existsSync(outPath)) fs.rmSync(tempPath, { force: true });
+  else fs.renameSync(tempPath, outPath);
+}
 
 /** 사본 위치: 영상과 같은 폴더의 `영상이름.720p.mp4` / `영상이름.480p.mp4` */
 export function lowQualityPath(videoPath: string, height: LowQualityHeight = 720): string {

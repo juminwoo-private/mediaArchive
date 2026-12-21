@@ -26,6 +26,7 @@ export default function SettingsPage() {
   const session = useSession();
   const isAdmin = session?.role === "ADMIN";
   const [registrationOpen, setRegistrationOpen] = useState(false);
+  const [sharedStorage, setSharedStorage] = useState(false);
   const [downloadPath, setDownloadPath] = useState("");
   const [savedPath, setSavedPath] = useState("");
   const [relocate, setRelocate] = useState<RelocateOffer | null>(null);
@@ -49,6 +50,7 @@ export default function SettingsPage() {
       .then(data => {
         if (data.DOWNLOAD_PATH) { setDownloadPath(data.DOWNLOAD_PATH); setSavedPath(data.DOWNLOAD_PATH); }
         setRegistrationOpen(data.REGISTRATION_OPEN === "true");
+        setSharedStorage(data.SHARED_STORAGE === "true");
       })
       .catch(console.error)
       .finally(() => setLoaded(true));
@@ -117,7 +119,7 @@ export default function SettingsPage() {
       const res = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ DOWNLOAD_PATH: downloadPath, REGISTRATION_OPEN: String(registrationOpen) })
+        body: JSON.stringify({ DOWNLOAD_PATH: downloadPath, REGISTRATION_OPEN: String(registrationOpen), SHARED_STORAGE: String(sharedStorage) })
       });
       if (res.ok) {
         setMessage({ type: "success", text: "설정을 저장했습니다." });
@@ -232,6 +234,10 @@ export default function SettingsPage() {
               비워 두면 아래 서버 상태에 표시된 사진·자막 폴더를 사용합니다.
             </p>
           </div>
+          <label className="field">
+            <span><input type="checkbox" checked={sharedStorage} disabled={!loaded} onChange={e => setSharedStorage(e.target.checked)} /> 다른 PC의 서버와 이 폴더를 같이 씀</span>
+            <span className="field-hint">켜면 영구 삭제·링크로 바꾸기·다시 받기에서 NAS 파일은 지우지 않고 이 서버 목록에서만 뺍니다. 다른 서버는 계속 볼 수 있습니다. 파일을 정말 지우려면 두 서버에서 모두 뺀 뒤 NAS에서 직접 지우세요.</span>
+          </label>
 
           {message && (
             <div className={`alert alert-${message.type}`} role={message.type === "error" ? "alert" : "status"}>

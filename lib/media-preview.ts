@@ -5,7 +5,7 @@ import fs from "fs";
 import path from "path";
 import { spawn } from "child_process";
 import { findFfmpeg } from "@/lib/downloader";
-import { AUDIO_EXTENSIONS, previewImagePath, resolveMediaPath } from "@/lib/media-files";
+import { AUDIO_EXTENSIONS, partPath, previewImagePath, publishPart, resolveMediaPath } from "@/lib/media-files";
 import { scheduleWork } from "@/lib/background-work";
 import { probeFileSystem } from "@/lib/filesystem-probe";
 
@@ -103,7 +103,7 @@ export async function requestPreview(media: PreviewMedia, retry = false): Promis
 
 /** 키프레임만 읽어(-skip_frame nokey) 빠르게 장면을 뽑고, 한 장으로 이어 붙인다 */
 function buildPreview(ffmpeg: string, videoPath: string, outPath: string, interval: number): Promise<void> {
-  const tempPath = outPath.replace(/\.jpg$/, ".part.jpg");
+  const tempPath = partPath(outPath);
   const filter = [
     `fps=1/${interval}`,
     `scale=${PREVIEW_TILE_WIDTH}:${PREVIEW_TILE_HEIGHT}:force_original_aspect_ratio=decrease`,
@@ -118,7 +118,7 @@ function buildPreview(ffmpeg: string, videoPath: string, outPath: string, interv
     proc.on("error", reject);
     proc.on("close", code => {
       if (code === 0 && fs.existsSync(tempPath)) {
-        fs.renameSync(tempPath, outPath);
+        publishPart(tempPath, outPath);
         resolve();
       } else {
         try { fs.unlinkSync(tempPath); } catch {}

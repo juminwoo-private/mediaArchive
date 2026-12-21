@@ -9,7 +9,7 @@ import path from "path";
 import { spawn } from "child_process";
 import { findFfmpeg } from "@/lib/downloader";
 import { probeMediaInfo } from "@/lib/media-probe";
-import { autoSubtitlePath, autoSubtitleStatePath, resolveMediaPath } from "@/lib/media-files";
+import { autoSubtitlePath, autoSubtitleStatePath, partPath, resolveMediaPath } from "@/lib/media-files";
 import { DiscoveryQuotaError, blockDiscoveryQuota, reserveDiscoveryQuota } from "@/lib/discovery-quota";
 import { scheduleWork } from "@/lib/background-work";
 import { probeFileSystem } from "@/lib/filesystem-probe";
@@ -125,8 +125,10 @@ export async function loadAutoSubtitleState(media: { id: string; filePath: strin
 
 function writeState(filePath: string, state: AutoSubtitleState) {
   const target = autoSubtitleStatePath(filePath);
-  fs.writeFileSync(/* turbopackIgnore: true */ `${target}.tmp`, JSON.stringify(state));
-  fs.renameSync(/* turbopackIgnore: true */ `${target}.tmp`, /* turbopackIgnore: true */ target);
+  // 다른 PC의 서버가 같은 NAS에서 같은 영상을 번역 중이어도 임시 파일이 겹치지 않게 PC 이름을 붙인다
+  const temp = partPath(target);
+  fs.writeFileSync(/* turbopackIgnore: true */ temp, JSON.stringify(state));
+  fs.renameSync(/* turbopackIgnore: true */ temp, /* turbopackIgnore: true */ target);
 }
 
 const vttTime = (sec: number) => new Date(Math.max(0, sec) * 1000).toISOString().slice(11, 23);

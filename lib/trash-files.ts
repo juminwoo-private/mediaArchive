@@ -5,7 +5,7 @@ import type { Media, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { allowedMediaRoots } from "@/lib/allowed-paths";
 import { resolveMediaPath, mediaDeletionPaths } from "@/lib/media-files";
-import { probeFileSystem } from "@/lib/media-storage";
+import { probeFileSystem, probeListing, sharesStorage } from "@/lib/media-storage";
 import { inspectInBatches } from "@/lib/media-file-state";
 
 type Entry = Pick<Media, "id" | "filePath" | "thumbnailPath" | "deletedAt" | "fileSize" | "userId" | "isHidden" | "sourceUrl">;
@@ -23,6 +23,13 @@ export class TrashError extends Error {
 
 async function probe<T>(promise: Promise<T>) {
   const result = await probeFileSystem(promise);
+  if (result == null) throw new TrashError("저장소 응답이 없습니다. NAS 연결을 확인하세요.", 503);
+  return result;
+}
+
+/** 폴더 목록 읽기: 파일이 수백 개인 NAS 폴더는 3초를 넘기므로 길게 기다린다 (probeListing) */
+async function probeList<T>(promise: Promise<T>) {
+  const result = await probeListing(promise);
   if (result == null) throw new TrashError("저장소 응답이 없습니다. NAS 연결을 확인하세요.", 503);
   return result;
 }
@@ -62,7 +69,7 @@ async function inventory(media: Entry, roots: string[], listings = new Map<strin
   const dirs = new Map<string, string[]>();
   if (original) {
     const dir = path.dirname(original);
-    if (!listings.has(dir)) listings.set(dir, probe(fs.readdir(dir)));
+    if (!listings.has(dir)) listings.set(dir, probeList(fs.readdir(dir)));
     dirs.set(dir, await listings.get(dir)!);
   }
   const paths = mediaDeletionPaths({ filePath: original, thumbnailPath: thumbnail }, dirs);
@@ -189,7 +196,7 @@ async function checkReferences(tx: Prisma.TransactionClient, media: Entry, files
     const canonical = resolvedParent;
     let listing = listings.get(normalize(canonical));
     if (!listing) {
-      listing = probe(fs.readdir(canonical, { withFileTypes: true }))
+      listing = probeList(fs.readdir(canonical, { withFileTypes: true }))
         .then(entries => ({
           names: new Set(entries.map(entry => nameKey(entry.name))),
           links: new Set(entries.filter(entry => entry.isSymbolicLink()).map(entry => entry.name.normalize().toLowerCase())),
@@ -312,6 +319,16 @@ export async function purgeTrash(media: Entry, token?: string) {
   if (busy.has(id)) throw new TrashError("이미 처리 중입니다.");
   busy.add(id);
   try {
+    if (await sharesStorage()) {
+      // 다른 PC의 서버가 같은 파일을 쓰고 있을 수 있어 파일은 그대로 두고 이 서버 목록과 기록만 지운다
+      // (파일을 건드리지 않으므로 예전 항목의 파일 확인·NAS 연결도 필요 없다)
+      await prisma.$transaction(async tx => {
+        const result = await tx.media.deleteMany({ where: identity(media) });
+        if (!result.count) throw new TrashError(changed);
+        await clearRelations(tx, media);
+      }, { timeout: 30000 });
+      return { success: true, pending: false, keptFiles: true };
+    }
     const { files, summary } = await inspectTrash(media);
     if ((summary.legacy || token !== undefined) && token !== summary.token) throw new TrashError("파일 정보를 다시 확인한 뒤 삭제하세요.");
     const moves = files.map(file => ({ ...file, staged: path.join(path.dirname(file.file), ".archive-trash-" + randomUUID() + ".pending") }));

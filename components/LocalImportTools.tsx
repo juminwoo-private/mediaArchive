@@ -9,14 +9,24 @@ import type { scanLocalFolder } from "@/lib/local-import";
 import type { ReconnectSelection } from "@/lib/media-reconnect";
 
 type Scan = Awaited<ReturnType<typeof scanLocalFolder>>;
-type Notice = { text: string; error?: boolean };
-const eligibleForImport = (item: Scan["items"][number]) => item.status === "new" || item.status === "candidate";
+type Item = Scan["items"][number];
+type Card = "import" | "reconnect";
+type Notice = { text: string; error?: boolean; card: Card; imported?: boolean };
+const eligibleForImport = (item: Item) => item.status === "new" || item.status === "candidate";
+const STATUS_LABEL: Record<Item["status"], string> = { new: "새 영상", candidate: "같은 크기 있음", registered: "이미 등록", reconnect: "다시 연결 후보" };
+const IMPORT_LIMIT = 50;
 
+/**
+ * 설정 화면 맨 아래 두 카드. 폴더를 한 번 읽은 결과(NAS는 4~5초)를 함께 쓴다.
+ * - NAS에서 새 영상 가져오기: NAS·저장 폴더에 직접 올리거나 다른 PC의 서버가 받은 영상을 보관함에 등록
+ * - 옮긴 영상 다시 연결: 등록된 영상의 파일을 옮겼을 때 새 위치를 찾아 기존 항목에 연결
+ */
 export default function LocalImportTools({ savedPath, onReconnected }: { savedPath: string; onReconnected: () => void }) {
   const session = useSession();
   const [draft, setDraft] = useState<string | null>(null);
   const [result, setResult] = useState<{ folder: string; data: Scan } | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [showRegistered, setShowRegistered] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   if (session?.role !== "ADMIN") return null;
@@ -29,6 +39,10 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
   const incomplete = scan && (scan.truncated || scan.unreadableFolders > 0 || scan.unreadableFiles > 0);
   const batch = (incomplete ? [] : matches).filter(media => media.sizeKnown && media.candidates.length === 1 && uses.get(media.candidates[0].path) === 1)
     .slice(0, 50).map(media => ({ id: media.id, path: media.candidates[0].path, previousPath: media.previousPath }));
+  const count = (status: Item["status"]) => scan?.items.filter(item => item.status === status).length ?? 0;
+  const eligible = scan?.items.filter(eligibleForImport) ?? [];
+  // 이미 등록된 파일은 기본으로 숨겨 새 영상만 고르기 쉽게 한다
+  const listed = scan ? (showRegistered ? scan.items : eligible) : [];
 
   const request = async (url: string, init?: RequestInit) => {
     const response = await fetch(url, { cache: "no-store", ...init });
@@ -36,13 +50,13 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
     if (!response.ok || !data) throw new Error(data?.error || "작업을 완료하지 못했습니다.");
     return data;
   };
-  const run = async (work: () => Promise<void>) => {
+  const run = (card: Card, work: () => Promise<void>) => void (async () => {
     setBusy(true);
     setNotice(null);
     try { await work(); }
-    catch (error) { setNotice({ text: error instanceof Error ? error.message : "작업을 완료하지 못했습니다.", error: true }); }
+    catch (error) { setNotice({ text: error instanceof Error ? error.message : "작업을 완료하지 못했습니다.", error: true, card }); }
     finally { setBusy(false); }
-  };
+  })();
   const preview = async () => {
     const data: Scan = await request(`/api/library/import?path=${encodeURIComponent(folder.trim())}`);
     setResult({ folder: folder.trim(), data });
@@ -53,7 +67,7 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
   });
   const reconnect = (selections: ReconnectSelection[], description: string) => {
     if (!window.confirm(description)) return;
-    void run(async () => {
+    run("reconnect", async () => {
       const data: { connected: string[]; errors: { id: string; error: string }[] } = await post({ action: "reconnect-many", selections });
       if (data.connected.length) {
         onReconnected();
@@ -69,81 +83,118 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
         await preview().catch(() => {});
       }
       const errors = data.errors.map(error => `${matches.find(media => media.id === error.id)?.title ?? "영상"} · ${error.error}`);
-      setNotice({ text: [`${data.connected.length}개 다시 연결`, ...errors].join("\n"), error: Boolean(errors.length) });
+      setNotice({ text: [`${data.connected.length}개 다시 연결`, ...errors].join("\n"), error: Boolean(errors.length), card: "reconnect" });
     });
   };
 
+  const folderForm = (card: Card, label: string, button: string) => (
+    <form className="stack" onSubmit={event => { event.preventDefault(); run(card, preview); }}>
+      <label className="field">
+        <span className="field-label">{label}</span>
+        <input className="input-field" placeholder={String.raw`\\NAS\Media`} value={folder} disabled={busy} required
+          onChange={event => { setDraft(event.target.value); setResult(null); setSelected(new Set()); setNotice(null); }} />
+        <span className="field-hint">설정한 미디어 폴더 안에서 하위 폴더까지 찾습니다. NAS는 몇 초 걸릴 수 있습니다.</span>
+      </label>
+      <div className="btn-group"><button className="btn btn-secondary" disabled={busy || !folder.trim()}><Icon name="search" size={16} />{busy ? "확인 중…" : button}</button></div>
+    </form>
+  );
+  const noticeFor = (card: Card) => notice?.card === card && <p className={`alert ${notice.error ? "alert-warning" : "alert-success"}`} role={notice.error ? "alert" : "status"} style={{ whiteSpace: "pre-line" }}>
+    {notice.text}{notice.imported && <> <Link href="/?days=1">오늘 추가한 영상 보기</Link></>}
+  </p>;
+  const incompleteHint = incomplete && <p className="field-hint" role="status">
+    {scan.truncated && "최대 1,000개 폴더·파일을 검사했습니다. 하위 폴더를 나눠 확인할 수 있습니다. "}
+    {scan.unreadableFolders > 0 && `하위 폴더 ${scan.unreadableFolders}개를 읽지 못했습니다. `}
+    {scan.unreadableFiles > 0 && `파일 ${scan.unreadableFiles}개를 확인하지 못했습니다. `}
+  </p>;
+
   return (
-    <section className="card" id="media-reconnect" aria-labelledby="media-reconnect-title">
-      <div className="card-header">
-        <div>
-          <h2 className="card-title" id="media-reconnect-title"><Icon name="folder" size={18} /> 옮긴 영상 다시 연결</h2>
-          <p className="card-desc">영상을 옮긴 폴더를 확인한 뒤 기존 항목에 연결하세요. 재생목록과 이어보기, 인물·태그가 유지됩니다.</p>
-        </div>
-      </div>
-      <div className="card-body stack">
-        <form className="stack" onSubmit={event => { event.preventDefault(); void run(preview); }}>
-          <label className="field">
-            <span className="field-label">영상이 옮겨진 폴더</span>
-            <input className="input-field" placeholder={String.raw`\\NAS\Media\Moved`} value={folder} disabled={busy} required
-              onChange={event => { setDraft(event.target.value); setResult(null); setSelected(new Set()); setNotice(null); }} />
-            <span className="field-hint">설정한 미디어 폴더 안에서 하위 폴더까지 찾습니다.</span>
-          </label>
-          <div className="btn-group"><button className="btn btn-secondary" disabled={busy || !folder.trim()}><Icon name="search" size={16} />{busy ? "확인 중…" : "폴더 확인"}</button></div>
-        </form>
-        {notice && <p className={`alert ${notice.error ? "alert-warning" : "alert-success"}`} role={notice.error ? "alert" : "status"} style={{ whiteSpace: "pre-line" }}>{notice.text}</p>}
-        {scan && <>
-          {scan.unavailable > 0 && <p className="alert alert-warning" role="status">이전 저장소에 연결할 수 없어 영상 {scan.unavailable}개의 원본을 확인하지 못했습니다. 연결을 확인한 뒤 다시 검사하세요. NAS 주소(IP)나 저장 폴더가 바뀌었다면 <a href="#settings-relocate">위 저장 경로의 기존 영상 경로 일괄 변경</a>을 사용하세요.</p>}
-          {incomplete && <p className="field-hint" role="status">
-            {scan.truncated && "최대 1,000개 폴더·파일을 검사했습니다. 하위 폴더를 나눠 확인할 수 있습니다. "}
-            {scan.unreadableFolders > 0 && `하위 폴더 ${scan.unreadableFolders}개를 읽지 못했습니다. `}
-            {scan.unreadableFiles > 0 && `파일 ${scan.unreadableFiles}개를 확인하지 못했습니다. `}
-            후보를 한 개씩 확인해 연결할 수 있습니다.
-          </p>}
-          <div className="stack">
-            <h3>다시 연결할 후보 {matches.length}개</h3>
-            <p className="field-hint">파일 이름과 저장된 크기로 후보를 찾습니다. 후보의 폴더와 파일을 확인한 뒤 연결하세요.</p>
-            {batch.length > 1 && <div><button type="button" className="btn btn-primary" disabled={busy} onClick={() => reconnect(batch,
-              `이름과 크기가 맞는 후보가 하나인 영상 ${batch.length}개를 연결할까요?\n영상과 후보 목록을 확인해 주세요.`)}>후보가 하나인 {batch.length}개 연결</button></div>}
-            {matches.length ? <ul className="stack">
-              {matches.map(media => <li className="tool-row" key={media.id}>
-                <div className="stack" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
-                  <Link href={`/play/${media.id}`}><strong>{media.title}</strong></Link>
-                  <p className="field-hint">이전 위치 <code>{media.previousPath}</code></p>
-                  {media.candidates.map(candidate => <div key={candidate.path} className="stack">
-                    <p><code>{candidate.path}</code> · {formatFileSize(candidate.bytes)}</p>
-                    <div><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => reconnect(
-                      [{ id: media.id, path: candidate.path, previousPath: media.previousPath }],
-                      `${media.title}을(를) 이 파일에 연결할까요?\n${candidate.path}\n${media.sizeKnown ? "파일 이름과 크기가 일치합니다." : "기존 크기 기록이 없어 파일 이름만 일치합니다."}`,
-                    )}>이 파일로 연결</button></div>
-                  </div>)}
-                </div>
-              </li>)}
-            </ul> : <p>이 폴더에서 연결할 후보를 찾지 못했습니다.</p>}
-            {scan.missing.length > matches.length && <p className="field-hint">이 폴더에서 후보를 찾지 못한 영상 {scan.missing.length - matches.length}개</p>}
+    <>
+      <section className="card" id="media-import" aria-labelledby="media-import-title">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title" id="media-import-title"><Icon name="download" size={18} /> NAS에서 새 영상 가져오기</h2>
+            <p className="card-desc">NAS나 저장 폴더에 직접 올린 영상을 보관함에 등록합니다. 다른 PC의 서버가 받은 영상도 여기서 가져옵니다.</p>
           </div>
-          <details>
-            <summary>새 파일 가져오기 · 파일 {scan.items.length}개</summary>
-            <div className="stack">
-              <p className="field-hint">같은 크기의 파일은 중복 후보로 표시되며 실제 등록할 때 파일 내용을 비교합니다.</p>
-              <div><button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setSelected(new Set(scan.items.filter(eligibleForImport).slice(0, 50).map(item => item.path)))}>미등록 파일 최대 50개 선택</button></div>
+        </div>
+        <div className="card-body stack">
+          {folderForm("import", "찾을 폴더", "새 영상 찾기")}
+          {noticeFor("import")}
+          {scan && <div className="stack">
+            {incompleteHint}
+            <div className="btn-group" role="status">
+              <span className="badge">새 영상 {count("new")}개</span>
+              {count("candidate") > 0 && <span className="badge badge-neutral">같은 크기 있음 {count("candidate")}개</span>}
+              <span className="badge badge-neutral">이미 등록 {count("registered")}개</span>
+              {count("reconnect") > 0 && <span className="badge badge-neutral">다시 연결 후보 {count("reconnect")}개</span>}
+            </div>
+            {eligible.length || showRegistered ? <>
+              <p className="field-hint">같은 크기의 파일은 &quot;같은 크기 있음&quot;으로 표시되며 실제 등록할 때 파일 내용을 비교해 같은 영상이면 건너뜁니다. 가져온 영상은 제목이 파일 이름이고 인물·태그가 비어 있습니다.</p>
               <ul className="stack" style={{ maxHeight: 320, overflow: "auto", overflowWrap: "anywhere" }}>
-                {scan.items.map(item => <li key={item.path}><label>
+                {listed.map(item => <li key={item.path}><label>
                   <input type="checkbox" disabled={busy || !eligibleForImport(item)} checked={selected.has(item.path)} onChange={event => {
                     const checked = event.target.checked;
                     setSelected(old => { const next = new Set(old); if (checked) next.add(item.path); else next.delete(item.path); return next; });
-                  }} /> {item.name} · {formatFileSize(item.bytes)} · {item.status === "registered" ? "등록됨" : item.status === "reconnect" ? "다시 연결 후보" : item.status === "candidate" ? "중복 후보" : "새 파일"}
+                  }} /> {item.name} · {formatFileSize(item.bytes)} · {STATUS_LABEL[item.status]}
                 </label></li>)}
               </ul>
-              <div><button type="button" className="btn btn-primary" disabled={busy || !selected.size || selected.size > 50} onClick={() => void run(async () => {
+            </> : <p>이 폴더에 아직 등록하지 않은 영상이 없습니다.</p>}
+            <label className="field-hint"><input type="checkbox" checked={showRegistered} onChange={event => setShowRegistered(event.target.checked)} /> 이미 등록된 것도 보기</label>
+            {eligible.length > 0 && <div className="btn-group">
+              <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
+                onClick={() => setSelected(new Set(eligible.slice(0, IMPORT_LIMIT).map(item => item.path)))}>
+                새 영상 {Math.min(eligible.length, IMPORT_LIMIT)}개 선택{eligible.length > IMPORT_LIMIT ? ` (전체 ${eligible.length}개 중)` : ""}
+              </button>
+              <button type="button" className="btn btn-primary" disabled={busy || !selected.size || selected.size > IMPORT_LIMIT} onClick={() => run("import", async () => {
                 const data = await post({ action: "import", files: [...selected] });
+                // 다시 읽으면 가져온 파일은 "이미 등록"이 되어, 50개가 넘을 때 위 선택 버튼이 다음 50개를 고른다
                 await preview();
-                setNotice({ text: `등록 ${data.imported.length}개 · 내용 중복 ${data.duplicates.length}개 · 실패 ${data.errors.length}개${data.errors.length ? "\n" + data.errors.map((error: { error: string }) => error.error).join("\n") : ""}`, error: Boolean(data.errors.length) });
-              })}>선택한 {selected.size}개 가져오기</button></div>
+                setNotice({ text: `등록 ${data.imported.length}개 · 내용 중복 ${data.duplicates.length}개 · 실패 ${data.errors.length}개${data.errors.length ? "\n" + data.errors.map((error: { error: string }) => error.error).join("\n") : ""}`,
+                  error: Boolean(data.errors.length), card: "import", imported: data.imported.length > 0 });
+              })}>선택한 {selected.size}개 가져오기</button>
+            </div>}
+          </div>}
+        </div>
+      </section>
+
+      <section className="card" id="media-reconnect" aria-labelledby="media-reconnect-title">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title" id="media-reconnect-title"><Icon name="folder" size={18} /> 옮긴 영상 다시 연결</h2>
+            <p className="card-desc">등록된 영상의 파일을 다른 폴더로 옮겼을 때, 새 위치를 찾아 기존 항목에 연결합니다. 재생목록과 이어보기, 인물·태그가 유지됩니다. 새로 올린 영상은 위 &quot;NAS에서 새 영상 가져오기&quot;에서 등록하세요.</p>
+          </div>
+        </div>
+        <div className="card-body stack">
+          {folderForm("reconnect", "영상이 옮겨진 폴더", "폴더 확인")}
+          {noticeFor("reconnect")}
+          {scan && <>
+            {scan.unavailable > 0 && <p className="alert alert-warning" role="status">이전 저장소에 연결할 수 없어 영상 {scan.unavailable}개의 원본을 확인하지 못했습니다. 연결을 확인한 뒤 다시 검사하세요. NAS 주소(IP)나 저장 폴더가 바뀌었다면 <a href="#settings-relocate">위 저장 경로의 기존 영상 경로 일괄 변경</a>을 사용하세요.</p>}
+            {incomplete && <p className="field-hint" role="status">후보를 한 개씩 확인해 연결할 수 있습니다.</p>}
+            {incompleteHint}
+            <div className="stack">
+              <h3>다시 연결할 후보 {matches.length}개</h3>
+              <p className="field-hint">파일 이름과 저장된 크기로 후보를 찾습니다. 후보의 폴더와 파일을 확인한 뒤 연결하세요.</p>
+              {batch.length > 1 && <div><button type="button" className="btn btn-primary" disabled={busy} onClick={() => reconnect(batch,
+                `이름과 크기가 맞는 후보가 하나인 영상 ${batch.length}개를 연결할까요?\n영상과 후보 목록을 확인해 주세요.`)}>후보가 하나인 {batch.length}개 연결</button></div>}
+              {matches.length ? <ul className="stack">
+                {matches.map(media => <li className="tool-row" key={media.id}>
+                  <div className="stack" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                    <Link href={`/play/${media.id}`}><strong>{media.title}</strong></Link>
+                    <p className="field-hint">이전 위치 <code>{media.previousPath}</code></p>
+                    {media.candidates.map(candidate => <div key={candidate.path} className="stack">
+                      <p><code>{candidate.path}</code> · {formatFileSize(candidate.bytes)}</p>
+                      <div><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => reconnect(
+                        [{ id: media.id, path: candidate.path, previousPath: media.previousPath }],
+                        `${media.title}을(를) 이 파일에 연결할까요?\n${candidate.path}\n${media.sizeKnown ? "파일 이름과 크기가 일치합니다." : "기존 크기 기록이 없어 파일 이름만 일치합니다."}`,
+                      )}>이 파일로 연결</button></div>
+                    </div>)}
+                  </div>
+                </li>)}
+              </ul> : <p>이 폴더에서 연결할 후보를 찾지 못했습니다.</p>}
+              {scan.missing.length > matches.length && <p className="field-hint">이 폴더에서 후보를 찾지 못한 영상 {scan.missing.length - matches.length}개</p>}
             </div>
-          </details>
-        </>}
-      </div>
-    </section>
+          </>}
+        </div>
+      </section>
+    </>
   );
 }

@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import Icon from "@/components/Icon";
 import { formatFileSize } from "@/lib/format-file-size";
+import { useSharedStorage } from "@/lib/use-shared-storage";
 
 interface ConvertToLinkConfirmProps {
   /** 전환할 영상 수 (여러 개 선택일 때 문구에 쓴다) */
@@ -22,6 +23,8 @@ interface ConvertToLinkConfirmProps {
 export default function ConvertToLinkConfirm({ count, fileSize, busy, onConfirm, onClose }: ConvertToLinkConfirmProps) {
   const [agreed, setAgreed] = useState(false);
   const titleId = useId();
+  // 다른 PC의 서버와 저장 폴더를 같이 쓰는 중이면 파일을 지우지 않으므로 삭제 동의 없이 전환한다
+  const keepFiles = useSharedStorage();
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -43,29 +46,32 @@ export default function ConvertToLinkConfirm({ count, fileSize, busy, onConfirm,
     <div className="modal-backdrop" role="presentation" onClick={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
       <div className="modal convert-confirm" role="alertdialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modal-header">
-          <h2 id={titleId} className="modal-title">정말 영상 파일을 삭제하고 링크로 전환할까요?</h2>
+          <h2 id={titleId} className="modal-title">{keepFiles ? "링크로 전환할까요?" : "정말 영상 파일을 삭제하고 링크로 전환할까요?"}</h2>
           <button type="button" className="icon-btn" onClick={onClose} disabled={busy} aria-label="닫기">
             <Icon name="x" size={18} />
           </button>
         </div>
         <div className="modal-body convert-confirm-body">
-          <p>
+          {keepFiles ? <p>
+            NAS를 다른 PC의 서버와 같이 쓰는 중이라 {target} PC 영상 파일{size}과 720p 사본·미리보기·자동 자막은 <strong>지우지 않고 남깁니다</strong>.
+            다른 서버에서는 계속 파일로 볼 수 있고, 이 서버에서만 원본 링크로 재생합니다. 저장 공간은 늘어나지 않습니다.
+          </p> : <p>
             {target} PC 영상 파일{size}과 720p 사본·미리보기·자동 자막이 <strong>영구 삭제</strong>되며 되돌릴 수 없습니다.
             직접 등록한 자막 파일은 그대로 둡니다.
-          </p>
+          </p>}
           <p className="convert-confirm-note">
-            지우기 전에 원본 링크가 지금 재생되는지 확인하고, 원본이 삭제·비공개면 그 영상은 전환하지 않습니다.
+            {keepFiles ? "전환하기" : "지우기"} 전에 원본 링크가 지금 재생되는지 확인하고, 원본이 삭제·비공개면 그 영상은 전환하지 않습니다.
             댓글·즐겨찾기·챕터·가사·재생목록·조회수는 유지되고, 원본이 남아 있는 동안은 <strong>파일로 소장</strong>으로 다시 받을 수 있습니다.
           </p>
-          <label className="convert-confirm-check">
+          {!keepFiles && <label className="convert-confirm-check">
             <input type="checkbox" checked={agreed} disabled={busy} onChange={e => setAgreed(e.target.checked)} />
             <span>파일이 영구 삭제되는 것을 이해했습니다</span>
-          </label>
+          </label>}
           <div className="convert-confirm-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>취소</button>
-            <button type="button" className="btn btn-danger" onClick={onConfirm} disabled={busy || !agreed}>
-              {busy ? <span className="spinner" /> : <Icon name="trash" size={16} />}
-              {busy ? "원본 확인·전환 중..." : "파일 삭제 후 링크로 전환"}
+            <button type="button" className={keepFiles ? "btn btn-primary" : "btn btn-danger"} onClick={onConfirm} disabled={busy || (!keepFiles && !agreed)}>
+              {busy ? <span className="spinner" /> : <Icon name={keepFiles ? "link" : "trash"} size={16} />}
+              {busy ? "원본 확인·전환 중..." : keepFiles ? "링크로 전환" : "파일 삭제 후 링크로 전환"}
             </button>
           </div>
         </div>

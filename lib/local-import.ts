@@ -8,7 +8,7 @@ import { createMediaWithRelations } from "@/lib/media-db";
 import { probeMediaInfo } from "@/lib/media-probe";
 import { inspectFile, inspectInBatches, mediaFileInspector } from "@/lib/media-file-state";
 import { indexRegisteredPaths, RECOVERABLE_MEDIA, recoveryCandidates, registeredMedia, workingFolder } from "@/lib/media-reconnect";
-import { probeFileSystem } from "@/lib/media-storage";
+import { probeListing } from "@/lib/media-storage";
 import { canViewMedia } from "@/lib/media-visibility";
 import type { SessionUser } from "@/lib/api-auth";
 
@@ -30,7 +30,7 @@ export async function scanLocalFolder(folder: string, user: SessionUser) {
   let unreadableFiles = 0;
   for (let index = 0; index < dirs.length && items.length < 1000; index++) {
     const dir = dirs[index];
-    const entries = await probeFileSystem(fs.promises.readdir(dir, { withFileTypes: true }).catch(() => null));
+    const entries = await probeListing(fs.promises.readdir(dir, { withFileTypes: true }).catch(() => null));
     if (!entries) {
       if (index === 0) throw new Error("선택한 폴더를 읽지 못했습니다. 경로와 NAS 연결을 확인해 주세요.");
       unreadableFolders++;

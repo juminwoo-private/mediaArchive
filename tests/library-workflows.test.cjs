@@ -366,6 +366,23 @@ test("후보 파일의 상태를 읽지 못하면 폴더 검사가 불완전하�
   assert.equal(scan.unreadableFolders, 0);
 });
 
+test("파일이 수백 개라 목록 읽기가 3초를 넘기는 NAS 폴더도 새 파일 가져오기에서 읽는다", async () => {
+  const scanRoot = path.join(folder, "slow-nas");
+  const mockFs = {
+    realpath: async file => file,
+    stat: async () => ({ isFile: () => true, size: 7 }),
+    // 12-21 실제 NAS(파일 428개)에서 4~5초 걸렸다
+    readdir: async () => { await new Promise(resolve => setTimeout(resolve, 3300)); return [{ name: "new.mp4", isDirectory: () => false, isFile: () => true }]; },
+  };
+  const { scanLocalFolder } = modules({
+    "node:fs": { ...fs, promises: mockFs }, "node:fs/promises": mockFs,
+    "@/lib/prisma": { prisma: { media: { findMany: async () => [] } } },
+    "@/lib/allowed-paths": { existingMediaPathResolver: async () => async file => file },
+  })("lib/local-import.ts");
+  const scan = await scanLocalFolder(scanRoot, owner);
+  assert.deepEqual(scan.items.map(item => [item.name, item.status]), [["new.mp4", "new"]]);
+});
+
 test("착장 초안은 계정·영상·사진마다 구분해 복구하고 다른 사진의 초안을 보존한다", () => {
   const drafts = load("lib/outfit-drafts.ts"), values = new Map();
   const store = { getItem: k => values.get(k) || null, setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k) };
@@ -413,6 +430,37 @@ test("기존 자막은 링크 전환·다시 받기·화질 변경 뒤에도 같
     }
   } finally {
     await db.media.delete({ where: { id } });
+  }
+});
+
+test("다른 PC의 서버와 저장 폴더를 같이 쓰면 링크로 바꾸기·다시 받기가 예전 파일을 지우지 않는다", async () => {
+  const id = "shared-storage-convert";
+  const first = path.join(folder, "shared-720p.mp4");
+  const copy = path.join(folder, "shared-720p.720p.mp4");
+  const second = path.join(folder, "shared-1080p.mp4");
+  const third = path.join(folder, "shared-480p.mp4");
+  for (const file of [first, copy, second, third]) fs.writeFileSync(file, "video");
+  await db.settings.upsert({ where: { key: "SHARED_STORAGE" }, create: { key: "SHARED_STORAGE", value: "true" }, update: { value: "true" } });
+  const media = await db.media.create({ data: { id, type: "VIDEO", title: "shared", filePath: first, sourceUrl: "https://example.com/shared.mp4", userId: owner.id } });
+  try {
+    const integration = modules({
+      "@/lib/prisma": { prisma: db },
+      "@/lib/media-probe": { probeMediaInfo: async () => ({ fileSize: 5 }) },
+      "@/lib/api-auth": { getSessionUser: async () => owner },
+      "@/lib/source-availability": { checkSourceAvailable: async () => ({ ok: true }) },
+    });
+    const [linked] = await integration("lib/convert-to-link.ts").convertMediaToLinks([media]);
+    assert.equal(linked.ok, true);
+    assert.equal(linked.freedBytes, 0);
+    assert.equal(linked.remainingFiles, 2, "원본과 720p 사본은 남은 파일로 알린다");
+    assert.ok(fs.existsSync(first) && fs.existsSync(copy), "다른 서버가 쓰는 파일은 지우지 않는다");
+    const replace = integration("lib/media-db.ts").replaceMediaFile;
+    const local = await replace(linked.media, { filePath: second, thumbnailPath: null, title: "shared" });
+    await replace(local, { filePath: third, thumbnailPath: null, title: "shared" });
+    assert.ok(fs.existsSync(second), "다시 받은 뒤에도 예전 파일을 남긴다");
+  } finally {
+    await db.media.delete({ where: { id } });
+    await db.settings.deleteMany({ where: { key: "SHARED_STORAGE" } });
   }
 });
 

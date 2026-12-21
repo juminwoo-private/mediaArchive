@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NAS 같이 쓰기: 삭제 시안</title>
+<style>
+  :root { --primary:#d6335a; --primary-soft:#fde8ee; --text:#2b2024; --muted:#8a7a80; --border:#eadfe2; --bg:#faf6f4; --ok:#1f8a5b; --warn:#b4690e; --warn-soft:#fff4e5; --danger:#c62f3e; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px 16px 48px; background:var(--bg); color:var(--text); font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",sans-serif; }
+  h1 { font-size:1.35rem; margin:0 0 6px; }
+  h2 { font-size:1.05rem; margin:28px 0 10px; }
+  .lead { color:#5a4b50; margin:0 0 18px; font-size:.92rem; line-height:1.65; max-width:880px; }
+  table { border-collapse:collapse; background:#fff; border:1px solid var(--border); border-radius:14px; overflow:hidden; font-size:.88rem; max-width:880px; }
+  th, td { padding:9px 14px; border-top:1px solid var(--border); text-align:left; vertical-align:top; line-height:1.55; }
+  th { background:#f6eff1; color:#5a4b50; font-weight:700; border-top:0; }
+  .grid { display:flex; flex-wrap:wrap; gap:22px; }
+  .col { flex:1 1 320px; max-width:420px; }
+  .col h3 { font-size:.98rem; margin:0 0 8px; display:flex; gap:8px; align-items:center; }
+  .tag { font-size:.72rem; padding:2px 8px; border-radius:999px; background:#eee; color:#555; font-weight:600; }
+  .tag.rec { background:var(--primary-soft); color:var(--primary); }
+  .tag.now { background:#eef3f0; color:var(--ok); }
+  .panel { background:#fff; border:1px solid var(--border); border-radius:16px; padding:16px; box-shadow:0 6px 18px rgba(80,30,40,.06); font-size:.86rem; line-height:1.6; }
+  .panel h4 { margin:0 0 2px; font-size:.98rem; }
+  .desc { color:var(--muted); font-size:.8rem; margin:0 0 12px; }
+  .label { font-weight:700; font-size:.82rem; margin:0 0 4px; }
+  .input { border:1px solid var(--border); border-radius:10px; padding:8px 10px; background:#fff; color:#5a4b50; font-size:.82rem; }
+  .hint { color:var(--muted); font-size:.76rem; margin:6px 0 0; }
+  .switch-row { display:flex; gap:10px; align-items:flex-start; margin-top:14px; padding:10px 12px; border-radius:12px; border:1px solid var(--border); }
+  .switch-row.new { outline:2px dashed var(--primary); outline-offset:2px; background:#fffafb; }
+  .switch { flex:none; width:38px; height:22px; border-radius:999px; background:var(--primary); position:relative; margin-top:2px; }
+  .switch::after { content:""; position:absolute; right:3px; top:3px; width:16px; height:16px; border-radius:50%; background:#fff; }
+  .switch.off { background:#d9ccd1; } .switch.off::after { right:auto; left:3px; }
+  .dialog { background:#fff; border:1px solid var(--border); border-radius:16px; padding:16px; box-shadow:0 10px 28px rgba(80,30,40,.12); font-size:.86rem; line-height:1.6; }
+  .dialog h4 { margin:0 0 6px; font-size:1rem; }
+  .paths { margin:8px 0; padding:8px 10px; border-radius:10px; background:#f8f3f4; font-size:.76rem; color:#5a4b50; overflow-wrap:anywhere; }
+  .paths div + div { margin-top:4px; }
+  .keep { margin:8px 0; padding:9px 11px; border-radius:10px; background:#eef6f1; color:#1d5c40; font-size:.8rem; }
+  .btns { display:flex; gap:8px; justify-content:flex-end; margin-top:12px; }
+  .btn { font-size:.8rem; font-weight:700; padding:7px 12px; border-radius:10px; border:1px solid var(--border); background:#fff; color:#5a4b50; }
+  .btn.danger { background:var(--danger); border-color:var(--danger); color:#fff; }
+  .btn.soft { background:var(--primary-soft); border-color:#f3c6d2; color:var(--primary); }
+  .radio { display:flex; gap:8px; align-items:flex-start; padding:8px 10px; border:1px solid var(--border); border-radius:10px; margin-top:6px; font-size:.82rem; }
+  .radio.on { border-color:#f3c6d2; background:#fffafb; }
+  .dot { flex:none; width:14px; height:14px; border-radius:50%; border:2px solid #c9b8be; margin-top:3px; }
+  .radio.on .dot { border-color:var(--primary); box-shadow:inset 0 0 0 3px #fff; background:var(--primary); }
+  .note { margin:10px 2px 0; font-size:.83rem; line-height:1.6; color:#5a4b50; }
+  .cards { display:flex; flex-wrap:wrap; gap:14px; }
+  .card { flex:1 1 260px; max-width:420px; background:#fff; border:1px solid var(--border); border-radius:16px; padding:14px 16px; font-size:.86rem; line-height:1.65; }
+  .card h4 { margin:0 0 6px; font-size:.95rem; display:flex; gap:8px; align-items:center; }
+  .card ul { margin:0; padding-left:18px; }
+</style>
+</head>
+<body>
+<h1>NAS를 다른 서버와 같이 쓸 때: 삭제 시안</h1>
+<p class="lead">두 PC의 서버가 같은 NAS 폴더를 쓰면, 한쪽에서 영상을 지울 때 NAS 파일까지 지워져 <b>다른 서버에서도 그 영상이 재생되지 않습니다</b>. 목록(DB)은 서버마다 따로라서, 한쪽에서 지운 것을 다른 쪽은 알 수 없습니다. 같이 쓰는 동안에는 파일은 두고 목록에서만 빼도록 바꿉니다.</p>
+
+<h2>1. 지금 NAS 파일을 지우는 동작</h2>
+<table>
+  <tr><th>동작</th><th>지우는 파일</th><th>바뀐 뒤 (같이 쓰기 켬)</th></tr>
+  <tr><td>휴지통 영구 삭제 (하나·선택)</td><td>영상 원본, 720p·480p·소리 사본, 미리보기, 썸네일, 자동 자막</td><td>목록·기록만 지우고 파일은 모두 남김</td></tr>
+  <tr><td>링크로 바꾸기</td><td>영상 원본과 사본들 (용량 확보용)</td><td>링크로 바꾸고 파일은 남김 (용량은 확보되지 않음)</td></tr>
+  <tr><td>다시 받기</td><td>새 파일을 받은 뒤 예전 파일 정리</td><td>예전 파일을 남김 (다른 서버가 아직 예전 파일을 가리킬 수 있음)</td></tr>
+  <tr><td>휴지통으로 보내기 (일반 삭제)</td><td>지우지 않음</td><td>지금과 같음</td></tr>
+</table>
+
+<h2>2. 설정 화면: 저장 경로 카드에 스위치 하나</h2>
+<div class="grid">
+  <div class="col">
+    <h3>지금 <span class="tag now">현재</span></h3>
+    <div class="panel">
+      <h4>📁 저장 경로</h4>
+      <p class="desc">새로 다운로드하는 영상이 저장될 폴더입니다.</p>
+      <p class="label">동영상 저장 경로</p>
+      <div class="input">\\192.168.133.102\mediaArchive</div>
+      <p class="hint">영상을 저장할 폴더의 절대 경로를 입력하세요.</p>
+    </div>
+  </div>
+  <div class="col">
+    <h3>바뀐 뒤 <span class="tag rec">추가</span></h3>
+    <div class="panel">
+      <h4>📁 저장 경로</h4>
+      <p class="desc">새로 다운로드하는 영상이 저장될 폴더입니다.</p>
+      <p class="label">동영상 저장 경로</p>
+      <div class="input">\\192.168.133.102\mediaArchive</div>
+      <p class="hint">영상을 저장할 폴더의 절대 경로를 입력하세요.</p>
+      <div class="switch-row new">
+        <span class="switch"></span>
+        <div><b>다른 PC의 서버와 이 폴더를 같이 씀</b>
+          <p class="hint" style="margin-top:2px">켜면 영구 삭제·링크로 바꾸기·다시 받기에서 NAS 파일은 지우지 않고 이 서버 목록에서만 뺍니다. 다른 서버는 계속 볼 수 있습니다. 파일을 정말 지우려면 두 서버에서 모두 뺀 뒤 NAS에서 직접 지우세요.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2>3. 영구 삭제 확인 창</h2>
+<div class="grid">
+  <div class="col">
+    <h3>지금 <span class="tag now">현재</span></h3>
+    <div class="dialog">
+      <h4>영구 삭제 확인</h4>
+      <p>260502 키키 키야 'Delulu' 직캠</p>
+      <p>삭제 파일 5개 · 확보 예상 용량 412 MB</p>
+      <div class="paths"><div>\\NAS\mediaArchive\2026-05-02_키키…mkv</div><div>…720p.mp4 · …audio.m4a · …preview.jpg · …webp</div></div>
+      <p>관련 기록도 삭제되며 되돌릴 수 없습니다.</p>
+      <div class="btns"><span class="btn">취소</span><span class="btn danger">영구 삭제</span></div>
+    </div>
+  </div>
+  <div class="col">
+    <h3>같이 쓰기를 켰을 때 <span class="tag rec">A안</span></h3>
+    <div class="dialog">
+      <h4>목록에서 영구 삭제</h4>
+      <p>260502 키키 키야 'Delulu' 직캠</p>
+      <div class="keep">NAS를 다른 서버와 같이 쓰는 중이라 <b>파일 5개는 지우지 않고 남깁니다.</b> 다른 서버에서는 계속 볼 수 있습니다.</div>
+      <p>이 서버의 재생목록·이어보기·인물·태그 기록이 삭제되며 되돌릴 수 없습니다.</p>
+      <div class="btns"><span class="btn">취소</span><span class="btn danger">목록에서 삭제</span></div>
+    </div>
+  </div>
+</div>
+<p class="note">선택 영구 삭제 창과 링크로 바꾸기 확인 창도 같은 안내 줄("파일은 남깁니다")로 바뀝니다. 휴지통 카드 설명에도 "같이 쓰는 중: 영구 삭제해도 NAS 파일은 남습니다"를 한 줄 넣습니다.</p>
+
+<h2>4. 방식 비교</h2>
+<div class="cards">
+  <div class="card">
+    <h4>A. 설정 스위치 하나 <span class="tag rec">추천 · 12-21 적용</span></h4>
+    <ul>
+      <li>한 번 켜 두면 실수로 지울 일이 없습니다.</li>
+      <li>영구 삭제·링크로 바꾸기·다시 받기에 모두 같은 규칙이 적용됩니다.</li>
+      <li>기본은 꺼짐이라, 한 서버만 쓰는 지금 동작은 그대로입니다.</li>
+      <li>단점: 지운 영상의 파일이 NAS에 남으니, 정리는 NAS에서 직접 해야 합니다.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h4>B. 지울 때마다 고르기</h4>
+    <div class="radio on"><span class="dot"></span><div><b>목록에서만 빼기</b> · 파일 남김 (기본)</div></div>
+    <div class="radio"><span class="dot"></span><div><b>NAS 파일까지 지우기</b> · 다른 서버에서도 사라짐</div></div>
+    <ul style="margin-top:8px">
+      <li>그때그때 파일까지 지울 수 있습니다.</li>
+      <li>단점: 링크로 바꾸기·다시 받기에도 같은 선택이 붙어 창이 번거로워지고, 잘못 고르면 그대로 지워집니다.</li>
+    </ul>
+  </div>
+</div>
+
+<h2>5. 함께 고친 것 (화면 변화 없음)</h2>
+<p class="note">720p·480p·소리 사본, 미리보기, 자동 자막을 만들 때 쓰는 임시 파일 이름에 PC 이름을 붙였습니다(<code>영상이름.720p.part-PC이름.mp4</code>). 두 서버가 같은 영상의 사본을 동시에 만들어도 서로 덮어쓰지 않고, 먼저 다 만든 쪽 사본을 그대로 씁니다.</p>
+</body>
+</html>

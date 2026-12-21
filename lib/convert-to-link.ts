@@ -9,6 +9,7 @@ import { validateExternalMediaUrl } from "@/lib/url-safety";
 import { archiveImportedSubtitles } from "@/lib/imported-subtitles";
 import { checkSourceAvailable } from "@/lib/source-availability";
 import { activeRedownloadWhere } from "@/lib/download-queue";
+import { sharesStorage } from "@/lib/media-storage";
 
 export interface ConvertibleMediaRow {
   id: string;
@@ -85,7 +86,7 @@ async function prepareConversion(
   tx: Prisma.TransactionClient,
   context: Awaited<ReturnType<typeof createLinkConversionContext>>,
   roots: readonly string[],
-): Promise<Extract<ConvertToLinkResult, { ok: false }> | { cleanup: () => ConvertToLinkResult }> {
+): Promise<Extract<ConvertToLinkResult, { ok: false }> | { cleanup: (keepFiles: boolean) => ConvertToLinkResult }> {
   if (isExternalLinkPath(media.filePath)) {
     return { ok: false, status: 400, error: "이미 링크 재생 전용 영상입니다." };
   }
@@ -160,7 +161,8 @@ async function prepareConversion(
     throw error;
   });
   if (!updated) return { ok: false, status: 409, error: "영상 정보가 변경되었습니다. 새로고침 후 다시 시도해 주세요." };
-  return { cleanup: () => ({ ok: true, media: updated, ...cleanConvertedFiles(existing) }) };
+  // 다른 PC의 서버와 저장 폴더를 같이 쓰는 중이면 그 서버가 아직 이 파일을 틀 수 있어 지우지 않고 남은 파일로 알린다
+  return { cleanup: keepFiles => ({ ok: true, media: updated, ...(keepFiles ? { freedBytes: 0, remainingFiles: existing.length } : cleanConvertedFiles(existing)) }) };
 }
 
 function cleanConvertedFiles(existing: { file: string; stat: fs.BigIntStats }[]) {
@@ -204,7 +206,7 @@ async function checkSources(items: ConvertibleMediaRow[]): Promise<Map<string, s
 export async function convertMediaToLinks(items: ConvertibleMediaRow[]): Promise<ConvertToLinkResult[]> {
   if (!items.length) return [];
   const unavailable = await checkSources(items);
-  const roots = await allowedMediaRoots();
+  const [roots, keepFiles] = await Promise.all([allowedMediaRoots(), sharesStorage()]);
   const prepared = await prisma.$transaction(async tx => {
     const context = await createLinkConversionContext(tx);
     const results = [];
@@ -214,5 +216,5 @@ export async function convertMediaToLinks(items: ConvertibleMediaRow[]): Promise
     }
     return results;
   }, { timeout: 60_000 });
-  return prepared.map(result => "cleanup" in result ? result.cleanup() : result);
+  return prepared.map(result => "cleanup" in result ? result.cleanup(keepFiles) : result);
 }

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSession } from "@/app/providers";
 import { useToast } from "@/components/Toast";
 import { formatFileSize } from "@/lib/format-file-size";
+import { useSharedStorage } from "@/lib/use-shared-storage";
 import ItemThumbnail from "@/components/ItemThumbnail";
 import styles from "./RecoveryTools.module.css";
 
@@ -14,6 +15,7 @@ type Listing = { items: TrashItem[]; more: boolean; pending: { id: string; commi
 
 export default function RecoveryTools() {
   const session = useSession(); const toast = useToast();
+  const keepFiles = useSharedStorage();
   const [items, setItems] = useState<{ owner: typeof session; query: string; rows: TrashItem[]; more: boolean; pending: Listing["pending"] } | null>(null);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("recent");
@@ -77,11 +79,11 @@ export default function RecoveryTools() {
       const result = await request("/api/library/trash", { method: permanent ? "DELETE" : "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: item.id, deletedAt: item.deletedAt, token, confirm: permanent ? "PERMANENT_DELETE" : undefined }) });
       if (result.pending) toast("보관함에서 삭제했지만 임시 파일 정리가 남았습니다.", "error");
-      else toast(permanent ? "영구 삭제했습니다" : "영상과 관련 정보를 복원했습니다", "success");
+      else toast(permanent ? (result.keptFiles ? "목록에서 영구 삭제했습니다. NAS 파일은 남겼습니다." : "영구 삭제했습니다") : "영상과 관련 정보를 복원했습니다", "success");
       setSelected(previous => new Set([...previous].filter(id => id !== item.id)));
     } finally { await refresh(); }
   });
-  return <section id="trash" className="card"><div className="card-header"><div><h2 className="card-title">백업·복원·휴지통</h2><p className="card-desc">일반 삭제는 파일을 보존합니다. 영구 삭제하기 전까지 복원할 수 있습니다.</p></div></div>
+  return <section id="trash" className="card"><div className="card-header"><div><h2 className="card-title">백업·복원·휴지통</h2><p className="card-desc">일반 삭제는 파일을 보존합니다. 영구 삭제하기 전까지 복원할 수 있습니다.{keepFiles && " 다른 PC의 서버와 저장 폴더를 같이 쓰는 중이라 영구 삭제해도 NAS 파일은 남습니다."}</p></div></div>
     <div className="card-body stack">
       {listing?.pending.map(job => <div className="alert alert-warning" key={job.id}>
         <span>{job.committed ? "임시 파일 삭제가 남아 있습니다." : "중단된 삭제 작업의 원본 복구가 필요합니다."}</span>
@@ -120,10 +122,13 @@ export default function RecoveryTools() {
           onClick={() => bulkDialog.current?.showModal()}>선택 영구 삭제 ({selection.length})</button>
       </div>}
       <dialog ref={bulkDialog} className={styles.preview} aria-labelledby="trash-bulk-title">
-        <h3 id="trash-bulk-title">선택한 영상 영구 삭제</h3>
+        <h3 id="trash-bulk-title">{keepFiles ? "선택한 영상 목록에서 영구 삭제" : "선택한 영상 영구 삭제"}</h3>
         {/* 크기를 모르는 영상(링크로 받은 것 등)만 고르면 0 B로 보이지 않게 합계를 뺀다 */}
         <p>영상 {selection.length}개{selectedBytes > 0 && ` · 원본 합계 ${formatFileSize(selectedBytes)}`}</p>
-        <p>영상 파일과 관련 기록이 모두 삭제되며 되돌릴 수 없습니다. 삭제 당시 파일 정보가 없는 예전 항목은 건너뛰니, 남으면 하나씩 영구 삭제로 파일을 확인해 주세요.</p>
+        {keepFiles ? <>
+          <p className={styles.keep}>NAS를 다른 PC의 서버와 같이 쓰는 중이라 <strong>파일은 지우지 않고 남깁니다.</strong> 다른 서버에서는 계속 볼 수 있습니다.</p>
+          <p>이 서버의 재생목록·이어보기·인물·태그 기록이 삭제되며 되돌릴 수 없습니다.</p>
+        </> : <p>영상 파일과 관련 기록이 모두 삭제되며 되돌릴 수 없습니다. 삭제 당시 파일 정보가 없는 예전 항목은 건너뛰니, 남으면 하나씩 영구 삭제로 파일을 확인해 주세요.</p>}
         <div className="btn-group">
           <button type="button" className="btn btn-secondary" autoFocus onClick={() => bulkDialog.current?.close()}>취소</button>
           <button type="button" className="btn btn-danger-ghost" onClick={() => {
@@ -134,10 +139,10 @@ export default function RecoveryTools() {
                   body: JSON.stringify({ items: selection.map(({ id, deletedAt }) => ({ id, deletedAt })), confirm: "PERMANENT_DELETE" }) });
                 setSelected(new Set());
                 const notes = [result.pending && `임시 파일 정리 남음 ${result.pending}개`, result.skipped && `건너뜀 ${result.skipped}개`].filter(Boolean).join(" · ");
-                toast(`영상 ${result.deleted}개를 영구 삭제했습니다.${notes ? ` (${notes})` : ""}`, result.skipped || result.pending ? "error" : "success");
+                toast(`영상 ${result.deleted}개를 ${keepFiles ? "목록에서 " : ""}영구 삭제했습니다.${keepFiles ? " NAS 파일은 남겼습니다." : ""}${notes ? ` (${notes})` : ""}`, result.skipped || result.pending ? "error" : "success");
               } finally { await refresh(); }
             });
-          }}>{selection.length}개 영구 삭제</button>
+          }}>{selection.length}개 {keepFiles ? "목록에서 삭제" : "영구 삭제"}</button>
         </div>
       </dialog>
       {loadError ? <button className="btn btn-secondary" disabled={busy} onClick={() => void run(() => refresh())}>휴지통 다시 불러오기</button>
@@ -169,21 +174,26 @@ export default function RecoveryTools() {
       ))}</ul> : <p>{search.trim() ? "검색 결과가 없습니다." : "휴지통이 비어 있습니다. 숨긴 영상은 시크릿 모드에서만 표시됩니다."}</p>}
       {listing?.more && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void run(() => refresh(rows.length))}>휴지통 더 보기</button>}
       {currentPreview && <dialog ref={dialog} className={styles.preview} aria-labelledby="trash-preview-title" onClose={() => setPreview(null)}>
-        <h3 id="trash-preview-title">영구 삭제 확인</h3>
+        <h3 id="trash-preview-title">{keepFiles ? "목록에서 영구 삭제" : "영구 삭제 확인"}</h3>
         <p>{currentPreview.item.title}</p>
-        <p>삭제 파일 {currentPreview.info.count}개 · 확보 예상 용량 {formatFileSize(currentPreview.info.reclaimableBytes)}</p>
-        {!!currentPreview.info.paths.length && <ul className={styles.paths}>{currentPreview.info.paths.map(file =>
-          <li key={file.path}><span>{file.path}</span><small>{formatFileSize(file.bytes)} · {file.backedUp ? "백업 사본 확인됨" : "백업 사본 확인 안 됨"}</small></li>
-        )}</ul>}
-        {currentPreview.info.missingPath && <p className={styles.path}>원본이 없는 경로 {currentPreview.info.missingPath}</p>}
-        {currentPreview.info.legacy && <p>삭제 당시의 파일 정보를 확인할 수 없습니다. 이 경로에 다른 파일을 저장했다면 취소하세요.</p>}
-        <p>관련 기록도 삭제되며 되돌릴 수 없습니다.</p>
+        {keepFiles ? <>
+          <p className={styles.keep}>NAS를 다른 PC의 서버와 같이 쓰는 중이라 <strong>{currentPreview.info.count ? `파일 ${currentPreview.info.count}개는 ` : "파일은 "}지우지 않고 남깁니다.</strong> 다른 서버에서는 계속 볼 수 있습니다.</p>
+          <p>이 서버의 재생목록·이어보기·인물·태그 기록이 삭제되며 되돌릴 수 없습니다.</p>
+        </> : <>
+          <p>삭제 파일 {currentPreview.info.count}개 · 확보 예상 용량 {formatFileSize(currentPreview.info.reclaimableBytes)}</p>
+          {!!currentPreview.info.paths.length && <ul className={styles.paths}>{currentPreview.info.paths.map(file =>
+            <li key={file.path}><span>{file.path}</span><small>{formatFileSize(file.bytes)} · {file.backedUp ? "백업 사본 확인됨" : "백업 사본 확인 안 됨"}</small></li>
+          )}</ul>}
+          {currentPreview.info.missingPath && <p className={styles.path}>원본이 없는 경로 {currentPreview.info.missingPath}</p>}
+          {currentPreview.info.legacy && <p>삭제 당시의 파일 정보를 확인할 수 없습니다. 이 경로에 다른 파일을 저장했다면 취소하세요.</p>}
+          <p>관련 기록도 삭제되며 되돌릴 수 없습니다.</p>
+        </>}
         <div className="btn-group">
           <button type="button" className="btn btn-secondary" autoFocus onClick={() => dialog.current?.close()}>취소</button>
           <button type="button" className="btn btn-danger-ghost" onClick={() => {
             dialog.current?.close();
             act(currentPreview.item, currentPreview.info.token);
-          }}>영구 삭제</button>
+          }}>{keepFiles ? "목록에서 삭제" : "영구 삭제"}</button>
         </div>
       </dialog>}
       {session.role === "ADMIN" && <>

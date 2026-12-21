@@ -121,7 +121,7 @@ test("purgeTrash 롤백 시 fs.link가 ENOTSUP로 실패해도 fs.rename 폴백�
       allowedMediaRoots: async () => [fs.realpathSync(mediaDir)],
       canonicalMediaPath: p => p,
     },
-    "@/lib/media-storage": { probeFileSystem: p => p },
+    "@/lib/media-storage": { probeFileSystem: p => p, probeListing: p => p, sharesStorage: async () => false },
     "node:fs/promises": noLinkFsPromises,
   })("lib/trash-files.ts");
 

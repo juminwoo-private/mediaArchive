@@ -8,7 +8,7 @@ import os from "os";
 import path from "path";
 import { spawn } from "child_process";
 import { findFfmpeg } from "@/lib/downloader";
-import { AUDIO_EXTENSIONS, audioOnlyPath, lowQualityPath, resolveMediaPath, type LowQualityHeight } from "@/lib/media-files";
+import { AUDIO_EXTENSIONS, audioOnlyPath, lowQualityPath, partPath, publishPart, resolveMediaPath, type LowQualityHeight } from "@/lib/media-files";
 import { observeWork, scheduleWork } from "@/lib/background-work";
 import { probeFileSystem } from "@/lib/media-storage";
 
@@ -257,7 +257,7 @@ async function buildLowQuality(ffmpeg: string, videoPath: string, outPath: strin
 
 /** 입력·변환 인자(inputAndCodec)로 임시 파일에 만든 뒤, 다 되면 사본 이름으로 바꾼다 */
 function runFfmpeg(ffmpeg: string, outPath: string, inputAndCodec: string[]): Promise<void> {
-  const tempPath = outPath.replace(/(\.[^.]+)$/, ".part$1");
+  const tempPath = partPath(outPath);
   const args = [
     "-y", "-hide_banner", "-loglevel", "error", ...inputAndCodec,
     // 앞부분에 색인을 두어 다 받기 전에도 재생·위치 이동이 된다
@@ -272,7 +272,7 @@ function runFfmpeg(ffmpeg: string, outPath: string, inputAndCodec: string[]): Pr
     proc.on("error", reject);
     proc.on("close", code => {
       if (code === 0 && fs.existsSync(tempPath)) {
-        fs.renameSync(tempPath, outPath);
+        publishPart(tempPath, outPath);
         resolve();
       } else {
         fs.rmSync(tempPath, { force: true });

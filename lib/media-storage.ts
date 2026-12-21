@@ -9,7 +9,7 @@ import { PUBLIC_MEDIA_DIR } from "@/lib/media-files";
 import { formatFileSize } from "@/lib/format-file-size";
 
 import { PROBE_TIMEOUT_MS, withTimeout } from "@/lib/filesystem-probe";
-export { probeFileSystem } from "@/lib/filesystem-probe";
+export { probeFileSystem, probeListing } from "@/lib/filesystem-probe";
 // 폴더에 처음 쓸 때는 네트워크 연결을 새로 맺느라 느릴 수 있다 (설정 저장 때만 씀)
 const WRITE_TIMEOUT_MS = 10_000;
 const CACHE_MS = 20_000;
@@ -105,6 +105,18 @@ export async function downloadDirectory(): Promise<string> {
     return null;
   });
   return setting?.value?.trim() || PUBLIC_MEDIA_DIR;
+}
+
+/** 설정 키: 다른 PC의 서버와 저장 폴더(NAS)를 같이 쓰는지 ("true"/"false") */
+export const SHARED_STORAGE_KEY = "SHARED_STORAGE";
+
+/**
+ * 다른 PC의 서버와 저장 폴더를 같이 쓰는지. 목록(DB)은 서버마다 따로라 한쪽에서 지운 것을 다른 쪽은 모른다.
+ * 켜져 있으면 영구 삭제·링크로 바꾸기·다시 받기가 파일을 지우지 않고 이 서버 목록에서만 뺀다
+ */
+export async function sharesStorage(): Promise<boolean> {
+  const setting = await prisma.settings.findUnique({ where: { key: SHARED_STORAGE_KEY } });
+  return setting?.value === "true";
 }
 
 async function diskSpace(dir: string, network: boolean): Promise<DiskSpace | null> {

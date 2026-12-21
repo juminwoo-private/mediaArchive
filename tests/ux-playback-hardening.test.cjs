@@ -153,7 +153,7 @@ test("GET /api/settings queries allowlist only with no-store header and rejects 
   const res = await api.GET();
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("Cache-Control"), "private, no-store");
-  assert.deepEqual(capturedWhere, { key: { in: ["DOWNLOAD_PATH", "REGISTRATION_OPEN"] } });
+  assert.deepEqual(capturedWhere, { key: { in: ["DOWNLOAD_PATH", "REGISTRATION_OPEN", "SHARED_STORAGE"] } });
   assert.deepEqual(await res.json(), { DOWNLOAD_PATH: "D:\\Media", REGISTRATION_OPEN: "false" });
 
   const badPost = await api.POST(new Request("http://local/api/settings", { method: "POST", body: "{not-json" }));

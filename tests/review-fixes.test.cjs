@@ -282,6 +282,7 @@ test("POST /api/media/[id]/convert-to-link는 로컬 파일과 파생 파일을 
       prisma: {
         $transaction(work) { return work(this); },
         downloadJob: { findFirst: async () => null },
+        settings: { findUnique: async () => null },
         media: {
           findFirst: async () => mediaRow,
           findMany: async () => otherRows,
@@ -403,7 +404,7 @@ test("일괄 전환은 보관함과 폴더를 한 번씩 읽고 저장 실패와
     update: async ({ where, data }) => ({ ...rows.find(row => row.id === where.id), ...data }),
   } };
   const { convertMediaToLinks } = modules({
-    "@/lib/prisma": { prisma: { $transaction: async work => {
+    "@/lib/prisma": { prisma: { settings: { findUnique: async () => null }, $transaction: async work => {
       const prepared = await work(tx);
       if (commitFails) throw Error("commit failed");
       return prepared;
@@ -479,6 +480,19 @@ test("480p 사본: 720p와 같은 폴더에 높이만 다른 이름으로 두고
   assert.equal(files.MEDIA_COPY_FILE.test("song.m4a"), false);
   assert.equal(files.MEDIA_COPY_FILE.test("clip.720p.mp4"), true);
   assert.equal(files.MEDIA_COPY_FILE.test("clip-480p.mp4"), false);
+  assert.equal(files.MEDIA_COPY_FILE.test("clip.720p.part-media-pc.mp4"), true, "다른 서버가 만드는 중인 사본도 영상으로 잡지 않는다");
+  assert.equal(files.MEDIA_COPY_FILE.test("clip.audio.part-media-pc.m4a"), true);
+  const part = files.partPath(path.join("nas", "clip.720p.mp4"));
+  assert.match(path.basename(part), /^clip\.720p\.part-[\w-]+\.mp4$/, "임시 파일에 PC 이름이 붙고 확장자는 그대로");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "publish-part-"));
+  try {
+    const out = path.join(dir, "clip.720p.mp4");
+    fs.writeFileSync(out, "other-server");
+    fs.writeFileSync(files.partPath(out), "mine");
+    files.publishPart(files.partPath(out), out);
+    assert.equal(fs.readFileSync(out, "utf8"), "other-server", "다른 서버가 먼저 만든 사본은 덮어쓰지 않는다");
+    assert.equal(fs.existsSync(files.partPath(out)), false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("480p 사본: 720p를 만들 필요 없는 720p H.264 원본도 480p는 만들고, 원본이 480p 이하면 만들지 않는다", async t => {
