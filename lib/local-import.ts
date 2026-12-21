@@ -10,7 +10,8 @@ import { inspectFile, inspectInBatches, mediaFileInspector } from "@/lib/media-f
 import { indexRegisteredPaths, RECOVERABLE_MEDIA, recoveryCandidates, registeredMedia, workingFolder } from "@/lib/media-reconnect";
 import { probeListing } from "@/lib/media-storage";
 import { canViewMedia } from "@/lib/media-visibility";
-import { infoFromFileName, queueOnlineInfo } from "@/lib/import-info";
+import { importedKey, importedMark, importInfoFor, learnFromLibrary, queueOnlineInfo, type LibraryRules } from "@/lib/import-info";
+import { readInfoFile } from "@/lib/media-info-file";
 import { prisma } from "@/lib/prisma";
 import type { SessionUser } from "@/lib/api-auth";
 
@@ -74,9 +75,12 @@ export async function importLocalFiles(files: unknown, user: SessionUser) {
   const imported: string[] = [], duplicates: string[] = [], errors: { file: string; error: string }[] = [];
   const registered = await registeredMedia();
   const inspector = mediaFileInspector();
-  const [resolveFile, claims, persons] = await Promise.all([existingMediaPathResolver(), indexRegisteredPaths(registered, inspector, user), prisma.person.findMany({ select: { id: true, name: true } })]);
+  const [resolveFile, claims] = await Promise.all([existingMediaPathResolver(), indexRegisteredPaths(registered, inspector, user)]);
   const hashes = new Map<string, string>();
   const online: string[] = [];
+  // 어디서 정보를 채웠는지 (가져오기 결과 문구)
+  const sources = { info: 0, learned: 0, name: 0 };
+  let rules: LibraryRules | undefined;
   for (const file of [...new Set(files as string[])]) {
     try {
       const full = await resolveFile(file);
@@ -97,12 +101,16 @@ export async function importLocalFiles(files: unknown, user: SessionUser) {
       }
       if (duplicate) { duplicates.push(file); continue; }
       const info = await probeMediaInfo(full);
-      // 앱이 받은 영상이면 파일 이름에서 원본 링크·제목·날짜·인물을 되살린다 (유튜브 제목·썸네일은 아래에서 뒤이어 받음)
-      const named = infoFromFileName(full, persons);
-      const media = await createMediaWithRelations({ title: named?.title ?? path.basename(full, path.extname(full)), filePath: full, thumbnailPath: null,
-        sourceUrl: named?.sourceUrl ?? "", recordedAt: named?.recordedAt ?? null, personName: named?.person?.name ?? null,
+      // ①다른 서버가 남긴 정보 파일 → ②보관함에서 배운 규칙(비어 있는 인물·태그만) → ③파일 이름 순서로 채운다 (lib/import-info.ts)
+      rules ??= await learnFromLibrary();
+      const filled = importInfoFor(full, await readInfoFile(full), rules);
+      const media = await createMediaWithRelations({ title: filled.title, filePath: full, thumbnailPath: null,
+        sourceUrl: filled.sourceUrl, recordedAt: filled.recordedAt, personName: filled.personName, tagsString: filled.tags.join(", "),
+        memo: filled.memo, isHidden: filled.hidden,
         userId: user.id, durationSec: info.durationSec, width: info.width, height: info.height, fileSize: bytes });
-      if (named) online.push(media.id);
+      await prisma.settings.create({ data: { key: importedKey(media.id), value: importedMark(filled.source === "info") } });
+      if (filled.online) online.push(media.id);
+      if (filled.source !== "none") sources[filled.source]++;
       registered.push(media);
       claims.claim(full);
       if (hash) hashes.set(media.id, hash);
@@ -111,5 +119,5 @@ export async function importLocalFiles(files: unknown, user: SessionUser) {
   }
   if (imported.length > 0) scheduleLibrarySearchWarmup();
   queueOnlineInfo(online);
-  return { imported, duplicates, errors, filled: online.length };
+  return { imported, duplicates, errors, filled: sources };
 }

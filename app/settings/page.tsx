@@ -8,7 +8,7 @@ import SystemStatus from "@/components/SystemStatus";
 import { useSession } from "@/app/providers";
 import RecoveryTools from "@/components/RecoveryTools";
 import MediaFileBackupTools from "@/components/MediaFileBackupTools";
-import LocalImportTools from "@/components/LocalImportTools";
+import LocalImportTools, { WriteInfoFilesButton } from "@/components/LocalImportTools";
 import FileIntegrity from "@/components/FileIntegrity";
 import StorageInspection from "@/components/StorageInspection";
 import "@/app/storage-inspection.css";
@@ -236,8 +236,9 @@ export default function SettingsPage() {
           </div>
           <label className="field">
             <span><input type="checkbox" checked={sharedStorage} disabled={!loaded} onChange={e => setSharedStorage(e.target.checked)} /> 다른 PC의 서버와 이 폴더를 같이 씀</span>
-            <span className="field-hint">켜면 영구 삭제·링크로 바꾸기·다시 받기에서 NAS 파일은 지우지 않고 이 서버 목록에서만 뺍니다. 다른 서버는 계속 볼 수 있습니다. 파일을 정말 지우려면 두 서버에서 모두 뺀 뒤 NAS에서 직접 지우세요.</span>
+            <span className="field-hint">켜면 영구 삭제·링크로 바꾸기·다시 받기에서 NAS 파일은 지우지 않고 이 서버 목록에서만 뺍니다. 다른 서버는 계속 볼 수 있습니다. 파일을 정말 지우려면 두 서버에서 모두 뺀 뒤 NAS에서 직접 지우세요. 영상의 인물·태그·메모는 NAS에 정보 파일(<code>영상이름.info.json</code>)로 남겨 다른 서버가 가져갈 수 있게 합니다(시크릿 영상은 숨김 여부와 인물만).</span>
           </label>
+          {sharedStorage && <WriteInfoFilesButton />}
 
           {message && (
             <div className={`alert alert-${message.type}`} role={message.type === "error" ? "alert" : "status"}>

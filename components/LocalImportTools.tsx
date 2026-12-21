@@ -18,6 +18,33 @@ const STATUS_LABEL: Record<Item["status"], string> = { new: "새 영상", candid
 const IMPORT_LIMIT = 50;
 
 /**
+ * 같이 쓰기를 켜기 전에 받은 영상의 정보 파일(`영상이름.info.json`)을 NAS에 한 번에 남긴다 (설정 저장 경로 카드, 같이 쓰기를 켰을 때).
+ * 다른 PC의 서버가 그 영상을 가져갈 때 인물·태그·메모·시크릿을 그대로 쓴다
+ */
+export function WriteInfoFilesButton() {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
+  const write = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const response = await fetch("/api/library/import", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "write-info-files", confirm: true }) });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) throw new Error(data?.error || "정보 파일을 남기지 못했습니다.");
+      setMessage({ text: `정보 파일 ${data.written}개를 새로 남겼습니다 (이미 있음 ${data.existing}개${data.failed ? ` · 실패 ${data.failed}개, NAS 연결을 확인하세요` : ""}).`, error: data.failed > 0 });
+    } catch (error) {
+      setMessage({ text: error instanceof Error ? error.message : "정보 파일을 남기지 못했습니다.", error: true });
+    } finally { setBusy(false); }
+  };
+  return <div className="stack">
+    <p className="field-hint">같이 쓰기를 켜기 전에 받은 영상은 정보 파일이 없습니다. 한 번 남겨 두면 다른 서버가 가져올 때 인물·태그를 그대로 씁니다.</p>
+    <div><button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void write()}>{busy ? "남기는 중…" : "NAS에 정보 파일 남기기"}</button></div>
+    {message && <p className={`alert ${message.error ? "alert-warning" : "alert-success"}`} role="status">{message.text}</p>}
+  </div>;
+}
+
+/**
  * 설정 화면 맨 아래 두 카드. 폴더를 한 번 읽은 결과(NAS는 4~5초)를 함께 쓴다.
  * - NAS에서 새 영상 가져오기: NAS·저장 폴더에 직접 올리거나 다른 PC의 서버가 받은 영상을 보관함에 등록
  * - 옮긴 영상 다시 연결: 등록된 영상의 파일을 옮겼을 때 새 위치를 찾아 기존 항목에 연결
@@ -135,13 +162,13 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
           {folderForm("import", "찾을 폴더", "새 영상 찾기")}
           {noticeFor("import")}
           {fillable && fillable.count > 0 && <div className="alert alert-warning stack" role="status">
-            <div><strong>정보가 비어 있는 가져온 영상 {fillable.count}개</strong></div>
-            <p className="field-hint">예전에 가져온 영상도 파일 이름에 유튜브 주소가 있으면 원본 링크·제목·날짜·인물을 채우고, 썸네일과 유튜브 제목은 뒤에서 받습니다. 직접 고친 제목·인물은 덮어쓰지 않습니다.</p>
+            <div><strong>원본 링크·인물·태그가 비어 있는 가져온 영상 {fillable.count}개</strong></div>
+            <p className="field-hint">비어 있는 칸만 채웁니다. 영상을 받은 서버가 NAS에 정보 파일을 남겼으면 그 인물·태그·메모를 그대로 쓰고, 없으면 이 서버 보관함에서 배운 규칙과 파일 이름으로 채웁니다. 직접 고친 제목, 이미 넣은 인물·태그는 그대로 둡니다.</p>
             <div><button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => run("import", async () => {
-              const data: { filled: number; persons: number } = await post({ action: "fill-info" });
+              const data: { filled: number; info: number; learned: number; persons: number; tags: number } = await post({ action: "fill-info" });
               setFillRevision(revision => revision + 1);
-              setNotice({ text: `영상 ${data.filled}개의 원본 링크·제목·날짜를 채웠습니다 (인물 ${data.persons}개).\n썸네일과 유튜브 제목은 작업 센터 "영상 정보 채우기"에서 받는 중입니다.`, card: "import", imported: data.filled > 0 });
-            })}>{fillable.count}개 정보 채우기</button></div>
+              setNotice({ text: `영상 ${data.filled}개를 채웠습니다 (정보 파일로 ${data.info}개 · 보관함에서 배워 ${data.learned}개, 인물 ${data.persons}개 · 태그 ${data.tags}개).\n썸네일과 유튜브 제목은 작업 센터 "영상 정보 채우기"에서 받는 중입니다.`, card: "import", imported: data.filled > 0 });
+            })}>{fillable.count}개 다시 채우기</button></div>
           </div>}
           {scan && <div className="stack">
             {incompleteHint}
@@ -152,7 +179,7 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
               {count("reconnect") > 0 && <span className="badge badge-neutral">다시 연결 후보 {count("reconnect")}개</span>}
             </div>
             {fresh.length || showRegistered ? <>
-              <p className="field-hint">앱이 받은 영상(파일 이름에 유튜브 주소가 있는 것)은 원본 링크·제목·날짜와, 제목에 인물 이름이 하나만 있으면 인물을 채웁니다. 썸네일과 유튜브 제목은 가져온 뒤 뒤에서 받습니다. 태그·메모는 비어 있습니다.{showRegistered && " \"이미 있는 영상(중복 파일)\"은 등록된 영상과 크기가 같은 다른 이름의 파일로, 같은 영상을 두 번 받은 경우가 대부분입니다. 체크해 가져오면 파일 내용을 비교해 같은 영상이면 건너뜁니다."}</p>
+              <p className="field-hint">영상을 받은 서버가 NAS에 정보 파일을 남겼으면 그 제목·인물·태그·메모·시크릿을 그대로 쓰고, 없으면 이 서버 보관함에서 배운 규칙(비어 있는 인물·태그만)과 파일 이름(원본 링크·제목·날짜)으로 채웁니다. 썸네일과 유튜브 제목은 가져온 뒤 뒤에서 받습니다.{showRegistered && " \"이미 있는 영상(중복 파일)\"은 등록된 영상과 크기가 같은 다른 이름의 파일로, 같은 영상을 두 번 받은 경우가 대부분입니다. 체크해 가져오면 파일 내용을 비교해 같은 영상이면 건너뜁니다."}</p>
               <ul className="stack" style={{ maxHeight: 320, overflow: "auto", overflowWrap: "anywhere" }}>
                 {listed.map(item => <li key={item.path}><label>
                   <input type="checkbox" disabled={busy || !eligibleForImport(item)} checked={selected.has(item.path)} onChange={event => {
@@ -178,7 +205,8 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
                 // 다시 읽으면 가져온 파일은 "이미 등록"이 되어, 50개가 넘을 때 위 선택 버튼이 다음 50개를 고른다
                 await preview();
                 setFillRevision(revision => revision + 1);
-                const filledNote = data.filled ? `\n${data.filled}개는 파일 이름에서 원본 링크·제목·날짜를 채웠고, 썸네일과 유튜브 제목은 작업 센터 "영상 정보 채우기"에서 받는 중입니다.` : "";
+                const by: { info: number; learned: number; name: number } = data.filled;
+                const filledNote = by.info + by.learned + by.name ? `\n정보 파일로 ${by.info}개 · 보관함에서 배워 ${by.learned}개 · 파일 이름에서만 ${by.name}개. 썸네일과 유튜브 제목은 작업 센터 "영상 정보 채우기"에서 받는 중입니다.` : "";
                 setNotice({ text: `등록 ${data.imported.length}개 · 내용 중복 ${data.duplicates.length}개 · 실패 ${data.errors.length}개${data.errors.length ? "\n" + data.errors.map((error: { error: string }) => error.error).join("\n") : ""}${filledNote}`,
                   error: Boolean(data.errors.length), card: "import", imported: data.imported.length > 0 });
               })}>선택한 {selected.size}개 가져오기</button>

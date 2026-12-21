@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { canEditMedia, getSessionUser, notFound, unauthorized } from "@/lib/api-auth";
 import { addTags, resolvePersonId } from "@/lib/media-db";
+import { refreshInfoFiles } from "@/lib/media-info-file";
 import { appendToPlaylist, findOwnPlaylist } from "@/lib/playlists";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { QUALITY_OPTIONS } from "@/lib/media-form";
@@ -51,12 +52,14 @@ export async function POST(req: Request) {
         data: { isHidden },
       });
       for (const id of editableIds) invalidateHide(id);
+      refreshInfoFiles(editableIds);
       return NextResponse.json({ applied: result.count, skipped: new Set(ids).size - result.count });
     }
     case "addTags":
       if (!text.trim()) return NextResponse.json({ error: "추가할 태그를 입력하세요" }, { status: 400 });
       await prisma.$transaction(tx => addTags(tx, editableIds, text));
       if (editableIds.length > 0) scheduleLibrarySearchWarmup();
+      refreshInfoFiles(editableIds);
       break;
     case "setPerson":
       await prisma.$transaction(async tx => {
@@ -64,6 +67,7 @@ export async function POST(req: Request) {
         await tx.media.updateMany({ where: { id: { in: editableIds } }, data: { personId } });
       });
       if (editableIds.length > 0) scheduleLibrarySearchWarmup();
+      refreshInfoFiles(editableIds);
       break;
     case "delete": {
       const deletedAt = await moveToTrash(editable);

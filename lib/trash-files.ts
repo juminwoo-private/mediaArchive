@@ -230,7 +230,7 @@ async function clearRelations(tx: Prisma.TransactionClient, media: Entry) {
   const indexes = await tx.$queryRaw<{name: string}[]>`SELECT name FROM sqlite_master WHERE type='table' AND name IN ('SubtitleCueIndex','SubtitleIndexMeta')`;
   if (indexes.some(t => t.name === "SubtitleCueIndex")) await tx.subtitleCueIndex.deleteMany({ where: { mediaId: media.id } });
   if (indexes.some(t => t.name === "SubtitleIndexMeta")) await tx.subtitleIndexMeta.deleteMany({ where: { mediaId: media.id } });
-  await tx.settings.deleteMany({ where: { key: { in: [key(media.id), "INTEGRITY:" + media.id] } } });
+  await tx.settings.deleteMany({ where: { key: { in: [key(media.id), "INTEGRITY:" + media.id, "IMPORTED:" + media.id] } } });
 }
 
 type Journal = { moves: Move[]; owner: string | null; hidden: boolean; committed: boolean };

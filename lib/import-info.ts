@@ -1,7 +1,8 @@
-// NAS에서 가져온 영상의 정보 채우기 (서버 전용).
-// 앱이 받은 영상은 파일 이름이 `올린날짜_제목_화질_유튜브id_작업번호`라 (lib/downloader.ts baseNameTemplate)
-// 다른 PC의 서버가 받은 영상을 가져와도 원본 링크·제목·날짜를 되살릴 수 있다.
-// 파일 이름에서 바로 알 수 있는 것은 등록할 때 넣고, 유튜브 제목·썸네일은 뒤에서 하나씩 받는다.
+// NAS에서 가져온 영상의 정보 채우기 (서버 전용). 채우는 순서:
+//  ① 정보 파일: 영상을 받은 서버가 NAS에 남긴 `영상이름.info.json` (인물·태그·메모·시크릿 그대로, lib/media-info-file.ts)
+//  ② 보관함에서 배우기: 비어 있는 인물·태그만, 이 서버에서 이미 정리한 영상의 제목과 인물·태그로 만든 규칙 (learnFromLibrary)
+//  ③ 파일 이름: 앱이 받은 영상은 `올린날짜_제목_화질_유튜브id_작업번호`라 (lib/downloader.ts baseNameTemplate) 원본 링크·제목·날짜
+// 유튜브 제목·썸네일은 가져온 뒤 작업 센터에서 하나씩 받는다 (queueOnlineInfo).
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -9,8 +10,11 @@ import { prisma } from "@/lib/prisma";
 import { observeWork } from "@/lib/background-work";
 import { fetchQuickLinkMetadata } from "@/lib/external-metadata";
 import { fallbackTitleFromUrl } from "@/lib/external-media";
-import { PUBLIC_MEDIA_DIR } from "@/lib/media-files";
+import { mediaInfoPath, PUBLIC_MEDIA_DIR } from "@/lib/media-files";
+import { probeFileSystem } from "@/lib/media-storage";
 import { canViewMedia } from "@/lib/media-visibility";
+import { readInfoFile, type MediaInfoFile } from "@/lib/media-info-file";
+import { replaceTags, resolvePersonId } from "@/lib/media-db";
 import type { SessionUser } from "@/lib/api-auth";
 
 // 날짜_제목_화질(1080p·audio)_유튜브id(11자)_작업번호(8자리-몇 자리 16진수, 예전 파일은 없을 수 있음)
@@ -33,21 +37,111 @@ export function parseArchivedName(filePath: string): ArchivedName | null {
   return { stem, title: match[2].trim(), recordedAt: match[1], videoId: match[3], sourceUrl: `https://www.youtube.com/watch?v=${match[3]}` };
 }
 
+type Person = { id: string; name: string };
+/** 띄어쓰기·대소문자를 무시하고 비교한다 ("키스 오브 라이프" = "키스오브라이프") */
+const compact = (value: string) => value.normalize("NFC").toLowerCase().replace(/\s+/g, "");
+
+/** 제목에 이름이 들어 있는 인물들 (두 글자 이상만) */
+function namedPersons(title: string, persons: readonly Person[]) {
+  const text = compact(title);
+  return persons.filter(person => compact(person.name).length >= 2 && text.includes(compact(person.name)));
+}
+
 /** 제목에 등록된 인물 이름이 하나만 있을 때 그 인물. 여럿이면(그룹·멤버 등) 잘못 붙지 않게 비워 둔다 */
-export function guessPerson(title: string, persons: readonly { id: string; name: string }[]) {
-  const text = title.normalize("NFC").toLowerCase();
-  const hits = persons.filter(person => {
-    const name = person.name.normalize("NFC").trim().toLowerCase();
-    return name.length >= 2 && text.includes(name);
-  });
+export function guessPerson(title: string, persons: readonly Person[]) {
+  const hits = namedPersons(title, persons);
   return new Set(hits.map(person => person.id)).size === 1 ? hits[0] : null;
 }
 
-/** 등록할 때 넣을 정보 (파일 이름에서 바로 알 수 있는 것만) */
-export function infoFromFileName(filePath: string, persons: readonly { id: string; name: string }[]) {
-  const parsed = parseArchivedName(filePath);
-  if (!parsed) return null;
-  return { ...parsed, person: guessPerson(parsed.title, persons) };
+// 제목 낱말: 영문 3자 이상·한글 2자 이상. 흔한 영어 낱말은 규칙에서 뺀다 (예: "you"가 아일릿 노래 제목에 자주 나와 아일릿으로 잘못 붙는 것)
+const WORD = /[a-z][a-z0-9_]{2,}|[가-힣]{2,}/g;
+const COMMON_WORDS = new Set(["you", "the", "and", "for", "with", "feat", "from", "this", "that", "ver", "version", "official", "video", "full", "live", "new"]);
+const words = (title: string) => new Set((title.normalize("NFC").toLowerCase().match(WORD) ?? []).filter(word => !COMMON_WORDS.has(word)));
+// 규칙: 그 낱말이 든 영상이 2개 이상이고 80% 이상이 같은 인물·태그일 때만
+const MIN_SUPPORT = 2;
+const MIN_SHARE = 0.8;
+
+export interface LibraryRules {
+  person(title: string): Person | null;
+  tags(title: string): string[];
+}
+
+/** 보관함에서 배운 규칙. 시크릿이 아닌 정리된 영상만 보고, 비어 있는 칸을 채울 때만 쓴다 */
+export async function learnFromLibrary(): Promise<LibraryRules> {
+  const [rows, persons, allTags] = await Promise.all([
+    prisma.media.findMany({ where: { deletedAt: null, isHidden: false }, select: { title: true, personId: true, tags: { select: { tag: { select: { name: true } } } } } }),
+    prisma.person.findMany({ select: { id: true, name: true } }),
+    prisma.tag.findMany({ select: { name: true } }),
+  ]);
+  // 낱말마다 "정리된 영상" 중 몇 개에 나왔는지: 인물 규칙은 인물이 있는 영상, 태그 규칙은 태그가 있는 영상만 센다
+  // (방금 가져와 아직 비어 있는 영상까지 세면 "직캠" 17/17이 17/24처럼 묽어져 규칙이 사라진다)
+  const seenWithPerson = new Map<string, number>();
+  const seenWithTags = new Map<string, number>();
+  const byPerson = new Map<string, Map<string, number>>();
+  const byTag = new Map<string, Map<string, number>>();
+  const add = (table: Map<string, Map<string, number>>, word: string, value: string) => {
+    const counts = table.get(word) ?? new Map<string, number>();
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+    table.set(word, counts);
+  };
+  const bump = (seen: Map<string, number>, word: string) => seen.set(word, (seen.get(word) ?? 0) + 1);
+  for (const row of rows) {
+    for (const word of words(row.title)) {
+      if (row.personId) { bump(seenWithPerson, word); add(byPerson, word, row.personId); }
+      if (row.tags.length) { bump(seenWithTags, word); for (const { tag } of row.tags) add(byTag, word, tag.name); }
+    }
+  }
+  /** 그 낱말이 가리키는 값들 (규칙을 넘는 것만) */
+  const ruled = (table: Map<string, Map<string, number>>, seen: Map<string, number>, title: string) => {
+    const found = new Set<string>();
+    for (const word of words(title)) {
+      const total = seen.get(word) ?? 0;
+      if (total < MIN_SUPPORT) continue;
+      for (const [value, count] of table.get(word) ?? []) if (count / total >= MIN_SHARE) found.add(value);
+    }
+    return found;
+  };
+  const personById = new Map(persons.map(person => [person.id, person]));
+  return {
+    person(title) {
+      const named = namedPersons(title, persons);
+      const namedIds = new Set(named.map(person => person.id));
+      if (namedIds.size === 1) return named[0];
+      const learned = [...ruled(byPerson, seenWithPerson, title)].filter(id => !namedIds.size || namedIds.has(id));
+      // 이름이 여럿 걸리면(베이비몬스터·아사) 보관함에서 같은 낱말이 늘 가리키던 하나를 고르고, 그래도 여럿이면 비운다
+      return learned.length === 1 ? personById.get(learned[0]) ?? null : null;
+    },
+    tags(title) {
+      const text = compact(title);
+      const named = allTags.map(tag => tag.name).filter(name => compact(name).length >= 2 && text.includes(compact(name)));
+      // 더 긴 태그 안에 들어 있는 짧은 태그는 뺀다 ("하츠투하츠"가 맞으면 "하츠투하"는 붙이지 않음)
+      const distinct = named.filter(name => !named.some(other => other !== name && compact(other).includes(compact(name))));
+      return [...new Set([...distinct, ...ruled(byTag, seenWithTags, title)])];
+    },
+  };
+}
+
+export type InfoSource = "info" | "learned" | "name" | "none";
+
+/** 새로 가져오는 영상에 넣을 정보 (①정보 파일 → ②보관함 규칙 → ③파일 이름) */
+export function importInfoFor(filePath: string, info: MediaInfoFile | null, rules: LibraryRules) {
+  const named = parseArchivedName(filePath);
+  const title = info?.title ?? named?.title ?? path.basename(filePath, path.extname(filePath));
+  const learnedPerson = info?.person ? null : rules.person(title);
+  const learnedTags = info?.tags?.length ? [] : rules.tags(title);
+  const source: InfoSource = info ? "info" : learnedPerson || learnedTags.length ? "learned" : named ? "name" : "none";
+  return {
+    title,
+    sourceUrl: info?.sourceUrl ?? named?.sourceUrl ?? "",
+    recordedAt: info?.recordedAt ?? named?.recordedAt ?? null,
+    personName: info?.person ?? learnedPerson?.name ?? null,
+    tags: info?.tags?.length ? info.tags : learnedTags,
+    memo: info?.memo ?? null,
+    hidden: info?.hidden ?? false,
+    /** 유튜브 제목·썸네일을 뒤에서 받을 수 있는지 (파일 이름에 유튜브 id가 있을 때) */
+    online: Boolean(named),
+    source,
+  };
 }
 
 const THUMB_TIMEOUT_MS = 10_000;
@@ -99,13 +193,36 @@ export function queueOnlineInfo(ids: readonly string[]) {
   });
 }
 
-/** 가져온 영상 중 원본 링크가 비어 있고 파일 이름에서 정보를 되살릴 수 있는 것 (이 사용자에게 보이는 것만) */
+/**
+ * NAS에서 가져온 영상 표시 (Settings `IMPORTED:영상id`). 다시 채우기 대상을 이 서버가 받은 영상과 구분하고, 이미 채워 본 영상은 빼둔다.
+ * 값: "tried" = 채워 봄(정보 파일 없었음, 다른 서버가 나중에 정보 파일을 남기면 다시 대상), "tried-info" = 정보 파일로 채움
+ */
+export const importedKey = (id: string) => "IMPORTED:" + id;
+export const importedMark = (usedInfo: boolean) => usedInfo ? "tried-info" : "tried";
+
+/**
+ * 다시 채울 영상: 가져온 영상(표시가 있거나, 예전 것은 원본 링크가 비었거나 정보 채우기로 받은 썸네일 `/media/파일이름.jpg`) 중
+ * 원본 링크·인물·태그가 하나라도 비어 있고, 아직 채워 보지 않았거나 그 뒤에 정보 파일이 생긴 것 (이 사용자에게 보이는 것만)
+ */
 async function fillableMedia(user: SessionUser) {
-  const rows = await prisma.media.findMany({
-    where: { deletedAt: null, OR: [{ sourceUrl: "" }, { sourceUrl: null }], NOT: { filePath: "" } },
-    select: { id: true, title: true, filePath: true, recordedAt: true, personId: true, isHidden: true, deletedAt: true, userId: true },
+  const [rows, marks] = await Promise.all([
+    prisma.media.findMany({
+      where: { deletedAt: null, NOT: { filePath: "" }, OR: [{ sourceUrl: "" }, { sourceUrl: null }, { personId: null }, { tags: { none: {} } }] },
+      select: { id: true, title: true, filePath: true, thumbnailPath: true, sourceUrl: true, recordedAt: true, memo: true, personId: true,
+        isHidden: true, deletedAt: true, userId: true, _count: { select: { tags: true } } },
+    }),
+    prisma.settings.findMany({ where: { key: { startsWith: "IMPORTED:" } }, select: { key: true, value: true } }),
+  ]);
+  const marked = new Map(marks.map(mark => [mark.key.slice("IMPORTED:".length), mark.value]));
+  const candidates = rows.filter(row => {
+    if (!canViewMedia(user, row) || marked.get(row.id) === "tried-info") return false;
+    const named = parseArchivedName(row.filePath);
+    return marked.has(row.id) || (named && (!row.sourceUrl || row.thumbnailPath === `/media/${named.stem}.jpg`));
   });
-  return rows.filter(row => canViewMedia(user, row) && parseArchivedName(row.filePath));
+  // 채워 봤지만 정보 파일이 없던 영상은 그사이 다른 서버가 정보 파일을 남겼을 때만 다시 대상
+  const hasInfo = await Promise.all(candidates.map(row => marked.get(row.id) === "tried"
+    ? probeFileSystem(fs.promises.access(mediaInfoPath(row.filePath)).then(() => true, () => false)) : Promise.resolve(true)));
+  return candidates.filter((_, index) => hasInfo[index]);
 }
 
 export async function countFillableMedia(user: SessionUser) {
@@ -113,30 +230,52 @@ export async function countFillableMedia(user: SessionUser) {
   return (await fillableMedia(user)).length;
 }
 
-/** 예전에 가져온 영상의 정보 채우기: 원본 링크·날짜·인물은 바로, 유튜브 제목·썸네일은 뒤에서. 고친 제목·인물은 그대로 둔다 */
+/**
+ * 가져온 영상 다시 채우기: 비어 있는 칸만 ①정보 파일 → ②보관함 규칙 → ③파일 이름 순서로 채운다.
+ * 고친 제목, 이미 넣은 인물·태그·메모는 그대로 두고, 정보 파일에 시크릿으로 적혀 있으면 숨김으로 바꾼다
+ */
 export async function fillImportedInfo(user: SessionUser) {
   if (user.role !== "ADMIN") throw new Error("관리자만 사용할 수 있습니다.");
-  const [rows, persons] = await Promise.all([fillableMedia(user), prisma.person.findMany({ select: { id: true, name: true } })]);
-  const filled: string[] = [];
-  let personsFound = 0;
+  const [rows, rules] = await Promise.all([fillableMedia(user), learnFromLibrary()]);
+  const online: string[] = [];
+  const counts = { filled: 0, info: 0, learned: 0, persons: 0, tags: 0 };
   for (const row of rows) {
-    const info = infoFromFileName(row.filePath, persons);
-    if (!info) continue;
-    const untouched = row.title === info.stem;
-    const person = row.personId ? null : info.person;
-    const result = await prisma.media.updateMany({
-      where: { id: row.id, title: row.title, OR: [{ sourceUrl: "" }, { sourceUrl: null }] },
-      data: {
-        sourceUrl: info.sourceUrl,
-        ...(untouched ? { title: info.title } : {}),
-        ...(row.recordedAt ? {} : { recordedAt: new Date(info.recordedAt) }),
-        ...(person ? { personId: person.id } : {}),
-      },
+    const named = parseArchivedName(row.filePath);
+    const info = await readInfoFile(row.filePath);
+    const untouched = row.title === named?.stem || row.title === path.basename(row.filePath, path.extname(row.filePath));
+    const title = untouched ? info?.title ?? named?.title ?? row.title : row.title;
+    const personName = row.personId ? null : info?.person ?? rules.person(title)?.name ?? null;
+    const tags = row._count.tags ? [] : info?.tags?.length ? info.tags : rules.tags(title);
+    const data = {
+      ...(title !== row.title ? { title } : {}),
+      ...(!row.sourceUrl && (info?.sourceUrl ?? named?.sourceUrl) ? { sourceUrl: info?.sourceUrl ?? named!.sourceUrl } : {}),
+      ...(!row.recordedAt && (info?.recordedAt ?? named?.recordedAt) ? { recordedAt: new Date((info?.recordedAt ?? named!.recordedAt)) } : {}),
+      ...(!row.memo && info?.memo ? { memo: info.memo } : {}),
+      ...(info?.hidden && !row.isHidden ? { isHidden: true } : {}),
+    };
+    const mark = importedMark(Boolean(info));
+    const remember = (tx: Pick<typeof prisma, "settings"> = prisma) =>
+      tx.settings.upsert({ where: { key: importedKey(row.id) }, create: { key: importedKey(row.id), value: mark }, update: { value: mark } });
+    if (!Object.keys(data).length && !personName && !tags.length) { await remember(); continue; }
+    const changed = await prisma.$transaction(async tx => {
+      const personId = personName ? await resolvePersonId(tx, personName) : undefined;
+      const where = { id: row.id, title: row.title, personId: row.personId };
+      const update = { ...data, ...(personId ? { personId } : {}) };
+      // 태그만 채울 때는 바꿀 칸이 없어 updateMany가 0개로 답하므로, 그사이 바뀌지 않았는지만 센다
+      const result = Object.keys(update).length ? await tx.media.updateMany({ where, data: update }) : { count: await tx.media.count({ where }) };
+      if (!result.count) return false;
+      if (tags.length) await replaceTags(tx, row.id, tags.join(", "));
+      await remember(tx);
+      return true;
     });
-    if (!result.count) continue;
-    filled.push(row.id);
-    if (person) personsFound++;
+    if (!changed) continue;
+    counts.filled++;
+    if (info) counts.info++;
+    else if (personName || tags.length) counts.learned++;
+    if (personName) counts.persons++;
+    if (tags.length) counts.tags++;
+    if (named) online.push(row.id);
   }
-  queueOnlineInfo(filled);
-  return { filled: filled.length, persons: personsFound };
+  queueOnlineInfo(online);
+  return counts;
 }

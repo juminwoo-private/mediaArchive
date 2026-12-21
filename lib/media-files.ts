@@ -151,6 +151,12 @@ export function mediaCopyPaths(videoPath: string): string[] {
   return [...LOW_QUALITY_HEIGHTS.map(height => lowQualityPath(videoPath, height)), audioOnlyPath(videoPath)];
 }
 
+/** 다른 PC의 서버와 같이 쓸 때 영상 옆에 남기는 정보 파일 `영상이름.info.json` (인물·태그·메모·시크릿, lib/media-info-file.ts) */
+export function mediaInfoPath(videoPath: string): string {
+  const fullPath = resolveMediaPath(videoPath);
+  return path.join(/* turbopackIgnore: true */ path.dirname(fullPath), `${path.basename(fullPath, path.extname(fullPath))}.info.json`);
+}
+
 /** 자동 번역 자막의 진행 상태 (영상과 같은 폴더에 `영상이름.auto-subtitles.json`, lib/auto-subtitles.ts) */
 export function autoSubtitleStatePath(videoPath: string): string {
   const fullPath = resolveMediaPath(videoPath);
@@ -173,10 +179,10 @@ export function deleteDerivedFiles(videoPath: string) {
   for (const sub of findSubtitleFiles(videoPath)) if (sub.lang.toLowerCase().endsWith("-auto")) removeFile(sub.fullPath);
 }
 
-/** 영상 파일, 로컬 썸네일, 같은 이름의 자막·미리보기·720p·480p·소리 사본을 지운다 */
+/** 영상 파일, 로컬 썸네일, 같은 이름의 자막·미리보기·720p·480p·소리 사본·정보 파일을 지운다 */
 export function mediaDeletionPaths(media: { filePath: string | null; thumbnailPath: string | null }, directoryEntries?: Map<string, string[]>) {
   const files: string[] = [];
-  if (media.filePath) files.push(resolveMediaPath(media.filePath), previewImagePath(media.filePath), ...mediaCopyPaths(media.filePath), autoSubtitleStatePath(media.filePath), ...findSubtitleFiles(media.filePath, directoryEntries).map(sub => sub.fullPath));
+  if (media.filePath) files.push(resolveMediaPath(media.filePath), previewImagePath(media.filePath), ...mediaCopyPaths(media.filePath), autoSubtitleStatePath(media.filePath), mediaInfoPath(media.filePath), ...findSubtitleFiles(media.filePath, directoryEntries).map(sub => sub.fullPath));
   if (media.thumbnailPath && !/^https?:/i.test(media.thumbnailPath)) files.push(resolveMediaPath(media.thumbnailPath));
   return [...new Set(files)];
 }
@@ -185,6 +191,7 @@ export function deleteMediaFiles(media: { filePath: string | null; thumbnailPath
   if (media.filePath) {
     for (const sub of findSubtitleFiles(media.filePath)) removeFile(sub.fullPath);
     deleteDerivedFiles(media.filePath);
+    removeFile(mediaInfoPath(media.filePath));
     removeFile(resolveMediaPath(media.filePath));
   }
   if (media.thumbnailPath && !media.thumbnailPath.startsWith("http")) {

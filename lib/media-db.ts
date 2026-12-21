@@ -12,6 +12,7 @@ import { DownloadCanceledError } from "@/lib/downloader";
 import { probeMediaInfo } from "@/lib/media-probe";
 import { scheduleLibrarySearchWarmup } from "@/lib/library-search";
 import { sharesStorage } from "@/lib/media-storage";
+import { refreshInfoFiles } from "@/lib/media-info-file";
 import type { DownloadResult } from "@/lib/downloader";
 
 type Tx = Prisma.TransactionClient;
@@ -92,6 +93,8 @@ export interface NewMediaInput {
   recordedAt?: string | null;
   personName?: string | null;
   tagsString?: string | null;
+  /** 다른 서버가 남긴 정보 파일에 시크릿으로 적혀 있던 영상 (NAS에서 가져오기) */
+  isHidden?: boolean;
   userId: string | null;
   durationSec: number | null;
   width: number | null;
@@ -112,6 +115,7 @@ export async function createMediaWithRelations(input: NewMediaInput) {
         recordedAt: input.recordedAt ? new Date(input.recordedAt) : null,
         type: "VIDEO",
         personId: await resolvePersonId(tx, input.personName ?? ""),
+        ...(input.isHidden ? { isHidden: true } : {}),
         userId: input.userId,
         durationSec: input.durationSec,
         width: input.width,
@@ -123,6 +127,7 @@ export async function createMediaWithRelations(input: NewMediaInput) {
     return created;
   });
   scheduleLibrarySearchWarmup();
+  refreshInfoFiles([media.id]);
   if (media.personId && !media.isHidden) {
     void import("./web-push").then(m => m.triggerWebPushDigestsForArtist(media.personId!, "artist-new")).catch(() => {});
   }
@@ -179,6 +184,7 @@ export async function replaceMediaFile(
     console.warn("[redownload] 이전 파일 정리 보류", error);
   }
   if (result.chapters?.length) await saveChapters(media.id, result.chapters);
+  refreshInfoFiles([media.id]);
   return updated;
 }
 

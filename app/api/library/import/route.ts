@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { forbidden, getSessionUser } from "@/lib/api-auth";
 import { importLocalFiles, reconnectLocalFile, reconnectLocalFiles, scanLocalFolder } from "@/lib/local-import";
 import { countFillableMedia, fillImportedInfo } from "@/lib/import-info";
+import { writeMissingInfoFiles } from "@/lib/media-info-file";
 export async function GET(req: Request) {
   const user = await getSessionUser(); if (user?.role !== "ADMIN") return forbidden();
   const query = new URL(req.url).searchParams;
@@ -20,6 +21,7 @@ export async function POST(req: Request) {
     if (body.action === "reconnect-many") return NextResponse.json(await observeWork("reconnect:" + crypto.randomUUID(), "영상 일괄 연결", () => reconnectLocalFiles(body.selections, user), result => result.errors.length > 0));
     if (body.action === "import") return NextResponse.json(await importLocalFiles(body.files, user));
     if (body.action === "fill-info") return NextResponse.json(await fillImportedInfo(user));
+    if (body.action === "write-info-files") return NextResponse.json(await writeMissingInfoFiles(user));
     return NextResponse.json({ error: "알 수 없는 작업입니다" }, { status: 400 });
   } catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "파일 등록 실패" }, { status: 400 }); }
 }

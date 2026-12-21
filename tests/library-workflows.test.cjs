@@ -315,7 +315,7 @@ test("가져올 때 파일 이름에서 원본 링크·제목·날짜·인물을
   const local = load("lib/local-import.ts");
   const result = await local.importLocalFiles([video], owner);
   assert.equal(result.imported.length, 1);
-  assert.equal(result.filled, 1);
+  assert.deepEqual(result.filled, { info: 0, learned: 1, name: 0 }, "정보 파일이 없어 보관함의 인물 이름으로 채웠다");
   let media = await db.media.findFirst({ where: { filePath: video } });
   assert.equal(media.sourceUrl, "https://www.youtube.com/watch?v=LHQakoRYeYk");
   assert.equal(media.recordedAt.toISOString().slice(0, 10), "2026-02-14");
@@ -335,7 +335,7 @@ test("가져올 때 파일 이름에서 원본 링크·제목·날짜·인물을
   t.mock.method(globalThis, "fetch", async () => new Response("", { status: 404 }));
   const info = load("lib/import-info.ts");
   assert.equal(await info.countFillableMedia(owner), 2);
-  assert.deepEqual(await info.fillImportedInfo(owner), { filled: 2, persons: 1 }, "인물 이름은 첫 영상 제목에만 있다");
+  assert.deepEqual(await info.fillImportedInfo(owner), { filled: 2, info: 0, learned: 1, persons: 1, tags: 0 }, "인물 이름은 첫 영상 제목에만 있다");
   await globalThis.__importInfoChain;
   const old = await db.media.findUnique({ where: { id: "old-import" } });
   assert.equal(old.title, "250420 오마이걸 Artist - Sway", "유튜브에 못 물으면 파일 이름에서 뽑은 제목");
@@ -344,6 +344,71 @@ test("가져올 때 파일 이름에서 원본 링크·제목·날짜·인물을
   assert.equal((await db.media.findUnique({ where: { id: "edited-import" } })).title, "내가 고친 제목", "고친 제목은 덮어쓰지 않는다");
   assert.equal(await info.countFillableMedia(owner), 0);
   await db.media.deleteMany({ where: { id: { in: [media.id, "old-import", "edited-import"] } } });
+});
+
+test("같이 쓰기 중이면 받은 서버가 NAS에 정보 파일을 남기고, 가져오는 서버는 그 인물·태그·메모·시크릿을 그대로 쓴다", async t => {
+  const settingKey = { key: "SHARED_STORAGE" };
+  await db.settings.upsert({ where: settingKey, create: { ...settingKey, value: "true" }, update: { value: "true" } });
+  t.after(() => db.settings.deleteMany({ where: settingKey }));
+  t.mock.method(globalThis, "fetch", async () => new Response("", { status: 404 }));
+  // 받은 서버: 정리해 둔 영상 2개(하나는 시크릿)의 정보 파일을 남긴다
+  const openStem = "2026-03-01_Shared Open Stage_1080p_aaaaaaaaaaa_11111111-aaa";
+  const secretStem = "2026-03-02_Shared Secret Stage_1080p_bbbbbbbbbbb_22222222-bbb";
+  const open = path.join(folder, openStem + ".mp4"), secret = path.join(folder, secretStem + ".mp4");
+  fs.writeFileSync(open, "shared-open-video-0001"); fs.writeFileSync(secret, "shared-secret-video-00002");
+  await db.media.create({ data: { id: "sender-open", type: "VIDEO", title: "원래 제목", filePath: open, sourceUrl: "https://www.youtube.com/watch?v=aaaaaaaaaaa", user: { connect: { id: owner.id } },
+    memo: "받은 서버 메모", recordedAt: new Date("2026-03-01"), person: { create: { name: "새 인물" } }, tags: { create: { tag: { create: { name: "공유태그" } } } } } });
+  await db.media.create({ data: { id: "sender-secret", type: "VIDEO", title: "비밀 제목", filePath: secret, sourceUrl: "", userId: owner.id, isHidden: true, memo: "비밀 메모", personId: "person" } });
+  const infoFile = load("lib/media-info-file.ts");
+  const written = await infoFile.writeMissingInfoFiles(owner);
+  assert.equal(written.failed, 0, "영상 파일이 없는 목록의 영상(1,000개)은 실패로 세지 않고 건너뛴다");
+  assert.ok(written.written >= 2 && fs.existsSync(path.join(folder, openStem + ".info.json")));
+  const secretInfo = JSON.parse(fs.readFileSync(path.join(folder, secretStem + ".info.json"), "utf8"));
+  assert.deepEqual(secretInfo, { version: 1, hidden: true, person: "Artist" }, "시크릿 영상은 숨김 여부와 인물만 남긴다");
+  assert.equal((await infoFile.writeMissingInfoFiles(owner)).written, 0, "이미 있으면 다시 쓰지 않는다");
+
+  // 가져오는 서버: 목록에 없는 상태에서 가져온다 (다른 DB라고 보고 받은 서버의 행과 인물·태그를 지운다)
+  await db.media.deleteMany({ where: { id: { in: ["sender-open", "sender-secret"] } } });
+  await db.person.deleteMany({ where: { name: "새 인물" } });
+  await db.tag.deleteMany({ where: { name: "공유태그" } });
+  const result = await load("lib/local-import.ts").importLocalFiles([open, secret], owner);
+  assert.equal(result.imported.length, 2);
+  assert.deepEqual(result.filled, { info: 2, learned: 0, name: 0 });
+  const got = await db.media.findFirst({ where: { filePath: open }, include: { person: true, tags: { include: { tag: true } } } });
+  assert.equal(got.title, "원래 제목");
+  assert.equal(got.memo, "받은 서버 메모");
+  assert.equal(got.person.name, "새 인물", "등록되지 않은 인물은 만든다");
+  assert.deepEqual(got.tags.map(item => item.tag.name), ["공유태그"]);
+  const hidden = await db.media.findFirst({ where: { filePath: secret } });
+  assert.equal(hidden.isHidden, true, "시크릿 영상은 숨김으로 가져온다");
+  assert.equal(hidden.personId, "person");
+  assert.equal(hidden.title, "Shared Secret Stage", "시크릿 정보 파일에는 제목이 없어 파일 이름에서");
+  await globalThis.__importInfoChain;
+  await db.media.deleteMany({ where: { filePath: { in: [open, secret] } } });
+});
+
+test("보관함에서 배운 규칙: 같은 낱말이 늘 가리키던 인물·태그를 비어 있는 칸에 쓰고, 흔한 낱말·한 번뿐인 낱말은 쓰지 않는다", async () => {
+  const library = [
+    { title: "ITZY 예지 직캠", personId: "itzy", tags: ["직캠", "공연·축제"] },
+    { title: "ITZY - WANNABE MusicCore", personId: "itzy", tags: ["음악방송"] },
+    { title: "ITZY 유나 fancam", personId: "itzy", tags: ["직캠"] },
+    { title: "MusicCore 아일릿 you", personId: "illit", tags: ["음악방송"] },
+    { title: "아일릿 Magnetic you", personId: "illit", tags: [] },
+    { title: "Hearts2Hearts once", personId: "h2h", tags: [] },
+  ];
+  const { learnFromLibrary } = modules({ "@/lib/prisma": { prisma: {
+    media: { findMany: async () => library.map(row => ({ title: row.title, personId: row.personId, tags: row.tags.map(name => ({ tag: { name } })) })) },
+    person: { findMany: async () => [{ id: "itzy", name: "잇지" }, { id: "illit", name: "아일릿" }, { id: "h2h", name: "하츠투하츠" }, { id: "asa", name: "아사" }, { id: "bm", name: "베이비몬스터" }] },
+    tag: { findMany: async () => ["직캠", "공연·축제", "음악방송"].map(name => ({ name })) },
+  } } })("lib/import-info.ts");
+  const rules = await learnFromLibrary();
+  assert.equal(rules.person("260214 ITZY 류진 WANNABE 직캠").id, "itzy", "영상 3개가 모두 잇지인 ITZY");
+  assert.equal(rules.person("Hearts2Hearts FOCUS"), null, "한 번만 나온 낱말은 규칙이 아니다");
+  assert.equal(rules.person("You and me"), null, "흔한 영어 낱말(you)은 보지 않는다");
+  assert.equal(rules.person("베이비몬스터 아사 직캠"), null, "이름이 둘 걸리고 배운 것도 없으면 비운다");
+  assert.deepEqual(rules.tags("KISS OF LIFE Igloo MusicCore").sort(), ["음악방송"], "MusicCore가 든 영상 2개가 모두 음악방송");
+  assert.ok(rules.tags("260814 아사 직 캠").includes("직캠"), "태그 이름은 띄어쓰기를 무시하고 찾는다");
+  assert.deepEqual(rules.tags("음악방송무대"), ["음악방송"]);
 });
 
 test("경로 복구는 옮긴 원본과 표지를 연결하고 재생 순서, 이어보기, 인물·태그를 유지한다", async () => {

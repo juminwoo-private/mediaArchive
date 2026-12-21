@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>가져온 영상 인물·태그 더 채우기 시안 (A+C)</title>
+<style>
+  :root { --primary:#d6335a; --primary-soft:#fde8ee; --text:#2b2024; --muted:#8a7a80; --border:#eadfe2; --bg:#faf6f4; --ok:#1f8a5b; --ok-soft:#eef6f1; --warn:#9a5b10; --warn-soft:#fbf1e2; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px 16px 48px; background:var(--bg); color:var(--text); font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",sans-serif; }
+  h1 { font-size:1.35rem; margin:0 0 6px; }
+  h2 { font-size:1.05rem; margin:28px 0 10px; }
+  .lead { color:#5a4b50; margin:0 0 18px; font-size:.92rem; line-height:1.65; max-width:940px; }
+  table { border-collapse:collapse; background:#fff; border:1px solid var(--border); border-radius:14px; overflow:hidden; font-size:.83rem; max-width:940px; }
+  th, td { padding:8px 12px; border-top:1px solid var(--border); text-align:left; vertical-align:top; line-height:1.5; }
+  th { background:#f6eff1; color:#5a4b50; font-weight:700; border-top:0; }
+  td small { color:var(--muted); }
+  .grid { display:flex; flex-wrap:wrap; gap:22px; align-items:flex-start; }
+  .col { flex:1 1 340px; max-width:460px; }
+  .col h3 { font-size:.98rem; margin:0 0 8px; display:flex; gap:8px; align-items:center; }
+  .tag { font-size:.72rem; padding:2px 8px; border-radius:999px; background:#eee; color:#555; font-weight:600; }
+  .tag.rec { background:var(--primary-soft); color:var(--primary); }
+  .tag.now { background:#eef3f0; color:var(--ok); }
+  .panel { background:#fff; border:1px solid var(--border); border-radius:16px; padding:16px; box-shadow:0 6px 18px rgba(80,30,40,.06); font-size:.85rem; line-height:1.6; }
+  .panel + .panel { margin-top:14px; }
+  .panel h4 { margin:0 0 2px; font-size:.98rem; }
+  .desc { color:var(--muted); font-size:.8rem; margin:0 0 10px; }
+  .hint { color:var(--muted); font-size:.76rem; margin:6px 0 0; }
+  .btn { display:inline-block; font-size:.8rem; font-weight:700; padding:7px 12px; border-radius:10px; border:1px solid var(--border); background:#fff; color:#5a4b50; margin-top:8px; }
+  .btn.primary { background:var(--primary); border-color:var(--primary); color:#fff; }
+  .alert { padding:9px 11px; border-radius:10px; font-size:.8rem; margin-top:8px; line-height:1.55; }
+  .alert.ok { background:var(--ok-soft); color:#1d5c40; }
+  .alert.warn { background:var(--warn-soft); color:var(--warn); }
+  .new-mark { outline:2px dashed var(--primary); outline-offset:3px; border-radius:12px; padding:8px 10px; margin-top:10px; background:#fffafb; }
+  .check { display:flex; gap:8px; align-items:flex-start; margin-top:10px; }
+  .box { flex:none; width:15px; height:15px; border-radius:4px; border:2px solid var(--primary); background:var(--primary); margin-top:3px; }
+  .flow { display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:.84rem; }
+  .step { background:#fff; border:1px solid var(--border); border-radius:12px; padding:9px 12px; max-width:280px; line-height:1.5; }
+  .step b { display:block; }
+  .arrow { color:var(--muted); }
+  pre { background:#fff; border:1px solid var(--border); border-radius:12px; padding:12px 14px; font-size:.78rem; line-height:1.55; max-width:520px; overflow:auto; }
+  .note { margin:10px 2px 0; font-size:.83rem; line-height:1.6; color:#5a4b50; max-width:940px; }
+  .chip { display:inline-block; font-size:.72rem; font-weight:700; padding:1px 7px; border-radius:999px; background:var(--primary-soft); color:var(--primary); margin:0 3px 2px 0; }
+  .chip.grey { background:#f1eaec; color:#7a6a70; }
+</style>
+</head>
+<body>
+<h1>가져온 영상 인물·태그 더 채우기 시안 (A+C) · 12-21 적용</h1>
+<p class="lead">지금은 파일 이름에서 원본 링크·제목·날짜·썸네일만 채웁니다. 인물·태그는 다른 PC 서버의 DB에만 있어서 비어 있습니다(이 PC에서 가져온 23개 중 인물 빈 것 9개, 태그 빈 것 23개). <b>C</b>는 영상을 받은 서버가 NAS에 정보 파일을 남겨 그대로 옮기고, <b>A</b>는 정보 파일이 없는 예전 영상을 이 서버 보관함에서 배운 규칙으로 채웁니다.</p>
+
+<h2>1. 채우는 순서</h2>
+<div class="flow">
+  <div class="step"><b>① 정보 파일 (C)</b>NAS의 <code>영상이름.info.json</code>. 받은 서버가 정리한 인물·태그·메모·시크릿을 그대로</div>
+  <span class="arrow">→ 없으면</span>
+  <div class="step"><b>② 보관함에서 배우기 (A)</b>비어 있는 인물·태그만. 이 서버에서 이미 정리한 영상의 제목과 인물·태그를 보고</div>
+  <span class="arrow">→ 그래도 없으면</span>
+  <div class="step"><b>③ 파일 이름 (지금)</b>원본 링크·제목·날짜, 인물 이름이 제목에 하나만 있을 때 인물</div>
+</div>
+
+<h2>2. C: 받은 서버가 NAS에 정보 파일을 남김</h2>
+<div class="grid">
+  <div class="col">
+    <pre>// \\NAS\mediaArchive\2026-02-14_260214 ITZY 류진…_9e8814d6-e28.info.json
+{
+  "version": 1,
+  "title": "260214 ITZY 류진 WANNABE 직캠 4K60p",
+  "sourceUrl": "https://www.youtube.com/watch?v=LHQakoRYeYk",
+  "recordedAt": "2026-02-14",
+  "person": "잇지",
+  "tags": ["직캠", "잇지"],
+  "memo": "",
+  "hidden": false
+}</pre>
+    <p class="note">· <b>언제 쓰나:</b> 설정 "다른 PC의 서버와 이 폴더를 같이 씀"을 켠 서버만. 받을 때, 그리고 제목·인물·태그·메모·시크릿을 고칠 때마다 다시 씁니다. 같이 쓰지 않으면 지금처럼 파일이 생기지 않습니다.<br>· <b>시크릿 영상:</b> <code>"hidden": true</code>로 남겨, 가져오는 쪽도 숨김으로 등록합니다. 정보 파일은 NAS에 접근할 수 있는 사람이면 열어 볼 수 있으니, 시크릿 영상은 제목·메모를 빼고 숨김 여부와 인물만 남깁니다.<br>· 영상을 영구 삭제하거나 옮길 때 정보 파일도 사본처럼 함께 다룹니다(같이 쓰기 중에는 남김).</p>
+  </div>
+  <div class="col">
+    <h3>영상을 받은 서버의 설정 <span class="tag rec">추가</span></h3>
+    <div class="panel">
+      <h4>📁 저장 경로</h4>
+      <div class="check"><span class="box"></span><div><b>다른 PC의 서버와 이 폴더를 같이 씀</b><p class="hint" style="margin-top:2px">켜면 영구 삭제·링크로 바꾸기·다시 받기에서 NAS 파일은 지우지 않습니다. 영상의 인물·태그·메모를 NAS에 정보 파일로 남겨 다른 서버가 가져갈 수 있게 합니다.</p></div></div>
+      <div class="new-mark">
+        <b>정보 파일이 없는 영상 112개</b> <small style="color:var(--muted)">(숫자는 예시)</small>
+        <p class="hint" style="margin-top:2px">같이 쓰기를 켜기 전에 받은 영상입니다. 한 번 만들어 두면 다른 서버가 가져올 때 인물·태그를 그대로 씁니다.</p>
+        <span class="btn primary">NAS에 정보 파일 남기기</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2>3. A: 보관함에서 배우기 (이 PC 보관함으로 미리 계산한 결과)</h2>
+<p class="lead">이 서버에서 이미 정리된 영상 85개의 제목과 인물·태그를 보고 규칙을 만듭니다. 예: 제목에 "ARIN"이 들어간 영상 7개가 모두 인물 "아린" → "ARIN"이 나오면 아린. 2개 이상, 80% 이상 맞을 때만 쓰고, you·video·4K처럼 흔한 말은 빼며, 비어 있는 칸만 채웁니다.</p>
+<table>
+  <tr><th>가져온 영상 (제목)</th><th>인물: 지금 → A</th><th>태그: 지금 → A</th></tr>
+  <tr><td>260814 베이비몬스터 아사 'CHOOM' 직캠</td><td><span class="chip grey">없음</span> → <span class="chip">아사</span><br><small>"아사" 영상 3개 모두 인물 아사</small></td><td><span class="chip grey">없음</span> → <span class="chip">직캠</span><span class="chip">베이비몬스터</span></td></tr>
+  <tr><td>220920 프로미스나인 백지헌 직캠 'Stay This Way' @ 한국교통대 축제</td><td>프로미스나인 (그대로)</td><td><span class="chip grey">없음</span> → <span class="chip">프로미스나인</span><span class="chip">직캠</span><span class="chip">공연·축제</span></td></tr>
+  <tr><td>[가요대제전] ARIN - STEP(아린 - 스텝) FanCam</td><td>아린 (그대로)</td><td><span class="chip grey">없음</span> → <span class="chip">직캠</span><span class="chip">공연·축제</span></td></tr>
+  <tr><td>260214 ITZY 류진 WANNABE 직캠 4K60p</td><td><span class="chip grey">없음</span> → <span class="chip grey">없음</span><br><small>보관함의 "잇지" 영상 제목에 "ITZY"가 없어 배울 수 없음</small></td><td><span class="chip grey">없음</span> → <span class="chip">직캠</span></td></tr>
+  <tr><td>[4K] NMIXX(엔믹스) - Heavy Serenade [불후의 명곡2]</td><td><span class="chip grey">없음</span> → <span class="chip grey">없음</span><br><small>엔믹스가 인물로 등록돼 있지 않음</small></td><td><span class="chip grey">없음</span> → <span class="chip grey">없음</span></td></tr>
+</table>
+<p class="note"><b>A만으로는 한계가 있습니다.</b> 이 PC 기준으로 23개 중 <b>태그는 약 14개</b>에 붙지만, <b>인물은 1개(아사)만 더</b> 채워집니다. 인물이 빈 9개 중 4개는 인물로 등록되지 않은 사람(엔믹스·키키·카더가든·백예린)이고, 나머지는 보관함에 같은 표기가 없습니다. 보관함이 작아(85개) 규칙이 적고, 가끔 엉뚱한 말이 걸릴 수 있어(예: "you" → 아일릿을 막으려고 흔한 말 제외) 비어 있는 칸만 채웁니다. 띄어쓰기는 무시합니다("키스 오브 라이프" = 키스오브라이프).</p>
+
+<h2>4. 가져오는 서버의 화면</h2>
+<div class="grid">
+  <div class="col">
+    <h3>지금 <span class="tag now">현재</span></h3>
+    <div class="panel">
+      <h4>📥 NAS에서 새 영상 가져오기</h4>
+      <div class="alert ok">등록 23개 · 내용 중복 2개 · 실패 0개<br>23개는 파일 이름에서 원본 링크·제목·날짜를 채웠고, 썸네일과 유튜브 제목은 작업 센터에서 받는 중입니다.</div>
+    </div>
+  </div>
+  <div class="col">
+    <h3>바뀐 뒤 <span class="tag rec">A+C</span></h3>
+    <div class="panel">
+      <h4>📥 NAS에서 새 영상 가져오기</h4>
+      <div class="alert ok">등록 23개 · 내용 중복 2개 · 실패 0개<br>정보 파일로 20개(인물·태그·메모 그대로, 시크릿 2개는 숨김으로) · 보관함에서 배워 2개 · 파일 이름에서만 1개<br>썸네일과 유튜브 제목은 작업 센터에서 받는 중입니다.</div>
+      <div class="new-mark">
+        <b>인물이나 태그가 비어 있는 가져온 영상 9개</b>
+        <p class="hint" style="margin-top:2px">다른 서버가 정보 파일을 남긴 뒤 누르면 그 정보로, 없으면 보관함에서 배워 채웁니다. 직접 넣은 인물·태그는 그대로 둡니다.</p>
+        <span class="btn primary">9개 다시 채우기</span>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="note">· 4의 "정보 파일로 20개" 같은 숫자는 화면 예시입니다. 실제 숫자는 다른 서버에서 정보 파일을 남긴 뒤에 정해집니다.<br>· 두 서버 모두 새 코드로 바꿔야 C가 동작합니다. 순서: 영상을 받은 서버에서 "NAS에 정보 파일 남기기" → 이 서버에서 "N개 다시 채우기".</p>
+</body>
+</html>

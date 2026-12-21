@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { canEditMedia, getSessionUser, unauthorized, notFound, forbidden } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { invalidateHide, rememberChange } from "@/lib/action-undo";
+import { refreshInfoFiles } from "@/lib/media-info-file";
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -16,6 +17,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if (typeof body?.isHidden !== "boolean") return NextResponse.json({ error: "숨기기 설정을 확인해 주세요" }, { status: 400 });
     await prisma.media.update({ where: { id }, data: { isHidden: body.isHidden } });
     invalidateHide(id);
+    refreshInfoFiles([id]);
     const undo = body.isHidden && !media.isHidden ? rememberChange(user.id, { kind: "hide", mediaId: id }) : undefined;
     return NextResponse.json({ isHidden: body.isHidden, undo }, { headers: { "Cache-Control": "no-store" } });
   } catch {

@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { replaceTags, resolvePersonId } from "@/lib/media-db";
+import { refreshInfoFiles } from "@/lib/media-info-file";
 import { validateLyricsInput } from "@/lib/lyrics";
 import { validateMediaFilePath } from "@/lib/allowed-paths";
 import { validateExternalMediaUrl } from "@/lib/url-safety";
@@ -130,6 +131,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       return saved;
     });
 
+    refreshInfoFiles([id]);
     return NextResponse.json(updatedMedia);
   } catch (error: unknown) {
     console.error("[api/media/[id] PATCH]", error);
