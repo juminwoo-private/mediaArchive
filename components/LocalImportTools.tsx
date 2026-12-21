@@ -13,7 +13,8 @@ type Item = Scan["items"][number];
 type Card = "import" | "reconnect";
 type Notice = { text: string; error?: boolean; card: Card; imported?: boolean };
 const eligibleForImport = (item: Item) => item.status === "new" || item.status === "candidate";
-const STATUS_LABEL: Record<Item["status"], string> = { new: "새 영상", candidate: "같은 크기 있음", registered: "이미 등록", reconnect: "다시 연결 후보" };
+// candidate: 등록된 영상과 크기가 같은 다른 이름의 파일. 같은 영상을 두 번 받아(두 서버 등) 이름 끝 작업 번호만 다른 중복 파일이 대부분이다
+const STATUS_LABEL: Record<Item["status"], string> = { new: "새 영상", candidate: "이미 있는 영상(중복 파일)", registered: "이미 등록", reconnect: "다시 연결 후보" };
 const IMPORT_LIMIT = 50;
 
 /**
@@ -40,9 +41,10 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
   const batch = (incomplete ? [] : matches).filter(media => media.sizeKnown && media.candidates.length === 1 && uses.get(media.candidates[0].path) === 1)
     .slice(0, 50).map(media => ({ id: media.id, path: media.candidates[0].path, previousPath: media.previousPath }));
   const count = (status: Item["status"]) => scan?.items.filter(item => item.status === status).length ?? 0;
-  const eligible = scan?.items.filter(eligibleForImport) ?? [];
-  // 이미 등록된 파일은 기본으로 숨겨 새 영상만 고르기 쉽게 한다
-  const listed = scan ? (showRegistered ? scan.items : eligible) : [];
+  // 이미 등록된 파일과 중복 파일은 기본으로 숨기고 선택 버튼에도 넣지 않아 새 영상만 고르기 쉽게 한다
+  // (중복 파일도 "이미 있는 것도 보기"를 켜면 직접 체크해 가져올 수 있고, 가져올 때 내용을 비교해 같은 영상이면 건너뛴다)
+  const fresh = scan?.items.filter(item => item.status === "new") ?? [];
+  const listed = scan ? (showRegistered ? scan.items : fresh) : [];
 
   const request = async (url: string, init?: RequestInit) => {
     const response = await fetch(url, { cache: "no-store", ...init });
@@ -123,12 +125,12 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
             {incompleteHint}
             <div className="btn-group" role="status">
               <span className="badge">새 영상 {count("new")}개</span>
-              {count("candidate") > 0 && <span className="badge badge-neutral">같은 크기 있음 {count("candidate")}개</span>}
+              {count("candidate") > 0 && <span className="badge badge-neutral">이미 있는 영상(중복 파일) {count("candidate")}개</span>}
               <span className="badge badge-neutral">이미 등록 {count("registered")}개</span>
               {count("reconnect") > 0 && <span className="badge badge-neutral">다시 연결 후보 {count("reconnect")}개</span>}
             </div>
-            {eligible.length || showRegistered ? <>
-              <p className="field-hint">같은 크기의 파일은 &quot;같은 크기 있음&quot;으로 표시되며 실제 등록할 때 파일 내용을 비교해 같은 영상이면 건너뜁니다. 가져온 영상은 제목이 파일 이름이고 인물·태그가 비어 있습니다.</p>
+            {fresh.length || showRegistered ? <>
+              <p className="field-hint">가져온 영상은 제목이 파일 이름이고 인물·태그가 비어 있습니다.{showRegistered && " \"이미 있는 영상(중복 파일)\"은 등록된 영상과 크기가 같은 다른 이름의 파일로, 같은 영상을 두 번 받은 경우가 대부분입니다. 체크해 가져오면 파일 내용을 비교해 같은 영상이면 건너뜁니다."}</p>
               <ul className="stack" style={{ maxHeight: 320, overflow: "auto", overflowWrap: "anywhere" }}>
                 {listed.map(item => <li key={item.path}><label>
                   <input type="checkbox" disabled={busy || !eligibleForImport(item)} checked={selected.has(item.path)} onChange={event => {
@@ -137,13 +139,18 @@ export default function LocalImportTools({ savedPath, onReconnected }: { savedPa
                   }} /> {item.name} · {formatFileSize(item.bytes)} · {STATUS_LABEL[item.status]}
                 </label></li>)}
               </ul>
-            </> : <p>이 폴더에 아직 등록하지 않은 영상이 없습니다.</p>}
-            <label className="field-hint"><input type="checkbox" checked={showRegistered} onChange={event => setShowRegistered(event.target.checked)} /> 이미 등록된 것도 보기</label>
-            {eligible.length > 0 && <div className="btn-group">
-              <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
-                onClick={() => setSelected(new Set(eligible.slice(0, IMPORT_LIMIT).map(item => item.path)))}>
-                새 영상 {Math.min(eligible.length, IMPORT_LIMIT)}개 선택{eligible.length > IMPORT_LIMIT ? ` (전체 ${eligible.length}개 중)` : ""}
-              </button>
+            </> : <p>이 폴더에 새 영상이 없습니다.</p>}
+            <label className="field-hint"><input type="checkbox" checked={showRegistered} onChange={event => {
+              const show = event.target.checked;
+              setShowRegistered(show);
+              // 숨기면 안 보이는 중복 파일이 선택에 남지 않게 뺀다
+              if (!show) setSelected(old => new Set([...old].filter(file => fresh.some(item => item.path === file))));
+            }} /> 이미 등록·이미 있는 영상도 보기</label>
+            {(fresh.length > 0 || selected.size > 0) && <div className="btn-group">
+              {fresh.length > 0 && <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
+                onClick={() => setSelected(new Set(fresh.slice(0, IMPORT_LIMIT).map(item => item.path)))}>
+                새 영상 {Math.min(fresh.length, IMPORT_LIMIT)}개 선택{fresh.length > IMPORT_LIMIT ? ` (전체 ${fresh.length}개 중)` : ""}
+              </button>}
               <button type="button" className="btn btn-primary" disabled={busy || !selected.size || selected.size > IMPORT_LIMIT} onClick={() => run("import", async () => {
                 const data = await post({ action: "import", files: [...selected] });
                 // 다시 읽으면 가져온 파일은 "이미 등록"이 되어, 50개가 넘을 때 위 선택 버튼이 다음 50개를 고른다
