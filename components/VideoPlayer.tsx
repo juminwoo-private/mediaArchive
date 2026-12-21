@@ -197,6 +197,11 @@ const inPip = (video: HTMLVideoElement | null) => video !== null && (document.pi
 /** 화면 속 화면으로 보거나 다른 창을 보는 중이면, 페이지를 바꾸지 않고(바꾸면 PiP 창이 닫힘) 같은 플레이어에서 다음 영상을 튼다 */
 const isAway = (video: HTMLVideoElement | null) =>
   document.visibilityState === "hidden" || inPip(video);
+/**
+ * 유튜브·외부 페이지 영상은 <video>로 틀 수 없어 전용 재생 화면으로 페이지를 바꾼다. 휴대폰 화면이 꺼졌거나 다른 앱을 보는 중이면
+ * 유튜브가 재생을 막아 거기서 멈추고, 기본 화면 속 화면 창도 닫히며, 음성만 듣기도 풀리므로 그때는 순서에서 건너뛴다
+ */
+const isLinkItem = (item: { externalKind?: string } | undefined) => item?.externalKind === "youtube" || item?.externalKind === "external-page";
 const subscribeNothing = () => () => {};
 // 손가락으로 쓰는 기기(휴대폰·태블릿)인지. 이런 기기는 기본 전체 화면 버튼 대신 플레이어 전용 버튼을 쓴다
 const COARSE_QUERY = "(pointer: coarse)";
@@ -905,16 +910,18 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   }, [listQuery, hasQueue, currentId]);
 
   /** 목록에서 이번 탭에서 아직 안 본 영상 하나를 무작위로. 다 봤으면 다시 섞는다 */
-  const pickShuffle = useCallback((): PlayTarget | null => {
-    const item = listQuery === undefined ? null : pickShuffleItem(liveQueue?.items ?? [], currentId, listQuery);
+  const pickShuffle = useCallback((skipLinks = false): PlayTarget | null => {
+    const items = (liveQueue?.items ?? []).filter(item => !skipLinks || !isLinkItem(item));
+    const item = listQuery === undefined ? null : pickShuffleItem(items, currentId, listQuery);
     return item ? { id: item.id, href: `/play/${item.id}${listQuery}`, title: item.title } : null;
   }, [listQuery, liveQueue, currentId]);
 
   /** 목록 순서에서 지금 트는 영상의 다음 (화면 밖에서 이어 틀 때는 페이지의 next가 아니라 이것) */
-  const sequentialTarget = useCallback((wrap = false): PlayTarget | null => {
+  const sequentialTarget = useCallback((wrap = false, skipLinks = false): PlayTarget | null => {
     const items = liveQueue?.items ?? [];
     const index = items.findIndex(item => item.id === currentId);
-    const nextItem = index >= 0 ? items[index + 1] : undefined;
+    const playable = (item: QueueWindowItem) => !skipLinks || !isLinkItem(item);
+    const nextItem = index >= 0 ? items.slice(index + 1).find(playable) : undefined;
     if (nextItem && listQuery !== undefined) return { id: nextItem.id, href: `/play/${nextItem.id}${listQuery}`, title: nextItem.title };
     if (index >= 0 && liveQueue?.hasNextBeyond && listQuery !== undefined) {
       return { id: "__beyond_next__", href: `/play/${currentId}${listQuery}`, title: "다음 영상" };
@@ -923,32 +930,43 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       if (liveQueue?.hasPrevBeyond) {
         return { id: "__beyond_start__", href: `/play/${currentId}${listQuery}`, title: "처음 영상" };
       }
-      const first = items[0];
+      const first = items.find(playable);
       if (first && first.id !== currentId) return { id: first.id, href: `/play/${first.id}${listQuery}`, title: first.title };
     }
     return inPlace ? null : next;
   }, [liveQueue, currentId, listQuery, inPlace, next]);
 
-  const previousTarget = useMemo(() => {
+  const findPrevious = useCallback((skipLinks: boolean): PlayTarget | null => {
     const items = liveQueue?.items ?? [];
     const index = items.findIndex(item => item.id === currentId);
     if (index < 0 || listQuery === undefined) return null;
-    if (index > 0) {
-      const item = items[index - 1];
-      return { id: item.id, href: `/play/${item.id}${listQuery}`, title: item.title };
-    }
+    const playable = (item: QueueWindowItem) => !skipLinks || !isLinkItem(item);
+    const earlier = items.slice(0, index).findLast(playable);
+    if (earlier) return { id: earlier.id, href: `/play/${earlier.id}${listQuery}`, title: earlier.title };
     if (liveQueue?.hasPrevBeyond) {
       return { id: "__beyond_prev__", href: `/play/${currentId}${listQuery}`, title: "이전 영상" };
     }
     if (liveQueue?.hasNextBeyond) {
       return { id: "__beyond_end__", href: `/play/${currentId}${listQuery}`, title: "마지막 영상" };
     }
-    const item = items.at(-1);
+    const item = items.findLast(playable);
     return item ? { id: item.id, href: `/play/${item.id}${listQuery}`, title: item.title } : null;
   }, [liveQueue, currentId, listQuery]);
+  // 버튼에 보이는 이전 영상. 누를 때는 그 순간 화면 밖인지까지 보고 다시 고른다 (goPrevious)
+  const previousTarget = useMemo(() => findPrevious(audioOnly), [findPrevious, audioOnly]);
+  /**
+   * 지금 순서에서 링크 영상을 건너뛸지: 음성만 듣는 중이거나 화면 밖(화면 꺼짐·다른 앱·화면 속 화면)이면.
+   * 작은 창을 PC 화면 속 화면 창으로 띄운 경우는 공통 플레이어가 그 창에서 유튜브로 바꿔 트므로 건너뛰지 않는다
+   */
+  const skipLinkItems = useCallback(() => {
+    const video = videoRef.current;
+    if (audioOnly) return true;
+    if (mini && onMiniLinkTarget && video && video.ownerDocument !== document) return false;
+    return isAway(video);
+  }, [audioOnly, mini, onMiniLinkTarget]);
 
   /** 81개 대기열 경계 너머 항목이 필요하면 서버에서 다음·이전 또는 처음·끝 구간을 이어서 가져온다. */
-  const resolveBoundaryTarget = useCallback(async (rawTarget: PlayTarget): Promise<{ target: PlayTarget; items?: QueueWindowItem[] } | null> => {
+  const resolveBoundaryTarget = useCallback(async (rawTarget: PlayTarget, skipLinks = false): Promise<{ target: PlayTarget; items?: QueueWindowItem[] } | null> => {
     if (!rawTarget.id?.startsWith("__beyond_") || listQuery === undefined) {
       return { target: rawTarget, items: liveQueue?.items };
     }
@@ -962,16 +980,17 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (fresh?.items?.length) {
       setLiveQueue(fresh);
       let chosen: QueueWindowItem | undefined;
+      const playable = (item: QueueWindowItem) => !skipLinks || !isLinkItem(item);
       if (rawTarget.id === "__beyond_next__") {
         const idx = fresh.items.findIndex(i => i.id === currentIdRef.current);
-        chosen = idx >= 0 ? fresh.items[idx + 1] : undefined;
+        chosen = idx >= 0 ? fresh.items.slice(idx + 1).find(playable) : undefined;
       } else if (rawTarget.id === "__beyond_prev__") {
         const idx = fresh.items.findIndex(i => i.id === currentIdRef.current);
-        chosen = idx > 0 ? fresh.items[idx - 1] : undefined;
+        chosen = idx > 0 ? fresh.items.slice(0, idx).findLast(playable) : undefined;
       } else if (rawTarget.id === "__beyond_start__") {
-        chosen = fresh.items[0];
+        chosen = fresh.items.find(playable);
       } else if (rawTarget.id === "__beyond_end__") {
-        chosen = fresh.items.at(-1);
+        chosen = fresh.items.findLast(playable);
       }
       if (chosen) {
         return {
@@ -995,7 +1014,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
 
   /** 같은 <video>에서 선택한 영상으로 바꿔 튼다 (YouTube·외부 페이지는 전용 재생 페이지로 전환) */
   const playInPlace = useCallback(async (target: PlayTarget & { id: string }, queueOverride?: QueueWindow, automatic = false) => {
-    const resolved = target.id.startsWith("__beyond_") ? await resolveBoundaryTarget(target) : { target, items: queueOverride?.items };
+    const resolved = target.id.startsWith("__beyond_") ? await resolveBoundaryTarget(target, skipLinkItems()) : { target, items: queueOverride?.items };
     if (!resolved?.target.id || (automatic && sleepTimer?.blocksContinuation())) return;
     const finalTarget = { ...resolved.target, id: resolved.target.id };
     const queueItems = resolved.items ?? liveQueue?.items ?? [];
@@ -1068,7 +1087,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     setInPlace({ id: finalTarget.id, href: finalTarget.href, title: finalTarget.title, low, audio });
     countView(finalTarget.id);
     setSessionMetadata(finalTarget.title, queueItem?.poster);
-  }, [resolveBoundaryTarget, liveQueue?.items, saveProgress, router, useLow, audioOnly, showOsd, onMiniLinkTarget, mediaId, listQuery, sleepTimer]);
+  }, [resolveBoundaryTarget, skipLinkItems, liveQueue?.items, saveProgress, router, useLow, audioOnly, showOsd, onMiniLinkTarget, mediaId, listQuery, sleepTimer]);
 
   // 영상이 하나뿐인 목록(영상 1개인 가수의 앨범 등)이면 작은 창의 다음·이전·끝난 뒤는 전체 목록 기준으로 넘어간다
   const singleList = mini && isSingleItemList(liveQueue);
@@ -1101,29 +1120,31 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (automatic && sleepTimer?.blocksContinuation()) return;
     if (goQueuedNext(automatic)) return;
     if (singleList) return void stepInFullList(playMode === "shuffle" ? "shuffle" : "next", automatic);
-    const raw = upNext ?? (playMode === "shuffle" ? pickShuffle() ?? (mini ? sequentialTarget(true) : null) : sequentialTarget(true));
+    const skip = skipLinkItems();
+    const raw = upNext ?? (playMode === "shuffle" ? pickShuffle(skip) ?? (mini ? sequentialTarget(true, skip) : null) : sequentialTarget(true, skip));
     if (!raw) return;
     if (raw.id && (mini || fsUi || isAway(videoRef.current))) {
       void playInPlace({ ...raw, id: raw.id }, undefined, automatic);
     } else if (raw.id?.startsWith("__beyond_")) {
-      void resolveBoundaryTarget(raw).then(res => { if (res && (!automatic || !sleepTimer?.blocksContinuation())) router.push(continuationHref(res.target.href)); });
+      void resolveBoundaryTarget(raw, skip).then(res => { if (res && (!automatic || !sleepTimer?.blocksContinuation())) router.push(continuationHref(res.target.href)); });
     } else {
       router.push(continuationHref(raw.href));
     }
-  }, [goQueuedNext, singleList, stepInFullList, upNext, playMode, pickShuffle, sequentialTarget, resolveBoundaryTarget, router, mini, fsUi, playInPlace, sleepTimer]);
+  }, [goQueuedNext, singleList, stepInFullList, upNext, playMode, pickShuffle, sequentialTarget, skipLinkItems, resolveBoundaryTarget, router, mini, fsUi, playInPlace, sleepTimer]);
   const goNext = useCallback(() => advanceNext(), [advanceNext]);
 
   const goPrevious = useCallback(() => {
     if (singleList) return void stepInFullList("prev");
-    if (previousTarget) void playInPlace(previousTarget);
-  }, [singleList, stepInFullList, previousTarget, playInPlace]);
+    const target = findPrevious(skipLinkItems());
+    if (target?.id) void playInPlace({ ...target, id: target.id });
+  }, [singleList, stepInFullList, findPrevious, skipLinkItems, playInPlace]);
 
   // 문서 화면 속 화면 버튼과 기본 화면 속 화면·OS 미디어 조작에 같은 대기열을 사용한다.
-  const hasNextTarget = hasQueuedNext || (playMode === "shuffle" ? shuffleItems.length > 0 || (mini && Boolean(sequentialTarget(true))) : Boolean(sequentialTarget(true)));
+  const hasNextTarget = hasQueuedNext || (playMode === "shuffle" ? shuffleItems.length > 0 || (mini && Boolean(sequentialTarget(true, audioOnly))) : Boolean(sequentialTarget(true, audioOnly)));
   const canSkipPrevious = !pauseForShorts && (singleList || Boolean(previousTarget));
   const canSkipNext = !pauseForShorts && (singleList || hasNextTarget);
   // 음성만 듣는 중이면 다음 영상의 소리 파일을 미리 만들어 둔다: 화면이 꺼진 채 다음 곡으로 넘어갈 때 바로 소리 파일로 이어 틀도록
-  const nextAudioId = useAudio && playMode !== "shuffle" ? sequentialTarget(true)?.id : undefined;
+  const nextAudioId = useAudio && playMode !== "shuffle" ? sequentialTarget(true, true)?.id : undefined;
   useEffect(() => {
     if (!nextAudioId || nextAudioId.startsWith("__")) return;
     fetch(`/api/media/${nextAudioId}/low-quality?audio=1`, { method: "POST" }).catch(() => {});
@@ -1552,7 +1573,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       void stepInFullList(playMode === "shuffle" ? "shuffle" : "next", true);
       return;
     }
-    const target = playMode === "sequential" ? sequentialTarget(true) : playMode === "shuffle" ? pickShuffle() ?? (mini ? sequentialTarget(true) : null) : null;
+    const skip = skipLinkItems();
+    const target = playMode === "sequential" ? sequentialTarget(true, skip) : playMode === "shuffle" ? pickShuffle(skip) ?? (mini ? sequentialTarget(true, skip) : null) : null;
     if (!target) return;
     // 화면 속 화면·다른 창에서 보는 중이면 카운트다운 화면이 보이지 않고(숨은 탭은 타이머도 늦어짐)
     // 페이지를 바꾸면 화면 속 화면 창이 닫히므로, 같은 플레이어에서 바로 다음 영상을 튼다
@@ -1561,7 +1583,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       return;
     }
     if (target.id?.startsWith("__beyond_")) {
-      void resolveBoundaryTarget(target).then(res => {
+      void resolveBoundaryTarget(target, skip).then(res => {
         if (!res || sleepTimer?.blocksContinuation()) return;
         setUpNext(res.target);
         setCountdown(AUTO_NEXT_SECONDS);
