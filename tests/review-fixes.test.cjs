@@ -517,24 +517,33 @@ test("480p 사본: 720p를 만들 필요 없는 720p H.264 원본도 480p는 만
   assert.equal(fs.existsSync(path.join(dir, "small.480p.mp4")), false);
 });
 
-test("음성만 듣기 소리 파일: 영상의 소리만 m4a로 만들고, 소리 없는 영상은 만들지 않는다", async t => {
+test("음성만 듣기 소리 파일: 영상의 소리만 m4a로 만들고, 소리 없는 영상은 만들지 않는다, 화질 변환 대기열을 기다리지 않는다", async t => {
   const ffmpegPath = require("ffmpeg-static");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "audio-only-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const make = (name, withAudio) => {
+  const make = (name, withAudio, size = "640x360") => {
     const file = path.join(dir, name);
-    execFileSync(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=640x360:rate=24",
+    execFileSync(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", `testsrc=duration=2:size=${size}:rate=24`,
       ...(withAudio ? ["-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:a", "libopus"] : []),
       "-pix_fmt", "yuv420p", "-c:v", "libvpx-vp9", "-b:v", "200k", "-y", file]);
     return file;
   };
   const withSound = make("with-sound.webm", true);
   const silent = make("silent.webm", false);
+  const big = make("big.webm", false, "1280x720");
+  // 화질 변환 대기열은 시험 끝까지 막아 둔다: 소리 파일이 그 뒤에 밀리지 않아야 한다
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const videoJobs = [];
   const transcode = modules({
     "@/lib/downloader": { findFfmpeg: () => ffmpegPath },
     "@/lib/media-storage": { probeFileSystem: work => work },
-    "@/lib/background-work": { scheduleWork: (_id, _label, work) => work() },
+    "@/lib/background-work": {
+      scheduleWork: id => { videoJobs.push(id); return gate; },
+      observeWork: (_id, _label, work) => work(),
+    },
   })("lib/media-transcode.ts");
+  t.after(() => release());
   const settle = async (media, want) => {
     let status = await transcode.requestAudioOnly(media);
     for (let i = 0; i < 200 && status !== want; i++) {
@@ -543,6 +552,10 @@ test("음성만 듣기 소리 파일: 영상의 소리만 m4a로 만들고, 소�
     }
     return status;
   };
+
+  assert.equal(await transcode.requestLowQuality({ id: "big", filePath: big }), "pending");
+  for (let i = 0; i < 100 && !videoJobs.length; i++) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(videoJobs, ["transcode:big"], "720p 변환이 돌고 있다");
 
   assert.equal(await settle({ id: "with-sound", filePath: withSound }, "ready"), "ready");
   const probe = (() => { try { execFileSync(ffmpegPath, ["-hide_banner", "-i", path.join(dir, "with-sound.audio.m4a")], { stdio: "pipe" }); } catch (error) { return String(error.stderr); } })();

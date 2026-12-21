@@ -127,6 +127,23 @@ const SEEK_GRACE_MS = 2_000;
 const LOW_QUALITY_POLL_MS = 20_000;
 // 소리 파일은 몇 초면 만들어지므로 더 자주 물어본다
 const AUDIO_COPY_POLL_MS = 5_000;
+// 다음 영상으로 넘어갈 때 그 소리 파일이 아직 만드는 중이면 이만큼 기다린다.
+// 바로 영상으로 틀면 화면이 꺼진 휴대폰은 영상 재생을 멈추거나 큰 원본을 받다 끊기기 때문
+const AUDIO_WAIT_MS = 30_000;
+const AUDIO_WAIT_POLL_MS = 2_000;
+
+/** 그 영상의 소리 파일을 만들게 하고, 만드는 중이면 다 될 때까지(최대 AUDIO_WAIT_MS) 기다린다. 소리 파일로 틀 수 있으면 true */
+async function waitForAudioCopy(id: string, stale: () => boolean, onWait: () => void): Promise<boolean> {
+  const deadline = Date.now() + AUDIO_WAIT_MS;
+  for (let first = true; ; first = false) {
+    const response = await fetch(`/api/media/${id}/low-quality?audio=1`, { method: "POST" }).catch(() => null);
+    const status = (await response?.json().catch(() => null))?.status;
+    if (status !== "pending" || Date.now() >= deadline || stale()) return status === "ready";
+    if (first) onWait();
+    await new Promise(resolve => setTimeout(resolve, AUDIO_WAIT_POLL_MS));
+    if (stale()) return false;
+  }
+}
 
 /** 잠금 화면·알림창 재생 정보. 음성만 듣기로 화면을 꺼도 무엇을 듣는지 보이게 썸네일과 인물도 넣는다 */
 function setSessionMetadata(title: string, artwork?: string | null, artist?: string) {
@@ -350,6 +367,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   }
   const currentId = inPlace?.id ?? mediaId;
   const currentIdRef = useRef(mediaId);
+  const transitionRef = useRef(0);
   const viewingRef = useRef<{ id: string; startedAt: number } | null>(null);
   useEffect(() => { currentIdRef.current = currentId; }, [currentId]);
   // 다음 영상을 서버에 물어보는 사이 재생 화면과 작은 창을 오갈 수 있어, 물어본 뒤에는 지금 값을 읽는다
@@ -1014,6 +1032,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
 
   /** 같은 <video>에서 선택한 영상으로 바꿔 튼다 (YouTube·외부 페이지는 전용 재생 페이지로 전환) */
   const playInPlace = useCallback(async (target: PlayTarget & { id: string }, queueOverride?: QueueWindow, automatic = false) => {
+    // 소리 파일을 기다리는 사이 다른 영상을 고르면 먼저 시작한 넘어가기는 버린다
+    const turn = ++transitionRef.current;
     const resolved = target.id.startsWith("__beyond_") ? await resolveBoundaryTarget(target, skipLinkItems()) : { target, items: queueOverride?.items };
     if (!resolved?.target.id || (automatic && sleepTimer?.blocksContinuation())) return;
     const finalTarget = { ...resolved.target, id: resolved.target.id };
@@ -1066,11 +1086,11 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       return;
     }
 
-    // 음성만 듣는 중이면 새 영상도 소리 파일로 (보통 미리 만들어 둠, 없으면 아래 화질 규칙대로 영상)
+    // 음성만 듣는 중이면 새 영상도 소리 파일로 (보통 미리 만들어 둠, 만드는 중이면 잠깐 기다리고, 끝내 없으면 아래 화질 규칙대로 영상)
     let audio = false;
     if (audioOnly) {
-      const response = await fetch(`/api/media/${finalTarget.id}/low-quality?audio=1`, { method: "POST" }).catch(() => null);
-      audio = (await response?.json().catch(() => null))?.status === "ready";
+      audio = await waitForAudioCopy(finalTarget.id, () => turn !== transitionRef.current, () => showOsd("다음 영상 소리 파일을 만드는 중입니다"));
+      if (turn !== transitionRef.current) return;
     }
     // 720p로 보는 중(밖에서 보는 휴대폰 등)이면 새 영상도 사본이 준비돼 있을 때만 720p
     let low = false;

@@ -9,7 +9,7 @@ import path from "path";
 import { spawn } from "child_process";
 import { findFfmpeg } from "@/lib/downloader";
 import { AUDIO_EXTENSIONS, audioOnlyPath, lowQualityPath, resolveMediaPath, type LowQualityHeight } from "@/lib/media-files";
-import { scheduleWork } from "@/lib/background-work";
+import { observeWork, scheduleWork } from "@/lib/background-work";
 import { probeFileSystem } from "@/lib/media-storage";
 
 const MAX_PENDING_TRANSCODES = 10;
@@ -28,11 +28,15 @@ interface TranscodeMedia {
 }
 
 // 만드는 중인 영상, 만들 필요가 없거나 실패한 영상(이번 서버 실행 동안 다시 시도하지 않음).
-// 그래픽카드를 오래 붙잡지 않도록 한 번에 하나씩 만든다
+// 그래픽카드를 오래 붙잡지 않도록 화질 사본은 한 번에 하나씩 만든다.
+// 소리 파일은 몇 초짜리라 몇 분 걸리는 화질 변환 뒤에 밀리지 않게 따로 줄을 선다 (audioChain):
+// 화면을 끈 채 듣다가 다음 영상으로 넘어갈 때 그 소리 파일이 제때 있어야 끊기지 않는다
 const globalTranscode = globalThis as unknown as {
-  __mediaTranscode?: { pending: Set<string>; skipped: Set<string>; chain: Promise<void> };
+  __mediaTranscode?: { pending: Set<string>; skipped: Set<string>; chain: Promise<void>; audioChain?: Promise<void> };
 };
 const state = globalTranscode.__mediaTranscode ??= { pending: new Set(), skipped: new Set(), chain: Promise.resolve() };
+state.audioChain ??= Promise.resolve();
+const AUDIO_SUFFIX = ":audio";
 
 const LOW_QUALITY_CACHE_TTL_MS = 15_000;
 const LOW_QUALITY_CACHE_MAX_ENTRIES = 256;
@@ -105,7 +109,7 @@ export function requestLowQuality(media: TranscodeMedia, retry = false, height: 
 /** 음성만 듣기 소리 파일이 없으면 만들기를 대기열에 넣는다 */
 export function requestAudioOnly(media: TranscodeMedia, retry = false): Promise<LowQualityStatus> {
   return queueCopy(media, retry, {
-    suffix: ":audio",
+    suffix: AUDIO_SUFFIX,
     label: "소리 파일 만들기",
     target: audioOnlyPath,
     plan: async (ffmpeg, videoPath) => {
@@ -145,17 +149,20 @@ async function queueCopy(media: TranscodeMedia, retry: boolean, job: CopyJob): P
   if (retry) state.skipped.delete(key);
   if (state.skipped.has(key)) return "unavailable";
   if (state.pending.has(key)) return "pending";
-  if (state.pending.size >= MAX_PENDING_TRANSCODES) return "unavailable";
+  const audio = job.suffix === AUDIO_SUFFIX;
+  const sameLine = [...state.pending].filter(k => k.endsWith(AUDIO_SUFFIX) === audio).length;
+  if (sameLine >= MAX_PENDING_TRANSCODES) return "unavailable";
 
   state.pending.add(key);
-  state.chain = state.chain
+  const run = (line: Promise<void>) => line
     .then(async () => {
       const build = await job.plan(ffmpeg, videoPath);
       if (!build) {
         state.skipped.add(key);
         return;
       }
-      await scheduleWork(`transcode:${key}`, job.label, () => build(outPath));
+      // 화질 사본은 작업 센터의 한 줄 대기열(scheduleWork)로, 소리 파일은 그 줄을 기다리지 않고 바로 (observeWork)
+      await (audio ? observeWork : scheduleWork)(`transcode:${key}`, job.label, () => build(outPath));
       // 만드는 동안 영상이 지워졌으면 사본도 남기지 않는다
       if (!fs.existsSync(videoPath)) {
         fs.rmSync(outPath, { force: true });
@@ -169,6 +176,8 @@ async function queueCopy(media: TranscodeMedia, retry: boolean, job: CopyJob): P
       console.error("[transcode] failed:", key, error instanceof Error ? error.message : error);
     })
     .finally(() => { state.pending.delete(key); });
+  if (audio) state.audioChain = run(state.audioChain ?? Promise.resolve());
+  else state.chain = run(state.chain);
   return "pending";
 }
 
