@@ -107,3 +107,33 @@
 [data-theme="seollal"] .story .story-new { background: #20375a; color: #fff1cd; }
 [data-theme="seollal"] .play-title { font-family: "Batang", "AppleMyungjo", "Noto Serif KR", serif; }
 [data-theme="seollal"] .media-card-progress > span { background: var(--saekdong); }
+
+/* 인물·재생 화면과 포카 팩 (공통 규칙은 app/ui-theme.css) */
+:root[data-theme="seollal"] {
+  --hero-paper:
+    var(--saekdong) top/100% 7px no-repeat,
+    linear-gradient(#fff9eb8c, #fff9ebeb 45%),
+    var(--dawn),
+    #ffeed2;
+  --hero-line: 1px solid #be914e80;
+  --frame-paper:
+    linear-gradient(#bea169, #bea169) left/1px 100% no-repeat border-box,
+    linear-gradient(#bea169, #bea169) right/1px 100% no-repeat border-box,
+    var(--saekdong) border-box;
+  --frame-width: 6px 1px;
+  --frame-shadow: 0 6px 16px -10px #38301580;
+  --scene-line: var(--saekdong);
+  --active-paper: #f9e7c4;
+  --active-ink: #203453;
+  --gacha-foil-bg:
+    var(--saekdong) top/100% 8px no-repeat,
+    var(--saekdong) bottom/100% 8px no-repeat,
+    repeating-linear-gradient(32deg, #ffffff14 0 1px, transparent 1px 5px),
+    #a83426;
+  --gacha-foil-border: #d1a568;
+  --gacha-foil-ink: #fffaea;
+  --gacha-foil-sub: #ffe6b8;
+  --gacha-cta-bg: #ffe2a0;
+  --gacha-cta-ink: #7c2014;
+}
+[data-theme="seollal"] :is(.page-title, .person-name, .card-title, .auth-title, .empty-state-title) { font-family: "Batang", "AppleMyungjo", "Noto Serif KR", serif; }

@@ -132,6 +132,7 @@
   align-content: space-between;
   gap: 0.65rem;
   padding: 1rem 1.15rem 1.15rem;
+  background: var(--archive-trim) top / 100% 4px no-repeat;
 }
 
 .meta {

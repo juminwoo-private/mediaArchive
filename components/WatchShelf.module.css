@@ -136,6 +136,7 @@
   gap: .5rem;
   margin-block: .85rem;
 }
+.historyFilters input { width: auto; }
 
 .pager { justify-content: center; }
 

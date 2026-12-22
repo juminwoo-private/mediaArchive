@@ -586,6 +586,13 @@ add/page.tsx, downloads/page.tsx
 공통 아이콘: 위 컴포넌트 모두 Icon.tsx 사용
 ```
 
+### 테마 스타일
+
+- 테마 16개의 이름·기본 강조색·글자 대비 계산은 `lib/ui-theme.ts`에 있다. 어두운 테마에서 밝은 강조색은 색을 그대로 쓰고 버튼 글자(`--primary-ink`)를 어둡게 한다.
+- `app/ui-theme.css`는 모든 테마가 같이 쓰는 규칙과 크림 테마, `public/themes/<이름>.css`는 고른 테마만 불러오는 색·무늬 값이다. 새 꾸밈은 공통 규칙에 변수로 두고 테마 파일에는 값만 적는다.
+- 주요 변수: `--archive-trim`(띠), `--archive-mark`(대표 그림), `--hero-paper`(인물 카드), `--frame-paper`·`--frame-width`·`--frame-shadow`(영상 틀, 전체 화면·미니 플레이어 제외), `--scene-line`(장면·쇼츠 진행), `--active-paper`·`--active-ink`(고른 항목·재생 중 가사), `--gacha-foil-*`·`--gacha-cta-*`(포카 팩).
+- 포켓몬·드래곤볼·치이카와는 새 캐릭터 그림 없이 색과 무늬만 더한다. 드래곤볼·치이카와·용사는 인물 카드와 영상 틀에 전용 규칙을 쓴다.
+
 ---
 
 ## 9. 파일 저장 구조

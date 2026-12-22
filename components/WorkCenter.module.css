@@ -2,7 +2,7 @@
 .trigger b { position:absolute; top:-3px; right:-3px; border-radius:999px; background:var(--primary); color:var(--primary-ink,white); padding:.05rem .25rem; font-size:.65rem; }
 .trigger b.warning { background:var(--danger); color:white; }
 .list .storage { background:var(--surface-2); padding:.7rem; border-radius:var(--radius); margin-bottom:.65rem; }
-.list .storage[data-warning=true] { color:var(--danger); }
+.list .storage[data-warning=true] { color:var(--danger-text); }
 .dialog { width:min(30rem,94vw); max-height:90dvh; padding:0; margin:auto; border-radius:var(--radius-lg); background:var(--surface-1); color:var(--foreground); border:1px solid var(--border-strong); box-shadow:var(--card-shadow); }
 .dialog::backdrop { background:#10121b73; }
 .body { max-height:86dvh; display:flex; flex-direction:column; padding:1.25rem; gap:.9rem; }
@@ -26,7 +26,7 @@
 .row a { min-width:0; flex:1; font-size:.88rem; }
 .row a:hover strong { text-decoration:underline; }
 .row small { color:var(--primary-text); font-weight:650; }
-.row[data-state=failed] small { color:var(--danger); }
+.row[data-state=failed] small { color:var(--danger-text); }
 .row span,.row time { display:block; margin-top:.2rem; overflow-wrap:anywhere; color:var(--text-secondary); }
 .row time { font-size:.73rem; }
 .row progress { width:100%; accent-color:var(--primary); height:.4rem; }

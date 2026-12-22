@@ -71,7 +71,7 @@ export default function ThemeQuickSwitchPopover({
     <div
       id="theme-quick-popover"
       ref={popoverRef}
-      className={styles.popover}
+      className={`theme-popover ${styles.popover}`}
       role="dialog"
       aria-label="화면 무드 선택"
     >

@@ -7,7 +7,7 @@
   transform-origin: top left;
 }
 @supports (color: color-mix(in srgb, red, transparent)) {
-  #main .person-hero, #main [data-art-tone], #main .playlist-cover {
+  :where(#main) .person-hero, #main [data-art-tone], #main .playlist-cover {
     background-image: radial-gradient(ellipse at var(--tone-origin, 12% 10%),
       color-mix(in srgb, var(--art-tone, var(--primary)) 15%, transparent), transparent 75%);
   }

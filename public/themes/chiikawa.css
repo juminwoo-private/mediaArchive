@@ -117,3 +117,14 @@
 [data-theme="chiikawa"] .player-next-overlay { border-color: #ffc6db; }
 [data-theme="chiikawa"] .stats-page > section { border-bottom: 3px solid #f4b5c8; }
 [data-theme="chiikawa"] .scene-head { background: #ff9abb; box-shadow: 0 0 0 2px #7a4d4b,0 0 0 4px #fff6; }
+
+/* 인물·재생 화면과 포카 팩 (공통 규칙은 app/ui-theme.css) */
+:root[data-theme="chiikawa"] {
+  --gacha-foil-bg:
+    repeating-linear-gradient(#ed738933 0 9px, transparent 9px 18px),
+    repeating-linear-gradient(90deg, #ed738933 0 9px, transparent 9px 18px),
+    #fffaf2;
+  --gacha-foil-border: #cb9188;
+  --gacha-foil-ink: #503436;
+  --gacha-foil-sub: #6e4844;
+}

@@ -1,8 +1,8 @@
-/* 시네마(콘서트홀) 테마: 최애 컬러가 배경 위쪽에 응원봉 무드로 은은히 번짐 */
+/* 시네마(콘서트홀) 테마: 배경 조명은 강조색과 따로 둔다(호박색이 번지면 탁해 보임) */
 :root[data-theme="cinema"] body {
   background-image:
-    radial-gradient(680px circle at 18% 0%, rgba(var(--primary-rgb), 0.16), transparent 62%),
-    radial-gradient(540px circle at 85% 10%, rgba(124, 92, 255, 0.12), transparent 60%);
+    radial-gradient(680px circle at 18% 0%, rgba(214, 64, 110, 0.17), transparent 62%),
+    radial-gradient(540px circle at 85% 10%, rgba(124, 92, 255, 0.14), transparent 60%);
 }
 
 [data-theme="cinema"] :is(.home-hero, .mz-feature-tile, .mz-curation-grid > *) {
@@ -29,10 +29,6 @@
   padding: 0.55rem 0.15rem 0.1rem;
 }
 
-[data-theme="cinema"] .persistent-player:not(.is-mini) .video-frame {
-  box-shadow: 0 0 4rem color-mix(in srgb, var(--mini-player-accent, var(--primary)) 30%, transparent);
-}
-
 :root[data-theme="cinema"] {
   --archive-mark: url("/themes/cinema-mark.svg");
   --archive-trim: repeating-linear-gradient(90deg, #ffd696 0 5px, #251d38 5px 11px);
@@ -54,7 +50,7 @@
 [data-theme="cinema"] .home-hero .home-hero-card {
   background: #11111b;
   border-color: #846682;
-  box-shadow: 0 0 0 3px #0009, 0 0 35px #df95fb30;
+  box-shadow: 0 0 0 3px #0009, 0 0 35px #ffce7a30;
 }
 [data-theme="cinema"] .home-hero .home-hero-eyebrow {
   color: #ffe3ad;
@@ -78,3 +74,38 @@
   background: #452337;
   color: #ffdfae;
 }
+
+/* 인물·재생 화면과 포카 팩 (공통 규칙은 app/ui-theme.css) */
+:root[data-theme="cinema"] {
+  --hero-paper:
+    var(--film-perforations) center top 4px/18px 5px repeat-x,
+    var(--film-perforations) center bottom 4px/18px 5px repeat-x,
+    linear-gradient(#100f19, #100f19) top/100% 13px no-repeat,
+    linear-gradient(#100f19, #100f19) bottom/100% 13px no-repeat,
+    linear-gradient(#16142200 20%, #161422 88%),
+    conic-gradient(from 150deg at 50% -8%, transparent 0 8deg, #ffe3ad30 14deg 46deg, transparent 52deg),
+    radial-gradient(ellipse at 50% 0, #4d2c46, #161422 75%);
+  --hero-line: 0 solid transparent;
+  --frame-paper:
+    var(--film-perforations) center top 2px/16px 5px repeat-x border-box,
+    var(--film-perforations) center bottom 2px/16px 5px repeat-x border-box,
+    #100f19 border-box;
+  --frame-width: 9px 0;
+  --frame-shadow: 0 0 3rem #ffb84d30;
+  --scene-line: linear-gradient(90deg, #c9822a, #ffd27a);
+  --active-paper: #3a2233;
+  --active-ink: #ffe7ad;
+  --gacha-foil-bg:
+    var(--film-perforations) center top 3px/16px 5px repeat-x,
+    var(--film-perforations) center bottom 3px/16px 5px repeat-x,
+    linear-gradient(#100f19, #100f19) top/100% 11px no-repeat,
+    linear-gradient(#100f19, #100f19) bottom/100% 11px no-repeat,
+    linear-gradient(115deg, #5b1f38, #3a2140 55%, #6d3a2a);
+  --gacha-foil-border: #b98952;
+  --gacha-foil-ink: #fff3d6;
+  --gacha-foil-sub: #f0d3a4;
+}
+[data-theme="cinema"] .person-hero { border-color: #6e5366; }
+[data-theme="cinema"] .person-hero-avatar { box-shadow: 0 0 0 3px #161422, 0 0 0 5px #ffd696, 0 0 34px #ffc46a55; }
+/* 앨범 색이 번지는 조명은 영상 틀에서 직접 계산한다. */
+[data-theme="cinema"] .video-frame { --frame-shadow: 0 0 4rem color-mix(in srgb, var(--mini-player-accent, #ffb84d) 30%, transparent); }

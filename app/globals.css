@@ -7,6 +7,7 @@
 
 :root {
   color-scheme: light;
+  accent-color: var(--primary); /* 체크·막대가 브라우저 기본 파란색으로 남지 않게 */
 
   /* Surface */
   --background: #f7f3ec;
@@ -174,8 +175,7 @@ svg {
 }
 
 ::selection {
-  background: rgba(var(--primary-rgb), 0.4);
-  color: #fff;
+  background: rgba(var(--primary-rgb), 0.3);
 }
 
 :focus-visible {
@@ -408,6 +408,13 @@ code {
   border-bottom: 1px solid var(--border);
 }
 
+/* 머리글 바탕은 화면 양 끝과 맨 위까지, 내용은 본문 너비에 맞춘다. */
+.container > .header {
+  margin-top: -1rem;
+  margin-inline: calc(50% - 50vw);
+  padding-inline: calc(50vw - 50%);
+}
+
 .brand-link {
   display: inline-flex;
   align-items: center;
@@ -618,7 +625,7 @@ code {
   font-size: 0.95rem;
 }
 
-.nav-drawer-user span {
+.nav-drawer-user div span {
   color: var(--muted);
   font-size: 0.8rem;
 }
@@ -645,7 +652,7 @@ code {
 }
 
 .nav-drawer-item.danger {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .nav-drawer-add {
@@ -785,7 +792,7 @@ code {
 }
 
 .btn-danger-ghost {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .btn-danger-ghost:hover:not(:disabled) {
@@ -886,7 +893,7 @@ code {
 }
 
 .field-error {
-  color: var(--danger);
+  color: var(--danger-text);
   font-size: 0.82rem;
 }
 
@@ -1175,7 +1182,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 .alert-warning > svg {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .alert-info {
@@ -3279,7 +3286,7 @@ html:has(.persistent-player.is-mini) { scroll-padding-bottom: 21rem; }
 }
 
 .text-danger {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .page-header-actions {
@@ -5771,7 +5778,7 @@ body.pip-doc { margin: 0; overflow: hidden; background: #000; }
 
 .status-badge.is-failed {
   background: var(--danger-soft);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 /* ---------- Playlists (재생목록) ---------- */
@@ -6365,6 +6372,8 @@ body.pip-doc { margin: 0; overflow: hidden; background: #000; }
     margin-bottom: 1.5rem;
     padding: 0;
   }
+
+  .container > .header { margin-top: -0.75rem; }
 
   .brand-name {
     display: block;
@@ -7722,7 +7731,7 @@ a.play-person:hover {
 
 .person-profile-delete {
   margin-left: auto;
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 @media (max-width: 640px) {
@@ -8220,7 +8229,7 @@ body:has(.action-bar) .persistent-player.is-mini {
 }
 
 .saved-filter-remove:hover {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .saved-filter-form {
@@ -8525,7 +8534,7 @@ body:has(.action-bar) .persistent-player.is-mini {
 .outfit-disclosure { padding: 12px; border-left: 2px solid var(--warning); background: var(--warning-soft); color: var(--text-secondary); font-size: 12px; margin: 16px 0; }
 .outfit-form { display: grid; gap: 14px; }
 .outfit-form .field { margin: 0; min-width: 0; }
-.outfit-save-error { color: var(--danger); padding: 12px; border: 1px solid currentColor; border-radius: 8px; white-space: pre-wrap; }
+.outfit-save-error { color: var(--danger-text); padding: 12px; border: 1px solid currentColor; border-radius: 8px; white-space: pre-wrap; }
 .outfit-product-photo-input { display: grid; gap: 8px; }
 .outfit-product-upload-preview { width: 120px; height: 120px; }
 .outfit-product-upload-preview img { width: 100%; height: 100%; object-fit: contain; }

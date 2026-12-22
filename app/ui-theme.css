@@ -162,7 +162,7 @@
   --pixel-font: "Galmuri11", var(--font-sans, sans-serif);
 }
 
-:is([data-theme="pixel"], [data-theme="arcade"]) :is(.brand-name, .section-title, .page-title, .card-title, .home-hero-title, .section-kicker, .home-hero-eyebrow) {
+:is([data-theme="pixel"], [data-theme="arcade"]) :is(.brand-name, .section-title, .page-title, .card-title, .home-hero-title, .section-kicker, .home-hero-eyebrow, .person-name, .auth-title, .empty-state-title) {
   font-family: var(--pixel-font);
   font-weight: 700;
   letter-spacing: 0;
@@ -186,6 +186,16 @@
   --time-paper: #fff7e5;
   --time-ink: #613a32;
   --time-edge: #cdab92;
+  --hero-paper:
+    repeating-linear-gradient(45deg, #df9e89cc 0 6px, #ffded0cc 6px 12px) 50% 0/7rem 14px no-repeat,
+    radial-gradient(#956d5518 .9px, transparent 1px) 0 0/16px 16px,
+    linear-gradient(110deg, #fffdf6, #faede2);
+  --hero-line: 1px dashed #b57b5d77;
+  --frame-paper: #fffaf0;
+  --frame-shadow: 0 0 0 1px #d8ba9e, 0 8px 20px -10px #7a4b3066;
+  --scene-line: repeating-linear-gradient(90deg, #d4785f 0 9px, #f2b9a0 9px 13px);
+  --active-paper: #fbe9dc;
+  --active-ink: #4a2a22;
 }
 
 [data-theme="cream"] .home-hero {
@@ -340,6 +350,13 @@
   border-color: var(--card-edge);
   box-shadow: var(--card-shadow);
 }
+/* 인물 카드는 숫자 줄이 오른쪽까지 이어져 그림을 더 옅게 둔다. */
+@media (min-width: 769px) {
+  :root:is([data-theme="dragonball"], [data-theme="chiikawa"]) .person-hero {
+    background: linear-gradient(90deg,var(--surface-1) 2%,rgba(var(--surface-rgb), .94) 72%,rgba(var(--surface-rgb), .35) 96%),
+      var(--landscape) right bottom / auto 100% repeat-x;
+  }
+}
 :is([data-theme="dragonball"], [data-theme="chiikawa"]) .home-hero-title-mark { background: none; }
 :is([data-theme="dragonball"], [data-theme="chiikawa"]) a[data-encore-ticket] {
   background: var(--surface-1);
@@ -430,3 +447,99 @@
       var(--landscape) 86% top / auto 10rem no-repeat var(--surface-1);
   }
 }
+
+/* 테마 재료를 쓰는 공통 규칙. 드래곤볼·치이카와·용사는 위와 각 파일에 전용 그림이 있어 뺀다. */
+:where([data-theme]:not([data-theme="dragonball"], [data-theme="chiikawa"], [data-theme="quest"])) .person-hero {
+  --muted: var(--text-secondary); /* 무늬 위 작은 글자가 흐려지지 않게 */
+  background: var(--hero-paper, var(--surface-1));
+  border-color: var(--card-edge);
+  outline: var(--hero-line);
+  outline-offset: -6px;
+  box-shadow: var(--card-shadow, var(--shadow-sm));
+}
+:is([data-theme="inlay"], [data-theme="sea"], [data-theme="christmas"], [data-theme="seollal"]) .person-hero-avatar {
+  border: 4px solid transparent;
+  background: var(--portrait-ring) border-box;
+  box-shadow: 0 0 0 3px var(--surface-1);
+}
+[data-theme="cream"] .person-hero-avatar { box-shadow: 0 0 0 5px #fffdf8, 0 0 0 6px #d8ba9e, 0 5px 14px -4px #7a4b3088; }
+
+/* 영상 틀은 전체 화면·미니 플레이어에서 빠진다. 오락실은 전용 틀을 쓴다. */
+:root[data-theme]:where(:not([data-theme="arcade"], [data-theme="dragonball"], [data-theme="chiikawa"], [data-theme="quest"]))
+.persistent-player:not(.is-mini) .video-frame:not(:fullscreen, .is-pseudo-fullscreen) {
+  border: 0 solid transparent;
+  border-width: var(--frame-width, 6px);
+  background: var(--frame-paper, #000);
+  box-shadow: var(--frame-shadow);
+}
+:root[data-theme]:where(:not([data-theme="dragonball"], [data-theme="chiikawa"], [data-theme="quest"])) .scene-played { background: var(--scene-line, var(--primary)); }
+:root[data-theme]:where(:not([data-theme="dragonball"], [data-theme="chiikawa"], [data-theme="quest"])) .lyrics-line.is-active {
+  color: var(--active-ink, var(--foreground));
+  background: var(--archive-trim, none) left bottom / 100% 3px no-repeat, var(--active-paper, var(--surface-2));
+  box-shadow: none;
+}
+:root[data-theme]:where(:not([data-theme="dragonball"], [data-theme="chiikawa"], [data-theme="quest"])) .lyrics-line.is-active .lyrics-line-time { color: inherit; }
+
+/* 빈 화면과 로그인: 테마 그림을 크게. 캐릭터 테마는 원래 아이콘에 색 띠만 두른다. */
+:root[data-theme]:where(:not([data-theme="pokemon"], [data-theme="dragonball"], [data-theme="chiikawa"])) :is(.empty-state-icon:not(.is-danger), .auth-logo) {
+  width: 5.4rem;
+  height: 5.4rem;
+  border: 0;
+  box-shadow: none;
+  background: var(--archive-mark) center / contain no-repeat;
+}
+:root[data-theme]:where(:not([data-theme="pokemon"], [data-theme="dragonball"], [data-theme="chiikawa"])) :is(.empty-state-icon:not(.is-danger), .auth-logo) svg { visibility: hidden; }
+:is([data-theme="pokemon"], [data-theme="dragonball"], [data-theme="chiikawa"]) :is(.empty-state-icon:not(.is-danger), .auth-logo) {
+  background: var(--archive-trim, none) bottom / 100% 6px no-repeat, var(--surface-1);
+  box-shadow: 0 0 0 2px var(--foreground);
+}
+:root[data-theme] :is(.empty-state, .auth-card) {
+  background: var(--archive-trim, none) top / 100% 6px no-repeat, var(--surface-1);
+  border: 1px solid var(--card-edge);
+  box-shadow: var(--card-shadow, var(--shadow-sm));
+}
+
+/* 고른 탭·메뉴, 재생목록 카드, 리포트 제목 */
+:root[data-theme] .index-tab[aria-pressed="true"] {
+  padding-top: .7rem;
+  background: var(--archive-trim, none) top / 100% 5px no-repeat, var(--card-paper);
+  box-shadow: none;
+}
+:root[data-theme] .nav-drawer { background: var(--archive-trim, none) top / 100% 6px no-repeat, var(--surface-1); }
+:root[data-theme] .nav-drawer-item[aria-current="page"] {
+  background: var(--archive-trim, none) left bottom / 100% 3px no-repeat, var(--active-paper, var(--selected-paper));
+  color: var(--active-ink, var(--foreground));
+  font-weight: 700;
+}
+:root[data-theme] .playlist-card {
+  padding-top: 5px;
+  background: var(--archive-trim, none) top / 100% 5px no-repeat, var(--surface-1);
+  border-color: var(--card-edge);
+  box-shadow: var(--card-shadow, var(--shadow-sm));
+}
+:root[data-theme]:where(:not([data-theme="pokemon"], [data-theme="dragonball"], [data-theme="chiikawa"])) .stats-page .page-title::before {
+  content: "";
+  display: inline-block;
+  width: 1.25em;
+  aspect-ratio: 1;
+  margin-right: .35em;
+  vertical-align: -.22em;
+  background: var(--archive-mark) center / contain no-repeat;
+}
+
+/* 하단 메뉴의 지금 위치, 열리는 창·목록·알림. 띠를 테두리 자리에 그려 안쪽 배치는 그대로다. */
+:root[data-theme]:where(:not([data-theme="dragonball"], [data-theme="chiikawa"], [data-theme="quest"])) .mobile-tab:is([aria-current="page"], [data-active="true"])::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: calc(50% - 1.3rem);
+  width: 2.6rem;
+  height: 4px;
+  border-radius: 0 0 4px 4px;
+  background: var(--archive-trim, none);
+}
+:root[data-theme] :is(dialog:not([data-mindmap-stage]), .nav-user-dropdown, .theme-popover, .toast) {
+  border-top: 5px solid transparent;
+  background: var(--archive-trim, none) top / 100% 5px no-repeat border-box, var(--surface-1);
+}
+:root[data-theme]:where(:not([data-theme="dragonball"], [data-theme="chiikawa"], [data-theme="quest"])) .short-progress > span { background: var(--scene-line, var(--primary)); }

@@ -125,8 +125,8 @@
   box-shadow: 0 -3px #ff91ac;
 }
 [data-theme="pixel"] .mobile-tab { color: var(--surface-1); }
-[data-theme="pixel"] .mobile-tab:is([aria-current="page"], [aria-expanded="true"]),
-[data-theme="pixel"] .mobile-tab[aria-current="page"] svg { color: var(--pixel-lime); }
+[data-theme="pixel"] .mobile-tab:is([aria-current="page"], [aria-expanded="true"], [data-active="true"]),
+[data-theme="pixel"] .mobile-tab:is([aria-current="page"], [aria-expanded="true"], [data-active="true"]) svg { color: var(--pixel-lime); }
 
 @media (max-width: 640px) {
   [data-theme="pixel"] .home-hero {
@@ -163,4 +163,36 @@
   border-inline-end: 2px dashed #233049;
   background: #c6f382;
   color: #233049;
+}
+
+/* 인물·재생 화면과 포카 팩 (공통 규칙은 app/ui-theme.css) */
+:root[data-theme="pixel"] {
+  --hero-paper:
+    linear-gradient(#fff9ed00 38%, #fffefa 62%),
+    var(--pixel-sky) center top/auto 15rem repeat-x,
+    var(--surface-1);
+  --hero-line: 0 solid transparent;
+  --frame-paper: #233049;
+  --frame-width: 3px;
+  --frame-shadow: 4px 4px 0 #ff91ac;
+  --scene-line: repeating-linear-gradient(90deg, #8fd650 0 8px, #233049 8px 10px);
+  --active-paper: #c3f883;
+  --active-ink: #233049;
+  --gacha-foil-bg:
+    conic-gradient(#ffffff59 25%, transparent 0 50%, #ffffff59 0 75%, transparent 0) 0 0/16px 16px,
+    linear-gradient(90deg, #ffb3d0 0 34%, #ffe39a 34% 67%, #c3f883 67%);
+  --gacha-foil-border: #233049;
+  --gacha-foil-ink: #233049;
+  --gacha-foil-sub: #34405c;
+}
+[data-theme="pixel"] .person-hero { --text-secondary: var(--foreground); border-color: var(--foreground); }
+[data-theme="pixel"] .person-hero-avatar { border-radius: 6px; box-shadow: 0 0 0 3px #fffefa, 0 0 0 6px #233049, 4px 5px 0 6px #ff91ac; }
+@media (min-width: 1101px) {
+  [data-theme="pixel"] .home-hero {
+    background:
+      url("/themes/pixel-note.svg") 46% 24%/24px no-repeat,
+      url("/themes/pixel-note.svg") 50% 58%/32px no-repeat,
+      linear-gradient(90deg, transparent 25%, #fff9edcf 53%, #fff9edc4 85%, transparent),
+      var(--pixel-sky) center/auto 100% repeat-x, var(--background);
+  }
 }

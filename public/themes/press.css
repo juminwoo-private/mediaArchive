@@ -87,3 +87,27 @@
   color: var(--foreground);
   border-inline-end: 2px dashed;
 }
+
+/* 인물·재생 화면과 포카 팩 (공통 규칙은 app/ui-theme.css) */
+:root[data-theme="press"] {
+  --hero-paper:
+    radial-gradient(#241d2624 1px, transparent 1.5px) 0 0/6px 6px,
+    linear-gradient(118deg, #ffda45 34%, #fff9e7 34% 84%, #ff785f 84%);
+  --hero-line: 0 solid transparent;
+  --frame-paper: #1d1c26;
+  --frame-width: 3px;
+  --frame-shadow: 5px 5px 0 #ff785f;
+  --scene-line: repeating-linear-gradient(120deg, #1d1c26 0 6px, #ffb400 6px 12px);
+  --active-paper: #ffda45;
+  --active-ink: #1d1c26;
+  --gacha-foil-bg:
+    radial-gradient(#1d1c2630 1.2px, transparent 1.6px) 0 0/7px 7px,
+    linear-gradient(112deg, #ffda45 58%, #1d1c26 58% 60.5%, #ff785f 60.5%);
+  --gacha-foil-border: #1d1c26;
+  --gacha-foil-ink: #1d1c26;
+  --gacha-foil-sub: #3d3222;
+  --gacha-cta-bg: #1d1c26;
+  --gacha-cta-ink: #ffda45;
+}
+[data-theme="press"] .person-hero { --text-secondary: var(--foreground); border-color: var(--foreground); }
+[data-theme="press"] .person-hero-avatar { box-shadow: 0 0 0 3px #1d1c26, 5px 5px 0 3px #ff785f; }

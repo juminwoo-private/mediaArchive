@@ -47,11 +47,16 @@
     gap: .25rem;
     height: 54px;
     padding: 0;
+    color: var(--text-secondary);
+    font-size: .75rem;
+  }
+
+  /* 테마의 .btn-secondary 상자보다 우선한다. */
+  :global(:root[data-theme]) .actions > :is(a, button):not(:global(.btn-primary), :global(.person-random-btn)),
+  :global(:root[data-theme]) .actions .more summary {
     border-color: transparent;
     background: transparent;
     box-shadow: none;
-    color: var(--text-secondary);
-    font-size: .75rem;
   }
 
   .actions svg {

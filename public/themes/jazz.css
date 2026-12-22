@@ -71,3 +71,26 @@
   color: var(--brass);
   border-inline-end: 3px double #e1bc7799;
 }
+
+/* 인물·재생 화면과 포카 팩 (공통 규칙은 app/ui-theme.css) */
+:root[data-theme="jazz"] {
+  --hero-paper:
+    repeating-radial-gradient(circle at 50% 24%, transparent 0 78px, #edce8826 78px 79px, transparent 79px 86px),
+    linear-gradient(160deg, #102621, #25503f);
+  --hero-line: 1px solid #e1bc7799;
+  --frame-paper: linear-gradient(120deg, #8a5f26, #ffebbd 30%, #ad7532 55%, #f2cd89 80%, #8a5f26) border-box;
+  --frame-width: 3px;
+  --frame-shadow: 0 0 0 4px #0b201c, 0 0 0 5px #e1bc7799;
+  --scene-line: linear-gradient(90deg, #a37535, #ffebbd, #d69f52);
+  --active-paper: #2b4a3c;
+  --active-ink: #ffe9b8;
+  --gacha-foil-bg:
+    repeating-radial-gradient(circle at 86% 50%, #edce8838 0 1px, transparent 1px 6px),
+    linear-gradient(110deg, #17382f, #2d5a45);
+  --gacha-foil-border: #f2cd89;
+  --gacha-foil-ink: #fff6dd;
+  --gacha-foil-sub: #ecd6a4;
+}
+[data-theme="jazz"] .person-hero { border-color: var(--brass); }
+[data-theme="jazz"] .person-hero-avatar { box-shadow: 0 0 0 3px #102621, 0 0 0 5px #f2cd89, 0 0 0 9px #102621, 0 0 0 10px #e1bc7799; }
+[data-theme="jazz"] :is(.person-name, .auth-title, .empty-state-title) { font-family: Georgia, "Batang", "AppleMyungjo", "Noto Serif KR", serif; }

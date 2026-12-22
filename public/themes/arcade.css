@@ -88,14 +88,7 @@
   background: #171942ed;
   text-shadow: 1px 2px #050610;
 }
-[data-theme="arcade"] .lyrics-line.is-active .lyrics-line-time {
-  color: var(--arcade-gold);
-  font-family: var(--pixel-font);
-}
-[data-theme="arcade"] .lyrics-line.is-active {
-  background: #24264c;
-  box-shadow: inset 3px 0 var(--arcade-gold);
-}
+[data-theme="arcade"] .lyrics-line.is-active .lyrics-line-time { font-family: var(--pixel-font); }
 [data-theme="arcade"] .persistent-player:not(.is-mini) .video-frame:not(:fullscreen, .is-pseudo-fullscreen) {
   box-shadow: var(--arcade-frame);
 }
@@ -177,3 +170,28 @@
   color: var(--arcade-gold);
   border-inline-end: 2px dotted var(--arcade-gold);
 }
+
+/* 인물·재생 화면과 포카 팩 (공통 규칙은 app/ui-theme.css) */
+:root[data-theme="arcade"] {
+  --hero-paper:
+    repeating-linear-gradient(transparent 0 3px, #02051524 3px 4px),
+    radial-gradient(ellipse at 50% 22%, #454896, #171b37 66%, #0b0e20);
+  --hero-line: 0 solid transparent;
+  --scene-line: repeating-linear-gradient(90deg, #65efdb 0 9px, #15192d 9px 11px);
+  --active-paper: #24264c;
+  --active-ink: #ffe9b0;
+  --gacha-foil-bg:
+    repeating-linear-gradient(transparent 0 3px, #02051530 3px 4px),
+    radial-gradient(circle at 12% 120%, #ff5470aa, transparent 45%),
+    radial-gradient(circle at 88% -20%, #65efdb88, transparent 48%),
+    #171942;
+  --gacha-foil-border: #f4b650;
+  --gacha-foil-ink: #fff8e7;
+  --gacha-foil-sub: #a6f3e8;
+}
+[data-theme="arcade"] .person-hero {
+  border-color: #e0ac5c;
+  box-shadow: inset 0 0 0 3px #080a13, inset 0 0 0 4px #80869f, var(--arcade-trim);
+}
+[data-theme="arcade"] .person-hero-avatar { border-radius: 6px; box-shadow: var(--arcade-frame); }
+[data-theme="arcade"] .person-name { color: var(--arcade-gold); text-shadow: 0 2px #ac5826; }

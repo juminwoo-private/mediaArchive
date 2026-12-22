@@ -103,3 +103,29 @@
 [data-theme="christmas"] .section-kicker { color: #9e2534; }
 [data-theme="christmas"] .play-title { font-family: Georgia, "Batang", "AppleMyungjo", serif; }
 [data-theme="christmas"] .home-hero .home-hero-card::before { background: var(--xmas-ribbon); }
+
+/* 인물·재생 화면과 포카 팩 (공통 규칙은 app/ui-theme.css) */
+:root[data-theme="christmas"] {
+  --hero-paper:
+    url("/themes/christmas-forest.svg") center bottom/auto 1.7rem repeat-x,
+    radial-gradient(circle at 16px 22px, #fff 1.8px, transparent 2.2px) 0 0/77px 69px,
+    linear-gradient(160deg, #dfeee4, #fffaf0 60%, #e2efe6);
+  --hero-line: 1px solid #c4a86599;
+  --frame-paper: var(--xmas-ribbon) border-box;
+  --frame-width: 5px;
+  --frame-shadow: 0 0 0 1px #c4a865;
+  --scene-line: repeating-linear-gradient(115deg, #ffe9c0 0 6px, #d02845 6px 12px);
+  --active-paper: #dcebdf;
+  --active-ink: #123a2f;
+  --gacha-foil-bg:
+    linear-gradient(90deg, transparent calc(62% - 9px), #e5bc6b calc(62% - 9px) calc(62% - 6px), #a81f38 calc(62% - 6px) calc(62% + 6px), #e5bc6b calc(62% + 6px) calc(62% + 9px), transparent calc(62% + 9px)),
+    linear-gradient(90deg, #1b5a47 60%, transparent 60%),
+    radial-gradient(circle at 14px 14px, #fff 2px, transparent 2.4px) 0 0/34px 30px,
+    #1b5a47;
+  --gacha-foil-border: #c7a04f;
+  --gacha-foil-ink: #fffdf2;
+  --gacha-foil-sub: #ffe9b8;
+  --gacha-cta-bg: #fff1c9;
+  --gacha-cta-ink: #8c1a2f;
+}
+[data-theme="christmas"] .person-hero { padding-bottom: 2.4rem; }

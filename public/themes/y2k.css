@@ -84,3 +84,29 @@
 }
 [data-theme="y2k"] .story-photo { outline: 2px solid #d9e5ff; outline-offset: -2px; }
 [data-theme="y2k"] :is(.media-card-duration, .home-mobile-duration) { border-radius: 1rem; font-family: Consolas, monospace; }
+
+/* 인물·재생 화면과 포카 팩 (공통 규칙은 app/ui-theme.css) */
+:root[data-theme="y2k"] {
+  --hero-paper:
+    linear-gradient(#5b62d6, #5b62d6) 12px 12px/22px 2px no-repeat,
+    linear-gradient(#5b62d6, #5b62d6) 12px 12px/2px 22px no-repeat,
+    linear-gradient(#5b62d6, #5b62d6) calc(100% - 12px) 12px/22px 2px no-repeat,
+    linear-gradient(#5b62d6, #5b62d6) calc(100% - 12px) 12px/2px 22px no-repeat,
+    linear-gradient(#5b62d6, #5b62d6) 12px calc(100% - 12px)/22px 2px no-repeat,
+    linear-gradient(#5b62d6, #5b62d6) 12px calc(100% - 12px)/2px 22px no-repeat,
+    linear-gradient(#5b62d6, #5b62d6) calc(100% - 12px) calc(100% - 12px)/22px 2px no-repeat,
+    linear-gradient(#5b62d6, #5b62d6) calc(100% - 12px) calc(100% - 12px)/2px 22px no-repeat,
+    linear-gradient(135deg, #dfe9ff, #fff 30%, #dce4f8 52%, #f9e6fb 76%, #d6e9ff);
+  --hero-line: 0 solid transparent;
+  --frame-paper: linear-gradient(135deg, #8ea0c4, #fff 22%, #b9c6e2 45%, #f3dcfa 65%, #a9d8f0 85%, #8ea0c4) border-box;
+  --frame-width: 5px;
+  --frame-shadow: 0 0 0 1px #8494bd, 0 8px 22px -10px #46669780;
+  --scene-line: linear-gradient(90deg, #6d8df0, #8ce9ee, #c79af0, #ff9fdc);
+  --active-paper: linear-gradient(100deg, #e2eaff, #f6e8ff);
+  --active-ink: #2a2f78;
+}
+[data-theme="y2k"] .person-hero-avatar {
+  border: 5px solid transparent;
+  background: linear-gradient(135deg, #8ea0c4, #fff 25%, #b9c6e2 50%, #f3dcfa 70%, #a9d8f0) border-box;
+  box-shadow: 0 0 0 1px #8494bd, 0 6px 16px -8px #466697;
+}

@@ -1,11 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 384 144" width="768" height="288" shape-rendering="crispEdges">
   <defs>
     <path id="spark" fill="#fffdf1" d="M4 0h1v3h1v1h3v1H6v1H5v3H4V6H3V5H0V4h3V3h1z"/>
-    <g id="note">
-      <path fill="#26344d" d="M4 0h8v4H7v7H6v1H1v-1H0V7h1V6h3z"/>
-      <path fill="#bcf57f" d="M5 1h6v2H6v7H5v1H2v-1H1V8h1V7h3z"/>
-      <path fill="#fffbe5" d="M2 8h2v1H2zM6 1h3v1H6z"/>
-    </g>
     <path id="puff" d="M0 30v-6h5v-6h8v-4h10V8h6V3h8V0h16v3h6v4h6v8h12v4h6v6h6v5z"/>
   </defs>
   <path fill="#ec91cb" d="M0 0h384v144H0z"/>
@@ -30,5 +25,4 @@
   <use xlink:href="#spark" x="112" y="83"/><use xlink:href="#spark" x="195" y="27"/>
   <use xlink:href="#spark" x="260" y="80"/><use xlink:href="#spark" x="305" y="26"/>
   <use xlink:href="#spark" x="364" y="13"/>
-  <use xlink:href="#note" x="29" y="24"/><use xlink:href="#note" x="174" y="67"/><use xlink:href="#note" x="349" y="56"/>
 </svg>

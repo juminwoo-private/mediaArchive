@@ -78,7 +78,7 @@
   .nav-divider { display: none; }
   .nav-pill {
     position: absolute;
-    inset: auto 0 4px;
+    inset: auto 2rem 4px;
     justify-content: safe space-evenly;
   }
   .nav-pill .nav-link-btn { padding-inline: .35rem; font-size: .8rem; }

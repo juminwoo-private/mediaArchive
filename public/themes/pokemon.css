@@ -201,3 +201,33 @@
   color: var(--foreground);
   box-shadow: 0 0 0 3px #192942, 0 -6px 0 3px #ed3940, 0 6px 0 3px white;
 }
+
+/* 인물·재생 화면과 포카 팩 (공통 규칙은 app/ui-theme.css) */
+:root[data-theme="pokemon"] {
+  --hero-paper:
+    repeating-linear-gradient(115deg, transparent 0 14px, #fff3 14px 16px) top/100% var(--hero-band) no-repeat,
+    linear-gradient(#192942, #192942) 0 var(--hero-band)/100% 3px no-repeat,
+    linear-gradient(#ffda45 var(--hero-band), #fff var(--hero-band));
+  --hero-band: 4.2rem;
+  --hero-line: 0 solid transparent;
+  --frame-paper: #192942;
+  --frame-width: 3px;
+  --frame-shadow: 0 0 0 4px #ffda45, 0 0 0 6px #192942;
+  --scene-line: linear-gradient(90deg, #2453b7, #5fa8ff);
+  --active-paper: #fff0b0;
+  --active-ink: #192942;
+  --archive-trim: repeating-linear-gradient(115deg, #2453b7 0 14px, #ffda45 14px 28px);
+  --gacha-foil-bg:
+    repeating-linear-gradient(115deg, transparent 0 12px, #ffffff40 12px 14px),
+    linear-gradient(100deg, #ffda45 60%, #2453b7 60%);
+  --gacha-foil-border: #192942;
+  --gacha-foil-ink: #192942;
+  --gacha-foil-sub: #33456a;
+  --gacha-cta-bg: #fff;
+  --gacha-cta-ink: #192942;
+}
+[data-theme="pokemon"] .person-hero { border-color: var(--foreground); }
+[data-theme="pokemon"] .person-hero-avatar { box-shadow: 0 0 0 4px #fff, 0 0 0 7px #192942; }
+@media (max-width: 640px) {
+  :root[data-theme="pokemon"] { --hero-band: 5.6rem; }
+}

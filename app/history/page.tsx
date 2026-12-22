@@ -160,7 +160,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
       {!later && (
         <Form action="/history" className={styles.historyFilters}>
           <label htmlFor="watched-date">시청 날짜</label>
-          <input className="input" id="watched-date" type="date" name="date" key={requestedDay}
+          <input className="input-field" id="watched-date" type="date" name="date" key={requestedDay}
             defaultValue={start ? requestedDay : ""} max={archiveDay(new Date())} />
           <button type="submit" className="btn btn-secondary btn-sm">보기</button>
           {start && <Link className="btn btn-ghost btn-sm" href="/history">모든 날짜</Link>}

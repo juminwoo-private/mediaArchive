@@ -422,3 +422,13 @@
   [data-theme="quest"] .quest-links a { font-size: .8rem; }
 }
 
+/* 인물·재생 화면과 포카 팩 (공통 규칙은 app/ui-theme.css) */
+:root[data-theme="quest"] {
+  --gacha-foil-bg:
+    repeating-linear-gradient(45deg, #ffd27714 0 2px, transparent 2px 9px),
+    radial-gradient(ellipse at 80% 50%, #6a4fb0, #2a2350 70%);
+  --gacha-foil-border: #d0a75c;
+  --gacha-foil-ink: #fff6df;
+  --gacha-foil-sub: #f0d9a8;
+}
+[data-theme="quest"] .nav-drawer-item[aria-current="page"] { --active-paper: #443a6b; --active-ink: #fff0c8; }

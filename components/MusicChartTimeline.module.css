@@ -17,7 +17,7 @@
   font-weight: 650;
 }
 .sections a:hover, .sections a[aria-current="page"] { color: var(--primary-text); }
-.sections a[aria-current="page"] { border-color: var(--primary); }
+.sections a[aria-current="page"] { background: var(--archive-trim) bottom / 100% 3px no-repeat border-box; }
 @media (max-width: 560px) {
   .sections {
     position: relative;
@@ -68,6 +68,7 @@
   touch-action: pan-y;
   cursor: grab;
 }
+.stage::before { content: ""; position: absolute; inset: 0 0 auto; height: 5px; background: var(--archive-trim); }
 .stage:active { cursor: grabbing; }
 .info { min-width: 0; }
 .eyebrow {

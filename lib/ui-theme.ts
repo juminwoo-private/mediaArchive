@@ -36,6 +36,7 @@ export function sanitize(value: Partial<ThemePreferences> | null, modes: readonl
   // Older settings stored the default cherry color even when only the theme changed.
   const autoAccent = !saved || value?.autoAccent === true || (value?.autoAccent === undefined && saved === "#e03a62");
   const presets: Partial<Record<ThemePreferences["themeMode"], string>> = {
+    cinema: "#ffb84d", y2k: "#5b62d6", press: "#d8401f", blueprint: "#6fd8ff", jazz: "#e6bb66", pixel: "#c9347f", arcade: "#ffce64",
     dragonball: "#ed570d", chiikawa: "#d7537a", quest: "#ffd277", pokemon: "#2453b7", seollal: "#ae382c", christmas: "#b32640", sea: "#0064bc", inlay: "#8bedd8",
   };
   const preset = presets[mode] ?? "#e03a62";
@@ -116,10 +117,14 @@ export function applyTheme(value: ThemePreferences) {
       }
     }
   }
+  // 어두운 테마의 밝은 강조색은 탁하게 낮추지 않고 그대로 쓰면서 글자를 어둡게 한다.
+  const darkInk = [23, 22, 31];
+  const brightAccent = Boolean(dark) && contrast(rgb, darkInk) >= 6;
   root.style.setProperty("--primary-rgb", css(rgb));
-  root.style.setProperty("--primary", accessible([255, 255, 255], 0, 4.6));
-  root.style.setProperty("--primary-strong", accessible([255, 255, 255], 0, 5.2));
-  root.style.setProperty("--primary-hover", accessible([255, 255, 255], 0, 5));
+  root.style.setProperty("--primary-ink", `rgb(${css(brightAccent ? darkInk : [255, 255, 255])})`);
+  root.style.setProperty("--primary", brightAccent ? `rgb(${css(rgb)})` : accessible([255, 255, 255], 0, 4.6));
+  root.style.setProperty("--primary-strong", brightAccent ? `rgb(${css(rgb)})` : accessible([255, 255, 255], 0, 5.2));
+  root.style.setProperty("--primary-hover", brightAccent ? `rgb(${css(rgb.map(channel => Math.round(channel + (255 - channel) * .25)))})` : accessible([255, 255, 255], 0, 5));
   root.style.setProperty("--primary-text", primaryText);
   root.style.setProperty("--accent", primaryText);
   document.querySelector?.('meta[name="theme-color"]')?.setAttribute("content", themeColors[value.themeMode] ?? "#f7f3ec");

@@ -143,3 +143,13 @@
   background: var(--beans) center / contain no-repeat;
   vertical-align: middle;
 }
+
+/* 인물·재생 화면과 포카 팩 (공통 규칙은 app/ui-theme.css) */
+:root[data-theme="dragonball"] {
+  --gacha-foil-bg:
+    repeating-linear-gradient(118deg, #ffffff3d 0 3px, transparent 3px 13px),
+    linear-gradient(100deg, #ffb52e 58%, #153962 58%);
+  --gacha-foil-border: #152744;
+  --gacha-foil-ink: #122543;
+  --gacha-foil-sub: #3b2a14;
+}

@@ -91,6 +91,10 @@ test("테마 기본 강조색은 전환을 따르고 직접 지정한 체리는 
   assert.equal(boot({ themeMode: "quest" }).vars["--primary-rgb"], "255, 210, 119");
   assert.equal(boot({ themeMode: "dragonball" }).vars["--primary-rgb"], "237, 87, 13");
   assert.equal(boot({ themeMode: "chiikawa" }).vars["--primary-rgb"], "215, 83, 122");
+  for (const [themeMode, rgb] of Object.entries({
+    cinema: "255, 184, 77", y2k: "91, 98, 214", press: "216, 64, 31", blueprint: "111, 216, 255",
+    jazz: "230, 187, 102", pixel: "201, 52, 127", arcade: "255, 206, 100",
+  })) assert.equal(boot({ themeMode }).vars["--primary-rgb"], rgb, themeMode);
   const inlay = sanitize({ ...DEFAULT_THEME, themeMode: "inlay" });
   const sea = sanitize({ ...inlay, themeMode: "sea" });
   assert.equal(boot(inlay).vars["--primary-rgb"], "139, 237, 216");
@@ -150,6 +154,28 @@ test("accent text remains readable across the new palettes", () => {
       assert.ok((Math.max(a,b) + .05) / (Math.min(a,b) + .05) >= 4.5, themeMode + accentHex);
     }
   }
+});
+
+test("강조색 버튼의 글자는 모든 테마에서 읽히고, 어두운 테마의 밝은 강조색은 탁해지지 않는다", () => {
+  const rgb = value => value.match(/\d+/g).map(Number);
+  for (const { value: themeMode } of THEMES) {
+    for (const accentHex of [undefined, ...ACCENTS.map(pair => pair[1]), "#000000", "#ffffff", "#ffe600"]) {
+      const { vars } = boot(accentHex ? { themeMode, accentHex, autoAccent: false } : { themeMode });
+      const ink = light(rgb(vars["--primary-ink"]));
+      for (const name of ["--primary", "--primary-strong", "--primary-hover"]) {
+        const fill = light(rgb(vars[name]));
+        assert.ok((Math.max(ink, fill) + .05) / (Math.min(ink, fill) + .05) >= 4.5, `${themeMode} ${accentHex} ${name}`);
+      }
+    }
+  }
+  assert.equal(boot({ themeMode: "cinema" }).vars["--primary"], "rgb(255, 184, 77)");
+  assert.equal(boot({ themeMode: "cinema" }).vars["--primary-ink"], "rgb(23, 22, 31)");
+  assert.equal(boot({ themeMode: "cream" }).vars["--primary-ink"], "rgb(255, 255, 255)");
+});
+
+test("테마 파일을 받기 전에도 창 바탕이 투명해지지 않도록 공통 규칙의 테마 변수에는 대신 쓸 값이 있다", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../app/ui-theme.css"), "utf8");
+  assert.doesNotMatch(css, /var\(--(archive-trim|hero-paper|frame-paper|scene-line|active-paper|active-ink)\)/);
 });
 
 test("테마 미리보기와 장식은 모두 로컬 SVG 파일을 가리키고 렌더링된다", async () => {

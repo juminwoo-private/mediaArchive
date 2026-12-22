@@ -179,3 +179,26 @@
   border-inline-end: 1px solid #a1dfce72;
   background: #0d2129;
 }
+
+/* 인물·재생 화면과 포카 팩 (공통 규칙은 app/ui-theme.css) */
+:root[data-theme="inlay"] {
+  --hero-paper:
+    url("/themes/inlay-floral.svg") right 4px top 4px/5.6rem auto no-repeat,
+    var(--inlay-lacquer),
+    #0f1922;
+  --hero-line: 1px solid #81978366;
+  --frame-paper: var(--inlay-foil) border-box;
+  --frame-width: 2px;
+  --frame-shadow: 0 0 0 4px #101a20, 0 0 0 5px #81978399;
+  --scene-line: var(--inlay-foil);
+  --active-paper: #1d3a40;
+  --active-ink: #d6fff5;
+  --gacha-foil-bg:
+    url("/themes/inlay-floral.svg") left 46% top -6px/6.4rem auto no-repeat,
+    linear-gradient(105deg, #8bedd82e, #e3ddf826 50%, #f6c0c72e),
+    #13242d;
+  --gacha-foil-border: #97ddd2;
+  --gacha-foil-ink: #f8f1e7;
+  --gacha-foil-sub: #b9e8de;
+}
+[data-theme="inlay"] :is(.page-title, .person-name, .card-title, .auth-title, .empty-state-title) { font-family: var(--inlay-serif); }
