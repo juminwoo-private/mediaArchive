@@ -34,6 +34,7 @@
   border: 2px solid white;
   border-radius: 50%;
   background: var(--primary-strong);
+  color: var(--primary-ink);
   box-shadow: 0 0 0 4px rgb(15 10 18 / 50%);
   font-size: .78rem;
   font-weight: 750;

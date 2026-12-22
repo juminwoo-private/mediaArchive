@@ -379,7 +379,7 @@
   color: transparent;
   transform: scale(1.2);
 }
-:is([data-theme="dragonball"], [data-theme="chiikawa"]) :is(.media-card, .continue-card, .mz-feature-tile, .card, .playlist-card):not(.is-selected,.is-selectable) {
+:is([data-theme="dragonball"], [data-theme="chiikawa"]) :is(.media-card, .continue-card, .mz-feature-tile, .card):not(.is-selected,.is-selectable) {
   border-color: var(--card-edge);
   box-shadow: var(--card-shadow);
 }
@@ -459,7 +459,7 @@
 }
 :is([data-theme="inlay"], [data-theme="sea"], [data-theme="christmas"], [data-theme="seollal"]) .person-hero-avatar {
   border: 4px solid transparent;
-  background: var(--portrait-ring) border-box;
+  background: linear-gradient(var(--primary), var(--primary)) padding-box, var(--portrait-ring) border-box; /* 안쪽은 사진이 없을 때 첫 글자의 바탕 */
   box-shadow: 0 0 0 3px var(--surface-1);
 }
 [data-theme="cream"] .person-hero-avatar { box-shadow: 0 0 0 5px #fffdf8, 0 0 0 6px #d8ba9e, 0 5px 14px -4px #7a4b3088; }
@@ -511,7 +511,8 @@
   color: var(--active-ink, var(--foreground));
   font-weight: 700;
 }
-:root[data-theme] .playlist-card {
+/* 우선순위를 낮춰 새로 만듦·포커스·hover 테두리가 이기게 한다. */
+:where(:root[data-theme]) .playlist-card {
   padding-top: 5px;
   background: var(--archive-trim, none) top / 100% 5px no-repeat, var(--surface-1);
   border-color: var(--card-edge);

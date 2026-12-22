@@ -107,6 +107,6 @@
 }
 [data-theme="y2k"] .person-hero-avatar {
   border: 5px solid transparent;
-  background: linear-gradient(135deg, #8ea0c4, #fff 25%, #b9c6e2 50%, #f3dcfa 70%, #a9d8f0) border-box;
+  background: linear-gradient(var(--primary), var(--primary)) padding-box, linear-gradient(135deg, #8ea0c4, #fff 25%, #b9c6e2 50%, #f3dcfa 70%, #a9d8f0) border-box;
   box-shadow: 0 0 0 1px #8494bd, 0 6px 16px -8px #466697;
 }

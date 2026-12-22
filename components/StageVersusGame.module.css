@@ -124,6 +124,7 @@
 
 .previewBtn[aria-pressed="true"] {
   background: var(--primary-strong);
+  color: var(--primary-ink);
   border-color: transparent;
 }
 
