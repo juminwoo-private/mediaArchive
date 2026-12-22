@@ -10,7 +10,7 @@
 
 Windows에서 만료된 잠금의 프로세스 번호가 다른 프로그램에 재사용되었는지 시작 시각으로 확인한다. 새 프로세스가 잠금 만료 후 생성된 경우에는 이전 서버로 취급하지 않는다. 실행 중인 기존 서버나 확인할 수 없는 프로세스의 잠금은 유지한다.
 
-`npm run dev`는 첫 페이지 컴파일이 빠른 Turbopack으로 실행한다. `instrumentation.ts`의 Node 전용 초기화 코드를 명시적인 `NEXT_RUNTIME === "nodejs"` 분기 안에 두어 Edge 빌드의 Node 모듈 오류를 방지한다. Turbopack이 오류 코드 표시 중 `not a char boundary`로 비정상 종료하면 기존 개발 서버를 종료한 뒤 `npm run dev:webpack`으로 우회 실행할 수 있다. Webpack은 처음 여는 페이지의 컴파일이 더 느릴 수 있다. 캐시 삭제 경고는 다시 컴파일하느라 느려질 수 있다는 뜻이며 라이브러리 DB나 영상이 삭제되었다는 의미가 아니다. `npm run build`와 `npm run start`의 배포 실행 방식은 유지한다.
+`npm run dev`는 첫 페이지 컴파일이 빠른 Turbopack으로 실행한다. `instrumentation.ts`의 Node 전용 초기화 코드를 명시적인 `NEXT_RUNTIME === "nodejs"` 분기 안에 두어 Edge 빌드의 Node 모듈 오류를 방지한다. Turbopack이 오류 코드 표시 중 `not a char boundary`로 비정상 종료하면 기존 개발 서버를 종료한 뒤 `npm run dev:webpack`으로 우회 실행할 수 있다. Webpack은 처음 여는 페이지의 컴파일이 더 느릴 수 있다. 캐시 삭제 경고는 다시 컴파일하느라 느려질 수 있다는 뜻이며 라이브러리 DB나 영상이 삭제되었다는 의미가 아니다. 개발 서버의 디스크 캐시(`.next/dev/cache/turbopack`)는 `next.config.ts`의 `turbopackFileSystemCacheForDev: false`로 끈다. 정리 없이 쌓여 한 달에 31GB가 됐고, 낡은 주소 목록 때문에 있는 API가 HTML 404로 나온 적이 있다(2026-12-22 룩북 사진). 대신 서버를 다시 켠 뒤 화면마다 처음 열 때 다시 컴파일한다. `npm run build`와 `npm run start`의 배포 실행 방식은 유지한다.
 
 원래 `D:\MyProject` DB와 미디어는 이전 전 사본으로 보존돼 있다. 옛 서버를 실행하면 이전 시점의 별도 DB를 사용할 수 있으므로 앞으로는 새 코드 폴더만 사용한다. 최신 DB 백업은 `D:\MediaArchiveData\backups`에 저장한다. `before-first-start.db`는 이전 직후 계정 8개·영상 38개·이어보기 43개를 검증한 초기 복구본이다. DB 백업에는 영상 원본·프로필 사진 등 외부 파일이 포함되지 않는다.
 

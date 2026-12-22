@@ -24,6 +24,8 @@ function detectAllowedDevOrigins(): string[] {
 
 const nextConfig: NextConfig = {
   devIndicators: false,
+  // 개발 서버의 디스크 캐시는 정리 없이 쌓이고(한 달 31GB), 낡은 주소 목록으로 있는 API를 404로 만든 적이 있어 끈다.
+  experimental: { turbopackFileSystemCacheForDev: false },
   images: {
     remotePatterns: [1, 2, 3, 4, 5].map(server => ({
       protocol: "https" as const,
