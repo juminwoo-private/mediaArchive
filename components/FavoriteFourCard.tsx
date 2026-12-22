@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import Image from "next/image";
 import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
+import { loadCanvasFonts } from "@/lib/canvas-fonts";
 import { displayTitle } from "@/lib/format-media";
 import { getThumbnailSrc } from "@/lib/media-url";
 import { useUiTheme } from "@/lib/use-ui-theme";
@@ -124,7 +125,7 @@ export default function FavoriteFourCard({
     playTactileSound("shutter");
     setExporting(true);
     try {
-      await document.fonts.ready;
+      await loadCanvasFonts();
       const canvas = document.createElement("canvas");
       canvas.width = 960;
       canvas.height = 680;

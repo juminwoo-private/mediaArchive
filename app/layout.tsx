@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
-import localFont from "next/font/local";
+// Pretendard(OFL-1.1) 가변 폰트를 빌드에 포함 — 오프라인·포터블 환경에서도 동일한 서체로 보인다.
+// 전체(2MB) 대신 글자 범위별 조각 92개로 나뉜 판을 써서 화면에 나온 글자가 든 조각만 받는다.
+import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./globals.css";
 import "./archive-experience.css";
 import "../components/cinema.css";
@@ -17,14 +19,6 @@ import { BrandTitle } from "@/components/ThemeStudio";
 import ScrollToTopButton from "@/components/ScrollToTopButton";
 import PwaInstallPrompt from "@/components/PwaInstallPrompt";
 import { themeBootScript } from "@/lib/ui-theme";
-
-// Pretendard(OFL-1.1) 가변 폰트를 빌드에 포함 — 오프라인·포터블 환경에서도 동일한 서체로 보인다.
-const pretendard = localFont({
-  src: "../node_modules/pretendard/dist/web/variable/woff2/PretendardVariable.woff2",
-  weight: "45 920",
-  display: "swap",
-  variable: "--font-pretendard",
-});
 
 export const metadata: Metadata = {
   title: {
@@ -46,7 +40,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="ko" data-scroll-behavior="smooth" className={pretendard.variable} suppressHydrationWarning>
+    <html lang="ko" data-scroll-behavior="smooth" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: themeBootScript() }} /></head>
       <body>
         <Providers>

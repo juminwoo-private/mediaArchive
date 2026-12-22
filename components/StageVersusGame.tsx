@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
+import { loadCanvasFonts } from "@/lib/canvas-fonts";
 import { formatDuration, formatStampDate } from "@/lib/format-media";
 import { HIGHLIGHT_SEC } from "@/lib/highlight";
 import { getThumbnailSrc } from "@/lib/media-url";
@@ -103,7 +104,7 @@ export default function StageVersusGame({ decks }: { decks: VersusDeck[] }) {
     if (!winner || exporting) return;
     setExporting(true);
     try {
-      await document.fonts.ready;
+      await loadCanvasFonts();
       const canvas = document.createElement("canvas");
       canvas.width = 960;
       canvas.height = 1200;

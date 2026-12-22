@@ -92,8 +92,8 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --transition: 0.2s var(--ease-out);
 
-  /* Typography — Pretendard(next/font/local)가 로드되기 전에는 OS 한글 폰트로 대체 */
-  --font-sans: var(--font-pretendard), "Pretendard", -apple-system, BlinkMacSystemFont,
+  /* Typography — Pretendard(app/layout.tsx)가 로드되기 전에는 OS 한글 폰트로 대체 */
+  --font-sans: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont,
     "Apple SD Gothic Neo", "Malgun Gothic", "맑은 고딕", "Segoe UI", Roboto, sans-serif;
 
   --container: 1440px;

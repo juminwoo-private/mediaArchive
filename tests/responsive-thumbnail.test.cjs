@@ -141,3 +141,75 @@ test("generated cover variants shrink the payload and return 304 before repeatin
   assert.equal(hidden.status, 200);
   assert.equal(hidden.headers.get("cache-control"), "private, no-store");
 });
+
+test("profile and lookbook photos offer reduced widths while other addresses keep the original", () => {
+  const { responsiveThumbnailUrl, responsiveSrcSet } = modules()("lib/thumbnail-width.ts");
+  assert.equal(responsiveThumbnailUrl("/api/persons/p1/image?v=abc", 256), "/api/persons/p1/image?v=abc&width=256");
+  assert.equal(responsiveThumbnailUrl("/api/media/m1/outfits/o1", 160), "/api/media/m1/outfits/o1?width=160");
+  assert.match(responsiveSrcSet("/api/media/m1/outfits/o1"), /width=96 96w.*width=1280 1280w/);
+  for (const src of ["https://external.example/photo.jpg", "/api/media/m1/outfits/o1/products/x/image", "/api/stream?id=clip&type=video", "/themes/mark.svg"]) {
+    assert.equal(responsiveThumbnailUrl(src, 256), null);
+    assert.equal(responsiveSrcSet(src), undefined);
+  }
+});
+
+test("profile photo route shrinks on request and separates the cache tag by width", async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "person-photo-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(directory, "persons"));
+  const file = path.join(directory, "persons", "p1.jpg");
+  const original = await fixture(1000, 1000);
+  fs.writeFileSync(file, original);
+  const { GET } = modules({
+    "@/lib/prisma": { prisma: { person: { findUnique: async () => ({ profileImage: file }) } } },
+    "@/lib/api-auth": { getSessionUser: async () => ({ id: "admin" }), isAdmin: () => true },
+    "@/lib/media-visibility": { visibleMediaWhere: () => ({}) },
+    "@/lib/media-files": { PUBLIC_MEDIA_DIR: directory, PERSON_IMAGE_FORMATS: [{ ext: ".jpg", type: "image/jpeg" }], resolveMediaPath: p => p },
+  })("app/api/persons/[id]/image/route.ts");
+  const request = (query, etag) => GET(new Request(`http://local/api/persons/p1/image?v=abc${query}`, { headers: etag ? { "If-None-Match": etag } : {} }),
+    { params: Promise.resolve({ id: "p1" }) });
+  const full = await request("");
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), original);
+  assert.equal(full.headers.get("content-type"), "image/jpeg");
+  const small = await request("&width=96", full.headers.get("etag"));
+  assert.equal(small.status, 200);
+  assert.equal(small.headers.get("content-type"), "image/webp");
+  assert.equal((await sharp(Buffer.from(await small.arrayBuffer())).metadata()).width, 96);
+  assert.equal((await request("&width=96", small.headers.get("etag"))).status, 304);
+  assert.deepEqual(Buffer.from(await (await request("&width=77")).arrayBuffer()), original);
+});
+
+test("lookbook photo route shrinks on request and never becomes cacheable", async () => {
+  const original = await fixture(1280, 720);
+  const { GET } = modules({
+    "@/lib/outfit-api": { ...modules({ "@/lib/prisma": { prisma: {} }, "@/lib/api-auth": {}, "@/lib/media-visibility": {} })("lib/outfit-api.ts"), outfitAccess: async () => ({}) },
+    "@/lib/media-outfits": { outfitImage: async () => new Uint8Array(original) },
+    "@/lib/outfits-shared": {},
+    "@/lib/api-auth": { notFound: () => new Response(null, { status: 404 }) },
+  })("app/api/media/[id]/outfits/[outfitId]/route.ts");
+  const request = query => GET(new Request(`http://local/api/media/m1/outfits/o1${query}`), { params: Promise.resolve({ id: "m1", outfitId: "o1" }) });
+  const full = await request("");
+  assert.equal(full.headers.get("content-type"), "image/jpeg");
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), original);
+  const small = await request("?width=256");
+  assert.equal(small.headers.get("content-type"), "image/webp");
+  assert.equal(small.headers.get("cache-control"), "private, no-store");
+  assert.equal((await sharp(Buffer.from(await small.arrayBuffer())).metadata()).width, 256);
+});
+
+test("saving an image loads every Pretendard piece, or only the pieces for given text, and survives a failure", async t => {
+  const loaded = [];
+  const face = (family, fail) => ({ family, load: async () => { loaded.push(family); if (fail) throw new Error("offline"); } });
+  const fonts = [face("Pretendard Variable"), face('"Pretendard Variable"', true), face("Gaegu")];
+  fonts.ready = Promise.resolve();
+  const previous = global.document;
+  global.document = { fonts };
+  t.after(() => { global.document = previous; });
+  await modules()("lib/canvas-fonts.ts").loadCanvasFonts();
+  assert.equal(loaded.length, 2);
+  const asked = [];
+  fonts.load = async (font, text) => { asked.push([font, text]); throw new Error("offline"); };
+  await modules()("lib/canvas-fonts.ts").loadCanvasFonts("무대");
+  assert.deepEqual(asked, [['400 16px "Pretendard Variable"', "무대"]]);
+  assert.equal(loaded.length, 2);
+});

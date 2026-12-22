@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
+import { loadCanvasFonts } from "@/lib/canvas-fonts";
 import { displayTitle, formatDuration } from "@/lib/format-media";
 import { featuredMusic } from "@/lib/featured-caption";
 import { useUiTheme } from "@/lib/use-ui-theme";
@@ -437,7 +438,7 @@ export default function FourCutExporter({
     const ctx = targetCanvas.getContext("2d");
     if (!ctx) return;
 
-    await document.fonts.ready;
+    await loadCanvasFonts();
     const activeDataUrls = new Set(shots.map(s => s.dataUrl));
     for (const key of imageCacheRef.current.keys()) {
       if (!activeDataUrls.has(key)) imageCacheRef.current.delete(key);

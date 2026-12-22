@@ -92,3 +92,27 @@ test("긴 한글/영문 제목 말줄임과 라이트·다크 카드 팔레트�
   assert.ok(STAGE_REPORT_PALETTES.light.ink);
   assert.ok(STAGE_REPORT_PALETTES.dark.ink);
 });
+
+test("리포트 카드에 그리는 글자는 모두 먼저 받는 글꼴 조각에 들어 있다", async t => {
+  let asked = "";
+  const { renderStageCollectionCard } = modules({
+    "@/lib/canvas-fonts": { loadCanvasFonts: async text => { asked += text; } },
+  })("lib/stage-collection-report.ts");
+  const drawn = [];
+  const ctx = new Proxy({}, {
+    get: (_, key) => key === "fillText" ? text => drawn.push(text)
+      : key === "measureText" ? text => ({ width: text.length * 20 })
+        : () => ({ addColorStop() {} }),
+    set: () => true,
+  });
+  const previous = global.document;
+  global.document = { createElement: () => ({ getContext: () => ctx, toBlob: done => done({}) }) };
+  t.after(() => { global.document = previous; });
+  for (const appearances of [["kbs", "champion", "seasons"], []]) {
+    const summary = summarizeStageCollection(stageWeeks(appearances.map((show, index) => ({ show, song: "곡", date: `2024-04-0${index + 1}`, mediaId: show })), "곡"), appearances);
+    const report = buildStageCollectionReport({ artistName: "똠방각하 펲시콜라 아주 긴 이름의 가수", song: "곡", generatedDate: "2026.12.18", summary });
+    await renderStageCollectionCard(report, { theme: "light", usePhoto: false, signal: new AbortController().signal });
+  }
+  assert.ok(drawn.length > 20);
+  assert.deepEqual([...new Set(drawn.join(""))].filter(char => char !== " " && !asked.includes(char)), []);
+});

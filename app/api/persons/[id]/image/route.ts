@@ -4,6 +4,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { forbidden, getSessionUser, isAdmin, notFound } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
+import { resizeThumbnail } from "@/lib/resize-thumbnail";
+import { thumbnailWidth } from "@/lib/thumbnail-width";
 import { MAX_PERSON_IMAGE_BYTES, PERSON_IMAGE_FORMATS, PUBLIC_MEDIA_DIR, deletePersonImage, resolveMediaPath, writePersonImage } from "@/lib/media-files";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +17,7 @@ function isWithinDir(filePath: string, baseDir: string): boolean {
   return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
-/** 프로필 사진. 주소에 경로 해시(v=)가 붙어 사진을 바꾸면 주소도 바뀌므로 오래 캐시한다 */
+/** 프로필 사진. 주소에 경로 해시(v=)가 붙어 사진을 바꾸면 주소도 바뀌므로 오래 캐시한다. width를 주면 줄여 보낸다 */
 export async function GET(req: Request, { params }: Params) {
   const { id } = await params;
   const [user, person] = await Promise.all([
@@ -35,8 +37,10 @@ export async function GET(req: Request, { params }: Params) {
     }
   }
   const stat = await fs.promises.stat(fullPath);
-  const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}"`;
-  const hasVersion = new URL(req.url).searchParams.has("v");
+  const query = new URL(req.url).searchParams;
+  const width = thumbnailWidth(query.get("width"));
+  const etag = `W/"${stat.size}-${Math.round(stat.mtimeMs)}${width ? `-w${width}` : ""}"`;
+  const hasVersion = query.has("v");
   const cacheHeaders: Record<string, string> = {
     "Cache-Control": hasVersion ? "private, max-age=604800, immutable" : "private, max-age=3600",
     ETag: etag,
@@ -48,8 +52,9 @@ export async function GET(req: Request, { params }: Params) {
   }
   const format = PERSON_IMAGE_FORMATS.find(f => f.ext === path.extname(fullPath).toLowerCase());
   const data = await fs.promises.readFile(fullPath);
-  return new NextResponse(data, {
-    headers: { "Content-Type": format?.type ?? "application/octet-stream", ...cacheHeaders },
+  const resized = width ? await resizeThumbnail(data, width) : null;
+  return new NextResponse(new Uint8Array(resized ?? data), {
+    headers: { "Content-Type": resized ? "image/webp" : format?.type ?? "application/octet-stream", ...cacheHeaders },
   });
 }
 

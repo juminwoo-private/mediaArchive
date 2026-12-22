@@ -1,4 +1,4 @@
-import Image from "next/image";
+import ResponsiveThumbnail from "@/components/ResponsiveThumbnail";
 import Link from "next/link";
 import Icon from "@/components/Icon";
 import { featuredMusic } from "@/lib/featured-caption";
@@ -77,7 +77,7 @@ export default function StageSpread({ media, favorites }: { media: Stage[]; favo
           return (
             <Link key={item.id} className={styles.card} href={`/play/${item.id}`} aria-label={`${item.title} 재생`}>
               <div className={styles.frame}>
-                <Image src={getThumbnailSrc(item.id, item.thumbnailPath)!} fill unoptimized alt="" />
+                <ResponsiveThumbnail src={getThumbnailSrc(item.id, item.thumbnailPath)!} alt="" sizes="(max-width: 600px) 60vw, 50vw" />
                 <span className={styles.play}><Icon name="play" size={16} /></span>
               </div>
               <div className={styles.caption}>

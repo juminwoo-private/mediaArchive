@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import ResponsiveThumbnail from "@/components/ResponsiveThumbnail";
 import Link from "next/link";
 import Icon from "@/components/Icon";
 import type { HomeMemory } from "@/lib/home-memory";
@@ -21,7 +21,7 @@ export default function HomeMemories({ items }: { items: HomeMemory[] }) {
           <li className={styles.memory} key={item.id}>
             <Link href={`/play/${item.id}`} className={styles.memoryLink}>
               <span className={styles.memoryCover}>
-                {item.cover && coversReady ? <Image src={item.cover} alt="" fill unoptimized sizes="220px" /> : <Icon name="film" size={26} />}
+                {item.cover && coversReady ? <ResponsiveThumbnail src={item.cover} alt="" sizes="220px" /> : <Icon name="film" size={26} />}
                 <span>{item.yearsAgo}년 전 오늘 {item.kind === "watched" ? "시청" : "촬영"}</span>
               </span>
               <strong>{displayTitle(item.title)}</strong>

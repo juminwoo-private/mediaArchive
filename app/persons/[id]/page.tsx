@@ -217,6 +217,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
         <PersonAvatar
           person={person}
           className="avatar person-hero-avatar"
+          sizes="215px"
           fallbackSrc={cover ? getThumbnailSrc(cover.id, cover.thumbnailPath) : null}
         />
         <div className="person-hero-body">
@@ -300,7 +301,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
               return (
                 <li key={peer.id}>
                   <Link href={`/persons/${encodeURIComponent(peer.id)}`} prefetch={false} className="person-peer-card">
-                    <PersonAvatar person={peer} className="avatar person-peer-avatar" fallbackSrc={fallbackThumb} />
+                    <PersonAvatar person={peer} className="avatar person-peer-avatar" sizes="96px" fallbackSrc={fallbackThumb} />
                     <span className="person-peer-name">{peer.name}</span>
                     <span className="person-peer-count">영상 {peer._count.medias}</span>
                   </Link>

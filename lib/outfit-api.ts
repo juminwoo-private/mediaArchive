@@ -22,6 +22,6 @@ export function outfitError(error: unknown) {
   return NextResponse.json({ error: error instanceof Error ? error.message : "착장 처리에 실패했습니다" }, { status: 400 });
 }
 
-export function outfitImageResponse(image: Uint8Array) {
-  return new NextResponse(new Uint8Array(image), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
+export function outfitImageResponse(image: Uint8Array, contentType = "image/jpeg") {
+  return new NextResponse(new Uint8Array(image), { headers: { "Content-Type": contentType, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
 }

@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { artToneRef } from "@/components/ArtTone";
 import Icon from "@/components/Icon";
 import { OUTFIT_STATUS, type OutfitBounds, type OutfitProduct } from "@/lib/outfits-shared";
+import { responsiveSrcSet, responsiveThumbnailUrl } from "@/lib/thumbnail-width";
 import { displayTitle, formatDuration, formatMediaDate } from "@/lib/format-media";
 import styles from "./LookbookFeed.module.css";
 
@@ -26,6 +26,7 @@ function LookbookCard({ photo }: { photo: LookbookPhoto }) {
   const person = photo.media.person?.name;
   const date = formatMediaDate(photo.media.recordedAt);
   const timestamp = formatDuration(photo.timeSec);
+  const image = `/api/media/${photo.media.id}/outfits/${photo.id}`;
   const playHref = `/play/${photo.media.id}?t=${photo.timeSec}`;
 
   useEffect(() => {
@@ -70,7 +71,8 @@ function LookbookCard({ photo }: { photo: LookbookPhoto }) {
           }
         }}
       >
-        <Image src={`/api/media/${photo.media.id}/outfits/${photo.id}`} alt={person ? `${person}의 착장` : "영상에서 저장한 착장"} width={960} height={540} unoptimized sizes="(max-width: 560px) 100vw, (max-width: 950px) 50vw, 33vw" />
+        {/* eslint-disable-next-line @next/next/no-img-element -- 로그인 쿠키가 필요한 주소라 직접 줄인 srcset을 쓴다 */}
+        <img src={responsiveThumbnailUrl(image, 960) ?? image} srcSet={responsiveSrcSet(image)} alt={person ? `${person}의 착장` : "영상에서 저장한 착장"} width={960} height={540} loading="lazy" sizes="(max-width: 560px) 80vw, (max-width: 950px) 50vw, 33vw" />
         {photo.hotspots.map(({ id, bounds, name, category }, index) => (
           <button key={id} type="button" className={styles.dot} aria-label={`${index + 1}번 ${name || category}`}
             aria-expanded={detail?.id === id} aria-controls={detail?.id === id ? panelId : undefined}

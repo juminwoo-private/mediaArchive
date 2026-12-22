@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Image from "next/image";
+import ResponsiveThumbnail from "@/components/ResponsiveThumbnail";
 import Link from "next/link";
 import Icon from "@/components/Icon";
 import { getThumbnailSrc } from "@/lib/media-url";
@@ -95,7 +95,7 @@ export default function BlindPackGacha({ items }: { items: GachaItem[] }) {
       ) : (
         <div key={`${drawn.item.id}-${drawCount}`} className={styles.revealed}>
           <Link href={`/play/${drawn.item.id}?t=${drawn.startSec}`} className={styles.thumb} aria-label={`${songTitle} ${formatDuration(drawn.startSec)}부터 재생`}>
-            {thumb && <Image src={thumb} alt="" fill unoptimized sizes="88px" />}
+            {thumb && <ResponsiveThumbnail src={thumb} alt="" sizes="88px" />}
             <span className={styles.timeBadge}>{formatDuration(drawn.startSec)}</span>
           </Link>
           <div className={styles.meta}>

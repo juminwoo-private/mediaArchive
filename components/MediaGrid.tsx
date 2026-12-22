@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import LoginLink from "@/components/LoginLink";
-import Image from "next/image";
+import ResponsiveThumbnail from "@/components/ResponsiveThumbnail";
 import MediaCard from "@/components/MediaCard";
 import type { GachaItem } from "@/components/BlindPackGacha";
 import WatchShelf from "@/components/WatchShelf";
@@ -703,7 +703,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
           <Link href="/lookbook" prefetch={false} className="mz-feature-tile">
             <span ref={lookbookRef} className="mz-feature-thumb" aria-hidden="true">
               {lookbookTeaser && lookbookImageReady ? (
-                <Image src={`/api/media/${lookbookTeaser.mediaId}/outfits/${lookbookTeaser.id}`} alt="" fill unoptimized sizes="72px" />
+                <ResponsiveThumbnail src={`/api/media/${lookbookTeaser.mediaId}/outfits/${lookbookTeaser.id}`} alt="" sizes="128px" />
               ) : (
                 <Icon name="image" size={24} />
               )}

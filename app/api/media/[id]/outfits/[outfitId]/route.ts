@@ -3,16 +3,21 @@ import { outfitAccess, outfitBody, outfitError, outfitImageResponse } from "@/li
 import { outfitImage, updateOutfit, deleteOutfit } from "@/lib/media-outfits";
 import { parseOutfitFields } from "@/lib/outfits-shared";
 import { notFound } from "@/lib/api-auth";
+import { resizeThumbnail } from "@/lib/resize-thumbnail";
+import { thumbnailWidth } from "@/lib/thumbnail-width";
 
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ id: string; outfitId: string }> };
 
-export async function GET(_req: Request, { params }: Context) {
+export async function GET(req: Request, { params }: Context) {
   const { id, outfitId } = await params;
   const access = await outfitAccess(id);
   if (access.error) return access.error;
   const image = await outfitImage(id, outfitId);
-  return image ? outfitImageResponse(image) : notFound();
+  if (!image) return notFound();
+  const width = thumbnailWidth(new URL(req.url).searchParams.get("width"));
+  const resized = width ? await resizeThumbnail(Buffer.from(image), width) : null;
+  return resized ? outfitImageResponse(resized, "image/webp") : outfitImageResponse(image);
 }
 
 export async function PATCH(req: Request, { params }: Context) {

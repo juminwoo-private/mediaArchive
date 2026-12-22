@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import ResponsiveThumbnail from "@/components/ResponsiveThumbnail";
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import Icon from "@/components/Icon";
@@ -149,7 +149,7 @@ export default function PersonStories({ stories, selected, onSelect, media, list
                   title={`${story.name} · 영상 ${story.count}개`}
                 >
                   <span className="story-photo">
-                    {thumb && storyPhotosReady ? <Image src={thumb} alt="" fill unoptimized /> : <span className="story-initial">{story.name.charAt(0)}</span>}
+                    {thumb && storyPhotosReady ? <ResponsiveThumbnail src={thumb} alt="" sizes="160px" /> : <span className="story-initial">{story.name.charAt(0)}</span>}
                     {story.hasNew && <span className="story-new">NEW<span className="sr-only"> 새 영상 있음</span></span>}
                     {selected === story.name && <span className="story-selected"><Icon name="check" size={14} /></span>}
                     <span className="story-overlay">

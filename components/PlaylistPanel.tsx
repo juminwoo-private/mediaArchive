@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import ResponsiveThumbnail from "@/components/ResponsiveThumbnail";
 import Icon from "@/components/Icon";
 import { getThumbnailSrc } from "@/lib/media-url";
 
@@ -49,7 +49,7 @@ export default function PlaylistPanel({ id, name, currentId, items }: PlaylistPa
               >
                 <span className="playlist-panel-index">{isCurrent ? <Icon name="play" size={11} /> : index + 1}</span>
                 <span className="playlist-panel-thumb">
-                  {thumb ? <Image src={thumb} alt="" fill unoptimized /> : <Icon name="film" size={16} />}
+                  {thumb ? <ResponsiveThumbnail src={thumb} alt="" sizes="96px" /> : <Icon name="film" size={16} />}
                 </span>
                 <span className="playlist-panel-name">{media.title}</span>
               </Link>

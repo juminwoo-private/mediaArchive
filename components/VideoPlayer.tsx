@@ -1857,7 +1857,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
               jumpToOutfitPanel();
             }}>
               {/* eslint-disable-next-line @next/next/no-img-element -- 로컬 착장 썸네일 */}
-              <img src={`/api/media/${encodeURIComponent(mediaId)}/outfits/${encodeURIComponent(activeOutfitToast.id)}`} alt="" />
+              <img src={`/api/media/${encodeURIComponent(mediaId)}/outfits/${encodeURIComponent(activeOutfitToast.id)}?width=256`} alt="" />
               <span>
                 <small>{formatDuration(activeOutfitToast.timeSec)} 착장 정보</small>
                 <strong>

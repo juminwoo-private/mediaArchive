@@ -1,3 +1,4 @@
+import { loadCanvasFonts } from "@/lib/canvas-fonts";
 import { musicShows, type ShowId } from "@/lib/person-collection-shared";
 import type { StageCollectionSummary, StageShowSummary } from "@/lib/stage-guide";
 
@@ -184,13 +185,16 @@ function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w:
   ctx.closePath();
 }
 
+/** 카드에 늘 들어가는 글자. 통계 화면을 열 때 바로 그리므로 필요한 글꼴 조각만 받는 데 쓴다 */
+const FIXED_LABELS = "대상 곡 · 확인된 무대 수집률 % 보유 / 확인 무대 없음 전체 건 미보유 대기 중 방송별 보유 현황 표시할 방송별 수집 내역이 없습니다. 확인된 공식 방송 무대 기준 · MEDIA ARCHIVE STAGE COLLECTION REPORT …()0123456789";
+
 export async function renderStageCollectionCard(
   report: StageCollectionReportData,
   options: { theme: StageCollectionReportTheme; usePhoto: boolean; signal: AbortSignal },
 ): Promise<Blob> {
   const palette = STAGE_REPORT_PALETTES[options.theme];
   const photo = options.usePhoto && report.coverUrl ? await loadSafePhoto(report.coverUrl, options.signal) : null;
-  await document.fonts.ready;
+  await loadCanvasFonts(JSON.stringify(report) + Object.values(musicShows).join("") + FIXED_LABELS);
   options.signal.throwIfAborted();
 
   const canvas = document.createElement("canvas");
@@ -199,7 +203,7 @@ export async function renderStageCollectionCard(
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas unavailable");
 
-  const sans = 'Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", Arial, sans-serif';
+  const sans = '"Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", Arial, sans-serif';
   const mono = 'Consolas, "Courier New", monospace';
 
   // 배경

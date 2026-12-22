@@ -36,7 +36,7 @@ YouTube URL을 입력하면 영상을 다운로드해 서버에 저장하고, �
 | 언어 | TypeScript | 전체 코드 |
 | UI 라이브러리 | React 19 | 화면 컴포넌트 |
 | 스타일 | 전역 CSS 디자인 시스템 (`app/globals.css`) | 색상·간격 토큰, 버튼·카드·모달 등 공통 클래스, 반응형 |
-| 글꼴 | Pretendard (`next/font/local`, OFL-1.1) | 한글 UI 글꼴 (빌드 시 번들, 외부 CDN 불필요) |
+| 글꼴 | Pretendard (`pretendard` 패키지의 dynamic-subset, OFL-1.1) | 한글 UI 글꼴 (빌드 시 번들, 외부 CDN 불필요). 조각 92개 중 화면에 나온 글자가 든 조각만 받는다. 이미지로 저장하는 기능은 `lib/canvas-fonts.ts`로 모든 조각을 받은 뒤 그리고, 통계 화면을 열 때 바로 그리는 무대 도감 카드는 카드에 쓰는 글자의 조각만 받는다 |
 | 아이콘 | 자체 SVG 아이콘 (`components/Icon.tsx`) | 외부 아이콘 라이브러리 없이 사용 |
 | DB | SQLite (파일 기반) | 데이터 저장 |
 | DB ORM | Prisma 5.22 | DB 접근 추상화 |
@@ -370,7 +370,7 @@ D:\Myproject\
 | GET | `/api/playlists/[id]/candidates` | 재생목록 안에서 추가할 보관함 항목 검색·페이지 조회 (숨김 권한 적용) | ✓ (본인) |
 | GET | `/api/taxonomy` | 인물·태그 목록과 사용 횟수 | ✗ |
 | PATCH / DELETE | `/api/persons/[id]` | 인물 이름 변경(같은 이름이 있으면 합치기) / 삭제(영상의 인물 지정만 해제) | ✓ (ADMIN) |
-| GET | `/api/persons/[id]/image` | 프로필 사진 (주소에 경로 해시가 붙어 1주 캐시) | ✗ |
+| GET | `/api/persons/[id]/image` | 프로필 사진 (주소에 경로 해시가 붙어 1주 캐시, `width`를 주면 줄인 WebP) | ✗ |
 | POST / DELETE | `/api/persons/[id]/image` | 프로필 사진 올리기(form-data `image`, 파일 앞부분으로 JPG·PNG·WebP 확인, 5MB 이하) / 지우기 | ✓ (ADMIN) |
 | POST | `/api/persons/[id]/profile/fetch` | 나무위키 문서(`{wikiUrl}`, `https://namu.wiki/w/…`만)에서 `{summary, facts, imageUrl}` 가져오기. 저장하지 않음 | ✓ (ADMIN) |
 | PUT / DELETE | `/api/persons/[id]/profile` | 소개·프로필 표 저장 `{wikiUrl, summary, facts, fetched, imageUrl?}` (직접 올린 사진이 없을 때만 `i.namu.wiki` 사진을 받아 프로필 사진으로) / 지우기(사진은 유지) | ✓ (ADMIN) |
