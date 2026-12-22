@@ -190,19 +190,19 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
   const chartLink = chartHref && (
     <Link href={chartHref} className="btn btn-ghost btn-sm" prefetch={false}>
       <Icon name="trophy" size={15} />
-      인기곡 연대기
+      <span className="hide-mobile">인기곡 연대기</span><span className="hide-desktop">인기곡</span>
     </Link>
   );
   const lookbookLink = lookbook && (
     <Link href={`/lookbook?${new URLSearchParams({ person: id })}`} className="btn btn-ghost btn-sm" prefetch={false}>
       <Icon name="image" size={15} />
-      무대 룩북
+      <span className="hide-mobile">무대 룩북</span><span className="hide-desktop">룩북</span>
     </Link>
   );
   const stageLink = user && videoCount > 0 && (
     <Link href={`/discover/stages?${new URLSearchParams({ person: id })}`} className="btn btn-ghost btn-sm" prefetch={false}>
       <Icon name="calendar" size={15} />
-      무대 영상 도감
+      <span className="hide-mobile">무대 영상 도감</span><span className="hide-desktop">도감</span>
     </Link>
   );
 
@@ -234,7 +234,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
             {videoCount > 0 && (
               <Link href={`/shorts?person=${person.id}`} className="btn btn-secondary btn-sm">
                 <Icon name="smartphone" size={15} />
-                쇼츠로 보기
+                <span className="hide-mobile">쇼츠로 보기</span><span className="hide-desktop">쇼츠</span>
               </Link>
             )}
             {latest && (
@@ -245,17 +245,18 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
                 prefetch={false}
               >
                 <Icon name="mindmap" size={15} />
-                마인드맵 보기
+                <span className="hide-mobile">마인드맵 보기</span><span className="hide-desktop">마인드맵</span>
               </Link>
             )}
             <Link href={`/library${listQuery}`} className="btn btn-ghost btn-sm">
               <Icon name="search" size={15} />
-              라이브러리에서 찾기
+              <span className="hide-mobile">라이브러리에서 찾기</span><span className="hide-desktop">보관함</span>
             </Link>
             {[chartLink, lookbookLink, stageLink].filter(Boolean).length > 1 ? (
               <details className={styles.more}>
                 <summary className="btn btn-ghost btn-sm" aria-label="인물 관련 페이지 더 보기" title="관련 페이지 더 보기">
                   <Icon name="moreHorizontal" size={18} />
+                  <span className="hide-desktop">더 보기</span>
                 </summary>
                 <nav className={styles.links} aria-label="인물 관련 페이지">
                   {chartLink}

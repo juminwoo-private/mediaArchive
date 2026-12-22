@@ -18,7 +18,7 @@ export default function ArtistFollowButton({ personId, following, returnTo }: {
 
   if (following === null) return <Link className="btn btn-secondary artist-follow-button"
     href={`/login?${new URLSearchParams({ artist: returnTo })}`}>
-    <Icon name="bell" size={16} />로그인하고 관심 가수 등록
+    <Icon name="bell" size={16} /><span><span className="hide-mobile">로그인하고 </span>관심<span className="hide-mobile"> 가수 등록</span></span>
   </Link>;
 
   async function toggle() {
@@ -41,6 +41,6 @@ export default function ArtistFollowButton({ personId, following, returnTo }: {
 
   return <button type="button" className={`btn artist-follow-button ${active ? "btn-primary" : "btn-secondary"}`}
     onClick={toggle} disabled={pending} aria-pressed={active}>
-    <Icon name={active ? "check" : "bell"} size={16} />관심 가수
+    <Icon name={active ? "check" : "bell"} size={16} /><span>관심<span className="hide-mobile"> 가수</span></span>
   </button>;
 }

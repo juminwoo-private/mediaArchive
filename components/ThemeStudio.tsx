@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Icon from "@/components/Icon";
 import { ACCENTS, THEMES, DEFAULT_THEME } from "@/lib/ui-theme";
 import { useUiTheme } from "@/lib/use-ui-theme";
@@ -13,8 +14,9 @@ export function BrandTitle() {
 
 export default function ThemeStudio() {
   const { theme, update } = useUiTheme();
+  const [showAll, setShowAll] = useState(false);
   return (
-    <section className="card theme-studio" aria-labelledby="theme-title">
+    <section className="card theme-studio" id="theme-studio" aria-labelledby="theme-title">
       <div className="card-header">
         <div>
           <h2 className="card-title" id="theme-title"><Icon name="sparkles" size={18} /> 화면 꾸미기</h2>
@@ -24,13 +26,17 @@ export default function ThemeStudio() {
       <div className="card-body">
         <fieldset className="theme-options theme-gallery">
           <legend className="field-label">테마</legend>
-          {THEMES.map(option => (
+          {THEMES.filter(option => showAll || option.value === theme.themeMode).map(option => (
             <label className="theme-option" key={option.value}>
               <input type="radio" name="theme-mode" checked={theme.themeMode === option.value} onChange={() => update({ themeMode: option.value })} />
               <span className="theme-sample" style={{ background: option.preview }} />
               <span>{option.label}<small>{option.description}</small></span>
             </label>
           ))}
+          <button type="button" className="btn btn-secondary theme-more" aria-expanded={showAll} onClick={() => setShowAll(v => !v)}>
+            {showAll ? "테마 접기" : `다른 테마 ${THEMES.length - 1}개 보기`}
+            <Icon name={showAll ? "chevronUp" : "chevronDown"} size={15} />
+          </button>
         </fieldset>
         <fieldset className="theme-options">
           <legend className="field-label">최애 컬러</legend>

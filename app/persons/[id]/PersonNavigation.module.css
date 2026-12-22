@@ -27,3 +27,62 @@
 .links a {
   justify-content: flex-start;
 }
+
+/* 휴대폰: 재생 버튼 둘을 크게 한 줄, 나머지는 같은 크기의 그림 버튼으로 한 줄 */
+@media (max-width: 640px) {
+  .actions {
+    gap: .5rem .25rem;
+    width: 100%;
+  }
+
+  .actions > :is(a, button),
+  .more {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .actions > :is(a, button),
+  .more summary {
+    flex-direction: column;
+    gap: .25rem;
+    height: 54px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-secondary);
+    font-size: .75rem;
+  }
+
+  .actions svg {
+    width: 19px;
+    height: 19px;
+  }
+
+  .actions > button[aria-pressed="true"] { color: var(--primary-text); }
+
+  .actions > :global(a.btn-primary),
+  .actions > :global(button.person-random-btn) {
+    order: -1;
+    flex: 1 1 calc(50% - .125rem);
+    flex-direction: row;
+    height: 46px;
+    font-size: .95rem;
+  }
+
+  .actions > :global(a.btn-primary) {
+    background: var(--primary);
+    color: var(--primary-ink);
+  }
+
+  .actions > :global(button.person-random-btn) {
+    border-color: rgba(var(--primary-rgb), .35);
+    background: var(--primary-soft);
+    color: var(--primary-text);
+  }
+
+  .actions > :is(:global(a.btn-primary), :global(button.person-random-btn)) svg {
+    width: 16px;
+    height: 16px;
+  }
+}

@@ -66,36 +66,36 @@ export default function LyricsPanel({ mediaId, lyrics, activeIndex, offsetMs, sa
       </div>
       {timed && (dirty || offsetMs !== savedOffsetMs) && <p className="field-hint">시간 가사를 내보내려면 변경한 가사와 시간 조정을 먼저 저장해 주세요.</p>}
       {!timed && <p className="lyrics-timing-notice">이 가사는 시간 정보가 없어 영상 위에 표시하지 않습니다. 시간 가사를 적용하면 재생 시점에 해당하는 줄만 나옵니다.</p>}
-      {canEdit && <>
-        <fieldset className="lyrics-sync-editor" disabled={saving}>{canAutoSync && <LyricsAutoSync mediaId={mediaId} lyrics={lyrics} onApply={onLyricsChange} />}<LyricsSyncTools title={title} lyrics={lyrics} duration={duration} onApply={onLyricsChange} /></fieldset>
-        {dirty && <div className="lyrics-preview-notice" role="status"><span>시간 가사 미리보기 중 · 아직 저장하지 않았습니다.</span><div className="lyrics-panel-actions">
-          <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => save(true)}>{saving ? "저장 중..." : "시간 가사 저장"}</button>
-          <button type="button" className="btn btn-ghost btn-sm" disabled={saving} onClick={onRevert}>미리보기 취소</button>
-        </div></div>}
-      </>}
+      {canEdit && dirty && <div className="lyrics-preview-notice" role="status"><span>시간 가사 미리보기 중 · 아직 저장하지 않았습니다.</span><div className="lyrics-panel-actions">
+        <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => save(true)}>{saving ? "저장 중..." : "시간 가사 저장"}</button>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={saving} onClick={onRevert}>미리보기 취소</button>
+      </div></div>}
       {timed ? (
-        <>
-          <div className="lyrics-sync">
-            <span>가사 표시 시간 <strong>{offsetMs > 0 ? "+" : ""}{(offsetMs / 1000).toFixed(1)}초</strong></span>
-            <div className="lyrics-panel-actions">
-              <button type="button" className="btn btn-secondary btn-sm" disabled={saving || offsetMs <= -MAX_LYRICS_OFFSET_MS} onClick={() => onOffsetChange(Math.max(-MAX_LYRICS_OFFSET_MS, offsetMs - 500))}>0.5초 일찍</button>
-              <button type="button" className="btn btn-secondary btn-sm" disabled={saving || offsetMs >= MAX_LYRICS_OFFSET_MS} onClick={() => onOffsetChange(Math.min(MAX_LYRICS_OFFSET_MS, offsetMs + 500))}>0.5초 늦게</button>
-              <button type="button" className="btn btn-ghost btn-sm" disabled={saving || offsetMs === 0} onClick={() => onOffsetChange(0)}>초기화</button>
-              {canEdit && <button type="button" className="btn btn-primary btn-sm" disabled={saving || dirty || offsetMs === savedOffsetMs} onClick={() => save()}>{saving ? "저장 중..." : "싱크 저장"}</button>}
-            </div>
-            <p className="field-hint">가사 줄을 클릭하면 해당 위치로 이동합니다.{!canEdit && " 시간 조절은 이번 재생에만 적용됩니다."}</p>
+        <div className="lyrics-lines" ref={listRef} aria-label="시간 가사">
+          {lyrics.cues.map((cue, index) => (
+            <button type="button" key={index} className={`lyrics-line${activeIndex === index ? " is-active" : ""}`} aria-current={activeIndex === index ? "true" : undefined}
+              onClick={() => onSeek(Math.max(0, cue.start + offsetMs / 1000))}>
+              <span className="lyrics-line-time">{formatDuration(Math.max(0, cue.start + offsetMs / 1000))}</span>
+              <span className="lyrics-line-text">{cue.text || "간주"}{cue.estimated && <span className="lyrics-estimate-tag">추정</span>}</span>
+            </button>
+          ))}
+        </div>
+      ) : lyrics.text && <div className="card-body lyrics-plain">{lyrics.text}</div>}
+      {/* 가사부터 보이게 도구는 접어 둔다. 등록된 가사가 없으면 찾기가 먼저라 펼친다 */}
+      {(canEdit || timed) && <details className="lyrics-tools" open={!lyrics.text || undefined}>
+        <summary>가사 시간 맞추기</summary>
+        {timed && <div className="lyrics-sync">
+          <span>가사 표시 시간 <strong>{offsetMs > 0 ? "+" : ""}{(offsetMs / 1000).toFixed(1)}초</strong></span>
+          <div className="lyrics-panel-actions">
+            <button type="button" className="btn btn-secondary btn-sm" disabled={saving || offsetMs <= -MAX_LYRICS_OFFSET_MS} onClick={() => onOffsetChange(Math.max(-MAX_LYRICS_OFFSET_MS, offsetMs - 500))}>0.5초 일찍</button>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={saving || offsetMs >= MAX_LYRICS_OFFSET_MS} onClick={() => onOffsetChange(Math.min(MAX_LYRICS_OFFSET_MS, offsetMs + 500))}>0.5초 늦게</button>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={saving || offsetMs === 0} onClick={() => onOffsetChange(0)}>초기화</button>
+            {canEdit && <button type="button" className="btn btn-primary btn-sm" disabled={saving || dirty || offsetMs === savedOffsetMs} onClick={() => save()}>{saving ? "저장 중..." : "싱크 저장"}</button>}
           </div>
-          <div className="lyrics-lines" ref={listRef} aria-label="시간 가사">
-            {lyrics.cues.map((cue, index) => (
-              <button type="button" key={index} className={`lyrics-line${activeIndex === index ? " is-active" : ""}`} aria-current={activeIndex === index ? "true" : undefined}
-                onClick={() => onSeek(Math.max(0, cue.start + offsetMs / 1000))}>
-                <span className="lyrics-line-time">{formatDuration(Math.max(0, cue.start + offsetMs / 1000))}</span>
-                <span className="lyrics-line-text">{cue.text || "간주"}{cue.estimated && <span className="lyrics-estimate-tag">추정</span>}</span>
-              </button>
-            ))}
-          </div>
-        </>
-      ) : <div className="card-body lyrics-plain">{lyrics.text}</div>}
+          <p className="field-hint">가사 줄을 클릭하면 해당 위치로 이동합니다.{!canEdit && " 시간 조절은 이번 재생에만 적용됩니다."}</p>
+        </div>}
+        {canEdit && <fieldset className="lyrics-sync-editor" disabled={saving}>{canAutoSync && <LyricsAutoSync mediaId={mediaId} lyrics={lyrics} onApply={onLyricsChange} />}<LyricsSyncTools title={title} lyrics={lyrics} duration={duration} onApply={onLyricsChange} /></fieldset>}
+      </details>}
     </section>
   );
 }

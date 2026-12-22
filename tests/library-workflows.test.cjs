@@ -387,6 +387,34 @@ test("같이 쓰기 중이면 받은 서버가 NAS에 정보 파일을 남기고
   await db.media.deleteMany({ where: { filePath: { in: [open, secret] } } });
 });
 
+test("촬영일은 1900년부터 오늘까지만 받는다: 수정·추가 API와 NAS 정보 파일", async () => {
+  const { recordedDateError } = load("lib/local-date.ts");
+  for (const ok of ["", null, "1900-01-01", new Date().toISOString().slice(0, 10)]) assert.equal(recordedDateError(ok), "", String(ok));
+  for (const bad of ["1111-01-01", "0002-01-01", "2999-01-01", "날짜 아님"]) assert.notEqual(recordedDateError(bad), "", bad);
+
+  const { NextResponse } = require("next/server");
+  const api = modules({ "@/lib/prisma": { prisma: db }, "@/lib/api-auth": { getSessionUser: async () => owner, unauthorized: () => NextResponse.json({}, { status: 401 }) } });
+  const send = (method, body) => new Request("http://local/api/media", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  await db.media.create({ data: { id: "dated", title: "날짜 시험", type: "VIDEO", filePath: "", sourceUrl: "https://www.youtube.com/watch?v=ddddddddddd", userId: owner.id } });
+  const patch = body => api("app/api/media/[id]/route.ts").PATCH(send("PATCH", body), { params: Promise.resolve({ id: "dated" }) });
+  assert.equal((await patch({ recordedAt: "2026-05-01" })).status, 200);
+  assert.equal((await patch({ recordedAt: "1111-01-01" })).status, 400);
+  assert.equal((await db.media.findUnique({ where: { id: "dated" } })).recordedAt.toISOString().slice(0, 10), "2026-05-01", "잘못된 날짜는 저장하지 않는다");
+  assert.equal((await patch({ recordedAt: null })).status, 200, "비울 수 있다");
+  assert.equal((await api("app/api/media/route.ts").POST(send("POST", { url: "https://www.youtube.com/watch?v=ccccccccccc", saveMode: "link", recordedAt: "1111-01-01" }))).status, 400);
+  assert.equal(await db.media.count({ where: { sourceUrl: { contains: "ccccccccccc" } } }), 0);
+
+  const video = path.join(folder, "wrong-year.mp4");
+  fs.writeFileSync(path.join(folder, "wrong-year.info.json"), JSON.stringify({ version: 1, hidden: false, title: "옛 정보", recordedAt: "1111-01-01" }));
+  const read = await load("lib/media-info-file.ts").readInfoFile(video);
+  assert.equal(read.title, "옛 정보");
+  assert.equal(read.recordedAt, undefined, "다른 서버가 남긴 잘못된 연도는 가져오지 않는다");
+  const { parseArchivedName } = load("lib/import-info.ts");
+  assert.equal(parseArchivedName("1111-01-01_Old Stage_1080p_eeeeeeeeeee.mp4").recordedAt, null, "파일 이름의 잘못된 연도도 쓰지 않는다");
+  assert.equal(parseArchivedName("2025-09-20_Old Stage_1080p_eeeeeeeeeee.mp4").recordedAt, "2025-09-20");
+  await db.media.delete({ where: { id: "dated" } });
+});
+
 test("보관함에서 배운 규칙: 같은 낱말이 늘 가리키던 인물·태그를 비어 있는 칸에 쓰고, 흔한 낱말·한 번뿐인 낱말은 쓰지 않는다", async () => {
   const library = [
     { title: "ITZY 예지 직캠", personId: "itzy", tags: ["직캠", "공연·축제"] },

@@ -6,6 +6,7 @@ import { getSessionUser } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { replaceTags, resolvePersonId } from "@/lib/media-db";
 import { refreshInfoFiles } from "@/lib/media-info-file";
+import { recordedDateError } from "@/lib/local-date";
 import { validateLyricsInput } from "@/lib/lyrics";
 import { validateMediaFilePath } from "@/lib/allowed-paths";
 import { validateExternalMediaUrl } from "@/lib/url-safety";
@@ -79,11 +80,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       if (recordedAt === null || recordedAt === "") {
         parsedRecordedAt = null;
       } else if (typeof recordedAt === "string" || typeof recordedAt === "number") {
-        const dt = new Date(recordedAt);
-        if (Number.isNaN(dt.getTime())) {
-          return NextResponse.json({ error: "올바르지 않은 촬영/녹화 날짜입니다" }, { status: 400 });
-        }
-        parsedRecordedAt = dt;
+        const dateError = recordedDateError(recordedAt);
+        if (dateError) return NextResponse.json({ error: dateError }, { status: 400 });
+        parsedRecordedAt = new Date(recordedAt);
       } else {
         return NextResponse.json({ error: "올바르지 않은 촬영/녹화 날짜입니다" }, { status: 400 });
       }

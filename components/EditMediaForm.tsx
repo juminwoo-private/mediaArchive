@@ -9,6 +9,7 @@ import Link from "next/link";
 import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
 import PersonOptions from "@/components/PersonOptions";
+import RecordedDateField from "@/components/RecordedDateField";
 import TagSuggestions from "@/components/TagSuggestions";
 import { useTaxonomy } from "@/lib/use-taxonomy";
 import { formatFileSize } from "@/lib/format-file-size";
@@ -18,6 +19,7 @@ import { getThumbnailSrc } from "@/lib/media-url";
 import { QUALITY_OPTIONS, parseTagInput } from "@/lib/media-form";
 import LyricsEditor from "@/components/LyricsEditor";
 import ConvertToLinkButton from "@/components/ConvertToLinkButton";
+import { recordedDateError } from "@/lib/local-date";
 import { validateLyricsInput } from "@/lib/lyrics";
 import { getLinkConversionPlayback } from "@/lib/external-media";
 
@@ -151,8 +153,8 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
   };
 
   const handleUpdate = async () => {
-    const lyricsError = validateLyricsInput(lyrics, lyricsOffsetMs);
-    if (lyricsError) { setError(lyricsError); return; }
+    const inputError = recordedDateError(recordedAt) || validateLyricsInput(lyrics, lyricsOffsetMs);
+    if (inputError) { setError(inputError); return; }
     setSaving(true);
     setError("");
     try {
@@ -399,16 +401,7 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
                 />
               </div>
             </div>
-            <div className="field">
-              <label className="field-label" htmlFor="edit-date">촬영 / 공개 날짜</label>
-              <input
-                id="edit-date"
-                type="date"
-                className="input-field"
-                value={recordedAt}
-                onChange={e => setRecordedAt(e.target.value)}
-              />
-            </div>
+            <RecordedDateField id="edit-date" value={recordedAt} onChange={setRecordedAt} />
           </div>
 
           <div className="field">

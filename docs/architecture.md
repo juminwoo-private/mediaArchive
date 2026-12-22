@@ -226,6 +226,7 @@ D:\Myproject\
 ├── components/                 ← 재사용 UI 컴포넌트
 │   ├── Nav.tsx                 ← 상단 네비게이션 바 (데스크톱: 홈·탐색·재생목록 + 프로필 메뉴(다운로드·분류 관리·설정·로그아웃), 모바일: 하단 탭 바 + "메뉴" 탭의 드로어, 다운로드 진행 배지·완료 알림)
 │   ├── MediaGrid.tsx           ← 영상 카드 그리드 + 인물 스토리 + 검색/필터(필터 버튼으로 펼침)/즐겨찾기 + 여러 개 선택
+│   ├── LibraryViewSheet.tsx    ← 휴대폰 보관함의 "보기" 버튼과 아래에서 올라오는 창 (보기 방식·카드 모양·크기·한 페이지 개수). PC는 MediaGrid가 한 줄로 그림
 │   ├── MediaCard.tsx           ← 영상 카드 1개 (인물(누르면 인물 페이지)·짧은 제목 1줄·날짜/태그 한 줄, 길이·시청 진행률·즐겨찾기·NEW·선택 체크, "새로 추가한 영상" 줄은 showAdded로 "3일 전 추가". phoneShortTitle(바인더 보기)이면 휴대폰 폭에서 lib/featured-caption.ts shortCardTitle로 짧은 제목: 메모 "곡명:" → 직캠 제목의 따옴표 곡명 → 앞 날짜·'COMEBACK' 같은 따옴표 꼬리표를 떼고 [ … ]·|·#·⭐·@·" l " 뒤를 뗀 제목, 상세 창에는 전체 제목)
 │   ├── BinderView.tsx          ← 보관함 "바인더 보기"(포토카드 바인더 3×3, 한 장 9개, 넘기기). 휴대폰 폭(640px 이하)에서는 카드 폭이 70px 남짓이라 i·나중에 볼 버튼을 사진 위 모서리(보이는 22px·누르는 32px)로 올리고 제목은 카드 폭 전체에 2줄
 │   ├── PersonStories.tsx       ← 홈 상단 인물 줄 (프로필 사진, 없으면 최신 썸네일 동그라미, 새 영상이 있으면 링 강조, 누르면 인물 필터 + 결과 막대에 "인물 페이지" 링크, 마우스로 끌어 좌우 이동)
@@ -255,12 +256,14 @@ D:\Myproject\
 │   ├── DownloadList.tsx        ← 다운로드 대기열 목록 (받는 중 → 대기(받을 순서, 맨 앞으로) → 끝난 작업, 진행률·취소·다시 시도)
 │   ├── TaxonomyManager.tsx     ← 분류 관리 화면
 │   ├── LibraryTools.tsx        ← 설정 화면의 저장 공간·라이브러리 도구 (영상 정보 새로고침, 챕터 가져오기 진행 표시, 내보내기)
+│   ├── SettingsNav.tsx         ← 설정 화면 바로 가기 (넓은 화면은 왼쪽 메뉴, 좁은 화면은 위에 붙는 한 줄, 지금 항목 표시, 주소의 #항목에 자리 맞춤)
 │   ├── LocalImportTools.tsx    ← 설정 화면 맨 아래 두 카드, 폴더를 한 번 읽은 결과(`GET /api/library/import?path=`)를 함께 씀: "NAS에서 새 영상 가져오기"(NAS·저장 폴더에 직접 올리거나 다른 PC의 서버가 받은 영상 등록, 새 영상·이미 있는 영상(중복 파일: 등록된 영상과 크기가 같은 다른 이름 파일, 같은 영상을 두 번 받아 작업 번호만 다른 경우)·이미 등록 개수, 이미 등록·중복 파일은 기본 숨김이고 "새 영상 N개 선택"에도 안 넣음(보기를 켜면 직접 체크해 가져올 수 있고 가져올 때 내용 비교. 내용 지문 SHA-256은 파일 전체를 읽어야 해 크기가 같은 등록 영상이 있을 때만 계산하고, 새 영상은 앞부분 영상 정보만 읽어 바로 등록), 50개씩 선택해 가져온 뒤 "오늘 추가한 영상 보기"(`/?days=1`), 원본 링크가 빈 가져온 영상이 있으면 "N개 정보 채우기"(`GET /api/library/import?info=1` 개수, `POST action:"fill-info"`)) · "옮긴 영상 다시 연결"(등록된 영상의 옮긴 파일을 찾아 연결)
 │   ├── TagSuggestions.tsx      ← 태그 입력 자동완성 칩
 │   ├── PersonOptions.tsx       ← 인물 입력 자동완성 (datalist)
 │   ├── LoginRequired.tsx       ← 로그인 필요 안내
 │   ├── SaveMediaAs.tsx         ← 재생 화면 정보 탭의 "기기에 저장": 720p 사본·480p 사본(만들어 둔 영상만 줄이 보임)·원본 중 고르기(크기 표시, 사본 있으면 720p 먼저, 원본이 720p 이하면 원본만), 파일 이름은 "파일 이름 바꾸기"로 펼침
 │   ├── EditMediaForm.tsx       ← 영상 수정 폼
+│   ├── RecordedDateField.tsx   ← 영상 추가·수정 화면의 촬영/공개 날짜 칸 (1900년~오늘이 아니면 칸 아래 안내, 검사는 lib/local-date.ts)
 │   ├── CommentSection.tsx      ← 댓글 영역
 │   ├── ViewCounter.tsx         ← 조회수 카운터 (세션당 1회)
 │   ├── Toast.tsx               ← 알림 팝업
@@ -309,7 +312,7 @@ D:\Myproject\
 │   ├── media-url.ts            ← 썸네일·인물 사진 표시 주소 계산, YouTube 영상 ID 추출
 │   ├── format-media.ts         ← 길이("3:05")·해상도("1080p")·추가 시각("3일 전 추가") 표시 형식
 │   ├── format-file-size.ts     ← 바이트 → 읽기 쉬운 용량 문자열
-│   ├── local-date.ts           ← 로컬 시간 기준 YYYY-MM-DD
+│   ├── local-date.ts           ← 로컬 시간 기준 YYYY-MM-DD, 촬영일 범위 검사 recordedDateError(1900년~오늘, 화면·API·정보 파일 공용)
 │   └── fetch-polyfill.ts       ← 서버사이드 fetch 폴리필
 │
 ├── instrumentation.ts          ← 서버 시작 시 다운로드 대기열 재개 (멈춘 RUNNING 작업 → QUEUED)
@@ -538,7 +541,7 @@ JWT 시크릿: secret.key 파일에서 서버 시작 시 환경변수로 주입
 | `/manage` | 분류 관리 | TaxonomyManager (관리자 전용) |
 | `/login` | 로그인 | - |
 | `/register` | 회원가입 | - |
-| `/settings` | 서버 설정 (다운로드 경로), 저장 공간, 라이브러리 도구 | LibraryTools |
+| `/settings` | 서버 설정 (다운로드 경로), 저장 공간, 라이브러리 도구. 항목 바로 가기 | SettingsNav, LibraryTools |
 | (없는 주소) | 404 안내 | `not-found.tsx` |
 
 > 재생·수정 화면은 `loading.tsx`로 스트리밍되므로, 없는 영상 ID는 404 화면을 보여주되 HTTP 상태는 200 + `noindex`입니다 (Next.js 스트리밍 규칙).

@@ -77,6 +77,7 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
 }
 .theme-gallery .theme-option { padding-block: .65rem; font-weight: 700; }
+.theme-gallery .theme-more { min-height: 44px; }
 .theme-gallery .theme-option:has(input:checked), .theme-option[aria-pressed="true"] { background: var(--primary-soft); }
 .theme-gallery small { display: block; color: var(--text-secondary); font-weight: 500; word-break: keep-all; }
 .theme-gallery .theme-sample { flex: none; width: 2.5rem; height: 2.5rem; border-radius: 8px; }

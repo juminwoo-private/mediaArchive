@@ -17,7 +17,7 @@ const render = (name, props) => renderToStaticMarkup(React.createElement(load("c
 const preferences = load("lib/home-preferences").DEFAULT_HOME_PREFERENCES;
 const hero = render("HomeHero", {media: {id:"abc", title:"긴 제목을 가진 추천 영상과 무대 다시보기 2026", person:{id:"a",name:"아이돌"}, durationSec:180}});
 const settings = render("HomePreferencesControl", {preferences, artists:[], onSave() {}});
-const subtitles = render("SubtitleSearch", {compact:true, home:true});
+const subtitles = render("SubtitleSearch", {compact:true});
 
 test("home settings start closed and expose each saved section", () => {
   assert.match(settings, /aria-haspopup="dialog"/);
@@ -29,10 +29,10 @@ test("home settings start closed and expose each saved section", () => {
   assert.match(settings, /class="settingsScroll".*id="home-count".*<\/fieldset><\/div><div class="settingsActions"/);
 });
 
-test("compact subtitle label keeps the full accessible name and stays home-only", () => {
+test("compact subtitle label keeps the full accessible name and only the toolbar gets the short label", () => {
   assert.match(subtitles, /aria-label="대사로 장면 찾기"/);
   assert.match(subtitles, /home-tool-short/);
-  assert.doesNotMatch(render("SubtitleSearch", {compact:true}), /home-tool-short/);
+  assert.doesNotMatch(render("SubtitleSearch", {}), /home-tool-short/);
 });
 
 test("compact recommendation retains playback, duration, scene and artist links", () => {

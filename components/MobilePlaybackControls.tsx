@@ -7,7 +7,7 @@ import { gestureOptions, getGestureSnapshot, readGesturePreferences, setGestureP
 export function PlayerGestureSettings() {
   const snapshot = useSyncExternalStore(subscribeToGesturePreferences, getGestureSnapshot, () => null);
   const preferences = readGesturePreferences(snapshot);
-  return <section className="card" aria-labelledby="player-gesture-title">
+  return <section className="card" id="player-gesture-settings" aria-labelledby="player-gesture-title">
     <header className="card-header">
       <div>
         <h2 className="card-title" id="player-gesture-title"><Icon name="settings" size={18} />모바일 재생 제스처</h2>

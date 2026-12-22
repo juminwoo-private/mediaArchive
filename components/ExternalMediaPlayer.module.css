@@ -199,9 +199,14 @@
   display: contents;
 }
 
+/* PC도 휴대폰처럼 제목을 영상 바로 아래에 둔다 (내 파일 재생 화면과 같은 순서) */
 @media (min-width: 769px) {
+  .stage {
+    order: -2;
+  }
+
   .header {
-    order: 1;
+    order: -1;
   }
 
   .scenePanels > :not(.sceneBarSlot) {

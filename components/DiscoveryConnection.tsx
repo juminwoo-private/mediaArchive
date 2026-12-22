@@ -34,7 +34,7 @@ export default function DiscoveryConnection({ initialStatus }: { initialStatus?:
   }, [initialStatus, session]);
   if (!initialStatus && !session) return null;
   return (
-    <section className="card discovery-connection">
+    <section className="card discovery-connection" id="discovery-connection">
       <div className="card-header"><div>
         <h2 className="card-title"><Icon name="link" size={18} />외부 영상 검색 연결</h2>
         <p className="card-desc">YouTube 검색과 Gemini 한국어 요약 · 일일 사용량 및 호출 차단</p>

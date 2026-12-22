@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { observeWork } from "@/lib/background-work";
 import { isExternalLinkPath } from "@/lib/external-media";
+import { recordedDateError } from "@/lib/local-date";
 import { mediaInfoPath, partPath, resolveMediaPath } from "@/lib/media-files";
 import { probeFileSystem, sharesStorage } from "@/lib/media-storage";
 import type { SessionUser } from "@/lib/api-auth";
@@ -102,7 +103,7 @@ export async function readInfoFile(videoPath: string): Promise<MediaInfoFile | n
     version: 1, hidden: data.hidden,
     ...(text(data.title, 300) ? { title: text(data.title, 300) } : {}),
     ...(sourceUrl && /^https?:\/\//i.test(sourceUrl) ? { sourceUrl } : {}),
-    ...(recordedAt && /^\d{4}-\d{2}-\d{2}$/.test(recordedAt) && !Number.isNaN(Date.parse(recordedAt)) ? { recordedAt } : {}),
+    ...(recordedAt && /^\d{4}-\d{2}-\d{2}$/.test(recordedAt) && !recordedDateError(recordedAt) ? { recordedAt } : {}),
     ...(text(data.person, 100) ? { person: text(data.person, 100) } : {}),
     ...(tags?.length ? { tags } : {}),
     ...(text(data.memo, 5000) ? { memo: text(data.memo, 5000) } : {}),

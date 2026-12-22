@@ -4,7 +4,7 @@ import Link from "next/link";
 import { formatDuration } from "@/lib/format-media";
 import Icon from "@/components/Icon";
 type Results = { results: { mediaId: string; title: string; startSec: number; original: string; translation: string }[]; total: number; page: number; pageSize: number };
-export default function SubtitleSearch({ compact = false, home = false, onOpen }: { compact?: boolean; home?: boolean; onOpen?: () => void }) {
+export default function SubtitleSearch({ compact = false, onOpen }: { compact?: boolean; onOpen?: () => void }) {
   const [query, setQuery] = useState(""); const [data, setData] = useState<Results | null>(null); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
@@ -50,7 +50,7 @@ export default function SubtitleSearch({ compact = false, home = false, onOpen }
       <summary aria-label="대사로 장면 찾기" title="대사로 장면 찾기" className={compact ? "btn btn-secondary" : "card-header"} style={{ cursor: "pointer" }}>
         {compact && <Icon name="captions" size={16} />}
         <span className="subtitle-tool-label">대사로 장면 찾기</span>
-        {home && <span className="home-tool-short" aria-hidden="true">대사</span>}
+        {compact && <span className="home-tool-short" aria-hidden="true">대사</span>}
       </summary>
       <div className={compact ? "card card-body stack library-subtitle-panel" : "card-body stack"}>
         <p>기존 자막과 자동 번역의 원문·한국어에서 찾습니다. 결과를 누르면 그 시각부터 재생합니다.</p>

@@ -17,6 +17,7 @@ import QuestJournal from "@/components/QuestJournal";
 import VisitSummary from "@/components/VisitSummary";
 import type { StageOption } from "@/lib/stage-preview";
 import SubtitleSearch from "@/components/SubtitleSearch";
+import LibraryViewSheet from "@/components/LibraryViewSheet";
 import { MediaCardSkeletons } from "@/components/LibrarySkeleton";
 import MediaRow from "@/components/MediaRow";
 import Icon, { type IconName } from "@/components/Icon";
@@ -35,6 +36,7 @@ import type { HomeMemory } from "@/lib/home-memory";
 import { DEFAULT_HOME_PREFERENCES, type HomePreferences, type HomeSection } from "@/lib/home-preferences";
 import { useMediaAvailability, type UnavailableMedia } from "@/lib/use-media-availability";
 import { useNearViewport } from "@/lib/use-near-viewport";
+import { PHONE_WIDTH, useMediaQuery } from "@/lib/use-media-query";
 import { libraryPagingQuery } from "@/lib/library-navigation";
 import homeStyles from "./HomeArchive.module.css";
 
@@ -264,6 +266,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
   const [navigating, startTransition] = useTransition();
   const feedSource = feedMedia ?? initialMedia;
   const session = useSession();
+  const isPhone = useMediaQuery(PHONE_WIDTH);
   const [search, setSearch] = useState(initialFilter.q);
   const [showCollection, setShowCollection] = useState(false);
   const [showAlbums, setShowAlbums] = useState(false);
@@ -317,6 +320,22 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
   const pageSize = binder ? BINDER_PAGE_SIZE : serverPageSize ?? view.pageSize;
   const activeDensity = DENSITY_PRESETS.find(preset => preset.view.mode === viewMode && preset.view.pageSize === pageSize &&
     (!("size" in preset.view) || preset.view.size === view.size))?.id ?? "";
+  const viewModes = VIEW_MODES.filter(option => mode === "library" || option.value !== "binder");
+  const changeViewMode = (next: LibraryView["mode"]) => {
+    if (binder !== (next === "binder")) setPage(1);
+    updateView({ mode: next });
+  };
+  const changePageSize = (size: LibraryView["pageSize"]) => {
+    updateView({ pageSize: size });
+    setServerPageSize(size);
+    setPage(1);
+  };
+  const changeDensity = (id: string) => {
+    const preset = DENSITY_PRESETS.find(item => item.id === id);
+    if (!preset) return;
+    updateView(preset.view);
+    changePageSize(preset.view.pageSize);
+  };
   const serverQuery = toLibraryQuery(initialFilter, libraryPagingQuery(initialPage, serverPaging?.pageSize));
   const [lastServerQuery, setLastServerQuery] = useState(serverQuery);
   const [requestedQueries, setRequestedQueries] = useState<string[]>([]);
@@ -783,12 +802,6 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
           aria-controls="library-collection-summary" onClick={() => setShowCollection(value => !value)}>
           컬렉션 현황 <Icon name={showCollection ? "chevronUp" : "chevronDown"} size={14} />
         </button>
-        {session && mode === "library" && (
-          <Link href="/add" className="btn btn-primary hide-desktop">
-            <Icon name="plus" size={17} strokeWidth={2.5} />
-            추가
-          </Link>
-        )}
         <dl id="library-collection-summary" className="library-summary" hidden={!showCollection} aria-label="라이브러리 현황">
           <div><dt>영상</dt><dd>{(serverPaging?.libraryTotal ?? initialMedia.length).toLocaleString()}<span>개</span></dd></div>
           <div><dt>인물</dt><dd>{allPersons.length.toLocaleString()}<span>명</span></dd></div>
@@ -803,7 +816,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
           <input
             type="search"
             className="input-field"
-            placeholder={showFeed ? "영상·인물 검색" : "제목, 인물, 태그, 메모 검색"}
+            placeholder={showFeed || isPhone ? "영상·인물 검색" : "제목, 인물, 태그, 메모 검색"}
             aria-label="미디어 검색"
             title="검색 예시 · ㅇㅇㄹ · 아일릿 4K · 지난주 · 안본 잇지"
             aria-describedby={search.trim() ? "library-search-hint" : undefined}
@@ -850,10 +863,10 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
           >
             <Icon name="disc" size={16} />
             <span className="album-tool-label">가수별 앨범</span>
-            {showFeed && <span className="home-tool-short" aria-hidden="true">앨범</span>}
+            <span className="home-tool-short" aria-hidden="true">앨범</span>
           </button>
         )}
-        {showFeed && <SubtitleSearch compact home onOpen={() => {
+        {showFeed && <SubtitleSearch compact onOpen={() => {
           setShowFilters(false);
           setShowAlbums(false);
         }} />}
@@ -1167,36 +1180,33 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
           <select className="input-field view-select result-sort" aria-label="정렬 기준" value={sortBy} onChange={e => handleSort(e.target.value as SortValue)}>
             {SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
+          {/* 보기 방식·격자 크기·한 페이지 개수 (이 브라우저에 기억). 휴대폰은 "보기" 버튼 하나로 모은다 */}
+          {sortedMedia.length > 0 && <LibraryViewSheet groups={[
+            { label: "보기 방식", options: viewModes.map(option => ({ key: option.value, label: option.label, active: viewMode === option.value, onSelect: () => changeViewMode(option.value) })) },
+            { label: "카드 모양", options: DENSITY_PRESETS.map(preset => ({ key: preset.id, label: preset.label, active: activeDensity === preset.id, onSelect: () => changeDensity(preset.id) })) },
+            ...(viewMode === "grid" ? [{ label: "크기", options: GRID_SIZES.map(size => ({ key: size.value, label: size.label, active: view.size === size.value, onSelect: () => updateView({ size: size.value }) })) }] : []),
+            ...(!binder && !mindmapMode ? [{ label: "한 페이지", options: PAGE_SIZES.map(size => ({ key: size, label: `${size}개`, active: pageSize === size, onSelect: () => changePageSize(size) })) }] : []),
+          ]} />}
           {session && sortedMedia.length > 0 && !selectMode && (
             <button type="button" className="btn btn-ghost btn-sm result-select" onClick={() => setSelectMode(true)}>
               <Icon name="checkSquare" size={15} />
-              여러 개 선택
+              <span><span className="hide-mobile">여러 개 </span>선택</span>
             </button>
           )}
-          {/* 보기 방식·격자 크기·한 페이지 개수 (이 브라우저에 기억) */}
           {sortedMedia.length > 0 && (
-            <div className="view-controls">
-              <select className="input-field view-select" aria-label="보기 밀도 프리셋" value={activeDensity} onChange={event => {
-                const preset = DENSITY_PRESETS.find(item => item.id === event.target.value);
-                if (!preset) return;
-                updateView(preset.view);
-                setServerPageSize(preset.view.pageSize);
-                setPage(1);
-              }}>
+            <div className="view-controls hide-mobile">
+              <select className="input-field view-select" aria-label="보기 밀도 프리셋" value={activeDensity} onChange={event => changeDensity(event.target.value)}>
                 <option value="" disabled>사용자 지정 보기</option>
                 {DENSITY_PRESETS.map(preset => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
               </select>
               <div className="view-switch" role="group" aria-label="보기 방식">
-                {VIEW_MODES.filter(option => mode === "library" || option.value !== "binder").map(option => (
+                {viewModes.map(option => (
                   <button
                     key={option.value}
                     type="button"
                     className="icon-btn icon-btn-sm"
                     aria-pressed={viewMode === option.value}
-                    onClick={() => {
-                      if (binder !== (option.value === "binder")) setPage(1);
-                      updateView({ mode: option.value });
-                    }}
+                    onClick={() => changeViewMode(option.value)}
                     aria-label={`${option.label} 보기`}
                     title={`${option.label} 보기`}
                   >
@@ -1213,7 +1223,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
                 className="input-field view-select"
                 aria-label="한 페이지 개수"
                 value={pageSize}
-                onChange={e => { const size = Number(e.target.value) as LibraryView["pageSize"]; updateView({ pageSize: size }); setServerPageSize(size); setPage(1); }}
+                onChange={e => changePageSize(Number(e.target.value) as LibraryView["pageSize"])}
               >
                 {PAGE_SIZES.map(size => <option key={size} value={size}>{size}개씩</option>)}
               </select>}

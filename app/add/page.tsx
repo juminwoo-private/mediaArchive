@@ -9,6 +9,7 @@ import { useToast } from "@/components/Toast";
 import Icon from "@/components/Icon";
 import DownloadList from "@/components/DownloadList";
 import PersonOptions from "@/components/PersonOptions";
+import RecordedDateField from "@/components/RecordedDateField";
 import TagSuggestions from "@/components/TagSuggestions";
 import { QUALITY_OPTIONS, parseTagInput, parseUrlList } from "@/lib/media-form";
 import { getYouTubeVideoId } from "@/lib/media-url";
@@ -639,16 +640,7 @@ export default function AddMedia() {
                 </div>
               </div>
 
-              <div className="field">
-                <label className="field-label" htmlFor="add-date">촬영 / 공개 날짜</label>
-                <input
-                  id="add-date"
-                  type="date"
-                  className="input-field"
-                  value={recordedAt}
-                  onChange={e => setRecordedAt(e.target.value)}
-                />
-              </div>
+              <RecordedDateField id="add-date" value={recordedAt} onChange={setRecordedAt} />
             </div>
 
             <div className="field">

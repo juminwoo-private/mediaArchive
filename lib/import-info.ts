@@ -15,6 +15,7 @@ import { probeFileSystem } from "@/lib/media-storage";
 import { canViewMedia } from "@/lib/media-visibility";
 import { readInfoFile, type MediaInfoFile } from "@/lib/media-info-file";
 import { replaceTags, resolvePersonId } from "@/lib/media-db";
+import { recordedDateError } from "@/lib/local-date";
 import type { SessionUser } from "@/lib/api-auth";
 
 // 날짜_제목_화질(1080p·audio)_유튜브id(11자)_작업번호(8자리-몇 자리 16진수, 예전 파일은 없을 수 있음)
@@ -24,7 +25,8 @@ export interface ArchivedName {
   /** 파일 이름 그대로 (확장자 뺀 것). 가져올 때 제목이 이것이면 아직 고치지 않은 제목이다 */
   stem: string;
   title: string;
-  recordedAt: string;
+  /** 연도가 잘못된 이름(1111-01-01_…)이면 null */
+  recordedAt: string | null;
   videoId: string;
   sourceUrl: string;
 }
@@ -34,7 +36,7 @@ export function parseArchivedName(filePath: string): ArchivedName | null {
   const stem = path.basename(filePath, path.extname(filePath));
   const match = ARCHIVED_NAME.exec(stem);
   if (!match || Number.isNaN(Date.parse(match[1]))) return null;
-  return { stem, title: match[2].trim(), recordedAt: match[1], videoId: match[3], sourceUrl: `https://www.youtube.com/watch?v=${match[3]}` };
+  return { stem, title: match[2].trim(), recordedAt: recordedDateError(match[1]) ? null : match[1], videoId: match[3], sourceUrl: `https://www.youtube.com/watch?v=${match[3]}` };
 }
 
 type Person = { id: string; name: string };
@@ -244,12 +246,13 @@ export async function fillImportedInfo(user: SessionUser) {
     const info = await readInfoFile(row.filePath);
     const untouched = row.title === named?.stem || row.title === path.basename(row.filePath, path.extname(row.filePath));
     const title = untouched ? info?.title ?? named?.title ?? row.title : row.title;
+    const recordedAt = info?.recordedAt ?? named?.recordedAt;
     const personName = row.personId ? null : info?.person ?? rules.person(title)?.name ?? null;
     const tags = row._count.tags ? [] : info?.tags?.length ? info.tags : rules.tags(title);
     const data = {
       ...(title !== row.title ? { title } : {}),
       ...(!row.sourceUrl && (info?.sourceUrl ?? named?.sourceUrl) ? { sourceUrl: info?.sourceUrl ?? named!.sourceUrl } : {}),
-      ...(!row.recordedAt && (info?.recordedAt ?? named?.recordedAt) ? { recordedAt: new Date((info?.recordedAt ?? named!.recordedAt)) } : {}),
+      ...(!row.recordedAt && recordedAt ? { recordedAt: new Date(recordedAt) } : {}),
       ...(!row.memo && info?.memo ? { memo: info.memo } : {}),
       ...(info?.hidden && !row.isHidden ? { isHidden: true } : {}),
     };

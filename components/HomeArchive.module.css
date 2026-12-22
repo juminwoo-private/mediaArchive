@@ -209,6 +209,78 @@
   grid-auto-columns: clamp(6.25rem, 28vw, 11rem);
 }
 
+/* 휴대폰 크기 작게: 카드 폭이 약 105px라 44px 버튼이 제목·시각을 가린다.
+   i·즐겨찾기·나중에 볼·지우기를 사진 위에 작게 올린다 (바인더와 같은 방식: 보이는 크기 22px, 누르는 범위 32px) */
+@media (max-width: 640px) {
+  .section[data-rail-size="small"] :global(.media-card > .glass-icon-btn),
+  .section[data-rail-size="small"] :global(.media-card:not([data-compact-card]) button[aria-haspopup="dialog"]),
+  .section[data-rail-size="small"] :global(.continue-card > .continue-remove) {
+    position: absolute;
+    top: 3px;
+    bottom: auto;
+    z-index: 3;
+    width: 32px;
+    min-width: 0;
+    height: 32px;
+    min-height: 0;
+    margin: 0;
+    padding: 5px;
+    border: 0;
+    border-radius: 50%;
+    background-clip: content-box;
+    box-shadow: none;
+    opacity: 1;
+  }
+
+  .section[data-rail-size="small"] :global(.media-card > .glass-icon-btn svg),
+  .section[data-rail-size="small"] :global(.continue-card > .continue-remove svg) {
+    width: 12px;
+    height: 12px;
+  }
+
+  /* 왼쪽부터 즐겨찾기 · 나중에 볼 · i (약 105px 카드에 32px 셋이 겹치지 않는 자리) */
+  .section[data-rail-size="small"] :global(.media-card > .media-card-fav) { left: 3px; right: auto; }
+  .section[data-rail-size="small"] :global(.media-card:not([data-compact-card]) > .media-card-later) { left: 36px; right: auto; }
+  .section[data-rail-size="small"] :global(.media-card[data-compact-card] > .media-card-later),
+  .section[data-rail-size="small"] :global(.continue-card > .continue-remove) { left: auto; right: 3px; }
+
+  .section[data-rail-size="small"] :global(.media-card:not([data-compact-card]) button[aria-haspopup="dialog"]) {
+    left: auto;
+    right: 3px;
+    background-color: rgba(12, 18, 14, .72);
+    color: #e2e8f0;
+  }
+
+  .section[data-rail-size="small"] :global(.media-card:not([data-compact-card]) button[aria-haspopup="dialog"] svg) {
+    width: 14px;
+    height: 14px;
+  }
+
+  .section[data-rail-size="small"] :global(.media-card:not([data-compact-card]) .media-card-body) {
+    padding: .45rem .35rem .4rem;
+    gap: .3rem;
+  }
+
+  .section[data-rail-size="small"] :global(.media-card:not([data-compact-card]) .media-card-title) {
+    font-size: .8rem;
+    line-height: 1.35;
+  }
+
+  /* 이름은 한 줄을 다 쓰고 날짜는 그 아래로 */
+  .section[data-rail-size="small"] :global(.media-card:not([data-compact-card]) .media-card-person) {
+    flex-wrap: wrap;
+    row-gap: .15rem;
+  }
+
+  .section[data-rail-size="small"] :global(.media-card:not([data-compact-card]) .media-card-person-link) { flex-basis: 100%; }
+
+  .section[data-rail-size="small"] :global(.media-card:not([data-compact-card]) .media-card-footer) { margin-top: auto; }
+
+  /* 지우기 버튼이 사진 위로 가서 글 옆 자리를 비워 둘 필요가 없다 */
+  .section[data-rail-size="small"] :global(.continue-card :is(.continue-title, .continue-context, .continue-meta)) { margin-inline-end: 0; }
+  .section[data-rail-size="small"] :global(.continue-card .continue-meta) { flex-wrap: nowrap; white-space: nowrap; }
+}
+
 .section[data-rail-size="large"] :global(.media-row-list),
 .section[data-rail-size="large"] :global(.continue-list) {
   grid-auto-columns: clamp(15rem, 45vw, 23rem);

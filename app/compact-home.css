@@ -178,7 +178,8 @@ body:has(.home-shortcuts dialog[open]) { overflow: hidden; }
     height: var(--home-header-height, 52px);
     gap: .35rem;
   }
-  .discovery-home[data-home-feed] .library-toolbar.is-home-compact {
+  /* 검색 한 줄 + 44px 도구 버튼: 홈·보관함·검색 결과 공통 */
+  :is(.discovery-home[data-home-feed], .library-page) .library-toolbar:not(.library-load-toolbar) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 44px 44px 44px;
     align-items: start;
@@ -189,21 +190,21 @@ body:has(.home-shortcuts dialog[open]) { overflow: hidden; }
     margin: 0;
     padding: 0;
   }
-  .discovery-home[data-home-feed] .library-toolbar:not(:has(.album-tool-label)) {
+  :is(.discovery-home[data-home-feed], .library-page) .library-toolbar:not(:has(.album-tool-label)) {
     grid-template-columns: minmax(0, 1fr) 44px 44px;
   }
-  .discovery-home[data-home-feed] .library-search { width: 100%; min-width: 0; }
-  .discovery-home[data-home-feed] .library-search .input-field {
+  :is(.discovery-home[data-home-feed], .library-page) .library-search { width: 100%; min-width: 0; }
+  :is(.discovery-home[data-home-feed], .library-page) .library-search .input-field {
     height: 44px;
     padding-inline: 2.2rem .4rem;
     font-size: 1rem;
     background: var(--surface-1);
     border-color: var(--border-strong);
   }
-  .discovery-home[data-home-feed] .library-search .input-icon { left: .65rem; }
-  .discovery-home[data-home-feed] .library-search .input-field:focus { border-color: var(--primary); }
-  .discovery-home[data-home-feed] .library-toolbar > .btn,
-  .discovery-home[data-home-feed] .library-subtitle-search > summary {
+  :is(.discovery-home[data-home-feed], .library-page) .library-search .input-icon { left: .65rem; }
+  :is(.discovery-home[data-home-feed], .library-page) .library-search .input-field:focus { border-color: var(--primary); }
+  :is(.discovery-home[data-home-feed], .library-page) .library-toolbar > .btn,
+  :is(.discovery-home[data-home-feed], .library-page) .library-subtitle-search > summary {
     width: 44px;
     height: 44px;
     min-height: 44px;
@@ -214,16 +215,19 @@ body:has(.home-shortcuts dialog[open]) { overflow: hidden; }
     padding: 0;
     border-radius: var(--radius);
   }
-  .discovery-home[data-home-feed] .library-toolbar > .btn[aria-expanded="true"] {
+  :is(.discovery-home[data-home-feed], .library-page) .library-toolbar > .btn[aria-expanded="true"] {
     background: var(--primary-soft);
     color: var(--primary-text);
     border-color: var(--primary);
   }
-  .discovery-home[data-home-feed] :is(.album-tool-label, .subtitle-tool-label) { display: none; }
-  .discovery-home[data-home-feed] .home-tool-short { display: inline; }
-  .discovery-home[data-home-feed] .library-subtitle-search[open] { grid-row: 2; grid-column: 1 / -1; min-width: 0; }
-  .discovery-home[data-home-feed] .library-subtitle-search[open] > summary { position: absolute; inset: 0 0 auto auto; }
-  .discovery-home[data-home-feed] .library-subtitle-panel {
+  :is(.discovery-home[data-home-feed], .library-page) :is(.album-tool-label, .subtitle-tool-label) { display: none; }
+  :is(.discovery-home[data-home-feed], .library-page) .home-tool-short { display: inline; }
+  :is(.discovery-home[data-home-feed], .library-page) .library-subtitle-search[open] { grid-row: 2; grid-column: 1 / -1; min-width: 0; }
+  :is(.discovery-home[data-home-feed], .library-page) .library-subtitle-search[open] > summary { position: absolute; inset: 0 0 auto auto; }
+  /* 보관함은 대사 다음이 앨범: 펼쳐도 두 버튼이 제자리에 있게 한다 */
+  .library-page .library-subtitle-search[open]:not(:last-child) > summary { right: calc(44px + .25rem); }
+  .library-page .library-subtitle-search[open] + .btn { grid-area: 1 / 4; }
+  :is(.discovery-home[data-home-feed], .library-page) .library-subtitle-panel {
     position: static;
     width: 100%;
     margin: .25rem 0;
@@ -231,6 +235,9 @@ body:has(.home-shortcuts dialog[open]) { overflow: hidden; }
     gap: .65rem;
     padding: .8rem;
   }
+  .library-page:not([data-home-feed]) .library-toolbar:not(.library-load-toolbar) { margin-bottom: .7rem; }
+  .library-toolbar > .btn { position: relative; }
+  .library-toolbar > .btn .nav-badge { position: absolute; top: -5px; right: -5px; }
   .discovery-home[data-home-feed] .artist-album-panel { margin-bottom: .55rem; }
   .home-shortcuts {
     position: sticky;

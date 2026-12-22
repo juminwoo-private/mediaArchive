@@ -2006,6 +2006,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         {sleepTimer && <SleepTimerControl session={sleepTimer} mini />}
       </div>}
 
+      {!compactPlayer && !mini && <>{header}</>}
+
       <div className="player-seek-row" role="group" aria-label="앞뒤로 넘기기"
         id={compactPlayer ? `${compactSettingsId}-seek` : undefined} hidden={compactPlayer && !compactSettingsOpen}>
         {seekButtons}
@@ -2150,7 +2152,6 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         </div>
       ) : <>
         {sceneOverview}
-        {!mini && <>{header}</>}
         {sceneExtras}
       </>}
 

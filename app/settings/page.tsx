@@ -13,6 +13,7 @@ import FileIntegrity from "@/components/FileIntegrity";
 import StorageInspection from "@/components/StorageInspection";
 import "@/app/storage-inspection.css";
 import ThemeStudio from "@/components/ThemeStudio";
+import SettingsNav from "@/components/SettingsNav";
 import ArtistOnboardingCard from "@/components/ArtistOnboardingCard";
 import WebPushSettings from "@/components/WebPushSettings";
 import { PlayerGestureSettings } from "@/components/MobilePlaybackControls";
@@ -167,8 +168,17 @@ export default function SettingsPage() {
     }
   };
 
+  const sections = [
+    { id: "theme-studio", label: "화면 꾸미기", short: "화면" },
+    ...(session ? [{ id: "artist-onboarding-settings", label: "관심 가수·알림", short: "알림" }] : []),
+    { id: "player-gesture-settings", label: "재생 제스처", short: "재생" },
+    ...(isAdmin ? [{ id: "download-path-settings", label: "저장 경로", short: "저장 경로" }, { id: "storage-dashboard", label: "용량·파일 점검", short: "용량·점검" }] : []),
+    ...(session ? [{ id: "discovery-connection", label: "외부 검색 연결", short: "연결" }, { id: "trash", label: "백업·복원·휴지통", short: "백업·휴지통" }] : []),
+    ...(isAdmin ? [{ id: "media-import", label: "NAS 가져오기", short: "NAS 가져오기" }] : []),
+  ];
+
   return (
-    <div className="page-narrow">
+    <div className="page-narrow settings-page">
       <div className="page-header">
         <div>
           <h1 className="page-title">설정</h1>
@@ -176,6 +186,7 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      <SettingsNav items={sections} />
       <ThemeStudio />
       {session && (
         <section className="card" id="artist-onboarding-settings" aria-labelledby="artist-onboarding-settings-title">
@@ -202,7 +213,7 @@ export default function SettingsPage() {
       )}
       <WebPushSettings refreshKey={followRevision} />
       <PlayerGestureSettings />
-      {isAdmin && <form className="card" onSubmit={e => { e.preventDefault(); handleSave(); }}>
+      {isAdmin && <form className="card" id="download-path-settings" onSubmit={e => { e.preventDefault(); handleSave(); }}>
         <div className="card-header">
           <div>
             <h2 className="card-title">

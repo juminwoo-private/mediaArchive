@@ -8,6 +8,7 @@ import { ALLOWED_MEDIA_QUALITIES, validateExternalMediaUrl } from "@/lib/url-saf
 import { fallbackTitleFromUrl } from "@/lib/external-media";
 import { fetchQuickLinkMetadata, fetchYouTubeChaptersFast, youtubeFallbackThumbnail } from "@/lib/external-metadata";
 import { toLibraryItem } from "@/lib/library-query";
+import { recordedDateError } from "@/lib/local-date";
 import { getYouTubeVideoId } from "@/lib/media-url";
 import { saveChaptersIfUntouched } from "@/lib/media-markers";
 
@@ -81,6 +82,8 @@ export async function POST(req: Request) {
     const safeMemo = cleanOptionalText(memo, 4000);
     const safeRecordedAt = cleanOptionalText(recordedAt, 64);
     const safeTitle = cleanOptionalText(title, 300);
+    const dateError = recordedDateError(safeRecordedAt);
+    if (dateError) return NextResponse.json({ error: dateError }, { status: 400 });
 
     if (saveMode === "link") {
       const videoId = getYouTubeVideoId(url);
@@ -106,7 +109,7 @@ export async function POST(req: Request) {
       }
 
       const rawRecorded = safeRecordedAt ?? quickMeta?.publishedDate ?? null;
-      const validRecordedAt = rawRecorded && !Number.isNaN(Date.parse(rawRecorded)) ? rawRecorded : null;
+      const validRecordedAt = recordedDateError(rawRecorded) ? null : rawRecorded;
 
       const finalDuration = parsedDuration ?? quickMeta?.durationSec ?? null;
       const media = await createMediaWithRelations({
