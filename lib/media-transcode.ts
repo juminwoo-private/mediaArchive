@@ -14,10 +14,13 @@ import { probeFileSystem } from "@/lib/media-storage";
 
 const MAX_PENDING_TRANSCODES = 10;
 
-/** 높이별 화질. 480p는 끊기는 회선용이라 속도를 크게 낮추고 소리도 조금 줄인다 */
+/**
+ * 높이별 화질. 480p는 끊기는 회선용이라 속도를 크게 낮추고 소리도 조금 줄인다.
+ * 움직임이 많은 영상은 평균이 상한까지 차오르므로(-cq를 쓰면 -b:v 목표는 무시된다) 상한이 곧 필요한 회선 속도다
+ */
 const TIERS: Record<LowQualityHeight, { maxrateKbps: number; crf: string; audio: string; label: string }> = {
-  720: { maxrateKbps: 3500, crf: "23", audio: "128k", label: "720p 변환" },
-  480: { maxrateKbps: 1500, crf: "26", audio: "96k", label: "480p 변환" },
+  720: { maxrateKbps: 3000, crf: "23", audio: "128k", label: "720p 변환" },
+  480: { maxrateKbps: 1000, crf: "26", audio: "96k", label: "480p 변환" },
 };
 
 /** 이미 호환되는 1080p 이하 H.264 MP4 원본이 이 비트레이트 이하면 720p 사본을 만들지 않는다 */

@@ -64,6 +64,15 @@ export function normalizeExternalMediaUrl(raw: string): string {
   }
 }
 
+/** Referer가 붙으면 403으로 막는 Bilibili 썸네일 주소인지 */
+export function isBilibiliThumbnailUrl(url: string): boolean {
+  try {
+    return BILIBILI_THUMB_HOST_RE.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Bilibili 썸네일 CDN(i0.hdslb.com 등)은 yt-dlp가 http://로 내려주지만 https://를 지원하므로
  * 혼합 콘텐츠 및 httpsOnly 검증 실패를 막기 위해 https://로 승격한다.

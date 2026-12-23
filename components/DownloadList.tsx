@@ -87,7 +87,7 @@ export default function DownloadList({ jobs, compact = false }: DownloadListProp
         return (
           <li key={job.id} className={`download-item is-${job.status.toLowerCase()}`}>
             <span className="download-thumb">
-              {job.thumbnailUrl ? <Image src={job.thumbnailUrl} alt="" fill unoptimized /> : (
+              {job.thumbnailUrl ? <Image src={job.thumbnailUrl} alt="" fill unoptimized referrerPolicy="no-referrer" /> : (
                 <span className="thumb-placeholder"><Icon name="film" size={18} strokeWidth={1.5} /></span>
               )}
             </span>

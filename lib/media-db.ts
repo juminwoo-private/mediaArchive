@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Media, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { parseTagInput } from "@/lib/media-form";
-import { getYouTubeVideoId } from "@/lib/media-url";
+import { sameVideoUrl } from "@/lib/media-url";
 import { deleteMediaFiles, mediaDeletionPaths, resolveMediaPath } from "@/lib/media-files";
 import { saveChapters } from "@/lib/media-markers";
 import { archiveImportedSubtitles } from "@/lib/imported-subtitles";
@@ -73,15 +73,15 @@ export async function addTags(tx: Tx, mediaIds: string[], tagsString: string): P
 
 /**
  * 이미 저장된 같은 영상을 찾는다.
- * YouTube는 주소 형식(youtu.be, 시간 파라미터 등)이 달라도 영상 ID로 비교하고, 그 외 사이트는 주소가 같을 때만 중복으로 본다.
+ * 주소 형식이 달라도 같은 영상으로 볼지는 sameVideoUrl이 정한다.
  */
 export async function findDuplicateMedia(url: string) {
-  const videoId = getYouTubeVideoId(url);
+  const same = sameVideoUrl(url);
   const candidates = await prisma.media.findMany({
-    where: videoId ? { sourceUrl: { contains: videoId } } : { sourceUrl: url },
+    where: { sourceUrl: same.where },
     select: { id: true, title: true, sourceUrl: true, isHidden: true, userId: true },
   });
-  return candidates.find(m => !videoId || (m.sourceUrl && getYouTubeVideoId(m.sourceUrl) === videoId)) ?? null;
+  return candidates.find(m => m.sourceUrl && same.matches(m.sourceUrl)) ?? null;
 }
 
 export interface NewMediaInput {

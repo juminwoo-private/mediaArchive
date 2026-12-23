@@ -4,6 +4,29 @@
 
 ---
 
+## [2026-12-23] 코드 리뷰 9건 수정 (재생기 끊김 처리·저화질 사본 크기·Bilibili 썸네일과 중복 검사)
+
+- **대상 파일**: `components/VideoPlayer.tsx`, `components/PersistentPlayer.tsx`, `components/DownloadList.tsx`, `lib/media-transcode.ts`, `lib/media-url.ts`, `lib/url-safety.ts`, `lib/media-db.ts`, `lib/download-queue.ts`, `next.config.ts`, `tests/media-transcode.test.cjs`, `tests/review-fixes-1223.test.cjs`(새 파일), `docs/architecture.md`, `docs/plans/task.md`
+- **원인 및 수정 내용**:
+  - **`components/VideoPlayer.tsx`·`components/PersistentPlayer.tsx`**:
+    - 720p 사본이 생략된 영상은 끊겨도 480p로 내려가지 않던 문제: 720p를 실제로 만드는 중일 때만 기다립니다.
+    - 확인하는 사이 스스로 되살아난 연결을 다시 불러와 또 끊기던 문제: 다시 재생할 수 있게 되면 확인을 그만두고, 다시 불러오기 직전에 1.5초 더 살핍니다.
+    - 첫 조각이 늦게 오는 회선에서 10초마다 다시 불러오기를 되풀이하던 문제: 같은 곳에서 또 멈추면 20·40·80초로 늘립니다.
+    - 음성만 듣기를 껐다 켜면 이미 버린 blob 주소로 재생하던 문제: 끌 때 그 주소도 잊습니다.
+    - 통신을 기다리다 넘어가기가 취소되면 "바로 다음에 틀기" 영상이 목록에서 사라지던 문제: 실제로 옮기는 순간에 뺍니다.
+    - 통신을 기다리는 자동 넘어가기를 취소할 수 없던 문제: 넘어가기 취소·재생 순서 변경 때 함께 버립니다. 직접 누른 이전·다음은 그대로 둡니다.
+  - **`lib/media-transcode.ts`**: 새로 만드는 480p가 약 40% 커진 문제. `-cq`를 쓰면 `-b:v` 목표가 무시돼 평균이 상한까지 차오르므로, 상한을 720p 3.5M→3M, 480p 1.5M→1M으로 낮췄습니다. 이미 만들어진 사본은 그대로 둡니다.
+  - **`lib/media-url.ts`·`lib/url-safety.ts`·`next.config.ts`·`components/DownloadList.tsx`**: Bilibili 썸네일은 Referer가 붙으면 403이라, `/api/stream?type=thumb`을 거치게 하고 이 주소(휴지통의 `trash-thumb` 포함)에만 `Referrer-Policy: no-referrer`를 붙였습니다.
+  - **`lib/media-db.ts`·`lib/download-queue.ts`**: 언어 경로(`/zh-Hans/` 등)가 붙은 채 저장된 Bilibili 주소가 중복 검사에 안 걸리던 문제. 두 곳의 판정을 `sameVideoUrl` 하나로 모았습니다.
+- **검증 결과**:
+  - 전체 테스트 616개(세 묶음 동시 실행): 613개 통과, 실패 3개. 2개는 이번 수정 전부터 있던 실패(`음악 파일의 화면 속 화면에서…`, `portable package runs registration…`)이고, 나머지 1개(`실제 ffmpeg 프로브: 저비트레이트 1080p…`)는 480p 사본을 기다리는 20초 제한을 넘긴 것으로, `node --test tests/media-transcode.test.cjs` 단독 실행에서는 **통과**했습니다(여러 테스트를 함께 돌린 부하 때문으로 보이나 확정하지는 못함).
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`, 바뀐 파일 `eslint`: **통과**
+  - 별도 폴더·DB 사본의 시험 서버(7799)와 휴대폰 크기 크롬에서 확인: 720p가 생략된 영상의 480p 전환, 되살아난 연결을 다시 불러오지 않음, 느린 회선에서 10·20·40초 간격 뒤 재생, 음성만 껐다 켜기, 끊긴 동안 다음 영상 보존·연결 뒤 이동, 기다리던 이동 취소, Bilibili 썸네일(재생 화면 포스터·보관함 카드·휴지통). 받기 목록의 썸네일은 코드로만 확인했습니다.
+  - 사본 크기·화질(예전 설정과 비교, 4K 원본 2개의 15초 구간): 480p 0.69→0.66·0.54→0.52Mbps, 720p 1.96→1.87·2.23→2.04Mbps, SSIM 차이 0.003 이내.
+  - 실제 휴대폰에서는 확인하지 않았습니다.
+
+---
+
 ## [2026-12-23] 720p 변환 보완 (NAS `stat` 타임아웃 보호·비표준 픽셀 포맷 호환성·플레이어 720p 선택 표시)
 
 - **대상 파일**: `lib/media-transcode.ts`, `components/VideoPlayer.tsx`, `tests/media-transcode.test.cjs`

@@ -108,8 +108,8 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
   const user = useSession();
   const owner = instantQueueOwner(user);
   const { items: pendingQueue } = useInstantQueue(owner);
-  const takeQueuedNext = useCallback((fromId: string) => {
-    const item = pendingQueue.find(candidate => candidate.id !== fromId && candidate.externalKind !== "external-page");
+  const takeQueuedNext = useCallback((fromId: string, itemId?: string) => {
+    const item = pendingQueue.find(candidate => itemId ? candidate.id === itemId : candidate.id !== fromId && candidate.externalKind !== "external-page");
     if (!owner || !item) return undefined;
     let next: QueueWindowItem | undefined;
     changeInstantQueue(owner, ids => {
@@ -345,8 +345,8 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
     if (!hasPlayer) sleepTimer.reset();
     return () => sleepTimer.reset();
   }, [hasPlayer, sleepTimer]);
-  const queuedNextId = pendingQueue.find(item => item.id !== (playback?.id ?? shown?.props.mediaId) && item.externalKind !== "external-page")?.id;
-  const hasQueuedNext = queuedNextId !== undefined;
+  const queuedNext = pendingQueue.find(item => item.id !== (playback?.id ?? shown?.props.mediaId) && item.externalKind !== "external-page");
+  const hasQueuedNext = queuedNext !== undefined;
   const playerKey = !shown ? "" : adopted?.id === shown.props.mediaId && shown.kind === "local" ? adopted.key : `${shown.kind}:${shown.props.mediaId}:${generation}`;
   useLayoutEffect(() => { playerKeyRef.current = playerKey; });
   return <PlayerContext.Provider value={contextValue}>
@@ -355,7 +355,7 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
       {shown.kind === "local"
         ? <VideoPlayer key={playerKey} {...shown.props} sleepTimer={sleepTimer} registerPip={registerPip} registerFullscreen={registerFullscreen} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
             onMinimize={slot ? minimize : undefined} onRestoreMini={restoreMini} onHandoff={handoff}
-            hasQueuedNext={hasQueuedNext} queuedNextId={queuedNextId} takeQueuedNext={takeQueuedNext}
+            hasQueuedNext={hasQueuedNext} queuedNext={queuedNext} takeQueuedNext={takeQueuedNext}
             onMiniLinkTarget={(fromId, item, queue) => playLinkInMini(fromId, item, queue, shown.props.trackProgress)} />
         : <ExternalMediaPlayer key={playerKey} {...shown.props} sleepTimer={sleepTimer} registerPip={registerPip} registerFullscreen={registerFullscreen} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
             onMinimize={slot ? minimize : undefined} onRestoreMini={restoreMini}

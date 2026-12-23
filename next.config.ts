@@ -77,6 +77,12 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         ],
       },
+      {
+        // 외부 썸네일로 넘겨 줄 때는 Referer를 뺀다: Bilibili가 Referer가 붙은 요청을 403으로 막는다 (lib/media-url.ts)
+        source: "/api/stream",
+        has: [{ type: "query", key: "type", value: "(?:trash-)?thumb" }],
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
     ];
   },
 };
