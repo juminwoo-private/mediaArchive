@@ -208,6 +208,10 @@ export async function writableFolderProblem(dir: string): Promise<string | null>
   const result = await withTimeout(check().catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return "폴더가 없거나 연결할 수 없습니다.";
     if (error.code === "EACCES" || error.code === "EPERM") return "이 폴더에 파일을 쓸 권한이 없습니다.";
+    // Windows는 NAS 로그인을 주소별로 저장한다. 로그인 실패(1326 등)는 Node에 대응하는 코드가 없어 UNKNOWN으로 온다
+    if (error.code === "UNKNOWN" && isNetworkPath(dir)) {
+      return `NAS(${dir.split(/[\\/]+/)[1]})에 로그인하지 못한 것 같습니다. 앱 서버를 실행하는 PC의 탐색기에서 이 폴더를 열고 '내 자격 증명 기억'을 체크해 로그인한 뒤 다시 시도하세요. NAS 주소가 바뀌면 새 주소로 다시 로그인해야 합니다. (UNKNOWN)`;
+    }
     return `폴더를 확인하지 못했습니다 (${error.code ?? error.message}).`;
   }), WRITE_TIMEOUT_MS, `폴더에 연결할 수 없습니다. ${STORAGE_OFFLINE_HINT}.`);
   reachableCache.delete(path.resolve(dir).toLowerCase());

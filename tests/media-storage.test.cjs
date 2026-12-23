@@ -122,6 +122,13 @@ test("쓰기 검사: 쓸 수 있는 폴더는 통과하고 검사 파일을 남�
   assert.match(await writableFolderProblem(file), /파일 경로/);
 });
 
+test("쓰기 검사: NAS가 UNKNOWN으로 거절하면 로그인 안내를, 로컬 폴더면 오류 코드를 알린다", async t => {
+  const { writableFolderProblem } = storage();
+  t.mock.method(fs.promises, "stat", async () => { throw Object.assign(new Error("UNKNOWN: unknown error, stat"), { code: "UNKNOWN" }); });
+  assert.match(await writableFolderProblem("\\\\100.64.0.9\\mediaArchive"), /^NAS\(100\.64\.0\.9\)에 로그인하지 못한 것 같습니다.*자격 증명 기억/);
+  assert.equal(await writableFolderProblem(tempDir), "폴더를 확인하지 못했습니다 (UNKNOWN).");
+});
+
 test("연결 확인: 응답 없는 네트워크 폴더는 3초 안에 '닿지 않음'으로 끝나고, 결과를 잠시 기억한다", async () => {
   let calls = 0;
   const hangingFs = { ...fs, promises: { ...fs.promises, stat: () => { calls++; return new Promise(() => {}); } } };
