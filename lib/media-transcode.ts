@@ -15,10 +15,15 @@ import { probeFileSystem } from "@/lib/media-storage";
 const MAX_PENDING_TRANSCODES = 10;
 
 /** 높이별 화질. 480p는 끊기는 회선용이라 속도를 크게 낮추고 소리도 조금 줄인다 */
-const TIERS: Record<LowQualityHeight, { bitrate: string; maxrate: string; bufsize: string; crf: string; audio: string; label: string }> = {
-  720: { bitrate: "3M", maxrate: "4M", bufsize: "8M", crf: "23", audio: "128k", label: "720p 변환" },
-  480: { bitrate: "1M", maxrate: "1.5M", bufsize: "3M", crf: "26", audio: "96k", label: "480p 변환" },
+const TIERS: Record<LowQualityHeight, { maxrateKbps: number; crf: string; audio: string; label: string }> = {
+  720: { maxrateKbps: 3500, crf: "23", audio: "128k", label: "720p 변환" },
+  480: { maxrateKbps: 1500, crf: "26", audio: "96k", label: "480p 변환" },
 };
+
+/** 이미 호환되는 1080p 이하 H.264 MP4 원본이 이 비트레이트 이하면 720p 사본을 만들지 않는다 */
+const LIGHT_720P_MAX_KBPS = 3000;
+/** 아주 작은 테스트·초단편 클립이 아닌 실제 영상에서만 변환 결과 크기 역전을 차단한다 */
+const SIZE_GUARD_MIN_SOURCE_BYTES = 512 * 1024;
 
 export type LowQualityStatus = "ready" | "pending" | "unavailable";
 
@@ -99,9 +104,13 @@ export function requestLowQuality(media: TranscodeMedia, retry = false, height: 
       // 480p는 720p 사본이 있으면 그것을 줄인다 (4K AV1 원본을 다시 푸는 것보다 훨씬 빠르다)
       const source = height !== 720 && await hasLowQualityAsync(media.filePath) ? lowQualityPath(media.filePath) : videoPath;
       const info = await probeMedia(ffmpeg, source);
-      if (!info.video || isAlreadyLight(info.video, info.format, height)) return null;
+      if (!info.video || isAlreadyLight(info.video, info.format, height, info.audio)) return null;
       const video = info.video;
-      return outPath => buildLowQuality(ffmpeg, source, outPath, video, height);
+      const universalSource = isUniversalH264Mp4(video, info.format, info.audio);
+      return outPath => buildLowQuality(ffmpeg, source, outPath, video, height, {
+        universalSource,
+        sourceBytes: info.sizeBytes,
+      });
     },
   });
 }
@@ -171,7 +180,9 @@ async function queueCopy(media: TranscodeMedia, retry: boolean, job: CopyJob): P
         fs.rmSync(outPath, { force: true });
         lowQualityCache.delete(lowQualityCacheKey(outPath));
       } else {
-        setLowQualityCache(lowQualityCacheKey(outPath), fs.existsSync(outPath));
+        const exists = fs.existsSync(outPath);
+        if (!exists) state.skipped.add(key);
+        setLowQualityCache(lowQualityCacheKey(outPath), exists);
       }
     })
     .catch(error => {
@@ -188,6 +199,10 @@ interface VideoInfo {
   codec: string;
   width: number;
   height: number;
+  /** 전체 평균 비트레이트 (kb/s). 알 수 없으면 null */
+  bitrateKbps?: number | null;
+  /** 픽셀 포맷 (yuv420p, yuv420p10le 등). 알 수 없으면 null */
+  pixFmt?: string | null;
 }
 
 interface MediaInfo {
@@ -195,44 +210,99 @@ interface MediaInfo {
   video: VideoInfo | null;
   /** 첫 소리 코덱 (aac·opus 등), 소리가 없으면 null */
   audio: string | null;
+  /** 원본 파일 크기(바이트). 읽지 못하면 null */
+  sizeBytes: number | null;
 }
 
-/** ffmpeg -i 출력에서 컨테이너·영상 코덱·해상도·소리 코덱을 읽는다 (lib/media-probe.ts와 같은 방식) */
-function probeMedia(ffmpeg: string, videoPath: string): Promise<MediaInfo> {
+/** ffmpeg -i 출력에서 컨테이너·영상 코덱·해상도·픽셀 포맷·비트레이트·소리 코덱을 읽는다 (lib/media-probe.ts와 같은 방식) */
+async function probeMedia(ffmpeg: string, videoPath: string): Promise<MediaInfo> {
+  const sizeBytes = await probeFileSystem(fs.promises.stat(videoPath).then(s => s.size, () => null));
   return new Promise(resolve => {
     const child = spawn(ffmpeg, ["-hide_banner", "-i", videoPath], { windowsHide: true });
     let stderr = "";
     child.stderr.on("data", (d: Buffer) => { stderr += d.toString(); });
     const finish = () => {
       const format = stderr.match(/Input #0, ([^ ]+?),? from/)?.[1] ?? "";
-      const video = stderr.match(/Stream #[^\n]*Video: (\w+)[^\n]*?\b(\d{2,5})x(\d{2,5})\b/);
+      const videoLine = stderr.match(/Stream #[^\n]*Video:[^\n]*/)?.[0] ?? "";
+      const video = videoLine.match(/Video: (\w+)[^\n]*?\b(\d{2,5})x(\d{2,5})\b/);
+      const pixFmt = videoLine.match(/,\s*(yuv[a-z0-9]+|gbr[a-z0-9]+|rgb[a-z0-9]+|bgr[a-z0-9]+|gray[a-z0-9]*|nv12|p010[a-z0-9]*)(?:\(|\s|,|$)/i)?.[1]?.toLowerCase() ?? null;
+      const durationMatch = stderr.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+      const durationSec = durationMatch
+        ? Number(durationMatch[1]) * 3600 + Number(durationMatch[2]) * 60 + Number(durationMatch[3])
+        : null;
+      const reportedBitrate = stderr.match(/Duration:[^\n]*bitrate:\s*(\d+)\s*kb\/s/)?.[1];
+      const bitrateKbps = reportedBitrate && Number(reportedBitrate) > 0
+        ? Number(reportedBitrate)
+        : sizeBytes && durationSec && durationSec > 0
+          ? Math.round((sizeBytes * 8) / (durationSec * 1000))
+          : null;
       resolve({
         format,
-        video: video ? { codec: video[1], width: Number(video[2]), height: Number(video[3]) } : null,
+        video: video ? { codec: video[1], width: Number(video[2]), height: Number(video[3]), bitrateKbps, pixFmt } : null,
         audio: stderr.match(/Stream #[^\n]*Audio: (\w+)/)?.[1] ?? null,
+        sizeBytes,
       });
     };
     child.on("close", finish);
-    child.on("error", () => resolve({ format: "", video: null, audio: null }));
+    child.on("error", () => resolve({ format: "", video: null, audio: null, sizeBytes }));
   });
 }
 
+function isUniversalH264Mp4(info: VideoInfo, format: string, audio: string | null): boolean {
+  const standardPixFmt = !info.pixFmt || info.pixFmt === "yuv420p" || info.pixFmt === "yuvj420p";
+  return info.codec === "h264" && format.includes("mp4") && standardPixFmt && (!audio || audio === "aac" || audio === "mp3");
+}
+
 /**
- * 만들 필요가 없는 영상. 720p: 이미 720p 이하 H.264 mp4면 어느 기기에서나 원본을 그대로 보면 된다.
- * 480p: 원본이 480p 이하면 720p 사본(또는 원본)이 이미 그 크기라 더 줄일 게 없다
+ * 만들 필요가 없는 영상.
+ * - 720p: 이미 호환되는 H.264 MP4이면서 720p 이하이거나, 1080p 이하이면서 평균 비트레이트가 720p 목표(3 Mbps) 이하면
+ *   다시 압축해도 화질만 낮아지고 용량은 같거나 커지므로 원본을 그대로 쓴다.
+ * - 480p: 원본이 480p 이하면 720p 사본(또는 원본)이 이미 그 크기라 더 줄일 게 없다.
  */
-const isAlreadyLight = (info: VideoInfo, format: string, height: LowQualityHeight) => Math.min(info.width, info.height) <= height
-  && (height !== 720 || (info.codec === "h264" && format.includes("mp4")));
+export function isAlreadyLight(
+  info: VideoInfo,
+  format: string,
+  height: LowQualityHeight,
+  audio: string | null = null,
+): boolean {
+  const shortSide = Math.min(info.width, info.height);
+  if (height === 720) {
+    if (!isUniversalH264Mp4(info, format, audio)) return false;
+    if (shortSide <= 720) return true;
+    return shortSide <= 1080 && typeof info.bitrateKbps === "number" && info.bitrateKbps > 0 && info.bitrateKbps <= LIGHT_720P_MAX_KBPS;
+  }
+  return shortSide <= height;
+}
+
+/** 호환되는 H.264 MP4 원본을 변환했는데 용량이 거의 줄지 않거나 더 커졌다면 사본을 버린다 */
+export function shouldDiscardLargerCopy(params: {
+  height: LowQualityHeight;
+  universalSource: boolean;
+  sourceBytes: number | null;
+  outputBytes: number;
+}): boolean {
+  const { height, universalSource, sourceBytes, outputBytes } = params;
+  if (!universalSource || !sourceBytes || sourceBytes < SIZE_GUARD_MIN_SOURCE_BYTES) return false;
+  const ratio = height === 720 ? 0.95 : 1.0;
+  return outputBytes >= Math.floor(sourceBytes * ratio);
+}
 
 /** 그래픽카드로 풀고 만들기 → 그래픽카드로 만들기만 → CPU 순서로 시도한다 (4K AV1 기준 1.8배속 / 0.5배속 / 0.5배속) */
-function encodeMethods(info: VideoInfo, height: LowQualityHeight) {
+export function encodeMethods(info: VideoInfo, height: LowQualityHeight) {
   const tier = TIERS[height];
-  const limit = ["-maxrate", tier.maxrate, "-bufsize", tier.bufsize];
+  // 이미 H.264 원본이면 원본 비트레이트보다 높게 부풀리지 않도록 maxrate 상한을 원본 아래로 맞춘다
+  const cappedMaxrateKbps = info.codec === "h264" && typeof info.bitrateKbps === "number" && info.bitrateKbps > 0
+    ? Math.min(tier.maxrateKbps, Math.max(400, Math.round(info.bitrateKbps * 0.85)))
+    : tier.maxrateKbps;
+  const maxrate = `${cappedMaxrateKbps}k`;
+  const bufsize = `${cappedMaxrateKbps * 2}k`;
+  const limit = ["-maxrate", maxrate, "-bufsize", bufsize];
   // 세로 영상은 가로를 높이 값에 맞춘다. 이미 작으면 크기는 그대로 두고 형식만 바꾼다
   const needsScale = Math.min(info.width, info.height) > height;
   const size = info.width >= info.height ? `-2:${height}` : `${height}:-2`;
   const cpuFilter = `${needsScale ? `scale=${size},` : ""}format=yuv420p`;
-  const nvenc = ["-c:v", "h264_nvenc", "-preset", "p4", "-profile:v", "high", "-b:v", tier.bitrate, ...limit];
+  // 고정 목표 비트레이트(-b:v 3M)는 저비트레이트 원본의 용량을 부풀리므로 가변 품질(-rc vbr -cq)을 사용한다
+  const nvenc = ["-c:v", "h264_nvenc", "-preset", "p4", "-profile:v", "high", "-rc", "vbr", "-cq", tier.crf, "-b:v", "0", ...limit];
   return [
     { input: ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"], filter: `scale_cuda=${needsScale ? `${size}:` : ""}format=yuv420p`, encoder: nvenc, audio: tier.audio },
     { input: [], filter: cpuFilter, encoder: nvenc, audio: tier.audio },
@@ -240,7 +310,24 @@ function encodeMethods(info: VideoInfo, height: LowQualityHeight) {
   ];
 }
 
-async function buildLowQuality(ffmpeg: string, videoPath: string, outPath: string, info: VideoInfo, height: LowQualityHeight): Promise<void> {
+async function buildLowQuality(
+  ffmpeg: string,
+  videoPath: string,
+  outPath: string,
+  info: VideoInfo,
+  height: LowQualityHeight,
+  guard: { universalSource: boolean; sourceBytes: number | null },
+): Promise<void> {
+  const shouldPublish = (tempPath: string) => {
+    try {
+      const outputBytes = fs.statSync(tempPath).size;
+      if (shouldDiscardLargerCopy({ height, universalSource: guard.universalSource, sourceBytes: guard.sourceBytes, outputBytes })) {
+        console.log(`[transcode] ${height}p 사본(${outputBytes}B)이 원본(${guard.sourceBytes}B)보다 가볍지 않아 폐기합니다: ${path.basename(videoPath)}`);
+        return false;
+      }
+    } catch {}
+    return true;
+  };
   // 그래픽카드가 없거나 그 코덱을 풀지 못하면 ffmpeg가 곧바로 실패하므로 다음 방식으로 넘어간다
   let lastError: unknown;
   for (const method of encodeMethods(info, height)) {
@@ -249,7 +336,7 @@ async function buildLowQuality(ffmpeg: string, videoPath: string, outPath: strin
         ...method.input, "-i", videoPath,
         "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-vf", method.filter, ...method.encoder,
         "-c:a", "aac", "-b:a", method.audio, "-ac", "2",
-      ]);
+      ], shouldPublish);
       return;
     } catch (error) {
       lastError = error;
@@ -259,7 +346,7 @@ async function buildLowQuality(ffmpeg: string, videoPath: string, outPath: strin
 }
 
 /** 입력·변환 인자(inputAndCodec)로 임시 파일에 만든 뒤, 다 되면 사본 이름으로 바꾼다 */
-function runFfmpeg(ffmpeg: string, outPath: string, inputAndCodec: string[]): Promise<void> {
+function runFfmpeg(ffmpeg: string, outPath: string, inputAndCodec: string[], shouldPublish?: (tempPath: string) => boolean): Promise<void> {
   const tempPath = partPath(outPath);
   const args = [
     "-y", "-hide_banner", "-loglevel", "error", ...inputAndCodec,
@@ -275,6 +362,11 @@ function runFfmpeg(ffmpeg: string, outPath: string, inputAndCodec: string[]): Pr
     proc.on("error", reject);
     proc.on("close", code => {
       if (code === 0 && fs.existsSync(tempPath)) {
+        if (shouldPublish && !shouldPublish(tempPath)) {
+          fs.rmSync(tempPath, { force: true });
+          resolve();
+          return;
+        }
         publishPart(tempPath, outPath);
         resolve();
       } else {

@@ -4,6 +4,46 @@
 
 ---
 
+## [2026-12-23] 720p 변환 보완 (NAS `stat` 타임아웃 보호·비표준 픽셀 포맷 호환성·플레이어 720p 선택 표시)
+
+- **대상 파일**: `lib/media-transcode.ts`, `components/VideoPlayer.tsx`, `tests/media-transcode.test.cjs`
+- **원인 및 수정 내용**:
+  - **`lib/media-transcode.ts`**:
+    - `probeMedia`의 `fs.promises.stat(videoPath)`를 `probeFileSystem(...)`으로 감싸 NAS 일시 지연 시 변환 대기열이 멈추지 않도록 보강했습니다.
+    - `probeMedia`에서 `Video:` 스트림의 픽셀 포맷(`pixFmt`)을 추출하고 `isUniversalH264Mp4`에서 표준 8-bit 4:2:0(`yuv420p`, `yuvj420p`)만 호환 원본으로 인정하도록 변경해, 10-bit(`yuv420p10le`)·4:4:4(`yuv444p`) H.264 MP4가 저비트레이트라도 모바일 호환 720p 사본을 생성하도록 했습니다.
+    - `TIERS`의 미사용 필드 `bufsizeKbps`를 제거했습니다.
+  - **`components/VideoPlayer.tsx`**:
+    - 화질 선택을 `720p`로 고정해 둔 상태에서 720p 사본이 생략된 영상을 열었을 때 `<select>`가 빈 칸으로 보이지 않도록 `480p`와 동일하게 비활성 안내 옵션(`720p (원본으로 재생)`)을 유지하도록 수정했습니다.
+  - **`tests/media-transcode.test.cjs`**:
+    - `yuv420p10le`·`yuv444p`·`yuvj420p` 단위 테스트 및 실제 `ffmpeg` 기반 `yuv444p` 1080p 저비트레이트 영상의 720p 호환 사본 생성 검증을 추가했습니다.
+- **검증 결과**:
+  - `node --test tests/media-transcode.test.cjs tests/review-fixes.test.cjs tests/performance-optimizations.test.cjs tests/playback-navigation.test.cjs tests/url-safety.test.cjs`: **32개 전부 통과**
+  - `npx eslint lib/media-transcode.ts components/VideoPlayer.tsx tests/media-transcode.test.cjs`: **0 errors, 0 warnings**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `git diff --check`: **통과 (exit 0)**
+
+---
+
+## [2026-12-23] 720p 변환 시 원본보다 용량이 커지는 역전 현상 수정 (NVENC 가변 품질·저비트레이트 생략·크기 가드)
+
+- **대상 파일**: `lib/media-transcode.ts`, `tests/media-transcode.test.cjs`
+- **원인 및 수정 내용**:
+  - Bilibili 1080p(55 MB / 약 2 Mbps)처럼 이미 고압축된 H.264 MP4 원본을 720p로 변환할 때, `h264_nvenc`가 고정 목표 비트레이트(`-b:v 3M`)로 인코딩하고 변환 전·후 용량 비교가 없어 720p 사본이 82 MB로 원본보다 오히려 커지는 문제가 있었습니다.
+  - **`lib/media-transcode.ts`**:
+    - `probeMedia`에서 전체 평균 비트레이트(`bitrateKbps`)와 원본 파일 크기(`sizeBytes`)를 함께 읽도록 확장했습니다.
+    - `isAlreadyLight`를 개선해, 이미 모든 기기에서 호환되는 `H.264 + AAC/MP3 MP4`이면서 `1080p` 이하이고 평균 비트레이트가 `3,000 kbps` 이하인 원본은 불필요한 720p 사본을 만들지 않고 원본을 그대로 사용하도록 했습니다(`4K`, `AV1/VP9/HEVC`, `.mkv`, `Opus` 등 호환성이 필요한 경우 및 `480p` 요청은 기존처럼 생성 유지).
+    - `encodeMethods`에서 `h264_nvenc`를 고정 `-b:v 3M` 대신 가변 품질(`-rc vbr -cq <crf> -b:v 0`)로 전환하고, 이미 `H.264`인 원본은 `maxrate` 상한을 원본 비트레이트의 85% 이하(최소 400k, 최대 티어 상한)로 제한했습니다.
+    - `shouldDiscardLargerCopy` 안전장치를 추가해, 호환되는 H.264 MP4 원본(512 KB 이상)의 720p 사본이 원본 크기의 95% 이상(480p는 100% 이상)이면 저장하지 않고 폐기한 뒤 `skipped` 처리하도록 했습니다.
+  - **`tests/media-transcode.test.cjs`**:
+    - `isAlreadyLight`, `encodeMethods`, `shouldDiscardLargerCopy` 단위 테스트와 실제 `ffmpeg`로 생성한 저비트레이트 1080p H.264 MP4의 720p 생략·480p 생성 통합 테스트를 추가했습니다.
+- **검증 결과**:
+  - `node --test tests/media-transcode.test.cjs tests/review-fixes.test.cjs tests/performance-optimizations.test.cjs tests/url-safety.test.cjs`: **27개 전부 통과**
+  - `npx eslint lib/media-transcode.ts tests/media-transcode.test.cjs`: **0 errors, 0 warnings**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `git diff --check`: **통과 (exit 0)**
+
+---
+
 ## [2026-12-23] Bilibili `http://` 썸네일 URL의 `https:// 주소만 허용됩니다` 오류 수정
 
 - **대상 파일**: `lib/url-safety.ts`, `lib/downloader.ts`, `app/api/media/route.ts`, `app/add/page.tsx`, `tests/url-safety.test.cjs`

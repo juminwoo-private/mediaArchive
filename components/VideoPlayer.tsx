@@ -2215,7 +2215,11 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
                 <select className="input-field player-select" value={quality} onChange={e => changeQuality(e.target.value as QualityPref)} title="화질 (자동: 밖에서 보거나 끊기면 720p, 그래도 끊기면 480p)">
                   <option value="auto">자동 ({lowTier ? `${lowTier}p` : "원본"})</option>
                   <option value="original">원본{originalQuality ? ` (${originalQuality})` : ""}</option>
-                  {effectiveLowStatus !== "unavailable" && <option value="720p" disabled={effectiveLowStatus !== "ready"}>{effectiveLowStatus === "ready" ? "720p" : "720p 준비 중"}</option>}
+                  {(effectiveLowStatus !== "unavailable" || quality === "720p") && (
+                    <option value="720p" disabled={effectiveLowStatus !== "ready"}>
+                      {effectiveLowStatus === "ready" ? "720p" : effectiveLowStatus === "pending" ? "720p 준비 중" : "720p (원본으로 재생)"}
+                    </option>
+                  )}
                   {/* 480p는 고르면 그때 만든다 */}
                   {/* 다른 영상에서 480p를 골라 두었는데 이 영상은 만들 수 없으면 흐리게 남겨 선택값이 비지 않게 한다 */}
                   {(low480 !== "unavailable" || quality === "480p") && <option value="480p" disabled={low480 === "unavailable"}>{low480 === "ready" ? "480p · 데이터 절약" : low480 === "pending" ? "480p 만드는 중" : low480 === "idle" ? "480p · 고르면 만들기" : "480p (이 영상은 없음)"}</option>}
