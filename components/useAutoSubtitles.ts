@@ -45,11 +45,35 @@ export function useAutoSubtitles(videoRef: RefObject<HTMLVideoElement | null>, m
   const trackRef = useRef<TextTrack | null>(null);
   const cuesRef = useRef(new Map<number, VTTCue>());
   const seqRef = useRef(0);
+  // 같은 플레이어가 다른 영상을 이어받으면(VideoPlayer onHandoff) 이전 영상의 자막을 비우고 새로 받는다
+  const loadedIdRef = useRef(mediaId);
+  const [syncedId, setSyncedId] = useState(mediaId);
+  if (mediaId !== syncedId) {
+    setSyncedId(mediaId);
+    setStatus(initialStatus);
+    setLanguage(null);
+    setCancelling(false);
+    setProgress(0);
+    setNotice("");
+    setCueCount(0);
+    setUntranslated(0);
+    setStage("");
+    setSummary("");
+    setRanges("");
+  }
+  useEffect(() => {
+    if (loadedIdRef.current === mediaId) return;
+    loadedIdRef.current = mediaId;
+    for (const cue of cuesRef.current.values()) trackRef.current?.removeCue(cue);
+    cuesRef.current.clear();
+    seqRef.current = 0;
+  }, [mediaId]);
 
   const refresh = useCallback(async () => {
     const response = await fetch(`/api/media/${mediaId}/auto-subtitles?after=${seqRef.current}`, { cache: "no-store" }).catch(() => null);
     if (!response?.ok) return;
     const info: AutoSubtitleInfo = await response.json();
+    if (loadedIdRef.current !== mediaId) return;
     setStatus(info.status);
     setLanguage(info.lang ?? null);
     setCancelling(Boolean(info.cancelling));

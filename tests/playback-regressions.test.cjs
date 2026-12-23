@@ -300,6 +300,55 @@ test("링크 전환 실패가 그사이 열린 영상을 덮어쓰지 않는다"
   assert.equal(player.props.mediaId, "new");
 });
 
+test("음성만 듣다가 넘어간 영상의 재생 화면은 듣던 플레이어를 그대로 이어받는다", t => {
+  const hooks = componentHooks();
+  const oldWindow = global.window;
+  t.after(() => { global.window = oldWindow; });
+  let switches = 0;
+  global.window = { dispatchEvent() { switches++; } };
+  const { PersistentPlayerProvider } = modules({
+    react: hooks.react, "next/navigation": { usePathname: () => "/play", useRouter: () => ({}) },
+    "@/app/providers": { useSession: () => null },
+    "@/components/VideoPlayer": () => null, "@/components/ExternalMediaPlayer": () => null,
+  })("components/PersistentPlayer.tsx");
+  const player = () => {
+    const tree = hooks.render(PersistentPlayerProvider, { children: null });
+    hooks.commitLayout();
+    return { context: tree.props.value, element: elements(tree, el => el.props.mediaId)[0] };
+  };
+  const open = (id, props) => {
+    player().context.register({ kind: "local", props: { mediaId: id, ...props } }, { anchor: {}, setHeight() {} });
+    return player().element;
+  };
+  /** 같은 플레이어에서 id로 넘어간다 */
+  const step = (id, handoff) => {
+    const { onPlaybackChange, onHandoff } = player().element.props;
+    onPlaybackChange(id, true, "");
+    if (handoff) onHandoff(id);
+  };
+  const first = open("a").key;
+  step("b", true);
+  assert.equal(open("b").key, first);
+  step("c", true);
+  assert.equal(open("c").key, first);
+  assert.equal(switches, 0);
+  // 화면이 열리기 전에 다음 곡으로 또 넘어가도 듣던 플레이어를 유지하고, 듣는 곡의 화면도 이어받는다
+  step("d", true);
+  step("e", true);
+  assert.equal(open("d").key, first);
+  step("e", true);
+  assert.equal(open("e").key, first);
+  assert.equal(switches, 0);
+  // 이어받기를 알리지 않은 이동(목록에서 다른 영상을 누름)과 정한 장면부터 보는 링크는 새 플레이어로 연다
+  const back = open("a").key;
+  assert.notEqual(back, first);
+  step("b", false);
+  assert.notEqual(open("b").key, back);
+  step("c", true);
+  const before = player().element.key;
+  assert.notEqual(open("c", { startAt: 30 }).key, before);
+});
+
 test("쇼츠에 있을 때 늦게 준비된 YouTube 플레이어는 재생되지 않는다", async t => {
   const hooks = componentHooks();
   const globals = { window: global.window, document: global.document };

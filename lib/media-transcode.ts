@@ -143,8 +143,11 @@ async function queueCopy(media: TranscodeMedia, retry: boolean, job: CopyJob): P
   if (await hasCopy(outPath)) return "ready";
   const videoPath = resolveMediaPath(media.filePath);
   const ffmpeg = findFfmpeg();
-  if (!videoPath || AUDIO_EXTENSIONS.has(path.extname(videoPath).toLowerCase()) || !ffmpeg
-    || !await probeFileSystem(fs.promises.access(videoPath).then(() => true, () => false))) return "unavailable";
+  if (!videoPath || AUDIO_EXTENSIONS.has(path.extname(videoPath).toLowerCase()) || !ffmpeg) return "unavailable";
+  const readable = await probeFileSystem(fs.promises.access(videoPath).then(() => true, () => false));
+  // NAS가 제때 답하지 않은 것(null)은 만들 수 없는 영상이 아니므로, 재생 화면이 잠시 뒤 다시 물어보게 한다
+  if (readable === null && !retry) return "pending";
+  if (!readable) return "unavailable";
   const key = media.id + job.suffix;
   if (retry) state.skipped.delete(key);
   if (state.skipped.has(key)) return "unavailable";

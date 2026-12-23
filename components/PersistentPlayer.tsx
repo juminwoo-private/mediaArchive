@@ -91,6 +91,11 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
   const initialId = useRef<string | null>(null);
   const entryRef = useRef<PlayerEntry | null>(null);
   const restoreVersion = useRef(0);
+  // 음성만 듣는 플레이어를 그 영상의 재생 화면이 이어받으면, 소리가 끊기지 않게 <VideoPlayer>의 key를 그대로 둔다.
+  // 화면이 늦게 열리는 사이 다음 곡으로 또 넘어갈 수 있어, 여는 중인 화면을 모두 기억한다 (먼저 열린 화면도 이어받고 듣는 곡 화면으로 다시 옮긴다)
+  const handoffIds = useRef(new Set<string>());
+  const [adopted, setAdopted] = useState<{ id: string; key: string } | null>(null);
+  const playerKeyRef = useRef("");
   const slotRef = useRef<Slot | null>(null);
   const minimizedSlotRef = useRef<Slot | null>(null);
   useLayoutEffect(() => {
@@ -114,6 +119,8 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
     });
     return next;
   }, [owner, pendingQueue]);
+  // 재생 화면을 떠나면 여는 중이던 화면도 없다
+  useLayoutEffect(() => { if (!pathname.startsWith("/play")) handoffIds.current.clear(); }, [pathname]);
   const comparing = pathname === "/compare";
   useLayoutEffect(() => { if (comparing) restoreVersion.current++; }, [comparing]);
   const [wasComparing, setWasComparing] = useState(comparing);
@@ -130,10 +137,20 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
   const register = useCallback<Register>((next, nextSlot) => {
     restoreVersion.current++;
     const nextId = next.props.mediaId;
-    if (initialId.current && (initialId.current !== nextId || activeId.current !== nextId)) {
+    const adopts = handoffIds.current.has(nextId) && initialId.current !== nextId
+      && next.kind === "local" && entryRef.current?.kind === "local" && next.props.startAt === undefined;
+    if (!adopts || activeId.current === nextId) handoffIds.current.clear();
+    if (adopts) {
+      setAdopted({ id: nextId, key: playerKeyRef.current });
+      // 이어받은 key와 겹치지 않게 다음부터 만드는 플레이어는 새 번호를 쓴다
+      setGeneration(value => value + 1);
+    } else if (initialId.current && (initialId.current !== nextId || activeId.current !== nextId)) {
       window.dispatchEvent(new Event("persistent-player-switch"));
     }
-    if (initialId.current === nextId && (next.props.startAt !== undefined || (activeId.current && activeId.current !== nextId))) setGeneration(value => value + 1);
+    if (!adopts && initialId.current === nextId && (next.props.startAt !== undefined || (activeId.current && activeId.current !== nextId))) {
+      setGeneration(value => value + 1);
+      setAdopted(null);
+    }
     initialId.current = nextId;
     setEntry(next);
     setSlot(nextSlot);
@@ -218,6 +235,7 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
     activeId.current = id;
     setPlayback({ id, playing, listQuery });
   }, []);
+  const handoff = useCallback((id: string) => { handoffIds.current.add(id); }, []);
   const closeMini = useCallback(() => { restoreVersion.current++; setEntry(null); }, []);
 
   /** 작은 창에서 보던 영상(fromId)이 아직 그대로일 때만 다른 영상으로 바꿔 올린다 (그새 재생 화면으로 돌아갔거나 닫았으면 그대로 둠) */
@@ -328,13 +346,14 @@ export function PersistentPlayerProvider({ children }: { children: React.ReactNo
     return () => sleepTimer.reset();
   }, [hasPlayer, sleepTimer]);
   const hasQueuedNext = pendingQueue.some(item => item.id !== (playback?.id ?? shown?.props.mediaId) && item.externalKind !== "external-page");
-  const playerKey = shown ? `${shown.kind}:${shown.props.mediaId}:${generation}` : "";
+  const playerKey = !shown ? "" : adopted?.id === shown.props.mediaId && shown.kind === "local" ? adopted.key : `${shown.kind}:${shown.props.mediaId}:${generation}`;
+  useLayoutEffect(() => { playerKeyRef.current = playerKey; });
   return <PlayerContext.Provider value={contextValue}>
     <PlaybackContext.Provider value={shown ? playback : null}>{children}</PlaybackContext.Provider>
     {shown && <div ref={host} className={`persistent-player${slot ? "" : " is-mini"}`}>
       {shown.kind === "local"
         ? <VideoPlayer key={playerKey} {...shown.props} sleepTimer={sleepTimer} registerPip={registerPip} registerFullscreen={registerFullscreen} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
-            onMinimize={slot ? minimize : undefined} onRestoreMini={restoreMini}
+            onMinimize={slot ? minimize : undefined} onRestoreMini={restoreMini} onHandoff={handoff}
             hasQueuedNext={hasQueuedNext} takeQueuedNext={takeQueuedNext}
             onMiniLinkTarget={(fromId, item, queue) => playLinkInMini(fromId, item, queue, shown.props.trackProgress)} />
         : <ExternalMediaPlayer key={playerKey} {...shown.props} sleepTimer={sleepTimer} registerPip={registerPip} registerFullscreen={registerFullscreen} mini={!slot} pauseForShorts={onShorts} onPlaybackChange={updatePlayback} onCloseMini={closeMini}
