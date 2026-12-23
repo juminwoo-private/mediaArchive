@@ -4,6 +4,26 @@
 
 ---
 
+## [2026-12-23] Bilibili `http://` 썸네일 URL의 `https:// 주소만 허용됩니다` 오류 수정
+
+- **대상 파일**: `lib/url-safety.ts`, `lib/downloader.ts`, `app/api/media/route.ts`, `app/add/page.tsx`, `tests/url-safety.test.cjs`
+- **원인 및 수정 내용**:
+  - Bilibili 영상(`BV1RvyuzLEvh` 등)은 `yt-dlp` 메타데이터에서 썸네일 주소를 `http://i0.hdslb.com/...`로 내려주며, `/add` 화면이 미리보기에서 받은 이 `http://` 썸네일을 `POST /api/media`로 그대로 전달할 때 `validateExternalMediaUrl(thumbnailUrl, { httpsOnly: true })`가 전체 영상 등록을 `400 ("https:// 주소만 허용됩니다.")`로 거절하는 문제가 있었습니다.
+  - 또한 `hdslb.com` 썸네일 CDN은 교차 출처 `Referer`가 포함되면 `403`을 반환해 미리보기 이미지가 깨질 수 있었습니다.
+  - **`lib/url-safety.ts`**: `normalizeExternalThumbnailUrl`을 추가해 `*.hdslb.com`의 `http://` 썸네일 주소를 `https://`로 승격하도록 했습니다.
+  - **`lib/downloader.ts`**: `getMetadata`와 `downloadIntoWorkspace`의 썸네일 폴백 경로에 `normalizeExternalThumbnailUrl`을 적용했습니다.
+  - **`app/api/media/route.ts`**: `thumbnailUrl`에 `normalizeExternalThumbnailUrl`을 적용하고, 그 외 공개 `http://` 썸네일은 영상 등록 자체를 실패시키지 않고 미리보기 썸네일만 생략하도록 보완했습니다(내부망·비허용 스킴은 기존처럼 400 차단 유지).
+  - **`app/add/page.tsx`**: 미리보기 `<Image>`에 `referrerPolicy="no-referrer"`를 추가해 Bilibili `hdslb.com` 썸네일이 `403` 없이 표시되도록 했습니다.
+  - **`tests/url-safety.test.cjs`**: `hdslb.com` HTTPS 승격, `getMetadata` 썸네일 정규화, `POST /api/media`의 Bilibili/공개 HTTP/내부망 썸네일 처리 테스트를 추가했습니다.
+- **검증 결과**:
+  - `node --test tests/url-safety.test.cjs tests/download-queue.test.cjs tests/download-errors.test.cjs tests/external-media.test.cjs tests/security-hardening.test.cjs tests/security-policy.test.cjs`: **28개 전부 통과**
+  - `npx eslint lib/url-safety.ts lib/downloader.ts app/api/media/route.ts app/add/page.tsx tests/url-safety.test.cjs`: **0 errors, 0 warnings**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `git diff --check`: **통과 (exit 0)**
+  - 실제 내장 `yt-dlp.exe` 연동 `getMetadata("https://www.bilibili.com/zh-Hans/video/BV1RvyuzLEvh/?share_source=copy_web")` 호출: **성공 (`https://i0.hdslb.com/...` 반환 확인)**
+
+---
+
 ## [2026-12-23] Bilibili 다국어 공유 링크(`/zh-Hans/` 등) 자동 정규화 지원
 
 - **대상 파일**: `lib/url-safety.ts`, `lib/downloader.ts`, `tests/url-safety.test.cjs`

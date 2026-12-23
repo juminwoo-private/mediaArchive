@@ -7,7 +7,7 @@ import path from "path";
 import ffmpegStatic from "ffmpeg-static";
 import { PUBLIC_MEDIA_DIR } from "@/lib/media-files";
 import { assertDownloadStorage, downloadDirectory, DownloadStorageFullError, isFolderReachable, isNetworkPath, isStorageFullError, StorageUnavailableError } from "@/lib/media-storage";
-import { isMissavUrl, normalizeExternalMediaUrl, validateExternalMediaUrl } from "@/lib/url-safety";
+import { isMissavUrl, normalizeExternalMediaUrl, normalizeExternalThumbnailUrl, validateExternalMediaUrl } from "@/lib/url-safety";
 import { resolveMissavUrl } from "./missav-resolver";
 import { toLocalDateString } from "./local-date";
 import { parseChapters, type ChapterInput } from "./media-markers";
@@ -260,7 +260,7 @@ export async function getMetadata(url: string): Promise<MediaMetadata> {
     const data = await dumpJson(ytDlp, targetUrl);
     return {
       title: data.title || "Unknown Title",
-      thumbnailUrl: data.thumbnail || "",
+      thumbnailUrl: typeof data.thumbnail === "string" && data.thumbnail ? normalizeExternalThumbnailUrl(data.thumbnail) : "",
       type: "VIDEO",
       durationSec: typeof data.duration === "number" ? data.duration : null,
     };
@@ -709,7 +709,7 @@ async function downloadIntoWorkspace(
   for (const file of allRelated) {
     if (file.startsWith(`${videoStem}.`) && /\.vtt$/i.test(file)) await publish(workDir, file, mediaDir);
   }
-  let webThumbPath = meta.thumbnail ?? "";
+  let webThumbPath = typeof meta.thumbnail === "string" && meta.thumbnail ? normalizeExternalThumbnailUrl(meta.thumbnail) : "";
   if (thumbnail) {
     try {
       await fs.promises.mkdir(PUBLIC_MEDIA_DIR, { recursive: true });

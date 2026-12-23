@@ -534,7 +534,7 @@ export default function AddMedia() {
                   <div className="preview-box">
                     <div className="preview-thumb">
                       {preview.thumbnailUrl ? (
-                        <Image src={preview.thumbnailUrl} alt="" fill unoptimized />
+                        <Image src={preview.thumbnailUrl} alt="" fill unoptimized referrerPolicy="no-referrer" />
                       ) : (
                         <span className="thumb-placeholder">
                           <Icon name="film" size={28} strokeWidth={1.5} />

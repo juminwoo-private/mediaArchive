@@ -4,7 +4,7 @@ import { getSessionUser, unauthorized } from "@/lib/api-auth";
 import { createMediaWithRelations, findDuplicateMedia } from "@/lib/media-db";
 import { findActiveDownloadByUrl, kickQueue, type JobOptions } from "@/lib/download-queue";
 import { canViewMedia, visibleMediaWhere } from "@/lib/media-visibility";
-import { ALLOWED_MEDIA_QUALITIES, validateExternalMediaUrl } from "@/lib/url-safety";
+import { ALLOWED_MEDIA_QUALITIES, normalizeExternalThumbnailUrl, validateExternalMediaUrl } from "@/lib/url-safety";
 import { fallbackTitleFromUrl } from "@/lib/external-media";
 import { fetchQuickLinkMetadata, fetchYouTubeChaptersFast, youtubeFallbackThumbnail } from "@/lib/external-metadata";
 import { toLibraryItem } from "@/lib/library-query";
@@ -55,11 +55,17 @@ export async function POST(req: Request) {
     const safeQuality = typeof quality === "string" && ALLOWED_MEDIA_QUALITIES.has(quality) ? quality : "best";
     let safeThumbnailUrl: string | null = null;
     if (typeof thumbnailUrl === "string" && thumbnailUrl.trim()) {
-      const thumbCheck = validateExternalMediaUrl(thumbnailUrl, { httpsOnly: true });
-      if (!thumbCheck.ok) {
-        return NextResponse.json({ error: thumbCheck.error }, { status: 400 });
+      const normalizedThumb = normalizeExternalThumbnailUrl(thumbnailUrl);
+      const thumbCheck = validateExternalMediaUrl(normalizedThumb, { httpsOnly: true });
+      if (thumbCheck.ok) {
+        safeThumbnailUrl = thumbCheck.url;
+      } else {
+        // 내부망·비허용 스킴은 차단하되, 공개 http:// 썸네일은 영상 등록을 막지 않고 썸네일만 생략한다
+        const httpCheck = validateExternalMediaUrl(normalizedThumb);
+        if (!httpCheck.ok) {
+          return NextResponse.json({ error: httpCheck.error }, { status: 400 });
+        }
       }
-      safeThumbnailUrl = thumbCheck.url;
     }
 
     // Duplicate check before queueing/creating (YouTube는 주소 형식이 달라도 영상 ID로 비교)
@@ -104,7 +110,7 @@ export async function POST(req: Request) {
         (videoId ? youtubeFallbackThumbnail(videoId) : null);
       let finalThumbnail: string | null = null;
       if (rawThumb) {
-        const check = validateExternalMediaUrl(rawThumb, { httpsOnly: true });
+        const check = validateExternalMediaUrl(normalizeExternalThumbnailUrl(rawThumb), { httpsOnly: true });
         if (check.ok) finalThumbnail = check.url;
       }
 

@@ -35,6 +35,7 @@ function isPrivateOrLocalHost(hostname: string): boolean {
 }
 
 const BILIBILI_HOST_RE = /^(?:www\.|m\.)?bilibili\.com$/i;
+const BILIBILI_THUMB_HOST_RE = /^(?:[^.]+\.)?hdslb\.com$/i;
 // Bilibili 다국어 공유 링크(/zh-Hans/video/BV..., /zh-Hant/..., /en/...)는
 // yt-dlp의 BiliBili 추출기가 인식하지 못하고 generic으로 떨어지므로 언어 접두사만 제거한다.
 const BILIBILI_LOCALE_PATH_RE =
@@ -58,6 +59,25 @@ export function normalizeExternalMediaUrl(raw: string): string {
   if (!trimmed) return raw;
   try {
     return normalizeParsedExternalMediaUrl(new URL(trimmed)).toString();
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * Bilibili 썸네일 CDN(i0.hdslb.com 등)은 yt-dlp가 http://로 내려주지만 https://를 지원하므로
+ * 혼합 콘텐츠 및 httpsOnly 검증 실패를 막기 위해 https://로 승격한다.
+ */
+export function normalizeExternalThumbnailUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return raw;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" && BILIBILI_THUMB_HOST_RE.test(parsed.hostname)) {
+      parsed.protocol = "https:";
+      return parsed.toString();
+    }
+    return trimmed;
   } catch {
     return raw;
   }
