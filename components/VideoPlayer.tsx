@@ -15,7 +15,7 @@ import PlaybackTabs, { openPlaybackPanel } from "@/components/PlaybackTabs";
 import FocusModeButton from "@/components/FocusModeButton";
 import SleepTimerControl from "@/components/SleepTimerControl";
 import type { SleepTimerSession } from "@/lib/sleep-timer";
-import PlaybackRecovery, { fetchPlaybackAvailability, probePlaybackRecovery, type PlaybackRecoveryState } from "@/components/PlaybackRecovery";
+import PlaybackRecovery, { fetchPlaybackAvailability, probeWhenOnline, type PlaybackRecoveryState } from "@/components/PlaybackRecovery";
 import "./local-compact.css";
 import SegmentMarkers, { type Marker } from "@/components/SegmentMarkers";
 import SceneBar from "@/components/SceneBar";
@@ -33,6 +33,7 @@ import type { PreviewInfo } from "@/lib/media-preview";
 import type { QueueWindow, QueueWindowItem } from "@/lib/play-queue";
 import { continuationHref } from "@/lib/external-media";
 import { requestAudioCopy, waitForAudioCopy } from "@/lib/audio-copy-request";
+import { createAudioPreloader, serverReachable } from "@/lib/audio-preload";
 import { documentPip, openDocPipWindow, parkPipWindow, takeParkedPipWindow } from "@/lib/doc-pip";
 import { PLAY_MODES, findQueueStep, isSingleItemList, loadPlayMode, markPlayed, pickShuffleItem, savePlayMode, type PlayMode, type QueueStep } from "@/lib/play-order";
 import { playVideo } from "@/lib/player-audio";
@@ -97,6 +98,8 @@ export interface VideoPlayerProps {
   /** 작은 창에서 다음 영상이 유튜브일 때 부름: 재생 화면으로 옮기지 않고 공통 플레이어가 작은 창에서 바로 튼다 (fromId = 이 플레이어의 mediaId) */
   onMiniLinkTarget?: (fromId: string, item: QueueWindowItem, queue: NonNullable<VideoPlayerProps["queue"]>) => void;
   hasQueuedNext?: boolean;
+  /** 바로 다음에 틀기로 담아 둔 영상 (소리 파일을 미리 받는다) */
+  queuedNextId?: string;
   takeQueuedNext?: (fromId: string) => QueueWindowItem | undefined;
   registerPip?: (action: (() => void) | null, active?: boolean) => void;
   registerFullscreen?: (action: (() => void) | null) => void;
@@ -130,12 +133,18 @@ const SEEK_GRACE_MS = 2_000;
 const LOW_QUALITY_POLL_MS = 20_000;
 // 소리 파일은 몇 초면 만들어지므로 더 자주 물어본다
 const AUDIO_COPY_POLL_MS = 5_000;
-// 듣던 중 통신이 끊기면 영상으로 바꾸지 않고 같은 소리 파일을 다시 불러온다 (기다리는 시간은 갈수록 길게).
-// 영상 상태를 확인하지 못하면(통신 끊김) 끝까지, 영상은 있는데 소리 파일만 안 열리면 앞의 AUDIO_FILE_RELOADS번만
-const AUDIO_RELOAD_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
-const AUDIO_FILE_RELOADS = 2;
-// 마지막 실패 뒤 이만큼 잘 들렸으면 다시 처음부터 센다
-const AUDIO_RELOAD_RESET_MS = 60_000;
+// 받던 연결이 끊겼거나 소리 파일이 안 열리면 다른 화질로 바꾸기 전에 같은 파일을 이만큼씩 기다렸다 다시 불러온다
+const RELOAD_DELAYS_MS = [1_000, 2_000];
+// 마지막 실패 뒤 이만큼 잘 재생됐으면 다시 처음부터 센다
+const RELOAD_RESET_MS = 60_000;
+// 통신이 끊겨 다음 영상의 화면으로 옮기지 못했으면 이만큼 뒤 다시 해 본다
+const ONLINE_RETRY_MS = 5_000;
+// 영상 상태·사본 확인이 이만큼 답이 없으면 끊긴 것으로 본다 (서버가 NAS 연결을 확인하는 시간보다 길게)
+const AVAILABILITY_TIMEOUT_MS = 12_000;
+// 재생 위치 저장이 이만큼 답이 없으면 그만둔다. 조용히 끊긴 동안 쌓이면 브라우저의 서버당 연결(6개)을 다 차지해 다시 연결돼도 아무것도 못 받는다
+const SAVE_TIMEOUT_MS = 8_000;
+// 재생이 멈춘 채 이만큼 한 조각도 더 받지 못하면 연결이 조용히 끊긴 것으로 본다
+const SILENT_STALL_MS = 10_000;
 
 /** 잠금 화면·알림창 재생 정보. 음성만 듣기로 화면을 꺼도 무엇을 듣는지 보이게 썸네일과 인물도 넣는다 */
 function setSessionMetadata(title: string, artwork?: string | null, artist?: string) {
@@ -304,7 +313,15 @@ const SHORTCUTS: [string, string][] = [
 // TypeScript 기본 타입에 아직 없는 Media Session 동작 (크롬 계열 자동 화면 속 화면)
 const ENTER_PIP_ACTION = "enterpictureinpicture" as string as MediaSessionAction;
 
-export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], hasSourceUrl = false, preview = null, bookmarkUserId, startAt, shareScene, lowQualityReady = false, low480Status = "unavailable", audioOnlyStatus = "unavailable", originalQuality = "", outfits = NO_OUTFITS, isLocalVideo = true, outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, sleepTimer, pauseForShorts = false, onPlaybackChange, onMiniLinkTarget, hasQueuedNext, takeQueuedNext, registerPip, registerFullscreen, onMinimize, onRestoreMini, onHandoff, queueOnly = false, header }: VideoPlayerProps) {
+/** 지금 위치에서 끊김 없이 받아 둔 끝 (초) */
+function bufferedEnd(video: HTMLVideoElement): number {
+  for (let i = 0; i < video.buffered.length; i++) {
+    if (video.buffered.start(i) <= video.currentTime && video.currentTime <= video.buffered.end(i)) return video.buffered.end(i);
+  }
+  return 0;
+}
+
+export default function VideoPlayer({ mediaId, title = "", src, poster, subtitles = [], lyrics = null, lyricsOffsetMs = 0, canEditLyrics = false, resumeFrom = 0, trackProgress = false, next = null, queue, autoSubtitles, markers = [], canEditMarkers = false, chapters = [], hasSourceUrl = false, preview = null, bookmarkUserId, startAt, shareScene, lowQualityReady = false, low480Status = "unavailable", audioOnlyStatus = "unavailable", originalQuality = "", outfits = NO_OUTFITS, isLocalVideo = true, outfitArtist = "", outfitAiConfigured = false, outfitWebConfigured = false, outfitSourceConfigured = false, mini = false, onCloseMini, sleepTimer, pauseForShorts = false, onPlaybackChange, onMiniLinkTarget, hasQueuedNext, queuedNextId, takeQueuedNext, registerPip, registerFullscreen, onMinimize, onRestoreMini, onHandoff, queueOnly = false, header }: VideoPlayerProps) {
   const router = useRouter();
   const frameRef = useRef<HTMLDivElement>(null);
   const miniTitleRef = useRef<HTMLButtonElement>(null);
@@ -360,8 +377,11 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const currentId = inPlace?.id ?? mediaId;
   const currentIdRef = useRef(mediaId);
   const transitionRef = useRef(0);
-  /** 미리 준비해 둔 다음 영상 소리 파일 (넘어갈 때 다시 물어보지 않음) */
-  const readyAudioIdRef = useRef<string | null>(null);
+  /** 통째로 받아 둔 소리 파일들과, 그중 지금 <video>에 물린 것 */
+  const [audioPreloader] = useState(createAudioPreloader);
+  const [preloaded, setPreloaded] = useState<{ id: string; url: string } | null>(null);
+  /** 랜덤 재생에서 미리 골라 둔 다음 영상: 소리 파일을 받아 둔 그 영상으로 넘어가야 한다 */
+  const shufflePickRef = useRef<{ from: string; item: QueueWindowItem } | null>(null);
   const viewingRef = useRef<{ id: string; startedAt: number } | null>(null);
   useEffect(() => { currentIdRef.current = currentId; }, [currentId]);
   // 다음 영상을 서버에 물어보는 사이 재생 화면과 작은 창을 오갈 수 있어, 물어본 뒤에는 지금 값을 읽는다
@@ -429,13 +449,16 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const videoSrc = inPlace
     ? (inPlace.directUrl ?? `/api/stream?id=${encodeURIComponent(inPlace.id)}&type=video${inPlace.audio ? "&q=audio" : inPlace.low ? "&q=720" : ""}`)
     : quality === null ? undefined : useAudio ? `${src}&q=audio` : useLow ? `${src}&q=${lowTier}` : src;
+  const preloadedSrc = playingAudioCopy && preloaded?.id === currentId ? preloaded.url : undefined;
   const recoveryKey = `${currentId}\n${videoSrc ?? ""}`;
   const [recovery, setRecovery] = useState<{ key: string; state: PlaybackRecoveryState } | null>(null);
   const recoveryRequest = useRef<AbortController | null>(null);
-  const audioReloadRef = useRef<{ key: string; count: number; at: number } | null>(null);
+  const reloadRef = useRef<{ key: string; count: number; at: number } | null>(null);
   const activeRecovery = recovery?.key === recoveryKey ? recovery.state : null;
   if (recovery && recovery.key !== recoveryKey) setRecovery(null);
+  const stallTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useLayoutEffect(() => () => {
+    clearTimeout(stallTimerRef.current);
     recoveryRequest.current?.abort();
     recoveryRequest.current = null;
   }, [recoveryKey]);
@@ -553,7 +576,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       navigator.sendBeacon(`/api/progress/${id}`, new Blob([body], { type: "text/plain" }));
       return;
     }
-    return fetch(`/api/progress/${id}`, { method: "POST", body, keepalive: true }).catch(() => {});
+    return fetch(`/api/progress/${id}`, { method: "POST", body, keepalive: true, signal: AbortSignal.timeout(SAVE_TIMEOUT_MS) }).catch(() => {});
   }, [trackProgress]);
 
   useEffect(() => {
@@ -942,7 +965,10 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   /** 목록에서 이번 탭에서 아직 안 본 영상 하나를 무작위로. 다 봤으면 다시 섞는다 */
   const pickShuffle = useCallback((skipLinks = false): PlayTarget | null => {
     const items = (liveQueue?.items ?? []).filter(item => !skipLinks || !isLinkItem(item));
-    const item = listQuery === undefined ? null : pickShuffleItem(items, currentId, listQuery);
+    const picked = shufflePickRef.current;
+    const kept = picked?.from === currentId ? items.find(entry => entry.id === picked.item.id) : undefined;
+    const item = listQuery === undefined ? null : kept ?? pickShuffleItem(items, currentId, listQuery);
+    shufflePickRef.current = item && { from: currentId, item };
     return item ? { id: item.id, href: `/play/${item.id}${listQuery}`, title: item.title } : null;
   }, [listQuery, liveQueue, currentId]);
 
@@ -1042,6 +1068,26 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     return null;
   }, [listQuery, liveQueue?.items]);
 
+  /** 서버에 닿을 때까지 기다린다. 그사이 다른 영상을 고르거나 재생 화면을 떠나면 false */
+  const waitUntilOnline = useCallback(async (turn: number) => {
+    const wasMini = miniRef.current;
+    while (!await serverReachable()) {
+      if (turn !== transitionRef.current) return false;
+      showOsd("통신이 끊겼습니다. 연결되면 넘어갑니다");
+      await new Promise(resolve => setTimeout(resolve, ONLINE_RETRY_MS));
+    }
+    return turn === transitionRef.current && miniRef.current === wasMini;
+  }, [showOsd]);
+
+  /** 다음 영상의 화면으로 옮긴다. 통신이 끊긴 채 옮기면 브라우저 오류 화면으로 바뀌므로 연결된 뒤에 옮긴다 */
+  const pushWhenOnline = useCallback(async (href: string, automatic = false) => {
+    if (!await waitUntilOnline(++transitionRef.current)) return;
+    // 끝난 뒤 저절로 넘어가는 중이었는데 기다리는 사이 이 영상을 다시 틀었으면 그대로 둔다
+    if (automatic && (sleepTimer?.blocksContinuation() || videoRef.current?.paused === false)) return;
+    router.push(href);
+  }, [router, waitUntilOnline, sleepTimer]);
+  useEffect(() => () => { transitionRef.current++; }, []);
+
   /** 같은 <video>에서 선택한 영상으로 바꿔 튼다 (YouTube·외부 페이지는 전용 재생 페이지로 전환) */
   const playInPlace = useCallback(async (target: PlayTarget & { id: string }, queueOverride?: QueueWindow, automatic = false) => {
     // 소리 파일을 기다리는 사이 다른 영상을 고르면 먼저 시작한 넘어가기는 버린다
@@ -1066,8 +1112,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       if (document.fullscreenElement) {
         try { await document.exitFullscreen(); } catch {}
       }
-      if (automatic && sleepTimer?.blocksContinuation()) return;
-      router.push(continuationHref(finalTarget.href));
+      void pushWhenOnline(continuationHref(finalTarget.href), automatic);
       return;
     }
 
@@ -1101,19 +1146,23 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     // 음성만 듣는 중이면 새 영상도 소리 파일로 (보통 미리 만들어 둠, 만드는 중이면 잠깐 기다리고, 끝내 없으면 아래 화질 규칙대로 영상)
     let audio = false;
     if (audioOnly) {
-      audio = readyAudioIdRef.current === finalTarget.id
+      audio = audioPreloader.isReady(finalTarget.id)
         || await waitForAudioCopy(finalTarget.id, () => turn !== transitionRef.current, () => showOsd("다음 영상 소리 파일을 만드는 중입니다"));
       if (turn !== transitionRef.current) return;
       // 소리 파일이 없는 영상을 화면을 보며 듣는 중이면 여기서 틀지 않고 바로 그 재생 화면으로 (여기서 틀면 화면을 옮기며 두 번 시작한다)
       if (!audio && !miniRef.current && !fsUi && !isAway(videoRef.current)) {
-        if (!automatic || !sleepTimer?.blocksContinuation()) router.push(continuationHref(finalTarget.href));
+        void pushWhenOnline(continuationHref(finalTarget.href), automatic);
         return;
       }
     }
     // 720p로 보는 중(밖에서 보는 휴대폰 등)이면 새 영상도 사본이 준비돼 있을 때만 720p
     let low = false;
     if (useLow && !audio) {
-      const response = await fetch(`/api/media/${finalTarget.id}/low-quality`, { method: "POST" }).catch(() => null);
+      const askLow = () => fetch(`/api/media/${finalTarget.id}/low-quality`, { method: "POST", signal: AbortSignal.timeout(AVAILABILITY_TIMEOUT_MS) }).catch(() => null);
+      let response = await askLow();
+      // 통신이 끊겨 못 물어봤으면 연결된 뒤 다시 묻는다 (그냥 틀면 큰 원본으로 시작한다)
+      if (!response && await waitUntilOnline(turn)) response = await askLow();
+      if (turn !== transitionRef.current) return;
       low = (await response?.json().catch(() => null))?.status === "ready";
     }
     if (automatic && sleepTimer?.blocksContinuation()) return;
@@ -1123,9 +1172,11 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     setCountdown(null);
     setUpNext(null);
     setInPlace({ id: finalTarget.id, href: finalTarget.href, title: finalTarget.title, low, audio });
+    const preloadedUrl = audio ? audioPreloader.urlOf(finalTarget.id) : undefined;
+    setPreloaded(preloadedUrl ? { id: finalTarget.id, url: preloadedUrl } : null);
     countView(finalTarget.id);
     setSessionMetadata(finalTarget.title, queueItem?.poster);
-  }, [resolveBoundaryTarget, skipLinkItems, liveQueue?.items, saveProgress, router, useLow, audioOnly, fsUi, showOsd, onMiniLinkTarget, mediaId, listQuery, sleepTimer]);
+  }, [resolveBoundaryTarget, skipLinkItems, liveQueue?.items, saveProgress, waitUntilOnline, pushWhenOnline, useLow, audioOnly, audioPreloader, fsUi, showOsd, onMiniLinkTarget, mediaId, listQuery, sleepTimer]);
 
   // 영상이 하나뿐인 목록(영상 1개인 가수의 앨범 등)이면 작은 창의 다음·이전·끝난 뒤는 전체 목록 기준으로 넘어간다
   const singleList = mini && isSingleItemList(liveQueue);
@@ -1152,10 +1203,10 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         hasNextBeyond: liveQueue?.hasNextBeyond ?? false,
       }, automatic);
     } else {
-      router.push(continuationHref(target.href));
+      void pushWhenOnline(continuationHref(target.href), automatic);
     }
     return true;
-  }, [pauseForShorts, takeQueuedNext, stepsInPlace, liveQueue, listQuery, playInPlace, router]);
+  }, [pauseForShorts, takeQueuedNext, stepsInPlace, liveQueue, listQuery, playInPlace, pushWhenOnline]);
 
   const advanceNext = useCallback((automatic = false) => {
     if (automatic && sleepTimer?.blocksContinuation()) return;
@@ -1167,11 +1218,11 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (raw.id && stepsInPlace()) {
       void playInPlace({ ...raw, id: raw.id }, undefined, automatic);
     } else if (raw.id?.startsWith("__beyond_")) {
-      void resolveBoundaryTarget(raw, skip).then(res => { if (res && (!automatic || !sleepTimer?.blocksContinuation())) router.push(continuationHref(res.target.href)); });
+      void resolveBoundaryTarget(raw, skip).then(res => { if (res) void pushWhenOnline(continuationHref(res.target.href), automatic); });
     } else {
-      router.push(continuationHref(raw.href));
+      void pushWhenOnline(continuationHref(raw.href), automatic);
     }
-  }, [goQueuedNext, singleList, stepInFullList, upNext, playMode, pickShuffle, sequentialTarget, skipLinkItems, resolveBoundaryTarget, router, mini, stepsInPlace, playInPlace, sleepTimer]);
+  }, [goQueuedNext, singleList, stepInFullList, upNext, playMode, pickShuffle, sequentialTarget, skipLinkItems, resolveBoundaryTarget, pushWhenOnline, mini, stepsInPlace, playInPlace, sleepTimer]);
   const goNext = useCallback(() => advanceNext(), [advanceNext]);
 
   const goPrevious = useCallback(() => {
@@ -1184,25 +1235,23 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const hasNextTarget = hasQueuedNext || (playMode === "shuffle" ? shuffleItems.length > 0 || (mini && Boolean(sequentialTarget(true, audioOnly))) : Boolean(sequentialTarget(true, audioOnly)));
   const canSkipPrevious = !pauseForShorts && (singleList || Boolean(previousTarget));
   const canSkipNext = !pauseForShorts && (singleList || hasNextTarget);
-  // 음성만 듣는 중이면 다음 영상의 소리 파일을 미리 만들어 둔다: 화면이 꺼진 채 다음 곡으로 넘어갈 때 바로 소리 파일로 이어 틀도록
-  // 지금 곡이 나오는 동안 준비가 끝날 때까지 물어봐, 넘어가는 순간에는 통신이 끊겨도 바로 튼다
-  const nextAudioId = audioOnly && playingAudioCopy && playMode !== "shuffle" ? sequentialTarget(true, true)?.id : undefined;
+  /** 통째로 받아 둔 소리 파일이 있으면 듣던 위치에서 그것으로 바꾼다 */
+  const switchToPreloaded = useCallback((id: string) => {
+    const url = audioPreloader.urlOf(id);
+    if (!url) return false;
+    setPreloaded({ id, url });
+    return true;
+  }, [audioPreloader]);
+  // 음성만 듣는 중이면 지금 곡과 다음 곡을 통째로 받아 둔다: 화면을 끈 채 통신이 끊겨도 끝까지 나오고 다음 곡으로 바로 넘어가도록.
+  // 듣는 곡은 받는 중인 소리로 바로 틀고, 받아 둔 것은 끊겼을 때 쓴다 (다음 곡부터는 받아 둔 것으로 튼다)
   useEffect(() => {
-    if (!nextAudioId || nextAudioId.startsWith("__")) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const prepare = async () => {
-      const answer = await requestAudioCopy(nextAudioId);
-      if (stopped) return;
-      if (answer === "ready") readyAudioIdRef.current = nextAudioId;
-      else if (answer !== "unavailable") timer = setTimeout(prepare, AUDIO_COPY_POLL_MS);
-    };
-    void prepare();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [nextAudioId]);
+    if (!playingAudioCopy) return audioPreloader.keep([]);
+    const nextId = queuedNextId ?? (playMode === "shuffle" ? pickShuffle(true) : sequentialTarget(true, true))?.id;
+    audioPreloader.keep([currentId, ...(nextId && !nextId.startsWith("__") && nextId !== currentId ? [nextId] : [])]);
+    // 통신이 끊겨 이미 멈춘 뒤에 다 받아졌으면 그것으로 이어 튼다
+    void audioPreloader.loaded(currentId).then(url => { if (url && currentIdRef.current === currentId && videoRef.current?.error) switchToPreloaded(currentId); });
+  }, [audioPreloader, playingAudioCopy, currentId, queuedNextId, playMode, pickShuffle, sequentialTarget, switchToPreloaded]);
+  useEffect(() => () => audioPreloader.keep([]), [audioPreloader]);
 
   // 잠금 화면·알림창에 이 페이지 영상의 제목·인물·썸네일 (화면 밖에서 이어 트는 영상은 넘길 때 따로 넣음)
   useEffect(() => {
@@ -1235,6 +1284,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   useEffect(() => {
     if (!inPlace || fsUi) return;
     const video = videoRef.current;
+    let stopped = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const returnToPage = async () => {
       if (mini || document.visibilityState !== "visible" || inPip(videoRef.current)) return;
       if (inPlace.audio && inPlace.id === mediaId) {
@@ -1247,9 +1298,19 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       }
       if (returningRef.current === inPlace.id) return;
       returningRef.current = inPlace.id;
-      await saveProgress();
-      // 위치를 저장하는 사이 다른 영상으로 넘어갔으면 그 영상의 화면으로 옮긴다 (이 효과가 새로 돈다)
+      const saved = saveProgress();
+      // 소리 파일은 새 화면이 이 플레이어를 이어받으므로 위치 저장을 기다리지 않는다
+      if (!inPlace.audio) await saved;
+      // 통신이 끊겼으면 화면은 그대로 두고 재생만 이어 간다
+      const reachable = await serverReachable();
+      // 기다리는 사이 다른 영상으로 넘어갔으면 그 영상의 화면으로 옮긴다 (이 효과가 새로 돈다)
       if (currentIdRef.current !== inPlace.id) return;
+      if (!reachable) {
+        returningRef.current = null;
+        clearTimeout(retryTimer);
+        if (!stopped) retryTimer = setTimeout(returnToPage, ONLINE_RETRY_MS);
+        return;
+      }
       if (inPlace.audio) onHandoff?.(inPlace.id);
       router.push(inPlace.href);
     };
@@ -1258,6 +1319,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     document.addEventListener("visibilitychange", returnToPage);
     video?.addEventListener("leavepictureinpicture", returnToPage);
     return () => {
+      stopped = true;
+      clearTimeout(retryTimer);
       document.removeEventListener("visibilitychange", returnToPage);
       video?.removeEventListener("leavepictureinpicture", returnToPage);
     };
@@ -1431,7 +1494,8 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   useEffect(() => {
     if (countdown === null) return;
     if (countdown <= 0) {
-      const timer = setTimeout(() => advanceNext(true), 0);
+      // 통신을 기다리는 동안 이 효과가 다시 돌아 여러 번 넘기지 않도록 카운트다운을 먼저 닫는다
+      const timer = setTimeout(() => { setCountdown(null); advanceNext(true); }, 0);
       return () => clearTimeout(timer);
     }
     const timer = setTimeout(() => setCountdown(c => (c === null ? null : c - 1)), 1000);
@@ -1530,9 +1594,25 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (segment && (time < segment.startSec - 0.5 || time >= segment.endSec)) segmentRef.current = null;
   };
 
+  /** 휴대폰에서는 연결이 오류 없이 조용히 끊겨 다시 연결돼도 계속 기다리기만 할 수 있다. 더 받는 것이 없으면 직접 다시 불러온다 */
+  const watchSilentStall = (video: HTMLVideoElement) => {
+    clearTimeout(stallTimerRef.current);
+    const received = bufferedEnd(video);
+    stallTimerRef.current = setTimeout(() => {
+      if (videoRef.current !== video || video.paused || video.error || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA || recoveryRequest.current) return;
+      if (bufferedEnd(video) > received) return watchSilentStall(video);
+      rememberPosition();
+      void checkPlaybackRecovery(true);
+    }, SILENT_STALL_MS);
+  };
+
   // 자동 화질에서 자꾸 끊기면 한 단계씩 내린다: 원본 → 720p → 480p (720p를 만들 수 없는 원본이면 바로 480p)
   const handleWaiting = () => {
     const video = videoRef.current;
+    if (playingAudioCopy && !preloadedSrc && video && positionRef.current.loaded) {
+      rememberPosition();
+      if (switchToPreloaded(currentId)) return;
+    }
     // 화면 밖에서 이어 트는 영상은 이 페이지 영상의 화질 판단과 섞지 않는다
     // 음성만 듣는 중에는 영상 화질을 내릴 일이 없다
     if (!video || activeRecovery || recoveryRequest.current || inPlace || useAudio || quality !== "auto" || struggling480 || video.currentTime < 1 || Date.now() - lastSeekRef.current < SEEK_GRACE_MS) return;
@@ -1591,20 +1671,23 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     const showRecovery = (state: PlaybackRecoveryState) => setRecovery({ key: recoveryKey, state });
     setResumeNotice(false);
     showRecovery({ phase: "checking" });
-    const result = await probePlaybackRecovery(
-      signal => fetchPlaybackAvailability(currentId, signal),
+    const result = await probeWhenOnline(
+      // 연결이 조용히 끊기면 답이 영영 오지 않으므로 기다릴 만큼만 기다린다
+      signal => Promise.race([fetchPlaybackAvailability(currentId, signal), new Promise<null>(resolve => setTimeout(() => resolve(null), AVAILABILITY_TIMEOUT_MS))]),
       controller.signal,
       availability => showRecovery({ phase: "retrying", availability }),
+      () => showRecovery({ phase: "offline" }),
+      serverReachable,
     );
     if (!result || controller.signal.aborted || recoveryRequest.current !== controller || videoRef.current !== video) return;
-    // 음성만 듣는 중이면 잠깐 끊긴 통신 때문에 멈추거나 큰 영상으로 바꾸지 않고, 같은 소리 파일을 몇 번 더 불러 본다
-    if (playingAudioCopy && !manual && !result.shouldReload && (!result.availability || result.availability.status === "available")) {
-      const last = audioReloadRef.current;
-      const count = last?.key === recoveryKey && Date.now() - last.at < AUDIO_RELOAD_RESET_MS ? last.count : 0;
-      if (count < (result.availability ? AUDIO_FILE_RELOADS : AUDIO_RELOAD_DELAYS_MS.length)) {
-        await new Promise(resolve => setTimeout(resolve, AUDIO_RELOAD_DELAYS_MS[count]));
+    // 받다가 끊긴 오류(code 2): 확인하는 사이 다시 연결된 짧은 끊김을 "열 수 없는 형식"으로 보고 화질을 바꾸지 않도록, 같은 파일을 몇 번 더 불러 본다
+    if ((playingAudioCopy || video.error?.code === 2) && !manual && !result.shouldReload && result.availability?.status === "available") {
+      const last = reloadRef.current;
+      const count = last?.key === recoveryKey && Date.now() - last.at < RELOAD_RESET_MS ? last.count : 0;
+      if (count < RELOAD_DELAYS_MS.length) {
+        await new Promise(resolve => setTimeout(resolve, RELOAD_DELAYS_MS[count]));
         if (controller.signal.aborted || recoveryRequest.current !== controller || videoRef.current !== video) return;
-        audioReloadRef.current = { key: recoveryKey, count: count + 1, at: Date.now() };
+        reloadRef.current = { key: recoveryKey, count: count + 1, at: Date.now() };
         recoveryRequest.current = null;
         showRecovery({ phase: "reloading" });
         video.load();
@@ -1633,6 +1716,13 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (!activeRecovery && position.loaded && Number.isFinite(video.currentTime) && video.currentTime > 0) {
       positionRef.current = { ...position, time: video.currentTime };
     }
+    if (preloadedSrc) {
+      // 받아 둔 파일이 열리지 않으면 버리고 서버에서 받으며 튼다
+      audioPreloader.discard(currentId);
+      setPreloaded(null);
+      return;
+    }
+    if (playingAudioCopy && switchToPreloaded(currentId)) return;
     void checkPlaybackRecovery();
   };
 
@@ -1732,6 +1822,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const returnToVideo = async () => {
     if (!inPlace && onRestoreMini?.()) return;
     if (inPlace) await saveProgress();
+    if (!await waitUntilOnline(++transitionRef.current)) return;
     if (inPlace?.audio) onHandoff?.(inPlace.id);
     router.push(inPlace?.href ?? `/play/${mediaId}${listQuery ?? ""}`);
   };
@@ -1859,7 +1950,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           autoPlay
           muted={isMuted}
           playsInline
-          src={videoSrc}
+          src={preloadedSrc ?? videoSrc}
           poster={currentPoster}
           onLoadedMetadata={handleLoadedMetadata}
           onResize={event => {
@@ -1870,7 +1961,10 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           onTimeUpdate={handleTimeUpdate}
           onSeeking={handleSeeking}
           onSeeked={() => setCurrentTime(videoRef.current?.currentTime ?? 0)}
-          onWaiting={handleWaiting}
+          onWaiting={event => {
+            if (!preloadedSrc) watchSilentStall(event.currentTarget);
+            handleWaiting();
+          }}
           onError={handleError}
           onPause={() => {
             setPlaying(false);

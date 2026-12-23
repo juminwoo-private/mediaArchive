@@ -4,7 +4,7 @@ const { createElement } = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { modules } = require("./helpers.cjs");
 
-const { default: Recovery, fetchPlaybackAvailability, probePlaybackRecovery } =
+const { default: Recovery, fetchPlaybackAvailability, probePlaybackRecovery, probeWhenOnline } =
   modules({ "./PlaybackRecovery.module.css": {} })("components/PlaybackRecovery.tsx");
 
 const available = { status: "available", canReconnect: false };
@@ -117,4 +117,28 @@ test("끊긴 저장소에는 재시도를, 파일이 없으면 권한에 맞는 
   assert.match(lost, /다음 영상/);
   assert.doesNotMatch(lost, /다시 시도/);
   assert.doesNotMatch(render({ ...missing, canReconnect: false }), /media-reconnect|다음 영상/);
+});
+
+test("통신이 끊기면 포기하지 않고 연결될 때까지 기다렸다가 다시 불러온다", async () => {
+  const answers = [null, null, null, available], reach = [false, false, true], waits = [];
+  let offline = 0;
+  const result = await probeWhenOnline(async () => answers.shift(), new AbortController().signal,
+    () => assert.fail("저장소 끊김 안내가 아니다"), () => { offline++; }, async () => reach.shift(), async delay => { waits.push(delay); });
+  assert.deepEqual(result, { availability: available, shouldReload: true });
+  assert.equal(offline, 2);
+  assert.deepEqual(waits, [3000, 3000, 3000]);
+});
+
+test("서버는 되는데 영상만 확인되지 않으면 한 번 더 보고 끝낸다", async () => {
+  let probes = 0;
+  const result = await probeWhenOnline(async () => { probes++; return null; }, new AbortController().signal,
+    () => {}, () => assert.fail("끊김 안내가 없어야 한다"), async () => true, async () => {});
+  assert.deepEqual(result, { availability: null, shouldReload: false });
+  assert.equal(probes, 2);
+});
+
+test("연결을 기다리는 중 다른 영상으로 넘어가면 멈춘다", async () => {
+  const controller = new AbortController();
+  const result = await probeWhenOnline(async () => null, controller.signal, () => {}, () => queueMicrotask(() => controller.abort()), async () => false);
+  assert.equal(result, null);
 });
