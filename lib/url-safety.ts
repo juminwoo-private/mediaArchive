@@ -34,6 +34,35 @@ function isPrivateOrLocalHost(hostname: string): boolean {
   return false;
 }
 
+const BILIBILI_HOST_RE = /^(?:www\.|m\.)?bilibili\.com$/i;
+// Bilibili 다국어 공유 링크(/zh-Hans/video/BV..., /zh-Hant/..., /en/...)는
+// yt-dlp의 BiliBili 추출기가 인식하지 못하고 generic으로 떨어지므로 언어 접두사만 제거한다.
+const BILIBILI_LOCALE_PATH_RE =
+  /^\/[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}(\/(?:video\/(?:BV[0-9A-Za-z]+|av\d+)|bangumi\/play\/(?:ep|ss)\d+)(?:\/.*)?)$/i;
+
+function normalizeParsedExternalMediaUrl(parsed: URL): URL {
+  if (
+    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+    BILIBILI_HOST_RE.test(parsed.hostname)
+  ) {
+    const match = parsed.pathname.match(BILIBILI_LOCALE_PATH_RE);
+    if (match) {
+      parsed.pathname = match[1];
+    }
+  }
+  return parsed;
+}
+
+export function normalizeExternalMediaUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return raw;
+  try {
+    return normalizeParsedExternalMediaUrl(new URL(trimmed)).toString();
+  } catch {
+    return raw;
+  }
+}
+
 export function validateExternalMediaUrl(
   raw: unknown,
   options?: { httpsOnly?: boolean },
@@ -62,6 +91,7 @@ export function validateExternalMediaUrl(
     return { ok: false, error: "내부 네트워크나 허용되지 않은 호스트 주소는 사용할 수 없습니다." };
   }
 
+  normalizeParsedExternalMediaUrl(parsed);
   return { ok: true, url: parsed.toString() };
 }
 

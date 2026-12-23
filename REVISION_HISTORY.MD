@@ -4,6 +4,27 @@
 
 ---
 
+## [2026-12-23] Bilibili 다국어 공유 링크(`/zh-Hans/` 등) 자동 정규화 지원
+
+- **대상 파일**: `lib/url-safety.ts`, `lib/downloader.ts`, `tests/url-safety.test.cjs`
+- **원인 및 수정 내용**:
+  - `https://www.bilibili.com/zh-Hans/video/BV...`처럼 Bilibili 공유 링크에 다국어 경로(`/zh-Hans`, `/zh-Hant`, `/en` 등)가 포함되면 내장 `yt-dlp`가 `BiliBili` 추출기에 매칭하지 못하고 `generic` 추출기로 떨어져 `html` 포맷만 반환하며 다운로드가 실패했습니다.
+  - **`lib/url-safety.ts`**:
+    - `normalizeExternalMediaUrl` 헬퍼를 추가하고 `validateExternalMediaUrl` 내부에도 적용해, `(www.|m.)?bilibili.com`의 `/video/(BV...|av...)` 및 `/bangumi/play/(ep|ss)...` 경로 앞에 붙은 언어 접두사만 제거하도록 정규화했습니다(쿼리 파라미터 예: `?p=2` 유지, `bilibili.tv` 등 다른 도메인·일반 경로는 미변경).
+    - 이에 따라 `POST /api/media`, `POST /api/media/metadata`, 중복 검사, 재다운로드 검증이 모두 정규화된 Bilibili 주소를 일관되게 사용합니다.
+  - **`lib/downloader.ts`**:
+    - `getMetadata`, `downloadIntoWorkspace`, `fetchChapters`에서도 `yt-dlp` 호출 전 `normalizeExternalMediaUrl`/`validateExternalMediaUrl` 정규화 주소를 사용하도록 보강해, 기존에 실패 상태로 남아 있던 대기열 작업 재시도 시에도 정상 동작하도록 했습니다.
+  - **`tests/url-safety.test.cjs`**:
+    - Bilibili 다국어 경로 정규화, 비대상 URL·보안 차단 유지, `getMetadata`/`fetchChapters`의 정규화 URL 전달 단위 테스트를 추가했습니다.
+- **검증 결과**:
+  - `node --test tests/url-safety.test.cjs tests/download-queue.test.cjs tests/download-errors.test.cjs tests/security-hardening.test.cjs tests/security-policy.test.cjs`: **20개 전부 통과**
+  - `npx eslint lib/url-safety.ts lib/downloader.ts tests/url-safety.test.cjs`: **0 errors, 0 warnings**
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `git diff --check`: **통과 (exit 0)**
+  - 실제 내장 `yt-dlp.exe` 연동 `getMetadata("https://www.bilibili.com/zh-Hans/video/BV1isxvzVEmL/?share_source=copy_web")` 호출: **성공 (`【精校】2025偶运 圆滚滚和豆包的射击对决`, 194.235초, 썸네일 포함)**
+
+---
+
 ## [2026-12-18] 순차 재생 목록 끝에서 1번째 영상으로 순환 재생 통일 (일반 화면·미니 플레이어 일치)
 
 - **대상 파일**: `lib/play-queue.ts`, `app/play/[id]/page.tsx`, `components/VideoPlayer.tsx`, `components/ExternalMediaPlayer.tsx`, `tests/playback-navigation.test.cjs`, `tests/external-player-compact.test.cjs`

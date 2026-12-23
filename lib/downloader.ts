@@ -7,7 +7,7 @@ import path from "path";
 import ffmpegStatic from "ffmpeg-static";
 import { PUBLIC_MEDIA_DIR } from "@/lib/media-files";
 import { assertDownloadStorage, downloadDirectory, DownloadStorageFullError, isFolderReachable, isNetworkPath, isStorageFullError, StorageUnavailableError } from "@/lib/media-storage";
-import { isMissavUrl, validateExternalMediaUrl } from "@/lib/url-safety";
+import { isMissavUrl, normalizeExternalMediaUrl, validateExternalMediaUrl } from "@/lib/url-safety";
 import { resolveMissavUrl } from "./missav-resolver";
 import { toLocalDateString } from "./local-date";
 import { parseChapters, type ChapterInput } from "./media-markers";
@@ -244,9 +244,10 @@ async function mergeStreams(
 // ── public API ────────────────────────────────────────────────────────────────
 
 export async function getMetadata(url: string): Promise<MediaMetadata> {
+  const targetUrl = normalizeExternalMediaUrl(url);
   try {
-    if (isMissavUrl(url)) {
-      const data = await resolveMissavUrl(url);
+    if (isMissavUrl(targetUrl)) {
+      const data = await resolveMissavUrl(targetUrl);
       return {
         title: data.title,
         thumbnailUrl: data.thumbnail,
@@ -256,7 +257,7 @@ export async function getMetadata(url: string): Promise<MediaMetadata> {
     }
 
     const ytDlp = findYtDlp();
-    const data = await dumpJson(ytDlp, url);
+    const data = await dumpJson(ytDlp, targetUrl);
     return {
       title: data.title || "Unknown Title",
       thumbnailUrl: data.thumbnail || "",
@@ -371,12 +372,13 @@ async function downloadIntoWorkspace(
   createWorkDir: (workRoot: string) => string,
   publish: (workDir: string, name: string, destination: string, reportTransfer?: boolean) => Promise<string>,
 ): Promise<DownloadResult> {
+  const targetUrl = normalizeExternalMediaUrl(url);
   const throwIfCanceled = () => {
     if (signal?.aborted) throw new DownloadCanceledError();
   };
 
-  if (isMissavUrl(url)) {
-    const missavData = await resolveMissavUrl(url);
+  if (isMissavUrl(targetUrl)) {
+    const missavData = await resolveMissavUrl(targetUrl);
     throwIfCanceled();
     const ffmpegBin = findFfmpeg();
     if (!ffmpegBin) throw new Error("ffmpeg is required for MissAV downloads");
@@ -504,7 +506,7 @@ async function downloadIntoWorkspace(
 
   // ── 5. Fetch metadata with the same format selection ──────────────────────
   // requested_formats에 실제로 받을 파일(영상·음성) 목록과 크기가 담긴다
-  const meta = await dumpJson(ytDlp, url, [...formatArg, ...sortArg], signal);
+  const meta = await dumpJson(ytDlp, targetUrl, [...formatArg, ...sortArg], signal);
 
   let dateStr = toLocalDateString();
   if (meta.upload_date?.length === 8) {
@@ -570,7 +572,7 @@ async function downloadIntoWorkspace(
     "--write-thumbnail",
     "-o", outputTemplate,
     "--",
-    url,
+    targetUrl,
   ];
 
   console.log("[yt-dlp]", args.join(" "));
@@ -734,8 +736,9 @@ async function downloadIntoWorkspace(
 
 /** 이미 받은 영상의 챕터만 원본 주소에서 다시 읽는다 (영상은 받지 않음) */
 export async function fetchChapters(url: string): Promise<ChapterInput[]> {
-  if (!validateExternalMediaUrl(url).ok || isMissavUrl(url)) return [];
-  const data = await dumpJson(findYtDlp(), url);
+  const checked = validateExternalMediaUrl(url);
+  if (!checked.ok || isMissavUrl(checked.url)) return [];
+  const data = await dumpJson(findYtDlp(), checked.url);
   const parsed = parseChapters(data.chapters);
   if (parsed.length > 0) return parsed;
   if (typeof data.description === "string" && data.description.trim()) {
