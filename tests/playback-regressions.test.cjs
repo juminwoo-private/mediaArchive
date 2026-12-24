@@ -628,3 +628,40 @@ test("자동 화질이 끊김으로 720p·480p까지 내려가면 같은 주소�
   // 화질을 직접 고르면 기억을 지운다
   assert.match(source, /savePrefs\(\{ quality: value \}\);[\s\S]{0,120}saveAutoLow\(null\)/);
 });
+
+test("화면 뒤에서 네비 안내처럼 밖에서 멈추면 잠깐 재생 중으로 알리고, 직접 멈추면 바로 푼다", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const session = { playbackState: "none" };
+  const page = { hidden: true };
+  for (const [name, value] of Object.entries({ navigator: { mediaSession: session }, document: page })) {
+    const previous = Object.getOwnPropertyDescriptor(global, name);
+    Object.defineProperty(global, name, { value, configurable: true, writable: true });
+    t.after(() => previous ? Object.defineProperty(global, name, previous) : delete global[name]);
+  }
+  const { sessionPlaying, sessionPaused, sessionStopped, SESSION_HOLD_MS } = modules()("lib/media-session-hold.ts");
+
+  // 안내로 멈췄다가 다시 재생: 계속 재생 중이고, 앞의 멈춤 때문에 나중에 풀리지도 않는다
+  sessionPlaying();
+  sessionPaused();
+  assert.equal(session.playbackState, "playing");
+  sessionPlaying();
+  t.mock.timers.tick(SESSION_HOLD_MS);
+  assert.equal(session.playbackState, "playing");
+
+  // 다시 재생되지 않으면 잠시 뒤 푼다
+  sessionPaused();
+  t.mock.timers.tick(SESSION_HOLD_MS);
+  assert.equal(session.playbackState, "none");
+
+  // 단추·잠금 화면·취침 타이머로 멈춘 것은 뒤따르는 pause 이벤트에서도 푼 채로 둔다
+  sessionPlaying();
+  sessionStopped();
+  sessionPaused();
+  assert.equal(session.playbackState, "none");
+
+  // 화면을 보고 있을 때는 권한을 잃지 않으므로 유지하지 않는다
+  sessionPlaying();
+  page.hidden = false;
+  sessionPaused();
+  assert.equal(session.playbackState, "none");
+});

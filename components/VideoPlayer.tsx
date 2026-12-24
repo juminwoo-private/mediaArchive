@@ -37,6 +37,7 @@ import { createAudioPreloader, serverReachable } from "@/lib/audio-preload";
 import { documentPip, openDocPipWindow, parkPipWindow, takeParkedPipWindow } from "@/lib/doc-pip";
 import { PLAY_MODES, findQueueStep, isSingleItemList, loadPlayMode, markPlayed, pickShuffleItem, savePlayMode, type PlayMode, type QueueStep } from "@/lib/play-order";
 import { playVideo } from "@/lib/player-audio";
+import { sessionPaused, sessionPlaying, sessionStopped } from "@/lib/media-session-hold";
 import type { SubtitleSourceLanguage } from "@/lib/subtitle-languages";
 
 export interface SubtitleTrack {
@@ -670,12 +671,17 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   }, []);
 
   // ── 조작 ──────────────────────────────────────────────────────
+  /** 이 앱에서 멈추기 (밖에서 멈춘 것과 달리 "재생 중" 표시를 바로 푼다) */
+  const pauseHere = useCallback(() => {
+    sessionStopped();
+    videoRef.current?.pause();
+  }, []);
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) video.play().catch(() => {});
-    else video.pause();
-  }, []);
+    else pauseHere();
+  }, [pauseHere]);
 
   const seekBy = useCallback((delta: number) => {
     const video = videoRef.current;
@@ -1530,13 +1536,24 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   }, [countdown, advanceNext]);
 
   useLayoutEffect(() => sleepTimer?.registerPlaybackStop(() => {
-    videoRef.current?.pause();
+    pauseHere();
     positionRef.current.playing = false;
     setPlaying(false);
     setCountdown(null);
     setUpNext(null);
     showOsd("취침 타이머로 재생을 멈췄습니다");
-  }), [sleepTimer, showOsd]);
+  }), [sleepTimer, showOsd, pauseHere]);
+
+  // 멈춘 뒤에도 잠깐 "재생 중"으로 알리므로 잠금 화면·이어폰의 일시정지는 직접 받아 구분한다
+  useEffect(() => {
+    const session = navigator.mediaSession;
+    if (!session) return;
+    session.setActionHandler("pause", pauseHere);
+    return () => {
+      session.setActionHandler("pause", null);
+      sessionStopped();
+    };
+  }, [pauseHere]);
 
   const handleLoadedMetadata = () => {
     const video = videoRef.current;
@@ -1593,7 +1610,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     // 탐색 중(seeking)에도 timeupdate가 오므로, 직접 끝 너머로 옮긴 경우는 handleSeeking이 구간을 해제한다
     if (video && segment && !video.seeking && video.currentTime >= segment.endSec) {
       segmentRef.current = null;
-      video.pause();
+      pauseHere();
       showOsd("구간 끝");
     }
   };
@@ -1789,7 +1806,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     }
     const skip = skipLinkItems();
     const target = playMode === "sequential" ? sequentialTarget(true, skip) : playMode === "shuffle" ? pickShuffle(skip) ?? (mini ? sequentialTarget(true, skip) : null) : null;
-    if (!target) return;
+    if (!target) return sessionStopped();
     // 화면 속 화면·다른 창에서 보는 중이면 카운트다운 화면이 보이지 않고(숨은 탭은 타이머도 늦어짐)
     // 페이지를 바꾸면 화면 속 화면 창이 닫히므로, 같은 플레이어에서 바로 다음 영상을 튼다. 음성만 듣는 중에도 소리가 비지 않게 바로 넘어간다
     if (target.id && (mini || audioOnly || isAway(videoRef.current))) {
@@ -2017,6 +2034,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           }}
           onError={handleError}
           onPause={() => {
+            sessionPaused();
             setPlaying(false);
             rememberPosition();
             saveProgress();
@@ -2024,6 +2042,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           onEnded={handleEnded}
           onPlay={() => {
             if (sleepTimer?.playbackStarted() === false) return;
+            sessionPlaying();
             if (viewingRef.current?.id !== currentId) viewingRef.current = { id: currentId, startedAt: Date.now() };
             setPlaying(true);
             rememberPosition();

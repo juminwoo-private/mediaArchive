@@ -4,6 +4,21 @@
 
 ---
 
+## [2026-12-24] 네비 안내가 나온 뒤 음악이 이어지지 않던 문제 수정
+
+- **대상 파일**: `lib/media-session-hold.ts`(새 파일), `components/VideoPlayer.tsx`, `tests/playback-regressions.test.cjs`, `docs/architecture.md`, `docs/plans/task.md`
+- **원인**: 네비 앱이 안내하는 동안 음악을 잠깐 멈추면, 안드로이드 크롬은 이를 "정지"로 보고 화면 뒤에서 소리 낼 권한(앞쪽 서비스)을 놓습니다. 안내가 끝나 다시 재생돼도 권한을 되찾지 못해 위치만 움직이고 소리는 막히며, 다음 곡에서는 소리 요청이 거절돼 완전히 멈췄습니다.
+- **수정 내용**:
+  - 재생 중에는 `navigator.mediaSession.playbackState`를 `playing`으로 알리고, 화면 뒤에서 밖의 이유로 멈추면 최대 1분 동안 그대로 두어 권한을 지킵니다.
+  - 일시정지 단추·잠금 화면·이어폰·취침 타이머·구간 끝·목록 끝처럼 이 앱에서 멈춘 것은 바로 풉니다. 잠금 화면의 일시정지를 구분하려고 Media Session `pause` 동작을 직접 받습니다.
+- **검증 결과**:
+  - 안드로이드 17 에뮬레이터의 크롬 158, 네비 앱의 안내 재생 코드를 그대로 쓴 시험용 사본으로 확인했습니다. 같은 시험 페이지에서 번갈아 3번씩: 고치기 전 방식은 3번 모두 소리가 막히고 다음 곡에서 멈춤, `playing` 표시는 3번 모두 정상.
+  - 고친 실제 재생 화면(음성만 듣기·순차 재생)에서 안내 1문장·2문장, 안내 도중 화면 끄기, 이어지는 곡 넘김, 잠금 화면 일시정지·재생 모두 정상.
+  - 전체 테스트 617개(세 묶음 동시 실행): 614개 통과, 실패 3개. 2개는 전부터 있던 실패(`음악 파일의 화면 속 화면에서…`, `portable package runs registration…`), 1개(`실제 ffmpeg 프로브: 저비트레이트 1080p…`)는 전체 실행에서만 시간 제한을 넘기고 단독 실행에서는 통과. 타입 검사·ESLint 통과.
+  - **확인하지 못함**: 실제 휴대폰, 1분 넘는 통화 뒤에 다시 이어지는지(1분이 지나면 전처럼 권한을 놓음).
+
+---
+
 ## [2026-12-23] 코드 리뷰 9건 수정 (재생기 끊김 처리·저화질 사본 크기·Bilibili 썸네일과 중복 검사)
 
 - **대상 파일**: `components/VideoPlayer.tsx`, `components/PersistentPlayer.tsx`, `components/DownloadList.tsx`, `lib/media-transcode.ts`, `lib/media-url.ts`, `lib/url-safety.ts`, `lib/media-db.ts`, `lib/download-queue.ts`, `next.config.ts`, `tests/media-transcode.test.cjs`, `tests/review-fixes-1223.test.cjs`(새 파일), `docs/architecture.md`, `docs/plans/task.md`
