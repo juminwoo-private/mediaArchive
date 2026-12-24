@@ -37,7 +37,7 @@ import { createAudioPreloader, serverReachable } from "@/lib/audio-preload";
 import { documentPip, openDocPipWindow, parkPipWindow, takeParkedPipWindow } from "@/lib/doc-pip";
 import { PLAY_MODES, findQueueStep, isSingleItemList, loadPlayMode, markPlayed, pickShuffleItem, savePlayMode, type PlayMode, type QueueStep } from "@/lib/play-order";
 import { playVideo } from "@/lib/player-audio";
-import { sessionPaused, sessionPlaying, sessionStopped } from "@/lib/media-session-hold";
+import { playSilence, sessionPaused, sessionPlaying, sessionStopped, stopSilence } from "@/lib/media-session-hold";
 import type { SubtitleSourceLanguage } from "@/lib/subtitle-languages";
 
 export interface SubtitleTrack {
@@ -141,6 +141,8 @@ const RELOAD_DELAYS_MS = [1_000, 2_000];
 const RELOAD_RESET_MS = 60_000;
 // 통신이 끊겨 다음 영상의 화면으로 옮기지 못했으면 이만큼 뒤 다시 해 본다
 const ONLINE_RETRY_MS = 5_000;
+// 음성만 듣는 동안 미리 받아 둘 다음 곡 수: 통신이 몇 분 끊겨도 이어지게 (한 곡에 보통 3~4MB)
+const PRELOAD_NEXT = 3;
 // 영상 상태·사본 확인이 이만큼 답이 없으면 끊긴 것으로 본다 (서버가 NAS 연결을 확인하는 시간보다 길게)
 const AVAILABILITY_TIMEOUT_MS = 12_000;
 // 재생 위치 저장이 이만큼 답이 없으면 그만둔다. 조용히 끊긴 동안 쌓이면 브라우저의 서버당 연결(6개)을 다 차지해 다시 연결돼도 아무것도 못 받는다
@@ -385,11 +387,14 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const transitionRef = useRef(0);
   /** 영상이 끝나 저절로 시작한 넘어가기의 번호 (취소하면 이것만 버린다) */
   const automaticTurnRef = useRef(0);
+  /** 서버에 파일이 없다고 확인된 영상: 화면 밖·음성만 재생 순서에서 건너뛴다 */
+  const [missingIds, setMissingIds] = useState<ReadonlySet<string>>(new Set());
+  const markMissing = (id: string) => setMissingIds(ids => new Set(ids).add(id));
   /** 통째로 받아 둔 소리 파일들과, 그중 지금 <video>에 물린 것 */
-  const [audioPreloader] = useState(createAudioPreloader);
+  const [audioPreloader] = useState(() => createAudioPreloader(id => markMissing(id)));
   const [preloaded, setPreloaded] = useState<{ id: string; url: string } | null>(null);
-  /** 랜덤 재생에서 미리 골라 둔 다음 영상: 소리 파일을 받아 둔 그 영상으로 넘어가야 한다 */
-  const shufflePickRef = useRef<{ from: string; item: QueueWindowItem } | null>(null);
+  /** 랜덤 재생에서 미리 골라 둔 다음 영상들: 소리 파일을 받아 둔 그 순서로 넘어가야 한다 */
+  const shufflePlanRef = useRef<QueueWindowItem[]>([]);
   const viewingRef = useRef<{ id: string; startedAt: number } | null>(null);
   useEffect(() => { currentIdRef.current = currentId; }, [currentId]);
   // 다음 영상을 서버에 물어보는 사이 재생 화면과 작은 창을 오갈 수 있어, 물어본 뒤에는 지금 값을 읽는다
@@ -671,11 +676,18 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   }, []);
 
   // ── 조작 ──────────────────────────────────────────────────────
+  /** 통신이나 소리 파일을 기다리던 자동 넘어가기를 버린다 (직접 누른 다음·이전은 그대로) */
+  const cancelAutomaticTurn = useCallback(() => {
+    if (automaticTurnRef.current !== transitionRef.current) return;
+    transitionRef.current++;
+    stopSilence();
+  }, []);
   /** 이 앱에서 멈추기 (밖에서 멈춘 것과 달리 "재생 중" 표시를 바로 푼다) */
   const pauseHere = useCallback(() => {
     sessionStopped();
     videoRef.current?.pause();
-  }, []);
+    cancelAutomaticTurn();
+  }, [cancelAutomaticTurn]);
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -977,21 +989,32 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     markPlayed(listQuery, currentId);
   }, [listQuery, hasQueue, currentId]);
 
-  /** 목록에서 이번 탭에서 아직 안 본 영상 하나를 무작위로. 다 봤으면 다시 섞는다 */
+  /** 화면 밖·음성만 재생 순서에서 건너뛸 영상 */
+  const isSkipped = useCallback((item: QueueWindowItem) => isLinkItem(item) || missingIds.has(item.id), [missingIds]);
+
+  /** 목록에서 이번 탭에서 아직 안 본 영상들을 무작위로 count개까지 골라 둔다. 다 봤으면 다시 섞는다 */
+  const planShuffle = useCallback((skipLinks: boolean, count: number) => {
+    if (listQuery === undefined) return [];
+    const items = (liveQueue?.items ?? []).filter(item => !skipLinks || !isSkipped(item));
+    const plan = shufflePlanRef.current.filter(picked => picked.id !== currentId && items.some(item => item.id === picked.id));
+    while (plan.length < count) {
+      const item = pickShuffleItem(items.filter(entry => !plan.some(picked => picked.id === entry.id)), currentId, listQuery);
+      if (!item) break;
+      plan.push(item);
+    }
+    shufflePlanRef.current = plan;
+    return plan;
+  }, [listQuery, liveQueue, currentId, isSkipped]);
   const pickShuffle = useCallback((skipLinks = false): PlayTarget | null => {
-    const items = (liveQueue?.items ?? []).filter(item => !skipLinks || !isLinkItem(item));
-    const picked = shufflePickRef.current;
-    const kept = picked?.from === currentId ? items.find(entry => entry.id === picked.item.id) : undefined;
-    const item = listQuery === undefined ? null : kept ?? pickShuffleItem(items, currentId, listQuery);
-    shufflePickRef.current = item && { from: currentId, item };
+    const item = planShuffle(skipLinks, 1).at(0);
     return item ? { id: item.id, href: `/play/${item.id}${listQuery}`, title: item.title } : null;
-  }, [listQuery, liveQueue, currentId]);
+  }, [planShuffle, listQuery]);
 
   /** 목록 순서에서 지금 트는 영상의 다음 (화면 밖에서 이어 틀 때는 페이지의 next가 아니라 이것) */
   const sequentialTarget = useCallback((wrap = false, skipLinks = false): PlayTarget | null => {
     const items = liveQueue?.items ?? [];
     const index = items.findIndex(item => item.id === currentId);
-    const playable = (item: QueueWindowItem) => !skipLinks || !isLinkItem(item);
+    const playable = (item: QueueWindowItem) => !skipLinks || !isSkipped(item);
     const nextItem = index >= 0 ? items.slice(index + 1).find(playable) : undefined;
     if (nextItem && listQuery !== undefined) return { id: nextItem.id, href: `/play/${nextItem.id}${listQuery}`, title: nextItem.title };
     if (index >= 0 && liveQueue?.hasNextBeyond && listQuery !== undefined) {
@@ -1005,13 +1028,23 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       if (first && first.id !== currentId) return { id: first.id, href: `/play/${first.id}${listQuery}`, title: first.title };
     }
     return inPlace ? null : next;
-  }, [liveQueue, currentId, listQuery, inPlace, next]);
+  }, [liveQueue, currentId, listQuery, inPlace, next, isSkipped]);
+
+  /** 미리 받아 둘 다음 곡들을 트는 차례대로. 순차 재생은 목록 끝이면 처음부터 (81개 구간 밖은 넘어갈 때 알 수 있어 뺀다) */
+  const upcomingIds = useCallback(() => {
+    if (playMode === "shuffle") return planShuffle(true, PRELOAD_NEXT).map(item => item.id);
+    const items = liveQueue?.items ?? [];
+    const index = items.findIndex(item => item.id === currentId);
+    const wrapped = liveQueue?.hasPrevBeyond || liveQueue?.hasNextBeyond ? [] : items.slice(0, Math.max(0, index));
+    const following = [...items.slice(index + 1), ...wrapped].filter(item => !isSkipped(item)).map(item => item.id);
+    return index < 0 ? [sequentialTarget(true, true)?.id ?? ""] : following.slice(0, PRELOAD_NEXT);
+  }, [playMode, planShuffle, liveQueue, currentId, isSkipped, sequentialTarget]);
 
   const findPrevious = useCallback((skipLinks: boolean): PlayTarget | null => {
     const items = liveQueue?.items ?? [];
     const index = items.findIndex(item => item.id === currentId);
     if (index < 0 || listQuery === undefined) return null;
-    const playable = (item: QueueWindowItem) => !skipLinks || !isLinkItem(item);
+    const playable = (item: QueueWindowItem) => !skipLinks || !isSkipped(item);
     const earlier = items.slice(0, index).findLast(playable);
     if (earlier) return { id: earlier.id, href: `/play/${earlier.id}${listQuery}`, title: earlier.title };
     if (liveQueue?.hasPrevBeyond) {
@@ -1022,7 +1055,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     }
     const item = items.findLast(playable);
     return item ? { id: item.id, href: `/play/${item.id}${listQuery}`, title: item.title } : null;
-  }, [liveQueue, currentId, listQuery]);
+  }, [liveQueue, currentId, listQuery, isSkipped]);
   // 버튼에 보이는 이전 영상. 누를 때는 그 순간 화면 밖인지까지 보고 다시 고른다 (goPrevious)
   const previousTarget = useMemo(() => findPrevious(audioOnly), [findPrevious, audioOnly]);
   /**
@@ -1051,7 +1084,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     if (fresh?.items?.length) {
       setLiveQueue(fresh);
       let chosen: QueueWindowItem | undefined;
-      const playable = (item: QueueWindowItem) => !skipLinks || !isLinkItem(item);
+      const playable = (item: QueueWindowItem) => !skipLinks || !isSkipped(item);
       if (rawTarget.id === "__beyond_next__") {
         const idx = fresh.items.findIndex(i => i.id === currentIdRef.current);
         chosen = idx >= 0 ? fresh.items.slice(idx + 1).find(playable) : undefined;
@@ -1081,7 +1114,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       }
     }
     return null;
-  }, [listQuery, liveQueue?.items]);
+  }, [listQuery, liveQueue?.items, isSkipped]);
 
   /** 서버에 닿을 때까지 기다린다. 그사이 다른 영상을 고르거나 재생 화면을 떠나면 false */
   const waitUntilOnline = useCallback(async (turn: number) => {
@@ -1115,8 +1148,13 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   const playInPlace = useCallback(async (target: PlayTarget & { id: string }, queueOverride?: QueueWindow, automatic = false, onMove?: () => void) => {
     // 소리 파일을 기다리는 사이 다른 영상을 고르면 먼저 시작한 넘어가기는 버린다
     const turn = startTransition(automatic);
-    const resolved = target.id.startsWith("__beyond_") ? await resolveBoundaryTarget(target, skipLinkItems()) : { target, items: queueOverride?.items };
-    if (!resolved?.target.id || (automatic && sleepTimer?.blocksContinuation())) return;
+    // 받아 둔 곡이 아니면 새 소리가 나올 때까지 비므로, 그동안 화면 꺼진 휴대폰이 잠들지 않게
+    if (!audioOnly || !audioPreloader.urlOf(target.id)) playSilence();
+    const resolve = () => target.id.startsWith("__beyond_") ? resolveBoundaryTarget(target, skipLinkItems()) : { target, items: queueOverride?.items };
+    // 통신이 끊겨 못 찾았으면 연결된 뒤 한 번 더 찾는다
+    const resolved = await resolve() ?? (await waitUntilOnline(turn) ? await resolve() : null);
+    if (turn !== transitionRef.current) return;
+    if (!resolved?.target.id || (automatic && sleepTimer?.blocksContinuation())) return stopSilence();
     const finalTarget = { ...resolved.target, id: resolved.target.id };
     const queueItems = resolved.items ?? liveQueue?.items ?? [];
     const queueItem = queueItems.find(item => item.id === finalTarget.id);
@@ -1208,8 +1246,10 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   // 영상이 하나뿐인 목록(영상 1개인 가수의 앨범 등)이면 작은 창의 다음·이전·끝난 뒤는 전체 목록 기준으로 넘어간다
   const singleList = mini && isSingleItemList(liveQueue);
   const stepInFullList = useCallback(async (step: QueueStep, automatic = false) => {
+    playSilence();
     const found = await findQueueStep("", currentIdRef.current, step, (item, queue) => ({ item, queue }));
     if (found) await playInPlace({ id: found.item.id, href: `/play/${found.item.id}${found.queue.listQuery}`, title: found.item.title }, found.queue, automatic);
+    else stopSilence();
   }, [playInPlace]);
 
   /** 다음 영상을 페이지 이동 없이 이 플레이어에서 바로 틀지: 작은 창·전체 화면·화면 밖, 그리고 음성만 듣는 중(페이지를 새로 여는 동안 소리가 비지 않게) */
@@ -1272,16 +1312,19 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     setPreloaded({ id, url });
     return true;
   }, [audioPreloader]);
-  // 음성만 듣는 중이면 지금 곡과 다음 곡을 통째로 받아 둔다: 화면을 끈 채 통신이 끊겨도 끝까지 나오고 다음 곡으로 바로 넘어가도록.
-  // 듣는 곡은 받는 중인 소리로 바로 틀고, 받아 둔 것은 끊겼을 때 쓴다 (다음 곡부터는 받아 둔 것으로 튼다)
+  // 음성만 듣는 중이면 지금 곡과 다음 몇 곡을 통째로 받아 둔다: 화면을 끈 채 통신이 끊겨도 끝까지 나오고 다음 곡으로 바로 넘어가도록.
+  // 듣는 곡은 받는 중인 소리로 바로 틀고, 받아 둔 것은 끊겼을 때 쓴다 (다음 곡부터는 받아 둔 것으로 튼다).
+  // 음악 파일처럼 소리 파일이 따로 없는 곡이 나오는 동안에도 다음 곡은 받아 둔다. 지금 곡의 소리 파일을 만드는 중이면 영상과 회선을 다투지 않게 기다린다
   const queuedNextId = queuedNext?.id;
+  const preloadsNext = audioOnly && (Boolean(inPlace) || !waitingForAudio);
   useEffect(() => {
-    if (!playingAudioCopy) return audioPreloader.keep([]);
-    const nextId = queuedNextId ?? (playMode === "shuffle" ? pickShuffle(true) : sequentialTarget(true, true))?.id;
-    audioPreloader.keep([currentId, ...(nextId && !nextId.startsWith("__") && nextId !== currentId ? [nextId] : [])]);
+    if (!playingAudioCopy && !preloadsNext) return audioPreloader.keep([]);
+    const nextIds = [queuedNextId ?? "", ...upcomingIds()].filter(id => id && !id.startsWith("__") && id !== currentId);
+    audioPreloader.keep([...(playingAudioCopy ? [currentId] : []), ...new Set(nextIds)]);
+    if (!playingAudioCopy) return;
     // 통신이 끊겨 이미 멈춘 뒤에 다 받아졌으면 그것으로 이어 튼다
     void audioPreloader.loaded(currentId).then(url => { if (url && currentIdRef.current === currentId && videoRef.current?.error) switchToPreloaded(currentId); });
-  }, [audioPreloader, playingAudioCopy, currentId, queuedNextId, playMode, pickShuffle, sequentialTarget, switchToPreloaded]);
+  }, [audioPreloader, playingAudioCopy, preloadsNext, currentId, queuedNextId, upcomingIds, switchToPreloaded]);
   useEffect(() => () => audioPreloader.keep([]), [audioPreloader]);
 
   // 잠금 화면·알림창에 이 페이지 영상의 제목·인물·썸네일 (화면 밖에서 이어 트는 영상은 넘길 때 따로 넣음)
@@ -1440,7 +1483,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       const answer = await requestAudioCopy(mediaId);
       if (stopped) return;
       // 이번에 확인하지 못했으면 포기하지 않고 만드는 중으로 보고 다시 물어본다
-      const status: LowQualityStatus = answer === "retry" ? "pending" : answer;
+      const status: LowQualityStatus = answer === "retry" ? "pending" : answer === "missing" ? "unavailable" : answer;
       setAudioCopy(status);
       if (status === "unavailable") setQualityNotice("이 영상은 소리 파일을 만들 수 없어 영상으로 재생합니다");
       // 짧은 영상이 많아 화질 사본보다 자주 물어본다
@@ -1720,7 +1763,11 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
     recoveryRequest.current?.abort();
     const controller = new AbortController();
     recoveryRequest.current = controller;
-    const showRecovery = (state: PlaybackRecoveryState) => setRecovery({ key: recoveryKey, state });
+    const showRecovery = (state: PlaybackRecoveryState) => {
+      setRecovery({ key: recoveryKey, state });
+      if (state.phase === "stopped") stopSilence();
+    };
+    if (positionRef.current.playing && stepsInPlace()) playSilence();
     setResumeNotice(false);
     showRecovery({ phase: "checking" });
     const result = await probeWhenOnline(
@@ -1756,6 +1803,13 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       } while (bufferedEnd(video) > received);
     }
     recoveryRequest.current = null;
+    // 이어 틀던 순서에서 만난 파일 없는 영상은 여기서 멈추지 않고 다음으로 넘어간다 (직접 연 화면에서는 아래 안내를 보여 준다)
+    if (result.availability?.status === "missing" && inPlace && stepsInPlace() && hasNextTarget && (playMode === "sequential" || playMode === "shuffle")) {
+      markMissing(currentId);
+      setRecovery(null);
+      advanceNext(true);
+      return;
+    }
     if (result.availability?.status !== "available") {
       showRecovery({ phase: "stopped", availability: result.availability });
     } else if (result.shouldReload || manual) {
@@ -1826,8 +1880,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   };
 
   const cancelUpNext = () => {
-    // 통신이나 소리 파일을 기다리던 자동 넘어가기도 함께 버린다 (직접 누른 다음·이전은 그대로)
-    if (automaticTurnRef.current === transitionRef.current) transitionRef.current++;
+    cancelAutomaticTurn();
     setCountdown(null);
     setUpNext(null);
   };
@@ -2039,6 +2092,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
             rememberPosition();
             saveProgress();
           }}
+          onPlaying={stopSilence}
           onEnded={handleEnded}
           onPlay={() => {
             if (sleepTimer?.playbackStarted() === false) return;

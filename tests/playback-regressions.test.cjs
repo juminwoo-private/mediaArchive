@@ -511,6 +511,7 @@ test("저장소가 다시 연결되면 미니 플레이어에서 이전 위치�
   const Player = modules({
     react: hooks.react,
     "./local-compact.css": {},
+    "@/lib/media-session-hold": Object.fromEntries(["playSilence", "stopSilence", "sessionPlaying", "sessionPaused", "sessionStopped"].map(name => [name, noop])),
     "@/components/PlaybackRecovery": {
       __esModule: true,
       ...recovery,
@@ -664,4 +665,46 @@ test("화면 뒤에서 네비 안내처럼 밖에서 멈추면 잠깐 재생 중
   page.hidden = false;
   sessionPaused();
   assert.equal(session.playbackState, "none");
+});
+
+test("화면 뒤에서는 다음 소리가 나올 때까지 무음을 틀고, 소리가 나오거나 이 앱에서 멈추거나 너무 오래되면 끈다", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const players = [];
+  class Audio {
+    constructor(src) { this.src = src; this.paused = true; players.push(this); }
+    async play() { this.paused = false; }
+    pause() { this.paused = true; }
+  }
+  const page = { hidden: false };
+  for (const [name, value] of Object.entries({ navigator: { mediaSession: { playbackState: "none" } }, document: page, Audio })) {
+    const previous = Object.getOwnPropertyDescriptor(global, name);
+    Object.defineProperty(global, name, { value, configurable: true, writable: true });
+    t.after(() => previous ? Object.defineProperty(global, name, previous) : delete global[name]);
+  }
+  let wav;
+  t.mock.method(URL, "createObjectURL", blob => { wav = blob; return "blob:silence"; });
+  const { playSilence, stopSilence, sessionStopped, SILENCE_MAX_MS } = modules()("lib/media-session-hold.ts");
+
+  playSilence();
+  assert.equal(players.length, 0);
+  page.hidden = true;
+  playSilence();
+  playSilence();
+  assert.equal(players.length, 1);
+  const [silence] = players;
+  assert.deepEqual([silence.src, silence.loop, silence.paused], ["blob:silence", true, false]);
+  assert.equal(wav.size, 44 + 80_000); // 10초: 5초 이하면 크롬이 권한을 주지 않는다
+  stopSilence();
+  assert.equal(silence.paused, true);
+
+  playSilence();
+  assert.equal(silence.paused, false);
+  sessionStopped();
+  assert.equal(silence.paused, true);
+
+  playSilence();
+  t.mock.timers.tick(SILENCE_MAX_MS - 1);
+  assert.equal(silence.paused, false);
+  t.mock.timers.tick(1);
+  assert.equal(silence.paused, true);
 });

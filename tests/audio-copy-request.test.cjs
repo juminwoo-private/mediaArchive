@@ -55,18 +55,25 @@ test("기다리는 동안 다른 영상으로 넘어가면 그만둔다", async 
   assert.equal(server.calls, 2);
 });
 
-test("NAS가 잠깐 응답하지 않은 것은 다시 물어볼 수 있게 알려 준다", async () => {
-  let file;
+test("NAS가 잠깐 응답하지 않은 것과 파일이 없는 것을 나눠 알려 준다", async () => {
+  let file, state;
   const { POST } = modules({
     "@/lib/prisma": { prisma: { media: { findFirst: async () => ({ id: "m1", filePath: "/media/x.mp4" }) } } },
     "@/lib/api-auth": { getSessionUser: async () => ({ id: "u1" }), unauthorized: () => new Response(null, { status: 401 }), notFound: () => new Response(null, { status: 404 }) },
     "@/lib/media-visibility": { visibleMediaWhere: () => ({}) },
-    "@/lib/media-transcode": {},
+    "@/lib/media-transcode": { requestAudioOnly: async () => "unavailable" },
+    "@/lib/playback-file": { playbackFileState: async () => state },
     "@/lib/allowed-paths": { inspectAllowedMediaPath: async () => async () => file },
   })("app/api/media/[id]/low-quality/route.ts");
   const ask = async () => (await POST(new Request("http://local/?audio=1", { method: "POST" }), { params: Promise.resolve({ id: "m1" }) })).json();
   file = { kind: "unavailable", temporary: true };
   assert.deepEqual(await ask(), { status: "unavailable", temporary: true });
   file = { kind: "missing" };
+  assert.deepEqual(await ask(), { status: "unavailable", missing: true });
+  // 허용된 폴더 안이지만 파일이 지워졌거나, 파일은 있는데 소리 파일을 만들 수 없는 경우(음악 파일)
+  file = { kind: "available", path: "/media/x.mp4" };
+  state = "missing";
+  assert.deepEqual(await ask(), { status: "unavailable", missing: true });
+  state = "available";
   assert.deepEqual(await ask(), { status: "unavailable" });
 });

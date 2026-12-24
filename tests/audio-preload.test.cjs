@@ -14,7 +14,7 @@ function setup(t, files, respond = () => undefined) {
   URL.createObjectURL = blob => { const url = `blob:${blobs.size}`; blobs.set(url, blob); return url; };
   URL.revokeObjectURL = url => revoked.push(url);
   global.fetch = async (url, options = {}) => {
-    if (url.includes("low-quality")) return Response.json({ status: "ready" });
+    if (url.includes("low-quality")) return Response.json(files[url.split("/")[3]] === null ? { status: "unavailable", missing: true } : { status: "ready" });
     const id = new URL(url, "http://local").searchParams.get("id"), range = options.headers?.Range;
     log.push(range ? `${id} ${range}` : id);
     const custom = respond(id, range, log.length);
@@ -23,7 +23,8 @@ function setup(t, files, respond = () => undefined) {
     return new Response(file.slice(from), { status: range ? 206 : 200, headers: { "content-length": String(file.length - from), ...(range && { "content-range": `bytes ${from}-${file.length - 1}/${file.length}` }) } });
   };
   const { createAudioPreloader } = modules()("lib/audio-preload.ts");
-  return { preloader: createAudioPreloader(), log, revoked, read: async url => new Uint8Array(await blobs.get(url).arrayBuffer()) };
+  const missing = [];
+  return { preloader: createAudioPreloader(id => missing.push(id)), missing, log, revoked, read: async url => new Uint8Array(await blobs.get(url).arrayBuffer()) };
 }
 
 /** 앞부분만 보내고 끊기는 응답 */
@@ -72,5 +73,13 @@ test("너무 큰 소리 파일은 받지 않고 바로 다음 곡을 받는다",
   preloader.keep(["a", "b"]);
   assert.ok(await preloader.loaded("b"));
   assert.equal(await preloader.loaded("a"), undefined);
+  assert.deepEqual(log, ["a", "b"]);
+});
+
+test("파일이 없는 영상은 알려 주고 그다음 곡을 받는다", async t => {
+  const { preloader, missing, log } = setup(t, { a: bytes(100), gone: null, b: bytes(100) });
+  preloader.keep(["a", "gone", "b"]);
+  assert.ok(await preloader.loaded("b"));
+  assert.deepEqual(missing, ["gone"]);
   assert.deepEqual(log, ["a", "b"]);
 });

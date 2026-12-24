@@ -1,4 +1,4 @@
-// 음성만 듣기: 지금 곡과 다음 곡의 소리 파일을 통째로 받아 둔다 (재생 화면 전용).
+// 음성만 듣기: 지금 곡과 다음 몇 곡의 소리 파일을 통째로 받아 둔다 (재생 화면 전용).
 // 브라우저는 앞으로 3분 남짓만 받아 두고 나머지는 그때그때 받으므로, 화면을 끈 휴대폰의 통신이 끊기면 소리도 끊긴다.
 import { requestAudioCopy } from "@/lib/audio-copy-request";
 
@@ -66,8 +66,8 @@ async function downloadAudio(id: string, signal: AbortSignal): Promise<Blob | nu
   return null;
 }
 
-/** 플레이어 하나가 쓰는 소리 파일 보관함 */
-export function createAudioPreloader() {
+/** 플레이어 하나가 쓰는 소리 파일 보관함. onMissing: 받으려던 영상의 파일이 서버에 없을 때 */
+export function createAudioPreloader(onMissing?: (id: string) => void) {
   const entries = new Map<string, Entry>();
 
   const discard = (id: string) => {
@@ -86,6 +86,7 @@ export function createAudioPreloader() {
       while (!entry.ready) {
         const answer = await requestAudioCopy(id);
         if (signal.aborted || answer === "unavailable") return;
+        if (answer === "missing") return onMissing?.(id);
         if (answer === "ready") entry.ready = true;
         else await wait(COPY_POLL_MS);
         if (signal.aborted) return;
