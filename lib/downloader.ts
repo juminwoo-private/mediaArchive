@@ -183,18 +183,33 @@ async function dumpJson(ytDlp: string, url: string, extraArgs: string[] = [], si
 // ── ffmpeg helpers ────────────────────────────────────────────────────────────
 
 export function findFfmpeg(): string | null {
+  const isWin = process.platform === "win32";
+  const envFfmpeg = process.env.FFMPEG_PATH?.trim();
+  if (envFfmpeg && fs.existsSync(/* turbopackIgnore: true */ envFfmpeg)) {
+    return envFfmpeg;
+  }
+
   // Try ffmpeg-static package import first
   if (ffmpegStatic && fs.existsSync(/* turbopackIgnore: true */ ffmpegStatic)) {
-    const bin = (ffmpegStatic as string).replace(/\//g, "\\");
+    const bin = isWin ? (ffmpegStatic as string).replace(/\//g, "\\") : (ffmpegStatic as string);
     console.log("[downloader] ffmpeg via import:", bin);
     return bin;
   }
 
   // Next.js bundler sometimes nullifies the import — resolve path directly
-  const direct = path.join(/* turbopackIgnore: true */ process.cwd(), "node_modules", "ffmpeg-static", "ffmpeg.exe");
+  const direct = path.join(/* turbopackIgnore: true */ process.cwd(), "node_modules", "ffmpeg-static", isWin ? "ffmpeg.exe" : "ffmpeg");
   if (fs.existsSync(/* turbopackIgnore: true */ direct)) {
     console.log("[downloader] ffmpeg via direct path:", direct);
     return direct;
+  }
+
+  if (!isWin) {
+    for (const systemBin of ["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"]) {
+      if (fs.existsSync(/* turbopackIgnore: true */ systemBin)) {
+        console.log("[downloader] ffmpeg via system path:", systemBin);
+        return systemBin;
+      }
+    }
   }
 
   console.warn("[downloader] ffmpeg not found");

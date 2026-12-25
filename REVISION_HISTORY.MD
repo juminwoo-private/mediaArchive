@@ -4,6 +4,23 @@
 
 ---
 
+## [2026-12-25] Synology DS225+ (2GB RAM) Docker 배포 구성 및 리눅스 ffmpeg 경로 호환성 수정
+
+- **대상 파일**: `Dockerfile`(새 파일), `.dockerignore`(새 파일), `docker-compose.yml`(새 파일), `scripts/docker-entrypoint.sh`(새 파일), `scripts/build-nas-docker.ps1`(새 파일), `.github/workflows/docker-nas.yml`(새 파일), `docs/synology-ds225-docker.md`(새 파일), `lib/downloader.ts`
+- **배경 및 원인**: PC를 켜 두지 않고 기존 Synology DS225+(Intel Celeron J4125, RAM 2GB)에서 24시간 서버를 운영하고 SMB 끊김 없이 NAS 영상 폴더를 직접 마운트하기 위해 Docker 배포 구성이 필요했습니다. 또한 기존 `lib/downloader.ts`의 `findFfmpeg()`가 비-Windows 환경에서도 `/`를 `\`로 치환하고 `ffmpeg.exe`만 찾아 리눅스 컨테이너에서 `ffmpeg`를 인식하지 못하는 문제가 있었습니다.
+- **수정 내용**:
+  - **`lib/downloader.ts`**: `findFfmpeg()`가 `FFMPEG_PATH` 환경 변수를 우선 확인하고, `process.platform === "win32"`일 때만 `\` 치환·`ffmpeg.exe`를 사용하며, 리눅스에서는 `ffmpeg` 및 `/usr/bin/ffmpeg`·`/usr/local/bin/ffmpeg`까지 탐색하도록 수정했습니다.
+  - **`Dockerfile`·`.dockerignore`·`scripts/docker-entrypoint.sh`**: `node:22-bookworm-slim` 멀티스테이지 `standalone` 빌드를 구성하고 `ffmpeg`·`python3`·최신 `yt-dlp`를 포함했습니다(`PUPPETEER_SKIP_DOWNLOAD=true`로 불필요한 Chromium 제외). 컨테이너 기동 시 빈 SQLite 스키마 자동 초기화 및 설정 화면 예약 DB 복원(`applyPendingRestore`)을 처리합니다.
+  - **`docker-compose.yml`**: 2GB RAM 보호를 위해 `mem_limit: 900m`, `memswap_limit: 1536m`, `NODE_OPTIONS=--max-old-space-size=512`를 적용하고 `/volume1/docker/media-archive/data:/data`, `/volume1/mediaArchive:/media` 볼륨을 연결했습니다.
+  - **`.github/workflows/docker-nas.yml`·`scripts/build-nas-docker.ps1`·`docs/synology-ds225-docker.md`**: 2GB NAS 내부 빌드 부담을 없애기 위해 GitHub Actions 자동 GHCR(`ghcr.io/juminwoo-private/mediaarchive:latest`) 빌드 워크플로우와 PC Docker `.tar` 내보내기 스크립트, DS225+ 단계별 설치 가이드를 추가했습니다.
+- **검증 결과**:
+  - `npx tsc --noEmit`: 통과 (종료 코드 0)
+  - `npx eslint lib/downloader.ts`: 통과 (종료 코드 0)
+  - `node --test tests/download-queue.test.cjs tests/recovery.test.cjs`: 22개 테스트 모두 통과
+  - `scripts/docker-entrypoint.sh`: 순수 LF 줄바꿈 확인
+
+---
+
 ## [2026-12-25] 느린 NAS를 끊긴 것으로 보던 문제와 파일을 닫지 않던 문제 수정
 
 - **대상 파일**: `lib/filesystem-probe.ts`, `lib/file-response-stream.ts`, `app/api/stream/route.ts`, `tests/media-storage.test.cjs`, `tests/stream-cancellation.test.cjs`, `tests/stream-storage-outage.test.cjs`, `docs/architecture.md`, `docs/data-and-runtime.md`
