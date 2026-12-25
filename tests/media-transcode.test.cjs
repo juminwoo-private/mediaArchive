@@ -78,6 +78,18 @@ test("encodeMethods는 NVENC 가변 품질(-rc vbr -cq -b:v 0)과 H.264 원본 �
   // 480p는 끊기는 회선용이라 움직임이 많아도 1 Mbps를 넘지 않는다
   const low = encodeMethods({ codec: "av1", width: 3840, height: 2160, bitrateKbps: 16000 }, 480)[0].encoder;
   assert.equal(low[low.indexOf("-maxrate") + 1], "1000k");
+
+  // FFMPEG_THREADS가 설정되면 CPU(libx264) 변환의 입출력 스레드를 제한한다
+  const prevThreads = process.env.FFMPEG_THREADS;
+  try {
+    process.env.FFMPEG_THREADS = "2";
+    const cpuMethod = encodeMethods({ codec: "h264", width: 1920, height: 1080, bitrateKbps: 3200 }, 480)[2];
+    assert.deepEqual(cpuMethod.input, ["-threads", "2"]);
+    assert.ok(cpuMethod.encoder.includes("-threads") && cpuMethod.encoder[cpuMethod.encoder.indexOf("-threads") + 1] === "2");
+  } finally {
+    if (prevThreads === undefined) delete process.env.FFMPEG_THREADS;
+    else process.env.FFMPEG_THREADS = prevThreads;
+  }
 });
 
 test("shouldDiscardLargerCopy는 호환 H.264 MP4에서 원본보다 가볍지 않은 사본만 폐기한다", () => {

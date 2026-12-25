@@ -4,6 +4,15 @@
 
 ---
 
+## [2026-12-25] 저사양 리눅스 NAS(DS225+) CPU 화질 변환 시 스레드 제한(`FFMPEG_THREADS`) 추가
+
+- **대상 파일**: `lib/media-transcode.ts`, `Dockerfile`, `docker-compose.yml`, `tests/media-transcode.test.cjs`
+- **원인**: GPU가 없는 2GB RAM DS225+에서 480p/720p 변환 시 `libx264`가 스레드 제한 없이 모든 CPU 코어와 메모리를 점유해 웹 페이지 응답이 일시적으로 멈추는 현상이 발생했습니다.
+- **수정 내용**: `FFMPEG_THREADS` 환경 변수(1~16)를 지원하고, 3GB 이하 리눅스 환경 및 Docker 기본값으로 `-threads 2`를 적용해 변환 중에도 웹 서버용 CPU·메모리 여유를 확보하도록 수정했습니다.
+- **검증 결과**: `npx tsc --noEmit`, `npx eslint lib/media-transcode.ts`, `node --test tests/media-transcode.test.cjs` 통과.
+
+---
+
 ## [2026-12-25] Watchtower 컨테이너 자동 업데이트 추가
 
 - **대상 파일**: `docker-compose.yml`, `docs/synology-ds225-docker.md`

@@ -24,6 +24,7 @@ services:
       MEDIA_ARCHIVE_ALLOWED_MEDIA_ROOTS: /nas
       DATABASE_URL: file:/data/library.db
       FFMPEG_PATH: /usr/bin/ffmpeg
+      FFMPEG_THREADS: "2"
       UV_THREADPOOL_SIZE: "12"
       NODE_OPTIONS: "--max-old-space-size=512"
       # 선택 사항: 비워 두면 /data/jwt-secret.key에 자동 생성·유지됩니다.

@@ -290,6 +290,18 @@ export function shouldDiscardLargerCopy(params: {
   return outputBytes >= Math.floor(sourceBytes * ratio);
 }
 
+function cpuEncodeThreads(): string[] {
+  const configured = Number.parseInt(process.env.FFMPEG_THREADS?.trim() ?? "", 10);
+  if (Number.isInteger(configured) && configured >= 1 && configured <= 16) {
+    return ["-threads", String(configured)];
+  }
+  // 2~3GB 이하 저메모리 리눅스 NAS(DS225+ 등)에서 CPU 변환이 웹 서버를 멈추지 않도록 기본 2스레드로 제한
+  if (process.platform === "linux" && os.totalmem() <= 3 * 1024 ** 3) {
+    return ["-threads", "2"];
+  }
+  return [];
+}
+
 /** 그래픽카드로 풀고 만들기 → 그래픽카드로 만들기만 → CPU 순서로 시도한다 (4K AV1 기준 1.8배속 / 0.5배속 / 0.5배속) */
 export function encodeMethods(info: VideoInfo, height: LowQualityHeight) {
   const tier = TIERS[height];
@@ -304,12 +316,13 @@ export function encodeMethods(info: VideoInfo, height: LowQualityHeight) {
   const needsScale = Math.min(info.width, info.height) > height;
   const size = info.width >= info.height ? `-2:${height}` : `${height}:-2`;
   const cpuFilter = `${needsScale ? `scale=${size},` : ""}format=yuv420p`;
+  const cpuThreads = cpuEncodeThreads();
   // 고정 목표 비트레이트(-b:v 3M)는 저비트레이트 원본의 용량을 부풀리므로 가변 품질(-rc vbr -cq)을 사용한다
   const nvenc = ["-c:v", "h264_nvenc", "-preset", "p4", "-profile:v", "high", "-rc", "vbr", "-cq", tier.crf, "-b:v", "0", ...limit];
   return [
     { input: ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"], filter: `scale_cuda=${needsScale ? `${size}:` : ""}format=yuv420p`, encoder: nvenc, audio: tier.audio },
     { input: [], filter: cpuFilter, encoder: nvenc, audio: tier.audio },
-    { input: [], filter: cpuFilter, encoder: ["-c:v", "libx264", "-preset", "veryfast", "-crf", tier.crf, ...limit], audio: tier.audio },
+    { input: cpuThreads, filter: cpuFilter, encoder: ["-c:v", "libx264", "-preset", "veryfast", "-crf", tier.crf, ...cpuThreads, ...limit], audio: tier.audio },
   ];
 }
 
