@@ -4,7 +4,7 @@ DS225+는 **Intel Celeron J4125 (x86_64)** + **Container Manager**를 지원하�
 따라서 **빌드는 NAS 밖(GitHub Actions 또는 PC)**에서 하고, **DS225+에서는 경량 운영 이미지만 실행**하도록 구성했습니다.
 
 - 컨테이너 메모리 상한: `900MB` (`NODE_OPTIONS=--max-old-space-size=512`)
-- 영상 폴더: `/volume1/mediaArchive` → 컨테이너 `/media` 직접 마운트 (SMB 끊김 없음)
+- 영상 폴더: `/volume1/mediaArchive` → 컨테이너 `/nas` 직접 마운트 (SMB 끊김 없음)
 - 포함 도구: Node.js 22, Prisma(SQLite), `sharp`, `ffmpeg`, 최신 `yt-dlp`
 
 ---
@@ -62,9 +62,9 @@ DS225+는 **Intel Celeron J4125 (x86_64)** + **Container Manager**를 지원하�
 PC에서 옮긴 DB에는 영상 경로가 `\\192.168.133.102\mediaArchive\...`로 저장되어 있습니다.
 
 1. 관리자 계정으로 로그인 후 **`/settings` (설정)** 이동
-2. **다운로드 저장 위치**를 `/media`로 변경 후 저장
-3. **옮긴 영상 다시 연결**에서 새 폴더에 `/media`를 입력하고 **폴더 확인 → 연결** 실행
-   - 기존 재생목록·시청기록·인물·태그가 모두 유지된 채 NAS 로컬 경로(`/media/...`)로 한 번에 전환됩니다.
+2. **다운로드 저장 위치**를 `/nas`로 변경 후 저장
+3. **옮긴 영상 다시 연결**에서 이전 경로(`\\192.168.133.102\mediaArchive`)가 자동 표시되면 **새 위치에서 확인 → 연결** 실행
+   - 기존 재생목록·시청기록·인물·태그가 모두 유지된 채 NAS 로컬 경로(`/nas/...`)로 한 번에 전환됩니다.
 
 ---
 

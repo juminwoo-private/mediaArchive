@@ -18,7 +18,7 @@ services:
       TZ: Asia/Seoul
       MEDIA_ARCHIVE_DATA_DIR: /data
       MEDIA_ARCHIVE_MEDIA_DIR: /data/media
-      MEDIA_ARCHIVE_ALLOWED_MEDIA_ROOTS: /media
+      MEDIA_ARCHIVE_ALLOWED_MEDIA_ROOTS: /nas
       DATABASE_URL: file:/data/library.db
       FFMPEG_PATH: /usr/bin/ffmpeg
       UV_THREADPOOL_SIZE: "12"
@@ -31,5 +31,5 @@ services:
     volumes:
       # 앱 DB(library.db), 로그인 키, 인물 사진, 백업 저장 폴더
       - /volume1/docker/media-archive/data:/data
-      # 기존 NAS 영상 공유 폴더를 컨테이너 /media로 직접 연결 (SMB 끊김 없음)
-      - /volume1/mediaArchive:/media
+      # 기존 NAS 영상 공유 폴더를 컨테이너 /nas로 직접 연결 (SMB 끊김 없음, /media 접두사와 충돌 방지)
+      - /volume1/mediaArchive:/nas

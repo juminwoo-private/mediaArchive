@@ -3,15 +3,19 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { forbidden, getSessionUser, isAdmin } from "@/lib/api-auth";
-import { findRelocatableSources, relocateMediaPaths } from "@/lib/media-relocate";
+import { findRelocatableSources, isAnyAbsolutePath, relocateMediaPaths } from "@/lib/media-relocate";
 import { isAllowedMediaPath } from "@/lib/allowed-paths";
 import { networkShareRoot } from "@/lib/media-file-state";
 import { isNetworkPath } from "@/lib/media-storage";
 
 export const dynamic = "force-dynamic";
 
-const isDriveRootPath = (resolved: string) => {
-  if (isNetworkPath(resolved)) return networkShareRoot(resolved) === null;
+const isDriveRootPath = (value: string) => {
+  const trimmed = value.trim();
+  if (isNetworkPath(trimmed)) return networkShareRoot(trimmed) === null;
+  if (/^[a-zA-Z]:[\\/]*$/.test(trimmed)) return true;
+  if (/^[a-zA-Z]:[\\/]/.test(trimmed)) return false;
+  const resolved = path.resolve(trimmed);
   const normalized = resolved.replace(/[\\/]+$/, "");
   const root = path.parse(resolved).root.replace(/[\\/]+$/, "");
   return normalized.toLowerCase() === root.toLowerCase();
@@ -47,18 +51,19 @@ export async function POST(req: Request) {
     to.length > 2048 ||
     from.includes("\0") ||
     to.includes("\0") ||
-    !path.isAbsolute(from.trim()) ||
+    !isAnyAbsolutePath(from) ||
     !path.isAbsolute(to.trim()) ||
     from.trim().toLowerCase() === to.trim().toLowerCase()
   ) {
     return NextResponse.json({ error: "서로 다른 두 폴더의 절대 경로가 필요합니다" }, { status: 400 });
   }
-  const fromResolved = path.resolve(from.trim());
+  const fromTrimmed = from.trim();
   const toResolved = path.resolve(to.trim());
-  if (fromResolved.toLowerCase() === toResolved.toLowerCase()) {
+  const fromComparable = path.isAbsolute(fromTrimmed) ? path.resolve(fromTrimmed) : fromTrimmed;
+  if (fromComparable.toLowerCase() === toResolved.toLowerCase()) {
     return NextResponse.json({ error: "서로 다른 두 폴더를 선택해 주세요." }, { status: 400 });
   }
-  if (isDriveRootPath(fromResolved) || isDriveRootPath(toResolved)) {
+  if (isDriveRootPath(fromTrimmed) || isDriveRootPath(toResolved)) {
     return NextResponse.json({ error: "드라이브 루트 전체는 선택할 수 없습니다." }, { status: 400 });
   }
   if (!(await isAllowedMediaPath(to.trim(), true))) {

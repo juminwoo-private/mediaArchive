@@ -36,7 +36,7 @@ ENV HOSTNAME=0.0.0.0
 ENV TZ=Asia/Seoul
 ENV MEDIA_ARCHIVE_DATA_DIR=/data
 ENV MEDIA_ARCHIVE_MEDIA_DIR=/data/media
-ENV MEDIA_ARCHIVE_ALLOWED_MEDIA_ROOTS=/media
+ENV MEDIA_ARCHIVE_ALLOWED_MEDIA_ROOTS=/nas
 ENV DATABASE_URL=file:/data/library.db
 ENV FFMPEG_PATH=/usr/bin/ffmpeg
 ENV UV_THREADPOOL_SIZE=12
@@ -63,7 +63,7 @@ COPY --from=builder /app/scripts/docker-entrypoint.sh /app/scripts/docker-entryp
 
 RUN sed -i 's/\r$//' /app/scripts/docker-entrypoint.sh \
   && chmod +x /app/scripts/docker-entrypoint.sh \
-  && mkdir -p /data/media/persons /data/backups /media
+  && mkdir -p /data/media/persons /data/backups /nas
 
 EXPOSE 7788
 

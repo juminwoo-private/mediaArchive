@@ -4,6 +4,19 @@
 
 ---
 
+## [2026-12-25] 리눅스 Docker에서 Windows NAS 경로 일괄 이전 지원 및 `/nas` 마운트 경로 분리
+
+- **대상 파일**: `lib/media-relocate.ts`, `app/api/library/relocate/route.ts`, `Dockerfile`, `docker-compose.yml`, `docs/synology-ds225-docker.md`
+- **원인**:
+  1. 리눅스 컨테이너에서 `path.isAbsolute("\\192.168.133.102\mediaArchive")`가 `false`를 반환해, Windows PC DB를 NAS Docker로 옮긴 뒤 이전 경로를 재연결할 때 `"서로 다른 두 폴더의 절대 경로가 필요합니다"` 오류가 발생하고 이전 경로 자동 탐색도 누락되었습니다.
+  2. 컨테이너 NAS 마운트 경로를 `/media`로 두면 `lib/media-files.ts`의 레거시 상대 경로 접두사(`/media/` → `PUBLIC_MEDIA_DIR`)와 충돌할 수 있었습니다.
+- **수정 내용**:
+  - **`lib/media-relocate.ts`·`app/api/library/relocate/route.ts`**: OS와 무관하게 Windows UNC(`\\host\share`)·드라이브(`D:\...`) 경로를 절대 경로로 인식(`isAnyAbsolutePath`)하고, 리눅스에서도 Windows 경로를 `/nas/...`로 정확히 치환·자동 탐색하도록 수정했습니다.
+  - **`Dockerfile`·`docker-compose.yml`·`docs/synology-ds225-docker.md`**: NAS 영상 폴더 마운트 지점을 `/media`에서 `/nas`로 변경해 레거시 `/media/` 접두사와의 충돌을 원천 차단했습니다.
+- **검증 결과**: `npx tsc --noEmit`, `npx eslint lib/media-relocate.ts "app/api/library/relocate/route.ts"` 통과.
+
+---
+
 ## [2026-12-25] Synology DS225+ (2GB RAM) Docker 배포 구성 및 리눅스 ffmpeg 경로 호환성 수정
 
 - **대상 파일**: `Dockerfile`(새 파일), `.dockerignore`(새 파일), `docker-compose.yml`(새 파일), `scripts/docker-entrypoint.sh`(새 파일), `scripts/build-nas-docker.ps1`(새 파일), `.github/workflows/docker-nas.yml`(새 파일), `docs/synology-ds225-docker.md`(새 파일), `lib/downloader.ts`

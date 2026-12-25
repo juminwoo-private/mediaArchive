@@ -8,18 +8,40 @@ import { isNetworkPath } from "@/lib/media-storage";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import type { SessionUser } from "@/lib/api-auth";
 
-const normalize = (value: string) => path.normalize(value.trim().replace(/[\\/]/g, path.sep)).replace(/[\\/]+$/, "");
+const WINDOWS_DRIVE_RE = /^[a-zA-Z]:[\\/]/;
+const WINDOWS_UNC_RE = /^[\\/]{2}[^\\/]+[\\/][^\\/]+/;
+
+export function isAnyAbsolutePath(value: string): boolean {
+  const trimmed = value.trim();
+  return path.isAbsolute(trimmed) || WINDOWS_DRIVE_RE.test(trimmed) || WINDOWS_UNC_RE.test(trimmed);
+}
+
+/** OS와 무관하게 Windows UNC·드라이브 경로와 POSIX 경로를 일관되게 정규화한다 */
+function normalizeCrossPlatform(value: string): string {
+  const trimmed = value.trim();
+  if (WINDOWS_UNC_RE.test(trimmed)) {
+    const rest = trimmed.replace(/^[\\/]+/, "").replace(/[\\/]+/g, "/").replace(/\/+$/, "");
+    return `//${rest}`;
+  }
+  if (WINDOWS_DRIVE_RE.test(trimmed)) {
+    return trimmed.replace(/[\\/]+/g, "/").replace(/\/+$/, "");
+  }
+  return path.normalize(trimmed.replace(/[\\/]/g, path.sep)).replace(/[\\/]+$/, "");
+}
+
 const isRelocatableStoredPath = (value: string | null): value is string =>
-  Boolean(value && !/^https?:\/\//i.test(value) && !value.startsWith("/media/") && path.isAbsolute(value.trim()));
+  Boolean(value && !/^https?:\/\//i.test(value) && !value.startsWith("/media/") && isAnyAbsolutePath(value));
 
 /** stored가 from 폴더 안이면 to 폴더 기준 경로, 아니면 null. 대소문자는 무시하고 폴더 경계에서만 맞춘다(media ≠ media2) */
 export function relocatePath(stored: string | null, from: string, to: string): string | null {
   if (!stored) return null;
-  const source = normalize(from);
-  const value = normalize(stored);
-  if (!source || value.length <= source.length || value[source.length] !== path.sep) return null;
+  const source = normalizeCrossPlatform(from);
+  const value = normalizeCrossPlatform(stored);
+  const sep = source.startsWith("//") || WINDOWS_DRIVE_RE.test(source) ? "/" : path.sep;
+  if (!source || value.length <= source.length || value[source.length] !== sep) return null;
   if (value.slice(0, source.length).toLowerCase() !== source.toLowerCase()) return null;
-  return normalize(to) + value.slice(source.length);
+  const relative = value.slice(source.length).replace(/[\\/]/g, path.sep);
+  return normalizeCrossPlatform(to).replace(/[\\/]/g, path.sep) + relative;
 }
 
 /**
@@ -64,7 +86,7 @@ export async function relocateMediaPaths(from: string, to: string, apply: boolea
 
 /** 현재 저장 경로(`to`) 바깥의 절대 경로를 가리키는 미디어의 이전 루트 폴더 목록을 DB에서 찾아 개수를 센다 */
 export async function findRelocatableSources(to: string, user?: SessionUser | null): Promise<{ from: string; count: number }[]> {
-  const targetRoot = normalize(to);
+  const targetRoot = normalizeCrossPlatform(to);
   if (!targetRoot) return [];
   const targetKey = targetRoot.toLowerCase();
 
@@ -77,20 +99,23 @@ export async function findRelocatableSources(to: string, user?: SessionUser | nu
   for (const media of medias) {
     for (const stored of [media.filePath, media.thumbnailPath]) {
       if (!isRelocatableStoredPath(stored)) continue;
-      if (relocatePath(stored, targetRoot, targetRoot) !== null || normalize(stored).toLowerCase() === targetKey) continue;
+      if (relocatePath(stored, targetRoot, targetRoot) !== null || normalizeCrossPlatform(stored).toLowerCase() === targetKey) continue;
 
       let source: string | null;
       if (isNetworkPath(stored)) {
         const share = networkShareRoot(stored);
-        source = share ? normalize(share) : null;
+        source = share ? share.replace(/[\\/]+$/, "") : null;
+      } else if (WINDOWS_DRIVE_RE.test(stored.trim())) {
+        const parts = stored.trim().replace(/[\\/]+/g, "\\").split("\\");
+        source = parts.length > 2 ? parts.slice(0, -1).join("\\") : null;
       } else {
-        const dir = normalize(path.dirname(stored));
+        const dir = normalizeCrossPlatform(path.dirname(stored));
         const driveRoot = path.parse(dir).root.replace(/[\\/]+$/, "");
         source = dir.toLowerCase() === driveRoot.toLowerCase() ? null : dir;
       }
       if (!source) continue;
 
-      const key = source.toLowerCase();
+      const key = normalizeCrossPlatform(source).toLowerCase();
       if (key === targetKey) continue;
 
       const existing = groups.get(key);
