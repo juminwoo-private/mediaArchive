@@ -42,6 +42,10 @@ function unavailableMediaResponse(temporary: boolean, notFoundMessage: string) {
   return new NextResponse(notFoundMessage, { status: 404 });
 }
 
+// 목록에는 썸네일이 여러 장이라 끊긴 NAS를 장마다 기다리면 화면이 막힌다. 한 번 실패한 공유는 잠시 다시 묻지 않는다
+const THUMB_SHARE_RETRY_MS = 20_000;
+const thumbShareFailedAt = new Map<string, number>();
+
 const CONTENT_TYPES: Record<string, string> = {
   ".mp4": "video/mp4",
   ".webm": "video/webm",
@@ -265,14 +269,20 @@ export async function GET(req: Request) {
 
     // Resolve full path
     let fullPath = resolveMediaPath(targetPath);
+    const thumbShare = isThumbnail ? networkShareRoot(fullPath) : null;
+    if (thumbShare && Date.now() - (thumbShareFailedAt.get(thumbShare) ?? 0) < THUMB_SHARE_RETRY_MS) return unavailableMediaResponse(true, "");
+    const fileFailure = (temporary: boolean) => {
+      if (temporary && thumbShare) thumbShareFailedAt.set(thumbShare, Date.now());
+      return unavailableMediaResponse(temporary, "File not found on disk");
+    };
     if (checkAllowed) {
       const checked = await checkAllowed(fullPath);
-      if (checked.kind !== "available") return unavailableMediaResponse(checked.kind === "unavailable" && checked.temporary === true, "File not found on disk");
+      if (checked.kind !== "available") return fileFailure(checked.kind === "unavailable" && checked.temporary === true);
       fullPath = checked.path;
     }
 
     const statResult = await statMediaFile(fullPath);
-    if (statResult.kind !== "ok") return unavailableMediaResponse(statResult.kind === "unavailable", "File not found on disk");
+    if (statResult.kind !== "ok") return fileFailure(statResult.kind === "unavailable");
 
     const stat = statResult.value;
     const fileSize = stat.size;

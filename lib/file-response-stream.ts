@@ -1,6 +1,9 @@
 import { open } from "node:fs/promises";
 
-/** Read on demand so seeking/cancelling cannot leave queued ReadStream events. */
+/**
+ * Read on demand so seeking/cancelling cannot leave queued ReadStream events.
+ * highWaterMark 0: 실제로 읽어 갈 때만 파일을 연다. 답하기 전에 끊긴 요청과 HEAD 요청은 본문을 읽지도 취소하지도 않아 미리 열면 닫히지 않는다
+ */
 export function fileResponseStream(filename: string, start = 0, end = Infinity): ReadableStream<Uint8Array> {
   let position = start;
   let stopped = false;
@@ -42,5 +45,5 @@ export function fileResponseStream(filename: string, start = 0, end = Infinity):
       }
     },
     cancel: close,
-  });
+  }, { highWaterMark: 0 });
 }

@@ -4,6 +4,15 @@
 
 ---
 
+## [2026-12-25] 느린 NAS를 끊긴 것으로 보던 문제와 파일을 닫지 않던 문제 수정
+
+- **대상 파일**: `lib/filesystem-probe.ts`, `lib/file-response-stream.ts`, `app/api/stream/route.ts`, `tests/media-storage.test.cjs`, `tests/stream-cancellation.test.cjs`, `tests/stream-storage-outage.test.cjs`, `docs/architecture.md`, `docs/data-and-runtime.md`
+- **원인**: NAS에 파일을 올리는 동안 media 서버의 NAS 확인이 3~6초 걸리는데 3초 안에 답이 없으면 끊긴 것으로 봤습니다. 또 응답하기 전에 끊긴 요청과 HEAD 요청에서 영상 파일을 미리 열고 닫지 않아 Node가 `DEP0137` 경고를 냈습니다.
+- **수정 내용**: NAS 확인 한도를 3초에서 10초로 늘렸습니다. NAS가 정말 꺼졌을 때 목록이 막히지 않게 썸네일은 한 번 실패하면 20초 동안 다시 묻지 않습니다. 영상 파일은 실제로 읽어 갈 때만 엽니다.
+- **검증 결과**: 경고는 네 가지 요청(끝까지 받기·중간에 끊기·HEAD·답하기 전에 끊기)으로 재현해 모두 사라졌습니다. 전체 테스트와 실제 서버 확인은 아직입니다.
+
+---
+
 ## [2026-12-24] 음성을 배경으로 듣다가 곡 사이에서 멈추던 문제 수정
 
 - **대상 파일**: `lib/media-session-hold.ts`, `lib/audio-preload.ts`, `lib/audio-copy-request.ts`, `app/api/media/[id]/low-quality/route.ts`, `components/VideoPlayer.tsx`, `tests/playback-regressions.test.cjs`, `tests/audio-preload.test.cjs`, `tests/audio-copy-request.test.cjs`, `docs/architecture.md`, `docs/plans/task.md`

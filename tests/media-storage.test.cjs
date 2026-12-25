@@ -129,15 +129,21 @@ test("쓰기 검사: NAS가 UNKNOWN으로 거절하면 로그인 안내를, 로�
   assert.equal(await writableFolderProblem(tempDir), "폴더를 확인하지 못했습니다 (UNKNOWN).");
 });
 
-test("연결 확인: 응답 없는 네트워크 폴더는 3초 안에 '닿지 않음'으로 끝나고, 결과를 잠시 기억한다", async () => {
+test("연결 확인: 응답 없는 네트워크 폴더는 10초 뒤 '닿지 않음'으로 끝나고, 결과를 잠시 기억한다. 6초 걸린 느린 답은 연결된 것이다", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   let calls = 0;
   const hangingFs = { ...fs, promises: { ...fs.promises, stat: () => { calls++; return new Promise(() => {}); } } };
   const { isFolderReachable } = storage({ fs: hangingFs });
-  const started = Date.now();
-  assert.equal(await isFolderReachable("\\\\offline-nas\\media"), false);
-  assert.ok(Date.now() - started < 4000);
+  const offline = isFolderReachable("\\\\offline-nas\\media");
+  t.mock.timers.tick(10_000);
+  assert.equal(await offline, false);
   assert.equal(await isFolderReachable("\\\\OFFLINE-NAS\\media"), false); // 같은 폴더는 다시 기다리지 않는다
   assert.equal(calls, 1);
+
+  const slowFs = { ...fs, promises: { ...fs.promises, stat: () => new Promise(resolve => setTimeout(() => resolve({ isDirectory: () => true }), 6_000)) } };
+  const slow = storage({ fs: slowFs }).isFolderReachable("\\\\slow-nas\\media");
+  t.mock.timers.tick(6_000);
+  assert.equal(await slow, true);
 });
 
 test("연결 확인: 같은 NAS를 동시에 여러 요청이 확인해도 실제 확인은 한 번만 한다 (끊긴 NAS 확인은 작업 칸을 오래 붙잡는다)", async () => {

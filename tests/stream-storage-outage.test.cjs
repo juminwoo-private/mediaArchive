@@ -76,6 +76,30 @@ async function assertResponses(mock, queries, status) {
   }
 }
 
+/** 응답 없는 NAS를 기다리는 한도(10초)를 가짜 시계로 넘긴다 */
+async function skipTimeouts(t, work) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let done = false;
+  const finished = work.finally(() => { done = true; });
+  finished.catch(() => {});
+  while (!done) {
+    t.mock.timers.tick(1_000);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  t.mock.timers.reset();
+  return finished;
+}
+
+test("끊긴 NAS의 썸네일은 한 번만 기다리고, 그동안 영상은 매번 새로 확인한다", async t => {
+  const mock = fixture({ realpath: pending });
+  await skipTimeouts(t, assertResponses(mock, ["type=thumb"], 503));
+  const checks = mock.calls.realpath.length;
+  await assertResponses(mock, ["type=thumb", "type=thumb"], 503);
+  assert.equal(mock.calls.realpath.length, checks);
+  await skipTimeouts(t, assertResponses(mock, ["type=video"], 503));
+  assert.ok(mock.calls.realpath.length > checks);
+});
+
 test("media-files loads without Prisma, while media-storage retains the timeout probe export", () => {
   const stubs = {};
   Object.defineProperty(stubs, "@/lib/prisma", { get() { throw new Error("Path handling must not initialize Prisma"); } });
@@ -90,22 +114,22 @@ test("media-files loads without Prisma, while media-storage retains the timeout 
   );
 });
 
-test("realpath timeout returns temporary 503 for all streams, including discovered subtitle files", async () => {
+test("realpath timeout returns temporary 503 for all streams, including discovered subtitle files", async t => {
   const mock = fixture({ realpath: pending });
-  await assertResponses(mock, assets, 503);
+  await skipTimeouts(t, assertResponses(mock, assets, 503));
   assert.equal(mock.calls.stat.length, 0);
   assert.equal(mock.calls.readFile.length, 0);
 });
 
-test("stat and buffered read timeouts return no-store 503", async () => {
+test("stat and buffered read timeouts return no-store 503", async t => {
   const stat = fixture({ stat: pending });
   const read = fixture({ readFile: pending });
   const readdir = fixture({ readdir: pending });
-  await Promise.all([
+  await skipTimeouts(t, Promise.all([
     assertResponses(stat, assets.slice(0, 4), 503),
     assertResponses(read, ["type=preview", "type=sub&lang=ko"], 503),
     assertResponses(readdir, ["type=sub&lang=ko"], 503),
-  ]);
+  ]));
 });
 
 test("missing files on a reachable share remain 404, but an unavailable share returns 503", async () => {

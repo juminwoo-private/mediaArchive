@@ -25,6 +25,14 @@ test("video stream preserves byte ranges and repeated cancellations release file
   }
 });
 
+test("본문을 읽지 않는 요청(HEAD·답하기 전에 끊긴 요청)에서는 파일을 열지 않는다", async () => {
+  let opened = 0;
+  const { fileResponseStream } = modules({ "node:fs/promises": { open: async () => { opened++; return { close: async () => {} }; } } })("lib/file-response-stream.ts");
+  new Response(fileResponseStream("video"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(opened, 0);
+});
+
 test("cancellation while opening a file closes the late handle without emitting a chunk", async () => {
   let opened, closed = 0;
   const { fileResponseStream } = modules({ "node:fs/promises": { open: () => new Promise(resolve => { opened = resolve; }) } })("lib/file-response-stream.ts");
