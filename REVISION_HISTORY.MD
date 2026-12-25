@@ -4,6 +4,15 @@
 
 ---
 
+## [2026-12-25] Docker 컨테이너 재시작 시 PID 1 재사용으로 서버 잠금이 영구 차단되던 문제 수정
+
+- **대상 파일**: `lib/server-runtime.ts`
+- **원인**: Docker 컨테이너 안에서는 `node server.js`가 항상 `PID 1`로 실행됩니다. 컨테이너를 재시작하면 같은 호스트명과 같은 `PID 1`을 다시 받는데, `claimServerLease`가 `isAlive(previous.pid)`로 자기 자신(`PID 1`)을 살아 있는 이전 서버로 오인해 영구적으로 500 오류(`같은 라이브러리 서버가 이미 실행 중입니다`)가 발생했습니다.
+- **수정 내용**: `previous.host === identity.host`일 때 `previous.pid === identity.pid`이면 재시작으로 PID가 재사용된 것이므로 잠금을 정상 회수하도록 수정했습니다.
+- **검증 결과**: `npx tsc --noEmit`, `npx eslint lib/server-runtime.ts`, `node --test tests/instrumentation.test.cjs` 통과.
+
+---
+
 ## [2026-12-25] 리눅스 Docker에서 Windows NAS 경로 일괄 이전 지원 및 `/nas` 마운트 경로 분리
 
 - **대상 파일**: `lib/media-relocate.ts`, `app/api/library/relocate/route.ts`, `Dockerfile`, `docker-compose.yml`, `docs/synology-ds225-docker.md`
