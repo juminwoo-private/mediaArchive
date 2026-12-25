@@ -11,6 +11,9 @@ services:
     # DS225+ 기본 2GB RAM 보호: DSM 메모리를 침범하지 않도록 상한 설정
     mem_limit: 900m
     memswap_limit: 1536m
+    labels:
+      # Watchtower가 이 컨테이너만 자동 업데이트하도록 지정
+      - "com.centurylinklabs.watchtower.enable=true"
     environment:
       NODE_ENV: production
       PORT: "7788"
@@ -33,3 +36,17 @@ services:
       - /volume1/docker/media-archive/data:/data
       # 기존 NAS 영상 공유 폴더를 컨테이너 /nas로 직접 연결 (SMB 끊김 없음, /media 접두사와 충돌 방지)
       - /volume1/mediaArchive:/nas
+
+  # GitHub Actions가 새 이미지를 올리면 5분마다 확인해 media-archive만 자동 업데이트 + 구 이미지 정리
+  watchtower:
+    image: containrrr/watchtower:latest
+    container_name: media-archive-watchtower
+    restart: unless-stopped
+    mem_limit: 64m
+    environment:
+      TZ: Asia/Seoul
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_POLL_INTERVAL: "300"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

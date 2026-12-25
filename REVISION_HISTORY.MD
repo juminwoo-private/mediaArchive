@@ -4,6 +4,14 @@
 
 ---
 
+## [2026-12-25] Watchtower 컨테이너 자동 업데이트 추가
+
+- **대상 파일**: `docker-compose.yml`, `docs/synology-ds225-docker.md`
+- **배경**: 코드 수정 후 GitHub Actions로 새 이미지가 올라올 때마다 DSM에서 수동으로 컨테이너·이미지를 삭제하고 다시 빌드하는 번거로움을 없애기 위해 자동 업데이트를 구성했습니다.
+- **수정 내용**: `docker-compose.yml`에 `containrrr/watchtower` 서비스를 추가하고 `WATCHTOWER_LABEL_ENABLE=true`, `WATCHTOWER_CLEANUP=true`, `WATCHTOWER_POLL_INTERVAL=300`(5분), `mem_limit: 64m`으로 설정해 `media-archive` 컨테이너만 안전하게 자동 업데이트하고 구 이미지를 정리하도록 했습니다.
+
+---
+
 ## [2026-12-25] Docker 컨테이너 재시작 시 PID 1 재사용으로 서버 잠금이 영구 차단되던 문제 수정
 
 - **대상 파일**: `lib/server-runtime.ts`

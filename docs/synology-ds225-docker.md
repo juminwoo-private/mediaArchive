@@ -71,8 +71,9 @@ PC에서 옮긴 DB에는 영상 경로가 `\\192.168.133.102\mediaArchive\...`�
 ## 5단계: 외부(모바일) 접속 & 업데이트
 
 - **모바일 외부 접속**: DSM **패키지 센터**에서 **Tailscale**을 설치·로그인하면 PC가 꺼져 있어도 `http://<NAS-Tailscale-IP>:7788`로 언제든 접속할 수 있습니다.
-- **코드 업데이트**:
-  - 방법 A 사용 시: `git push`로 새 이미지 빌드 완료 후, DSM **Container Manager → 프로젝트 → `media-archive` → 작업 → 빌드/업데이트(이미지 다시 받기)**만 누르면 1분 내에 반영됩니다.
+- **코드 업데이트 (자동)**:
+  - `docker-compose.yml`에 포함된 **Watchtower**가 5분마다 `ghcr.io`의 새 이미지를 확인해 `media-archive`만 자동으로 교체 재시작하고 구 이미지를 삭제합니다.
+  - PC에서 `git push origin main`만 실행하면 GitHub Actions 빌드 완료 후 수 분 내로 NAS에 자동 반영됩니다.
   - 기존 `/volume1/docker/media-archive/data`와 `/volume1/mediaArchive` 볼륨은 유지되므로 데이터가 지워지지 않습니다.
 
 ---
