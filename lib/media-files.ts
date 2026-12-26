@@ -29,6 +29,15 @@ const SUBTITLE_DIR_CACHE_MAX_ENTRIES = 64;
 const subtitleDirCache = new Map<string, { entries: string[]; at: number }>();
 const subtitleDirPending = new Map<string, Promise<FileSystemResult<string[]>>>();
 
+/** 자막 파일이 새로 생성·삭제된 폴더의 디렉터리 목록 캐시를 즉시 비운다 */
+export function invalidateSubtitleDirCache(videoOrDirPath: string) {
+  if (!videoOrDirPath) return;
+  const full = resolveMediaPath(videoOrDirPath);
+  const toKey = (dir: string) => (process.platform === "win32" ? path.resolve(dir).toLowerCase() : path.resolve(dir));
+  subtitleDirCache.delete(toKey(full));
+  subtitleDirCache.delete(toKey(path.dirname(full)));
+}
+
 function matchSubtitleEntries(dir: string, base: string, entries: string[]): SubtitleFile[] {
   const prefix = `${process.platform === "win32" ? base.toLowerCase() : base}.`;
   return entries
@@ -177,6 +186,7 @@ export function deleteDerivedFiles(videoPath: string) {
   for (const copy of mediaCopyPaths(videoPath)) removeFile(copy);
   removeFile(autoSubtitleStatePath(videoPath));
   for (const sub of findSubtitleFiles(videoPath)) if (sub.lang.toLowerCase().endsWith("-auto")) removeFile(sub.fullPath);
+  invalidateSubtitleDirCache(videoPath);
 }
 
 /** 영상 파일, 로컬 썸네일, 같은 이름의 자막·미리보기·720p·480p·소리 사본·정보 파일을 지운다 */
@@ -193,6 +203,7 @@ export function deleteMediaFiles(media: { filePath: string | null; thumbnailPath
     deleteDerivedFiles(media.filePath);
     removeFile(mediaInfoPath(media.filePath));
     removeFile(resolveMediaPath(media.filePath));
+    invalidateSubtitleDirCache(media.filePath);
   }
   if (media.thumbnailPath && !media.thumbnailPath.startsWith("http")) {
     removeFile(resolveMediaPath(media.thumbnailPath));

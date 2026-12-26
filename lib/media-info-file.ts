@@ -46,25 +46,32 @@ function toInfo(media: InfoRow): MediaInfoFile {
 
 const localVideo = (media: { filePath: string; deletedAt: Date | null }) => Boolean(media.filePath) && !isExternalLinkPath(media.filePath) && !media.deletedAt;
 
-/** 정보 파일 하나를 쓴다 (임시 파일에 쓴 뒤 이름을 바꿔, 다른 서버가 쓰다 만 파일을 읽지 않게) */
+const infoQueue = globalThis as unknown as { __mediaInfoQueue?: Promise<void> };
+
+/** 정보 파일 하나를 쓴다 (요청별 고유 임시 파일에 쓴 뒤 이름을 바꿔, 동시 쓰기 경합과 반쯤 쓰인 파일 노출을 막는다) */
 async function writeInfo(media: InfoRow): Promise<boolean> {
   if (!localVideo(media)) return false;
   const target = mediaInfoPath(media.filePath);
-  const temp = partPath(target);
+  const temp = partPath(target).replace(/(\.[^.\\/]+)$/, `-${randomUUID().slice(0, 8)}$1`);
   const done = await probeFileSystem(fs.promises.writeFile(temp, JSON.stringify(toInfo(media), null, 2), "utf8")
     .then(() => fs.promises.rename(temp, target))
     .then(() => true, () => { fs.promises.rm(temp, { force: true }).catch(() => {}); return false; }));
   return done === true;
 }
 
-/** 영상 정보가 바뀐 뒤 정보 파일을 다시 쓴다. 같이 쓰기 중일 때만, 실패해도 저장은 막지 않는다 (받기·고치기·숨기기·일괄 작업 뒤에 부름) */
+/** 영상 정보가 바뀐 뒤 정보 파일을 다시 쓴다. 일괄 작업이 NAS에 몰리지 않게 한 줄로 하나씩, 쓰기 직전 DB 상태를 다시 읽어 기록한다 */
 export function refreshInfoFiles(ids: readonly string[]) {
-  if (!ids.length) return;
-  void (async () => {
+  const uniqueIds = [...new Set(ids)].filter(Boolean);
+  if (!uniqueIds.length) return;
+  infoQueue.__mediaInfoQueue = (infoQueue.__mediaInfoQueue ?? Promise.resolve()).then(async () => {
     if (!await sharesStorage()) return;
-    const rows = await prisma.media.findMany({ where: { id: { in: [...ids] } }, select: infoSelect });
-    for (const row of rows) await writeInfo(row);
-  })().catch(error => console.warn("[info-file] 정보 파일을 쓰지 못했습니다:", error instanceof Error ? error.message : error));
+    for (const id of uniqueIds) {
+      const row = await prisma.media.findUnique({ where: { id }, select: infoSelect });
+      if (row) await writeInfo(row);
+    }
+  }).catch(error => {
+    console.warn("[info-file] 정보 파일을 쓰지 못했습니다:", error instanceof Error ? error.message : error);
+  });
 }
 
 /** 같이 쓰기를 켜기 전에 받은 영상의 정보 파일을 한 번에 만든다 (이미 있으면 그대로 둠) */

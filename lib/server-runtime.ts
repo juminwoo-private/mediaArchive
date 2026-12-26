@@ -14,7 +14,7 @@ export async function claimServerLease(db: typeof prisma, identity: Omit<Lease, 
   if (acquired) return;
   const previous = (await db.$queryRawUnsafe<Lease[]>('SELECT * FROM "RuntimeLease" WHERE id=\'server\''))[0];
   if (previous?.owner === identity.owner) return;
-  if (previous && (previous.host === identity.host ? (previous.pid === identity.pid || !isAlive(previous.pid, previous.expiresAt)) : previous.expiresAt < now)) {
+  if (previous && (previous.host === identity.host ? !isAlive(previous.pid, previous.expiresAt) : previous.expiresAt < now)) {
     acquired = await db.$executeRawUnsafe('UPDATE "RuntimeLease" SET owner=?, pid=?, host=?, root=?, port=?, expiresAt=? WHERE id=\'server\' AND owner=?', ...values, previous.owner);
   }
   if (!acquired) throw new Error(`같은 라이브러리 서버가 이미 실행 중입니다 (${previous?.root}, 포트 ${previous?.port}). 기존 서버를 종료한 뒤 다시 실행해 주세요.`);

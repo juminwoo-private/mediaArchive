@@ -4,6 +4,79 @@
 
 ---
 
+## [2026-12-26] 전체 버그 수정분 검증 뒤 새로 생긴 문제 6건 수정
+
+- **대상 파일**: `lib/media-info-file.ts`, `lib/media-relocate.ts`, `lib/auto-subtitles.ts`, `lib/play-order.ts`, `components/VideoPlayer.tsx`, `components/PersonMediaShowcase.tsx`, `tests/stage1-bugfixes.test.cjs`, `tests/auto-subtitles.test.cjs`, `tests/play-order.test.cjs`, `docs/architecture.md`, `docs/auto-subtitles.md`, `docs/plans/task.md`
+- **원인 및 수정 내용** (아래 두 항목의 수정에서 생긴 문제):
+  1. **정보 파일이 NAS에 몰림**: 영상마다 따로 줄을 세워 200개 일괄 작업이 파일 200개를 동시에 썼습니다. 서버 전체에서 한 줄로 하나씩 쓰고, 쓰기 직전에 DB를 다시 읽는 것은 유지했습니다.
+  2. **폴더 옮기기 후보가 틀림**: NAS 후보를 파일이 든 폴더로만 바꿔, 하위 폴더째 옮기면 없는 경로가 됐습니다. 공유 폴더도 함께 후보로 줍니다.
+  3. **자막 저장 실패가 완료로 보임**: 마지막 저장 오류를 기록만 하고 넘겼습니다. 오류를 그대로 올려 실패와 이유를 보여 줍니다. 임시 폴더 정리는 저장보다 먼저 합니다.
+  4. **음성만 듣기 랜덤 재생이 고르지 않음**: 미리 고를 때 기록을 지우지 않게 하면서, 한 바퀴를 다 들어도 기록이 새로 시작되지 않았습니다. 이미 들은 곡으로 실제 넘어갈 때 새로 시작합니다(`startShuffleRound`).
+  5. **인물 화면 캘린더·포카 도감에서 영상이 말없이 빠짐**: 유형 필터가 적용되는데 표시와 해제 버튼은 전체 영상 탭에만 있었습니다. 모든 탭에 보이게 했습니다(정렬은 캘린더에서 숨김).
+  6. **재생 중인 곡의 화면으로 안 옮겨짐**: 다음 곡으로 넘긴 직후 "영상 보기"를 누르면 이동이 취소되고 다시 시작되지 않았습니다. 같은 영상이면 이어서 옮깁니다.
+- **검증 결과**:
+  - 1~4번은 고치기 전 코드에서 실패하는 회귀 테스트를 먼저 추가했습니다.
+  - 전체 테스트 635개 중 634개 통과. 실패 1개는 전부터 실패하던 `portable.test.cjs`(배포 묶음에 libvips DLL 없음)입니다.
+  - `tsc` 통과, 바꾼 파일 eslint 오류 0, `git diff --check` 통과, 프로덕션 빌드 성공.
+  - 별도 시험 서버(7799)와 Chrome 휴대폰 크기 화면: 6번을 고치기 전후로 재현해 해결 확인, 5번 표시·초기화, 음성만 듣기 자동 다음·이전·다음, 랜덤 재생 3바퀴 확인.
+  - 실제 휴대폰, 실제 NAS, Docker에서는 확인하지 않았습니다.
+
+---
+
+## [2026-12-26] 전체 버그 수정분 코드 리뷰 후속 보완 (High 3 · Medium 3 · Low 2)
+
+- **대상 파일**:
+  - `lib/media-relocate.ts`, `app/api/downloads/[id]/route.ts`, `components/VideoPlayer.tsx`, `lib/auto-subtitles.ts`, `app/api/work-center/route.ts`, `components/StageSplitCompare.tsx`, `components/ExternalMediaPlayer.tsx`, `lib/media-files.ts`, `app/api/media/[id]/route.ts`, `tests/stage1-bugfixes.test.cjs`
+- **원인 및 수정 내용**:
+  1. **High — 회귀 3건 수정**:
+     - `lib/media-relocate.ts`: `findRelocatableSources()`에서 UNC 경로의 선행 `\\`가 정규식 치환으로 단일 `\`로 잘리던 문제를 세그먼트 분리 후 `\\\\${segments.slice(0, -1).join("\\")}` 복원으로 수정했습니다.
+     - `app/api/downloads/[id]/route.ts`: 휴지통(`deletedAt != null`)에 들어간 영상과 연결된 다운로드 작업을 본인·관리자도 `canViewMedia`의 `!deletedAt` 조건 때문에 404로 삭제·취소·재시도하지 못하던 회귀를 수정했습니다(타인 휴지통 및 비시크릿 숨김 차단은 유지).
+     - `components/VideoPlayer.tsx`: `returnToPage` effect cleanup의 무조건적인 `returningRef.current = null` 초기화를 제거해 음성만 듣기 중 이전 곡으로 되돌아올 때의 진행 중 `router.push` 취소 로직과 중복 이동 방지가 정상 동작하도록 복원하고, `await` 중 중단(`stopped`)된 경우에만 잠금을 풀도록 보완했습니다.
+  2. **Medium — 엣지 케이스·일관성 3건 수정**:
+     - `lib/auto-subtitles.ts`: `invalidateAutoSubtitles()` 호출 시 `job.invalidated = true`를 표시해 이미 실행 중이던 `runJob`의 루프·`finally`가 삭제·교체된 경로에 `.auto-sub.json`/`.vtt`를 다시 덮어쓰지 않도록 막았고, `retryIds` `finally`에도 `try/catch`를 추가했습니다.
+     - `app/api/work-center/route.ts` · `components/StageSplitCompare.tsx`: 트랜스코드 대기열 포화(`"busy"`) 시 작업 센터 재시도가 `200 OK` 대신 `429` 안내 응답을 반환하도록 수정하고, 무대 분할 비교도 `temporary: true` 응답 시 즉시 `"unavailable"`로 떨어지지 않고 재폴링하도록 보완했습니다.
+     - `components/ExternalMediaPlayer.tsx`: 랜덤 재생(`shuffle`) 시 데스크톱/모바일 다음 버튼과 스와이프 제스처도 `canGoNext`로 활성화되도록 PiP 버튼·`Shift+N`과 동작을 통일했습니다.
+  3. **Low — 경미한 엣지 케이스 2건 수정**:
+     - `lib/media-files.ts`: `invalidateSubtitleDirCache()`가 점(`.`)이 포함된 폴더 경로(예: `D:\media.archive`)에서도 누락 없이 무효화되도록 `full`과 `path.dirname(full)` 키를 모두 삭제하도록 변경했습니다.
+     - `app/api/media/[id]/route.ts`: 단건 삭제 `DELETE`에서도 `TrashError` 발생 시 일반 `500` 대신 원래 상태 코드(`409`/`503`/`403`)와 메시지를 반환하도록 일괄 삭제와 통일했습니다.
+  4. **회귀 테스트 추가**: `tests/stage1-bugfixes.test.cjs`에 UNC 하위 폴더 재연결, 휴지통 연결 다운로드 권한, 작업 센터 `busy → 429`, 단건 삭제 `TrashError → 503` 테스트 4건을 추가했습니다.
+- **검증 결과**:
+  - `npx tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `git diff --check`: **통과 (exit 0)**
+  - 전체 테스트 (`tests/*.test.cjs`, `portable.test.cjs` 제외, `--test-concurrency=4`): **630/630 전부 통과 (fail 0)**
+  - `npm run build` (Next.js 16.2.7 프로덕션 빌드): **성공 (exit 0)**
+
+---
+
+## [2026-12-25] 전체 코드베이스 정밀 감사 및 3단계 버그 일괄 수정 (실패 테스트 3건 · Critical 2 · High 14 · Medium 18 · Low 6)
+
+- **대상 파일**:
+  - **런타임·보안·인증·API**: `lib/server-runtime.ts`, `scripts/lease-process.cjs`, `lib/url-safety.ts`, `lib/outfit-search.ts`, `lib/media-db.ts`, `lib/share-links.ts`, `lib/allowed-paths.ts`, `lib/trash-files.ts`, `lib/playlists.ts`, `app/api/auth/register/route.ts`, `app/api/auth/login/route.ts`, `app/api/auth/session/route.ts`, `app/api/media/route.ts`, `app/api/media/[id]/route.ts`, `app/api/media/bulk/route.ts`, `app/api/downloads/[id]/route.ts`, `app/api/persons/[id]/route.ts`, `app/api/persons/[id]/image/route.ts`, `app/api/tags/[id]/route.ts`, `app/api/comments/[mediaId]/route.ts`, `app/api/comments/[mediaId]/[commentId]/route.ts`, `app/api/playlists/route.ts`, `app/api/playlists/[id]/route.ts`, `app/api/playlists/[id]/items/route.ts`, `app/api/shorts-watch/[mediaId]/route.ts`, `app/api/work-center/route.ts`, `app/api/push/route.ts`
+  - **다운로더·변환·자막·스트리밍·NAS**: `lib/media-transcode.ts`, `lib/media-preview.ts`, `lib/downloader.ts`, `lib/download-queue.ts`, `lib/auto-subtitles.ts`, `lib/media-info-file.ts`, `lib/media-storage.ts`, `lib/media-files.ts`, `lib/media-probe.ts`, `lib/media-relocate.ts`, `lib/convert-to-link.ts`, `app/api/stream/route.ts`, `app/api/media/[id]/low-quality/route.ts`
+  - **플레이어·프론트엔드·설정**: `components/VideoPlayer.tsx`, `components/ExternalMediaPlayer.tsx`, `components/SaveMediaAs.tsx`, `components/usePlayerGestures.ts`, `components/LibraryPage.tsx`, `components/MediaGrid.tsx`, `components/PersonMediaShowcase.tsx`, `components/LibraryTools.tsx`, `components/VideoDiscovery.tsx`, `components/PlaylistEditor.tsx`, `app/play/[id]/page.tsx`, `app/persons/[id]/page.tsx`, `app/discover/stages/StageGuideControls.tsx`, `app/settings/page.tsx`, `app/add/page.tsx`, `lib/play-order.ts`, `lib/use-shared-storage.ts`, `lib/saved-filters.ts`
+  - **테스트**: `tests/stage1-bugfixes.test.cjs` (신규), `tests/responsive-thumbnail.test.cjs`, `tests/playback-regressions.test.cjs`
+- **원인 및 수정 내용**:
+  1. **1단계 (테스트 실패 3건 + Critical 2건 + High 14건)**:
+     - **서버 잠금·테스트 회귀**: `lib/server-runtime.ts`의 `previous.pid === identity.pid` 우회를 제거하고 `scripts/lease-process.cjs`에서 `pid === process.pid`를 판정하도록 옮겨 Docker PID 1 재시작과 동시 잠금 테스트(`tests/runtime.test.cjs`)를 모두 만족시켰습니다. `tests/responsive-thumbnail.test.cjs` 스텁에 `isNetworkPath`를 보완하고, `VideoPlayer` `playInPlace`의 불필요한 비경계 `await`와 조기 반환 시 `stopSilence()` 누락을 수정했습니다.
+     - **Critical**: `runFfmpeg`·`buildPreview`·MissAV `ffmpeg` `close` 콜백의 동기 파일 작업을 `try/catch`로 감싸 미포착 크래시·대기열 데드락을 차단했고, `VideoPlayer`의 `parsedLyrics` 폴백을 `lyrics` prop 대신 `savedLyrics`로 고쳐 시간 가사 저장 직후 되돌림·덮어쓰기 데이터 손실을 수정했습니다.
+     - **보안·API 무결성**: IPv4-mapped IPv6(`::ffff:7f00:1`) 16진수 정규화 및 `fe80::/10` SSRF 우회를 차단하고, `findDuplicateMedia`에 `deletedAt: null`을 적용해 휴지통 영상 노출·재등록 차단을 해소했습니다(정책 A). 최초 회원가입을 `bcrypt.hash` 선계산 + 트랜잭션으로 원자화했고, 관리형 공유 링크 30개 상한 초과 시 탈락 활성 링크를 명시 해제했으며, `PATCH /api/media/[id]` 및 `validateMediaFilePath`의 비문자열·내부망 썸네일 URL 검증을 보강했습니다.
+     - **다운로더·자막·변환·스트리밍·설정·재생**: `auto-subtitles`의 `filePath` 일치 검사·완료 작업 정리·빈 `filePath` 편집 차단을 적용했고, `copyFileWithProgress`의 스트림 `close` 대기·`rm` 재시도, `media-transcode`의 `globalThis` 캐시 통합·경로별 `skipped` 무효화, `media-info-file`의 고유 임시 파일·`mediaId` 직렬화, 비-UNC 저장소 오프라인 판정, `/api/stream` 누락 MIME 7종(`.mov`, `.m4v`, `.avi`, `.wav`, `.flac`, `.aac`, `.gif`) 추가, `/settings` 조회 실패 시 폼 잠금 유지, `SHARED_STORAGE` 저장 즉시 이벤트 동기화, `SaveMediaAs` `key={media.id}`·`effectiveQuality` 보정, `VideoPlayer` `goPrevious`·경계/1곡 폴백·`goQueuedNext`의 `stepsInPlace`/`skipLinks` 준수를 반영했습니다.
+  2. **2단계 (Medium 18건)**:
+     - 휴지통/시크릿 경계 누수(`downloads/[id]`, `persons/[id]/image`, `work-center`), `TRASH_PENDING` `P2002` → `409`, 인물 병합 시 `ArtistFollow`·`PersonCollectionRule` 이관, `GET /api/auth/session`의 DB 검증(`getSessionUser`), 비정상 JSON/타입·`TrashError`·플레이리스트 중복 추가 트랜잭션 처리를 수정했습니다.
+     - 다운로드 재시도 원자화·중복 검사 및 `cancelJob`/`moveJobToFront` 시 저장소 대기 즉시 재확인, 자막 폴더 캐시 무효화 및 `type=sub` `no-cache`, `auto-subtitles` `finally` 분리·재시도 원복·취소 철회, `probeMediaInfo`/`probeMedia` `-nostdin`+25초 타임아웃, 트랜스코딩 대기열 포화 시 `temporary: true` 반환, `findRelocatableSources`의 UNC 하위 폴더 보존을 반영했습니다.
+     - `VideoPlayer` 1곡 목록 미니플레이어 버튼·`findPrevious` 자기 자신 제외·`returningRef` 초기화·문서 PiP `/shorts` 정지·랜덤 미리받기 이력 보존·`audioOnlyRef` 최신 참조·초기 `startAt`/`resumeFrom` 보존·720p/480p 일시 오류 재시도, `ExternalMediaPlayer` 소수점 시작 시각 PiP 복귀 되감김 방지, `/library` `explicitSize` 복원, 링크 전용 가수 무대 도감 링크, 웹 푸시 언팔로우 가수 정리, 인물 페이지 캘린더·3×3 필터 연동, 무대 도감 `refreshDownloads()`, 챕터 폴링 일시 실패 내성, 경로 변경 성공 배너 보존, 비-JSON 에러 파싱 가드를 수정했습니다.
+  3. **3단계 (Low 6건 — `media-file-backup`의 `pending`은 미백업 잔여 수 의도 스펙으로 유지)**:
+     - `/api/stream` 일반 `If-None-Match` `!disableCache` 통일, `downloader` 폴백 썸네일 `targetUrl` 전달, `writableFolderProblem`의 `statusCache` 무효화, `POST /api/media` URL별 동시 등록 락, `usePlayerGestures` `Text` 노드/Node 테스트 안전 처리, `ExternalMediaPlayer` `goNext` 랜덤 재생 지원, `useSavedFilters` `importLocal` 성공 기준 정리, `PlaylistEditor` `router.refresh()` props 동기화를 반영했습니다.
+- **검증 결과**:
+  - `node node_modules/typescript/bin/tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `git diff --check`: **통과 (exit 0)**
+  - 전체 테스트 (`tests/*.test.cjs`, `portable.test.cjs` 제외, `--test-concurrency=4`): **626/626 전부 통과 (fail 0)**
+  - `npm run build` (Next.js 16.2.7 프로덕션 빌드): **성공 (exit 0)**
+
+---
+
 ## [2026-12-25] 저사양 리눅스 NAS(DS225+) CPU 화질 변환 시 스레드 제한(`FFMPEG_THREADS`) 추가
 
 - **대상 파일**: `lib/media-transcode.ts`, `Dockerfile`, `docker-compose.yml`, `tests/media-transcode.test.cjs`

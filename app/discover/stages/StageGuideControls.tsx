@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { refreshDownloads } from "@/lib/use-downloads";
 import Icon from "@/components/Icon";
 import { koreanDay, musicShows, showGroups, startOfDay, type ShowId } from "@/lib/person-collection-shared";
 import type { StageAddMode } from "@/lib/stage-guide-add";
@@ -204,8 +205,10 @@ export function AddMissingStageButtons({ personId, item }: { personId: string; i
           setError(res.error);
           return;
         }
-        if (res.queued > 0) setFeedback("대기열 추가됨");
-        else if (res.added > 0) setFeedback("추가됨");
+        if (res.queued > 0) {
+          setFeedback("대기열 추가됨");
+          void refreshDownloads();
+        } else if (res.added > 0) setFeedback("추가됨");
         else if (res.skipped > 0) setFeedback("이미 있음");
         router.refresh();
       } catch {
@@ -279,6 +282,7 @@ export function BulkAddMissingStages({ personId, items, maxBatch = 20 }: { perso
           return;
         }
         setResult(res);
+        if (res.queued > 0) void refreshDownloads();
         router.refresh();
       } catch {
         setError("일괄 추가 요청 중 오류가 발생했습니다.");

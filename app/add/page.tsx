@@ -142,12 +142,12 @@ export default function AddMedia() {
         body: JSON.stringify({ url: rawUrl, saveMode }),
         signal: controller.signal,
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (controller.signal.aborted || previewAbortRef.current !== controller) return;
-      if (res.ok) {
+      if (res.ok && data) {
         setPreview({ key, data });
       } else {
-        setError(getFriendlyErrorMessage(data.error || "Failed to fetch metadata"));
+        setError(getFriendlyErrorMessage(data?.error || `영상 정보를 불러오지 못했습니다 (${res.status})`));
       }
     } catch (err: unknown) {
       if (controller.signal.aborted || previewAbortRef.current !== controller) return;

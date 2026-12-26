@@ -156,27 +156,68 @@ export async function createManagedShareLink(
     createdAt: now.toISOString(),
   };
 
-  await prisma.settings.upsert({
-    where: { key: shareLinkKey(tokenHash) },
-    create: { key: shareLinkKey(tokenHash), value: JSON.stringify(record) },
-    update: { value: JSON.stringify(record) },
-  });
-
-  // 영상별 빠른 목록 조회를 위해 tokenHash 인덱스 업데이트
-  const indexKey = shareLinkMediaKey(media.id);
-  const indexRow = await prisma.settings.findUnique({ where: { key: indexKey }, select: { value: true } });
-  let hashes: string[] = [];
-  if (indexRow?.value) {
-    try {
-      const parsed = JSON.parse(indexRow.value);
-      if (Array.isArray(parsed)) hashes = parsed.filter((x): x is string => typeof x === "string");
-    } catch { /* ignore */ }
+  const MAX_INDEX_LINKS = 30;
+  async function runTx<T>(work: (db: Pick<typeof prisma, "settings">) => Promise<T>): Promise<T> {
+    return typeof prisma.$transaction === "function"
+      ? prisma.$transaction(async tx => work(tx))
+      : work(prisma);
   }
-  const nextHashes = [tokenHash, ...hashes.filter(h => h !== tokenHash)].slice(0, 30);
-  await prisma.settings.upsert({
-    where: { key: indexKey },
-    create: { key: indexKey, value: JSON.stringify(nextHashes) },
-    update: { value: JSON.stringify(nextHashes) },
+
+  await runTx(async db => {
+    await db.settings.upsert({
+      where: { key: shareLinkKey(tokenHash) },
+      create: { key: shareLinkKey(tokenHash), value: JSON.stringify(record) },
+      update: { value: JSON.stringify(record) },
+    });
+
+    // 영상별 빠른 목록 조회를 위해 tokenHash 인덱스를 원자적으로 갱신하고,
+    // 상한(30개)을 넘겨 탈락하는 활성 링크는 유령 접근을 막기 위해 명시적으로 해제한다.
+    const indexKey = shareLinkMediaKey(media.id);
+    const indexRow = await db.settings.findUnique({ where: { key: indexKey }, select: { value: true } });
+    let hashes: string[] = [];
+    if (indexRow?.value) {
+      try {
+        const parsed = JSON.parse(indexRow.value);
+        if (Array.isArray(parsed)) hashes = parsed.filter((x): x is string => typeof x === "string");
+      } catch { /* ignore */ }
+    }
+    const existingHashes = hashes.filter(h => h !== tokenHash);
+    let keptHashes = [tokenHash, ...existingHashes];
+    if (keptHashes.length > MAX_INDEX_LINKS) {
+      const existingRows = await db.settings.findMany({
+        where: { key: { in: existingHashes.map(shareLinkKey) } },
+        select: { value: true },
+      });
+      const recByHash = new Map<string, ManagedShareLinkRecord>();
+      for (const row of existingRows) {
+        const rec = parseRecord(row.value);
+        if (rec) recByHash.set(rec.tokenHash, rec);
+      }
+      const activeExisting = existingHashes.filter(h => {
+        const rec = recByHash.get(h);
+        return Boolean(rec && isShareRecordActive(rec, now));
+      });
+      const inactiveExisting = existingHashes.filter(h => !activeExisting.includes(h));
+      const prioritized = [tokenHash, ...activeExisting, ...inactiveExisting];
+      keptHashes = prioritized.slice(0, MAX_INDEX_LINKS);
+      const evicted = prioritized.slice(MAX_INDEX_LINKS);
+      for (const hash of evicted) {
+        const rec = recByHash.get(hash);
+        if (rec && isShareRecordActive(rec, now)) {
+          const revoked: ManagedShareLinkRecord = { ...rec, revokedAt: now.toISOString() };
+          await db.settings.upsert({
+            where: { key: shareLinkKey(hash) },
+            create: { key: shareLinkKey(hash), value: JSON.stringify(revoked) },
+            update: { value: JSON.stringify(revoked) },
+          });
+        }
+      }
+    }
+    await db.settings.upsert({
+      where: { key: indexKey },
+      create: { key: indexKey, value: JSON.stringify(keptHashes) },
+      update: { value: JSON.stringify(keptHashes) },
+    });
   });
 
   return {

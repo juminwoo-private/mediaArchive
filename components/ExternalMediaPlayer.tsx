@@ -315,6 +315,7 @@ export default function ExternalMediaPlayer({
   // 그 값으로 플레이어를 다시 만들면 보던 곳에서 끊긴다. (startAt이 새로 오면 공통 플레이어가 key를 바꿔 새로 만든다)
   const initialStartRef = useRef(Math.max(0, startAt ?? Math.floor(resumeFrom ?? 0)));
   const initialAutoPlayRef = useRef(autoPlay);
+  const initialSeekHandledRef = useRef(false);
 
   /**
    * 플레이어 이벤트 처리기를 만든다 (본 화면, 화면 속 화면 창, 넘겨받은 PiP 세션 공용).
@@ -370,7 +371,10 @@ export default function ExternalMediaPlayer({
           if (!clearedOnFirstPlay) {
             clearedOnFirstPlay = true;
             clearYouTubeCaptions(player);
-            if (!Number.isInteger(startSeconds)) player.seekTo?.(startSeconds, true);
+            if (!initialSeekHandledRef.current) {
+              initialSeekHandledRef.current = true;
+              if (!Number.isInteger(startSeconds)) player.seekTo?.(startSeconds, true);
+            }
           }
           setCountdown(null);
           setShuffleNext(null);
@@ -536,6 +540,7 @@ export default function ExternalMediaPlayer({
       // 창이 닫힐 때는 창 안 플레이어가 이미 없을 수 있어 마지막으로 받은 시간·재생 상태를 쓴다
       const time = latestProgressRef.current.currentTime;
       const resume = playingRef.current && !pauseForShortsRef.current && !sleepTimer?.blocksContinuation();
+      initialSeekHandledRef.current = true;
       detach();
       setPip(null);
       const main = playerRef.current;
@@ -820,10 +825,18 @@ export default function ExternalMediaPlayer({
 
   const goNext = useCallback(() => {
     if (onQueuedNext?.()) return;
+    if (playModeRef.current === "shuffle") {
+      void pickShuffleTarget().then(target => {
+        if (!target) return;
+        saveProgress(true);
+        router.push(continuationHref(target.href));
+      });
+      return;
+    }
     if (!sequentialNext) return;
     saveProgress(true);
     router.push(continuationHref(sequentialNext.href));
-  }, [sequentialNext, onQueuedNext, router, saveProgress]);
+  }, [sequentialNext, onQueuedNext, pickShuffleTarget, router, saveProgress]);
 
   // 화면 속 화면 창의 이전·다음: 작은 창이면 작은 창 버튼과, 재생 화면이면 버튼 줄과 같게 넘긴다 (랜덤 재생이면 다음은 무작위).
   // 화면이 바뀌어도 창은 다음 플레이어가 이어 받는다
@@ -871,10 +884,11 @@ export default function ExternalMediaPlayer({
   };
 
   const canSwipe = !mini && !pip && !showFallbackCard;
+  const canGoNext = Boolean(sequentialNext || hasQueuedNext || (!showFallbackCard && pipShuffle));
   const trackGestures = {
     mediaKey: mediaId,
     previous: prev ? goPrev : undefined,
-    next: sequentialNext || hasQueuedNext ? goNext : undefined,
+    next: canGoNext ? goNext : undefined,
     minimize: onMinimize,
   };
   usePlayerGestures(gripRef, {
@@ -992,7 +1006,7 @@ export default function ExternalMediaPlayer({
         <MobilePlayerSheet minimize={onMinimize}>
           <button type="button" className="btn btn-secondary" onClick={goPrev} disabled={!prev}>이전 영상</button>
           <button type="button" className="btn btn-primary" onClick={togglePlay}>{playing ? "일시 정지" : "재생"}</button>
-          <button type="button" className="btn btn-secondary" onClick={goNext} disabled={!sequentialNext && !hasQueuedNext}>다음 영상</button>
+          <button type="button" className="btn btn-secondary" onClick={goNext} disabled={!canGoNext}>다음 영상</button>
           {canShowPipButton && <button type="button" className="btn btn-ghost" onClick={togglePip}>화면 속 화면</button>}
         </MobilePlayerSheet>
       </div>}
@@ -1046,9 +1060,9 @@ export default function ExternalMediaPlayer({
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={goNext}
-            disabled={!sequentialNext && !hasQueuedNext}
+            disabled={!canGoNext}
             aria-label="다음 영상"
-            title={next ? `다음 영상: ${next.title} (Shift+N)` : loopFirst ? `처음 영상으로: ${loopFirst.title} (Shift+N)` : "다음 영상 없음"}
+            title={pipShuffle && !showFallbackCard ? "랜덤 영상 (Shift+N)" : next ? `다음 영상: ${next.title} (Shift+N)` : loopFirst ? `처음 영상으로: ${loopFirst.title} (Shift+N)` : "다음 영상 없음"}
           >
             <span>다음</span>
             <Icon name="skipForward" size={16} />

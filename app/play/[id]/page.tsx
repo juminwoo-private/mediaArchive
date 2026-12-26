@@ -673,7 +673,7 @@ export default async function PlayMedia({ params, searchParams }: PageProps) {
             {media.memo && <CollapsibleText text={media.memo} className="play-memo" />}
             {fileExists && (
               <div className="play-save">
-                <SaveMediaAs mediaId={media.id} title={media.title} filePath={media.filePath} fileSize={media.fileSize} height={media.height} lowQualitySize={lowQualitySize} low480Size={low480Size} />
+                <SaveMediaAs key={media.id} mediaId={media.id} title={media.title} filePath={media.filePath} fileSize={media.fileSize} height={media.height} lowQualitySize={lowQualitySize} low480Size={low480Size} />
               </div>
             )}
           </section>

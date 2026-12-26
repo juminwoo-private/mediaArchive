@@ -15,7 +15,8 @@ export async function PATCH(req: Request, { params }: Params) {
   const tag = await prisma.tag.findUnique({ where: { id }, include: { medias: { select: { mediaId: true } } } });
   if (!tag) return notFound("태그를 찾을 수 없습니다");
 
-  const name = cleanName(String((await req.json()).name ?? ""));
+  const body = await req.json().catch(() => null);
+  const name = cleanName(typeof body?.name === "string" ? body.name : "");
   if (!name) return NextResponse.json({ error: "이름을 입력하세요" }, { status: 400 });
 
   const target = (await prisma.tag.findMany({ where: { id: { not: id } } })).find(t => matchKey(t.name) === matchKey(name));

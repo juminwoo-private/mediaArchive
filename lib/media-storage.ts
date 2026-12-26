@@ -159,7 +159,9 @@ export async function getDownloadStorageStatus(dir: string, fresh = false): Prom
     const measured = await withTimeout(diskSpace(dir, network).catch(() => null), PROBE_TIMEOUT_MS, null);
     const disk = measured && Number.isSafeInteger(measured.freeBytes) && Number.isSafeInteger(measured.totalBytes)
       && measured.freeBytes >= 0 && measured.totalBytes > 0 && measured.freeBytes <= measured.totalBytes ? measured : null;
-    return { ...(Date.now() - started >= 1500 && { slow: true }), network, reachable: network || disk ? true : null, disk, lowSpace: disk !== null && disk.freeBytes < MIN_DOWNLOAD_FREE_BYTES };
+    // 비-UNC 경로(매핑 드라이브 Z:\, 외장 디스크, Linux 마운트)도 statfs가 실패·타임아웃되면 오프라인(false)으로 판정한다
+    const reachable = network ? true : disk !== null;
+    return { ...(Date.now() - started >= 1500 && { slow: true }), network, reachable, disk, lowSpace: disk !== null && disk.freeBytes < MIN_DOWNLOAD_FREE_BYTES };
   })().then(value => {
     setBoundedCache(statusCache, key, { value, at: Date.now() });
     return value;
@@ -214,6 +216,8 @@ export async function writableFolderProblem(dir: string): Promise<string | null>
     }
     return `폴더를 확인하지 못했습니다 (${error.code ?? error.message}).`;
   }), WRITE_TIMEOUT_MS, `폴더에 연결할 수 없습니다. ${STORAGE_OFFLINE_HINT}.`);
+  const normalizedKey = process.platform === "win32" ? path.resolve(dir).toLowerCase() : path.resolve(dir);
   reachableCache.delete(path.resolve(dir).toLowerCase());
+  statusCache.delete(normalizedKey);
   return result;
 }

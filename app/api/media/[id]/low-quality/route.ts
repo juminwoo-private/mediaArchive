@@ -25,8 +25,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const query = new URL(req.url).searchParams;
   if (query.get("audio") === "1") {
     const status = await requestAudioOnly(media);
+    if (status === "busy") return NextResponse.json({ status: "unavailable", temporary: true });
     const missing = status === "unavailable" && await playbackFileState(media.filePath) === "missing";
     return NextResponse.json({ status, ...(missing && { missing }) });
   }
-  return NextResponse.json({ status: await requestLowQuality(media, false, query.get("height") === "480" ? 480 : 720) });
+  const status = await requestLowQuality(media, false, query.get("height") === "480" ? 480 : 720);
+  if (status === "busy") return NextResponse.json({ status: "unavailable", temporary: true });
+  return NextResponse.json({ status });
 }

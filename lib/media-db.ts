@@ -13,6 +13,8 @@ import { probeMediaInfo } from "@/lib/media-probe";
 import { scheduleLibrarySearchWarmup } from "@/lib/library-search";
 import { sharesStorage } from "@/lib/media-storage";
 import { refreshInfoFiles } from "@/lib/media-info-file";
+import { invalidateTranscodeState } from "@/lib/media-transcode";
+import { invalidateAutoSubtitles } from "@/lib/auto-subtitles";
 import type { DownloadResult } from "@/lib/downloader";
 
 type Tx = Prisma.TransactionClient;
@@ -78,7 +80,7 @@ export async function addTags(tx: Tx, mediaIds: string[], tagsString: string): P
 export async function findDuplicateMedia(url: string) {
   const same = sameVideoUrl(url);
   const candidates = await prisma.media.findMany({
-    where: { sourceUrl: same.where },
+    where: { deletedAt: null, sourceUrl: same.where },
     select: { id: true, title: true, sourceUrl: true, isHidden: true, userId: true },
   });
   return candidates.find(m => m.sourceUrl && same.matches(m.sourceUrl)) ?? null;
@@ -183,6 +185,9 @@ export async function replaceMediaFile(
   } catch (error) {
     console.warn("[redownload] 이전 파일 정리 보류", error);
   }
+  invalidateTranscodeState?.(media.id, media.filePath);
+  invalidateTranscodeState?.(media.id, updated.filePath);
+  invalidateAutoSubtitles?.(media.id);
   if (result.chapters?.length) await saveChapters(media.id, result.chapters);
   refreshInfoFiles([media.id]);
   return updated;

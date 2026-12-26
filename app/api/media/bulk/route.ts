@@ -1,4 +1,4 @@
-import { moveToTrash } from "@/lib/trash-files";
+import { moveToTrash, TrashError } from "@/lib/trash-files";
 import { invalidateHide } from "@/lib/action-undo";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -25,7 +25,11 @@ export async function POST(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
 
-  const { ids, action, value } = await req.json() as { ids?: unknown; action?: BulkAction; value?: unknown };
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ error: "올바른 요청 형식이 아닙니다" }, { status: 400 });
+  }
+  const { ids, action, value } = body as { ids?: unknown; action?: BulkAction; value?: unknown };
   if (!Array.isArray(ids) || ids.length === 0 || !ids.every(id => typeof id === "string")) {
     return NextResponse.json({ error: "선택한 영상이 없습니다" }, { status: 400 });
   }
@@ -70,12 +74,19 @@ export async function POST(req: Request) {
       refreshInfoFiles(editableIds);
       break;
     case "delete": {
-      const deletedAt = await moveToTrash(editable);
-      return NextResponse.json({
-        applied: editable.length,
-        skipped,
-        trashed: editableIds.map(id => ({ id, deletedAt })),
-      });
+      try {
+        const deletedAt = await moveToTrash(editable);
+        return NextResponse.json({
+          applied: editable.length,
+          skipped,
+          trashed: editableIds.map(id => ({ id, deletedAt })),
+        });
+      } catch (error) {
+        if (error instanceof TrashError) {
+          return NextResponse.json({ error: error.message }, { status: error.status });
+        }
+        throw error;
+      }
     }
     case "redownload": {
       // 원본 주소가 있고 아직 대기열에 없는 영상만 "다시 받기" 작업으로 넣는다

@@ -47,8 +47,8 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const user = await getSessionUser();
   if (!user) return unauthorized();
-  const { name } = await req.json();
-  const normalized = normalizePlaylistName(name);
+  const body = await req.json().catch(() => null);
+  const normalized = normalizePlaylistName(body && typeof body === "object" ? (body as { name?: unknown }).name : undefined);
   if (!normalized) return NextResponse.json({ error: "재생목록 이름을 입력하세요" }, { status: 400 });
   const playlist = await prisma.playlist.create({ data: { name: normalized, userId: user.id } });
   return NextResponse.json({ playlist: { id: playlist.id, name: playlist.name, count: 0 } }, { status: 201 });

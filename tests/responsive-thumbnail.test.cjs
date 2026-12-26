@@ -66,7 +66,7 @@ test("stream thumbnail resizing retains path validation, privacy, original fallb
     "@/lib/api-auth": { getSessionUser: async () => null },
     "@/lib/media-visibility": { visibleMediaWhere: () => ({}), trashMediaWhere: () => ({}) },
     "@/lib/media-files": { resolveMediaPath: p => p },
-    "@/lib/media-storage": { STORAGE_OFFLINE_HINT: "", STORAGE_OFFLINE_MESSAGE: "" },
+    "@/lib/media-storage": { STORAGE_OFFLINE_HINT: "", STORAGE_OFFLINE_MESSAGE: "", isNetworkPath: () => false },
     "@/lib/allowed-paths": { inspectAllowedMediaPath: async () => async target => allowed ? { kind: "available", path: target } : { kind: "forbidden" } },
     "@/lib/resize-thumbnail": { ...resizeApi, resizeThumbnail(...args) { resizes++; return resizeApi.resizeThumbnail(...args); } },
   })("app/api/stream/route.ts");

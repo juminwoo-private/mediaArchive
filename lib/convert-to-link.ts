@@ -10,6 +10,8 @@ import { archiveImportedSubtitles } from "@/lib/imported-subtitles";
 import { checkSourceAvailable } from "@/lib/source-availability";
 import { activeRedownloadWhere } from "@/lib/download-queue";
 import { sharesStorage } from "@/lib/media-storage";
+import { invalidateTranscodeState } from "@/lib/media-transcode";
+import { invalidateAutoSubtitles } from "@/lib/auto-subtitles";
 
 export interface ConvertibleMediaRow {
   id: string;
@@ -162,7 +164,13 @@ async function prepareConversion(
   });
   if (!updated) return { ok: false, status: 409, error: "영상 정보가 변경되었습니다. 새로고침 후 다시 시도해 주세요." };
   // 다른 PC의 서버와 저장 폴더를 같이 쓰는 중이면 그 서버가 아직 이 파일을 틀 수 있어 지우지 않고 남은 파일로 알린다
-  return { cleanup: keepFiles => ({ ok: true, media: updated, ...(keepFiles ? { freedBytes: 0, remainingFiles: existing.length } : cleanConvertedFiles(existing)) }) };
+  return {
+    cleanup: keepFiles => {
+      invalidateTranscodeState?.(media.id, media.filePath);
+      invalidateAutoSubtitles?.(media.id);
+      return { ok: true, media: updated, ...(keepFiles ? { freedBytes: 0, remainingFiles: existing.length } : cleanConvertedFiles(existing)) };
+    },
+  };
 }
 
 function cleanConvertedFiles(existing: { file: string; stat: fs.BigIntStats }[]) {

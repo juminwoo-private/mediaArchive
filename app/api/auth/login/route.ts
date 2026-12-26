@@ -6,7 +6,11 @@ import { consumeLoginAttempt, clearLoginAttempts } from "@/lib/auth-policy";
 
 export async function POST(req: Request) {
   try {
-    const { username, password } = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Username and password are required" }, { status: 400 });
+    }
+    const { username, password } = body as Record<string, unknown>;
 
     if (typeof username !== "string" || typeof password !== "string" || !username || !password || username.length > 64 || password.length > 200) {
       return NextResponse.json({ error: "Username and password are required" }, { status: 400 });
@@ -34,6 +38,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ success: true });
   } catch (error: unknown) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+    console.error("[api/auth/login POST]", error);
+    return NextResponse.json({ error: "로그인을 처리하지 못했습니다." }, { status: 500 });
   }
 }

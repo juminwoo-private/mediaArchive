@@ -1,5 +1,14 @@
 export const ALLOWED_MEDIA_QUALITIES = new Set(["best", "1080p", "720p", "480p", "audio"]);
 
+function decodeIpv4MappedSuffix(suffix: string): string | null {
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(suffix)) return suffix;
+  const hex = suffix.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (!hex) return null;
+  const hi = parseInt(hex[1], 16);
+  const lo = parseInt(hex[2], 16);
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+}
+
 function isPrivateOrLocalHost(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (!host) return true;
@@ -12,13 +21,20 @@ function isPrivateOrLocalHost(hostname: string): boolean {
     return true;
   }
 
-  // IPv6 loopback / unique local / link-local
+  // IPv6 loopback / unique local / link-local (fe80::/10) / IPv4-mapped (::ffff:...)
   if (host.includes(":")) {
-    if (host === "::" || host === "::1" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+    if (
+      host === "::" ||
+      host === "::1" ||
+      /^fe[89ab][0-9a-f]:/.test(host) ||
+      host.startsWith("fc") ||
+      host.startsWith("fd")
+    ) {
       return true;
     }
     if (host.startsWith("::ffff:")) {
-      return isPrivateOrLocalHost(host.slice("::ffff:".length));
+      const mapped = decodeIpv4MappedSuffix(host.slice("::ffff:".length));
+      return mapped ? isPrivateOrLocalHost(mapped) : true;
     }
     return false;
   }
@@ -26,7 +42,7 @@ function isPrivateOrLocalHost(hostname: string): boolean {
   const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (!ipv4) return false;
   const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
-  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;

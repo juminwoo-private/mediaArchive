@@ -30,9 +30,20 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
   const toast = useToast();
   const playback = useCurrentPlayback();
   const [items, setItems] = useState(initialItems);
+  const [syncedInitialItems, setSyncedInitialItems] = useState(initialItems);
   const [name, setName] = useState(playlist.name);
+  const [syncedPlaylistName, setSyncedPlaylistName] = useState(playlist.name);
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(playlist.name);
+  if (initialItems !== syncedInitialItems) {
+    setSyncedInitialItems(initialItems);
+    setItems(initialItems);
+  }
+  if (playlist.name !== syncedPlaylistName) {
+    setSyncedPlaylistName(playlist.name);
+    setName(playlist.name);
+    if (!editing) setEditName(playlist.name);
+  }
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -94,7 +105,8 @@ export default function PlaylistEditor({ playlist, initialItems }: PlaylistEdito
     const ok = await request(`${itemsUrl}?mediaId=${encodeURIComponent(item.id)}`, { method: "DELETE" });
     if (!ok) return;
     setItems(list => list.filter(i => i.id !== item.id));
-    const { undo } = await ok.json();
+    const payload = await ok.json().catch(() => null);
+    const undo = payload?.undo;
     const index = items.findIndex(i => i.id === item.id);
     toast("재생목록에서 뺐습니다.", "success", undoAction(toast, undo, () => {
       setItems(list => {

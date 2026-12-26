@@ -248,7 +248,7 @@ interface MediaGridProps {
   comparisons?: { id: string; label: string }[];
   openComparison?: boolean;
   stageOptions?: StageOption[];
-  serverPaging?: { total: number; libraryTotal: number; pageSize: number };
+  serverPaging?: { total: number; libraryTotal: number; pageSize: number; explicitSize?: boolean };
   facets?: { persons: { id: string; name: string; count?: number; photo?: string | null; thumbnail?: string | null }[]; tags: { name: string; count?: number }[] };
   feedMedia?: MediaItem[];
   mode?: "discover" | "library";
@@ -315,7 +315,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
   const viewMode = mode === "discover" && view.mode === "binder" ? "grid" : view.mode;
   const binder = viewMode === "binder";
   const [serverPageSize, setServerPageSize] = useState<LibraryView["pageSize"] | null>(() =>
-    serverPaging && serverPaging.pageSize !== BINDER_PAGE_SIZE ? serverPaging.pageSize as LibraryView["pageSize"] : null,
+    serverPaging?.explicitSize && serverPaging.pageSize !== BINDER_PAGE_SIZE ? serverPaging.pageSize as LibraryView["pageSize"] : null,
   );
   const pageSize = binder ? BINDER_PAGE_SIZE : serverPageSize ?? view.pageSize;
   const activeDensity = DENSITY_PRESETS.find(preset => preset.view.mode === viewMode && preset.view.pageSize === pageSize &&
@@ -351,7 +351,13 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
       setPersonFilter(initialFilter.person); setTagFilter(initialFilter.tag); setFavOnly(initialFilter.fav);
       setWatchedFilter(initialFilter.watched); setResFilter(initialFilter.res); setSourceFilter(initialFilter.source); setDaysFilter(initialFilter.days || 0);
       setVisitVideos(initialFilter.visitVideos);
-      if (serverPaging && serverPaging.pageSize !== BINDER_PAGE_SIZE) setServerPageSize(serverPaging.pageSize as LibraryView["pageSize"]);
+      if (serverPaging) {
+        setServerPageSize(
+          serverPaging.explicitSize && serverPaging.pageSize !== BINDER_PAGE_SIZE
+            ? serverPaging.pageSize as LibraryView["pageSize"]
+            : null,
+        );
+      }
       setSelectedIds(new Set());
     }
   }

@@ -5,7 +5,7 @@ import os from "os";
 import { randomUUID } from "node:crypto";
 import path from "path";
 import ffmpegStatic from "ffmpeg-static";
-import { PUBLIC_MEDIA_DIR } from "@/lib/media-files";
+import { invalidateSubtitleDirCache, PUBLIC_MEDIA_DIR } from "@/lib/media-files";
 import { assertDownloadStorage, downloadDirectory, DownloadStorageFullError, isFolderReachable, isNetworkPath, isStorageFullError, StorageUnavailableError } from "@/lib/media-storage";
 import { isMissavUrl, normalizeExternalMediaUrl, normalizeExternalThumbnailUrl, validateExternalMediaUrl } from "@/lib/url-safety";
 import { resolveMissavUrl } from "./missav-resolver";
@@ -81,13 +81,22 @@ export async function copyFileWithProgress(
     const cleanup = () => {
       signal?.removeEventListener("abort", onAbort);
     };
+    const onceClosed = (stream: NodeJS.EventEmitter & { closed?: boolean }) =>
+      stream.closed
+        ? Promise.resolve()
+        : new Promise<void>(done => {
+            stream.once("close", done);
+            stream.once("error", () => {});
+          });
     const fail = (err: unknown) => {
       if (settled) return;
       settled = true;
       cleanup();
+      const closing = Promise.all([onceClosed(read), onceClosed(write)]);
       read.destroy();
       write.destroy();
-      reject(err);
+      // Windows/SMB에서 파일 핸들이 완전히 닫힌 뒤 호출자가 임시 파일을 지울 수 있게 기다린다
+      void closing.finally(() => reject(err));
     };
     const onAbort = () => fail(new DownloadCanceledError());
 
@@ -305,7 +314,17 @@ async function downloadInDirectory(url: string, quality: string, { onProgress, o
   // NAS 공유 폴더는 만들지 않는다: 끊긴 경로에서 동기 호출은 서버 전체를 멈추므로 짧게 확인하고, 대기열이 다시 시도하게 알린다
   if (isNetworkPath(mediaDir)) {
     if (!await isFolderReachable(mediaDir)) throw new StorageUnavailableError(mediaDir);
-  } else if (!fs.existsSync(/* turbopackIgnore: true */ mediaDir)) fs.mkdirSync(/* turbopackIgnore: true */ mediaDir, { recursive: true });
+  } else {
+    try {
+      await fs.promises.mkdir(/* turbopackIgnore: true */ mediaDir, { recursive: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === "ENOENT" || code === "EIO" || code === "ENXIO" || code === "ETIMEDOUT") {
+        throw new StorageUnavailableError(mediaDir);
+      }
+      throw error;
+    }
+  }
 
   const suffix = randomUUID().slice(0, 12);
   let workDir: string | null = null;
@@ -354,7 +373,7 @@ async function downloadInDirectory(url: string, quality: string, { onProgress, o
           }
           await fs.promises.rename(tmpTarget, target);
         } catch (copyErr) {
-          await fs.promises.rm(tmpTarget, { force: true }).catch(() => {});
+          await fs.promises.rm(tmpTarget, { force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});
           throw copyErr;
         }
       }
@@ -372,7 +391,7 @@ async function downloadInDirectory(url: string, quality: string, { onProgress, o
     throw error;
   } finally {
     if (workDir) {
-      try { await fs.promises.rm(workDir, { recursive: true, force: true }); }
+      try { await fs.promises.rm(workDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); }
       catch (error) { console.warn("[downloader] 임시 폴더 정리 실패", error); }
     }
   }
@@ -447,11 +466,15 @@ async function downloadIntoWorkspace(
       child.on("error", error => { if (!signal?.aborted) reject(error); });
       child.on("close", (code) => {
         if (signal?.aborted) { reject(new DownloadCanceledError()); return; }
-        if (code === 0) {
-          if (fs.existsSync(outputTemplate)) onProgress?.(100, fs.statSync(outputTemplate).size);
-          resolve();
-        } else if (isStorageFullError(stderrBuffer)) reject(new DownloadStorageFullError());
-        else reject(new Error(`ffmpeg exit code ${code}`));
+        try {
+          if (code === 0) {
+            if (fs.existsSync(outputTemplate)) onProgress?.(100, fs.statSync(outputTemplate).size);
+            resolve();
+          } else if (isStorageFullError(stderrBuffer)) reject(new DownloadStorageFullError());
+          else reject(new Error(`ffmpeg exit code ${code}`));
+        } catch (error) {
+          reject(error);
+        }
       });
     });
 
@@ -711,7 +734,7 @@ async function downloadIntoWorkspace(
   if (!thumbnail && meta.thumbnail) {
     const template = path.join(/* turbopackIgnore: true */ workDir, `${path.parse(videoFile).name.replace(/%/g, "%%")}.%(ext)s`);
     await new Promise<void>(resolve => {
-      const child = spawn(ytDlp, [...ytDlpJsRuntimeArgs(), "--skip-download", "--write-thumbnail", "--no-playlist", "-o", template, "--", url], { windowsHide: true, signal });
+      const child = spawn(ytDlp, [...ytDlpJsRuntimeArgs(), "--skip-download", "--write-thumbnail", "--no-playlist", "-o", template, "--", targetUrl], { windowsHide: true, signal });
       child.stderr?.on("data", (d: Buffer) => console.log("[yt-dlp thumb]", d.toString().trimEnd()));
       child.on("error", () => {});
       child.on("close", () => resolve());
@@ -721,9 +744,14 @@ async function downloadIntoWorkspace(
 
   throwIfCanceled();
   const videoStem = path.parse(videoFile).name;
+  let publishedSub = false;
   for (const file of allRelated) {
-    if (file.startsWith(`${videoStem}.`) && /\.vtt$/i.test(file)) await publish(workDir, file, mediaDir);
+    if (file.startsWith(`${videoStem}.`) && /\.vtt$/i.test(file)) {
+      await publish(workDir, file, mediaDir);
+      publishedSub = true;
+    }
   }
+  if (publishedSub) invalidateSubtitleDirCache?.(mediaDir);
   let webThumbPath = typeof meta.thumbnail === "string" && meta.thumbnail ? normalizeExternalThumbnailUrl(meta.thumbnail) : "";
   if (thumbnail) {
     try {

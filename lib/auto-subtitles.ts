@@ -9,7 +9,7 @@ import path from "path";
 import { spawn } from "child_process";
 import { findFfmpeg } from "@/lib/downloader";
 import { probeMediaInfo } from "@/lib/media-probe";
-import { autoSubtitlePath, autoSubtitleStatePath, partPath, resolveMediaPath } from "@/lib/media-files";
+import { autoSubtitlePath, autoSubtitleStatePath, invalidateSubtitleDirCache, partPath, resolveMediaPath } from "@/lib/media-files";
 import { DiscoveryQuotaError, blockDiscoveryQuota, reserveDiscoveryQuota } from "@/lib/discovery-quota";
 import { scheduleWork } from "@/lib/background-work";
 import { probeFileSystem } from "@/lib/filesystem-probe";
@@ -41,8 +41,35 @@ export interface AutoSubtitleState {
   durationSec?: number;
 }
 export type AutoSubtitleStatus = "none" | "queued" | "running" | "paused" | "done" | "failed";
-interface Job { status: AutoSubtitleStatus; progress: number; notice: string; cancel: boolean; state: AutoSubtitleState; statePath?: string; stage?: "waiting-transcription" | "transcribing" | "waiting-translation" | "translating"; retryIds?: number[]; previous?: { id: number; ko?: string; status?: AutoCue["status"] }[]; }
+interface Job { status: AutoSubtitleStatus; progress: number; notice: string; cancel: boolean; invalidated?: boolean; state: AutoSubtitleState; filePath: string; statePath?: string; finishedAt?: number; stage?: "waiting-transcription" | "transcribing" | "waiting-translation" | "translating"; retryIds?: number[]; previous?: { id: number; ko?: string; status?: AutoCue["status"] }[]; }
 interface AutoMedia { id: string; filePath: string; title: string; durationSec: number | null; }
+
+const MAX_FINISHED_JOBS = 16;
+const isActiveJob = (job: Job | undefined): boolean => Boolean(job && (job.status === "queued" || job.status === "running"));
+const matchingJob = (media: { id: string; filePath: string }): Job | undefined => {
+  if (!media.filePath?.trim()) return undefined;
+  const job = shared.jobs.get(media.id);
+  return job && job.filePath === media.filePath ? job : undefined;
+};
+function pruneFinishedJobs() {
+  const finished = [...shared.jobs.entries()]
+    .filter(([, job]) => !isActiveJob(job))
+    .sort((a, b) => (a[1].finishedAt ?? 0) - (b[1].finishedAt ?? 0));
+  while (finished.length > MAX_FINISHED_JOBS) {
+    const oldest = finished.shift();
+    if (oldest) shared.jobs.delete(oldest[0]);
+  }
+}
+
+/** 영상 파일이 교체·삭제·링크 전환될 때 진행 중 자막 작업을 멈추고 메모리 상태를 비운다 */
+export function invalidateAutoSubtitles(mediaId: string) {
+  const job = shared.jobs.get(mediaId);
+  if (job) {
+    job.invalidated = true;
+    if (isActiveJob(job)) job.cancel = true;
+  }
+  shared.jobs.delete(mediaId);
+}
 
 type QueuedJob = { job: Job; mediaId: string; run: () => Promise<void> };
 type SubtitlePipeline = { active: number; pending: QueuedJob[]; translations: Promise<void>; ready: boolean };
@@ -65,7 +92,14 @@ function drainSubtitleJobs() {
       queued.job.status = "failed";
       queued.job.notice = error instanceof Error ? error.message : "자동 번역 자막을 만들지 못했습니다";
       console.error("[auto-subtitles] failed:", queued.mediaId, queued.job.notice);
-    }).finally(() => { pipeline.active--; drainSubtitleJobs(); });
+    }).finally(() => {
+      if (!isActiveJob(queued.job)) {
+        queued.job.finishedAt = Date.now();
+        pruneFinishedJobs();
+      }
+      pipeline.active--;
+      drainSubtitleJobs();
+    });
   }
 }
 
@@ -116,9 +150,9 @@ function readState(filePath: string): AutoSubtitleState | null {
  * 비동기로 3초까지만 기다리고, 못 읽으면 저장된 상태가 없는 것으로 본다. 진행 중인 작업은 메모리 상태를 쓴다
  */
 export async function loadAutoSubtitleState(media: { id: string; filePath: string }): Promise<AutoSubtitleState | null> {
-  const running = shared.jobs.get(media.id)?.state;
-  if (running) return running;
-  if (!media.filePath) return null;
+  const job = matchingJob(media);
+  if (job && isActiveJob(job)) return job.state;
+  if (!media.filePath?.trim()) return null;
   const text = await probeFileSystem(fs.promises.readFile(/* turbopackIgnore: true */ autoSubtitleStatePath(media.filePath), "utf8").catch(() => null));
   return parseState(text);
 }
@@ -127,8 +161,13 @@ function writeState(filePath: string, state: AutoSubtitleState) {
   const target = autoSubtitleStatePath(filePath);
   // 다른 PC의 서버가 같은 NAS에서 같은 영상을 번역 중이어도 임시 파일이 겹치지 않게 PC 이름을 붙인다
   const temp = partPath(target);
-  fs.writeFileSync(/* turbopackIgnore: true */ temp, JSON.stringify(state));
-  fs.renameSync(/* turbopackIgnore: true */ temp, /* turbopackIgnore: true */ target);
+  try {
+    fs.writeFileSync(/* turbopackIgnore: true */ temp, JSON.stringify(state));
+    fs.renameSync(/* turbopackIgnore: true */ temp, /* turbopackIgnore: true */ target);
+  } catch (error) {
+    try { fs.rmSync(/* turbopackIgnore: true */ temp, { force: true }); } catch {}
+    throw error;
+  }
 }
 
 const vttTime = (sec: number) => new Date(Math.max(0, sec) * 1000).toISOString().slice(11, 23);
@@ -139,24 +178,32 @@ function writeVttFiles(filePath: string, state: AutoSubtitleState) {
   if (!state.lang || state.lang === "ko") return;
   fs.writeFileSync(/* turbopackIgnore: true */ autoSubtitlePath(filePath, "ko"), toVtt(state.cues.filter(c => c.ko).map(c => ({ ...c, text: c.ko! }))));
   fs.writeFileSync(/* turbopackIgnore: true */ autoSubtitlePath(filePath, state.lang), toVtt(state.cues));
+  invalidateSubtitleDirCache?.(filePath);
 }
 
 /** 지금 상태와 플레이어가 받아 가지 않은 번역 줄 (seq > after). 요청 처리에서는 loadAutoSubtitleState로 미리 읽은 saved를 넘긴다 */
 export function autoSubtitleInfo(media: { id: string; filePath: string; durationSec?: number | null }, after = 0, saved?: AutoSubtitleState | null) {
-  const job = shared.jobs.get(media.id);
-  const state: AutoSubtitleState | null = job?.state ?? (saved !== undefined ? saved : readState(media.filePath));
+  const job = matchingJob(media);
+  const active = Boolean(job && isActiveJob(job));
+  const state: AutoSubtitleState | null = active && job
+    ? job.state
+    : (saved !== undefined ? saved : (media.filePath?.trim() ? readState(media.filePath) : null));
   const cues: AutoCue[] = state?.cues ?? [];
-  const status: AutoSubtitleStatus = job?.status ?? (!state ? "none" : state.complete ? "done" : "paused");
+  const status: AutoSubtitleStatus = active && job
+    ? job.status
+    : job?.status === "failed" || job?.status === "paused"
+      ? job.status
+      : (!state ? "none" : state.complete ? "done" : "paused");
   return {
     status,
-    cancelling: Boolean(job?.cancel && status === "running"),
-    stage: job?.stage ?? status,
+    cancelling: Boolean(active && job?.cancel && status === "running"),
+    stage: active && job ? (job.stage ?? status) : status,
     transcribedSeconds: (state?.windowsDone ?? []).reduce((seconds, window) => seconds + Math.max(0, Math.min(WINDOW_SEC, (state?.durationSec ?? media.durationSec ?? Infinity) - window * WINDOW_SEC)), 0),
     translatedCues: cues.filter(c => c.ko !== undefined && c.status !== "failed").length,
     totalCues: cues.length,
     completedWindows: state?.windowsDone ?? [],
     durationSec: state?.durationSec ?? media.durationSec ?? null,
-    progress: job ? job.progress : state?.windows ? state.windowsDone.length / state.windows : 0,
+    progress: active && job ? job.progress : state?.windows ? state.windowsDone.length / state.windows : 0,
     notice: job?.notice || state?.notice || "",
     lang: state?.lang ?? null,
     lastSeq: state?.seq ?? 0,
@@ -172,7 +219,11 @@ export function requestAutoSubtitles(media: AutoMedia, startSec: number, retryId
   const running = shared.jobs.get(media.id);
   if (retryIds?.length && running && (running.status === "queued" || running.status === "running")) throw new Error("현재 번역을 멈춘 뒤 선택한 줄을 다시 번역해 주세요");
   if (running && (running.status === "queued" || running.status === "running") && sourceLanguage !== "auto" && running.state.lang !== sourceLanguage) throw new Error("현재 번역을 멈춘 뒤 원문 언어를 변경해 주세요");
-  if (running && (running.status === "queued" || running.status === "running")) return running.status;
+  if (running && (running.status === "queued" || running.status === "running")) {
+    // 멈춤 요청 직후 다시 시작을 눌렀다면 취소를 철회한다
+    if (running.cancel) running.cancel = false;
+    return running.status;
+  }
   const whisper = whisperPaths();
   const ffmpeg = findFfmpeg();
   if (!whisper || !ffmpeg) throw new Error("받아쓰기 프로그램이 설정되지 않았습니다. .env의 WHISPER_DIR를 확인해 주세요");
@@ -197,19 +248,20 @@ export function requestAutoSubtitles(media: AutoMedia, startSec: number, retryId
   if (sourceLanguage !== "auto" && !hasSavedWork) {
     state.lang = sourceLanguage; state.complete = false; state.notice = "";
   }
-  const previous = retryIds?.length ? state.cues.filter(c => retryIds.includes(c.id)).map(c => ({ id: c.id, ko: c.ko, status: c.status })) : undefined;
+  let previous = retryIds?.length ? state.cues.filter(c => retryIds.includes(c.id)).map(c => ({ id: c.id, ko: c.ko, status: c.status })) : undefined;
   if (retryIds?.length) {
     if (retryIds.length > 150 || retryIds.some(id => !Number.isInteger(id) || !state.cues.some(c => c.id === id))) throw new Error("다시 번역할 자막을 확인해 주세요 (최대 150줄)");
     state.cues.filter(c => retryIds.includes(c.id)).forEach(c => { c.ko = undefined; c.status = "pending"; });
   }
   if (state.complete && !retryIds?.length) {
-    // 다 만든 영상은 번역이 안 된 줄만 다시 번역한다 (받아쓰기는 그대로)
+    // 다 만든 영상은 번역이 안 된 줄만 다시 번역한다 (받아쓰기는 그대로, 실패·취소 시 원문 폴백 보존)
     const retry = state.lang === "ko" ? [] : state.cues.filter(c => isUntranslated(c, state.lang));
     if (!retry.length) return "done";
+    previous = retry.map(c => ({ id: c.id, ko: c.ko, status: c.status }));
     retry.forEach(c => { c.ko = undefined; c.status = "pending"; });
     state.complete = false;
   }
-  const job: Job = { status: "queued", progress: 0, notice: "", cancel: false, state, statePath: stateKey, retryIds, previous };
+  const job: Job = { status: "queued", progress: 0, notice: "", cancel: false, state, filePath: media.filePath, statePath: stateKey, retryIds, previous };
   shared.jobs.set(media.id, job);
   pipeline.pending.push({ job, mediaId: media.id, run: () => runJob(media, startSec, job, whisper, ffmpeg) });
   drainSubtitleJobs();
@@ -226,7 +278,7 @@ export function cancelAutoSubtitles(mediaId: string): boolean {
       const cue = job.state.cues.find(c => c.id === previous.id);
       if (cue) Object.assign(cue, { ko: previous.ko, status: previous.status });
     }
-    job.status = "paused";
+    job.status = job.state.complete ? "done" : "paused";
   }
   return true;
 }
@@ -238,8 +290,11 @@ async function runJob(media: AutoMedia, startSec: number, job: Job, whisper: { c
     try { await translateWhenReady(job, () => translatePending(job.state, media.title, true, job.retryIds)); }
     catch (error) { job.notice = error instanceof Error ? error.message : "다시 번역하지 못했습니다"; }
     finally {
-      for (const previous of job.previous ?? []) { const cue = job.state.cues.find(c => c.id === previous.id); if (cue && (cue.ko === undefined || cue.status === "failed")) Object.assign(cue, { ko: previous.ko, status: previous.status, seq: ++job.state.seq }); }
-      writeState(media.filePath, job.state); writeVttFiles(media.filePath, job.state);
+      if (!job.invalidated) {
+        for (const previous of job.previous ?? []) { const cue = job.state.cues.find(c => c.id === previous.id); if (cue && (cue.ko === undefined || cue.status === "failed")) Object.assign(cue, { ko: previous.ko, status: previous.status, seq: ++job.state.seq }); }
+        // 저장하지 못하면 그대로 던져 실패로 알린다 (drainSubtitleJobs)
+        writeState(media.filePath, job.state); writeVttFiles(media.filePath, job.state);
+      }
     }
     job.status = job.state.complete ? "done" : "paused";
     return;
@@ -291,10 +346,10 @@ async function runJob(media: AutoMedia, startSec: number, job: Job, whisper: { c
       addCues(state, result.cues);
       state.windowsDone.push(window);
       job.progress = state.windowsDone.length / state.windows;
-      writeState(media.filePath, state);
+      if (!job.invalidated) writeState(media.filePath, state);
       const translated = await translateWhenReady(job, () => translatePending(state, media.title, false));
       if (!translated) { job.notice = "멈췄습니다. 다시 누르면 이어서 만듭니다."; break; }
-      writeState(media.filePath, state);
+      if (!job.invalidated) writeState(media.filePath, state);
     }
     if (!job.cancel && state.windowsDone.length >= state.windows && state.lang !== "ko") {
       const translated = await translateWhenReady(job, () => translatePending(state, media.title, true));
@@ -305,9 +360,19 @@ async function runJob(media: AutoMedia, startSec: number, job: Job, whisper: { c
     if (!(error instanceof DiscoveryQuotaError)) throw error;
     state.notice = "오늘 Gemini 한도에 도달해 번역을 멈췄습니다. 한도가 풀린 뒤 다시 누르면 이어서 만듭니다.";
   } finally {
-    writeState(media.filePath, state);
-    writeVttFiles(media.filePath, state);
-    fs.rmSync(tmp, { recursive: true, force: true });
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (err) { console.warn("[auto-subtitles] 임시 폴더 정리 실패:", err); }
+    // 영상 교체·삭제로 무효화된 작업은 삭제된 경로에 고아 자막 파일을 다시 쓰지 않는다
+    if (!job.invalidated) {
+      // 취소·오류로 번역되지 못한 재시도 줄은 기존 원문 폴백을 복원해 .ko-auto.vtt에서 소실되지 않게 한다
+      for (const previous of job.previous ?? []) {
+        const cue = state.cues.find(c => c.id === previous.id);
+        if (cue && (cue.ko === undefined || cue.status === "failed")) {
+          Object.assign(cue, { ko: previous.ko, status: previous.status, seq: ++state.seq });
+        }
+      }
+      // 저장하지 못하면 그대로 던져 실패로 알린다 (drainSubtitleJobs)
+      writeState(media.filePath, state); writeVttFiles(media.filePath, state);
+    }
   }
   job.status = state.complete ? "done" : "paused";
   job.notice = state.notice || job.notice;
@@ -387,10 +452,14 @@ async function translateBatch(lines: string[], lang: string, title: string, glos
 const SAFETY_CATEGORIES = ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"];
 
 export function transcriptState(media: { id: string; filePath: string }): AutoSubtitleState | null {
-  return shared.jobs.get(media.id)?.state ?? readState(media.filePath);
+  if (!media.filePath?.trim()) return null;
+  const job = matchingJob(media);
+  if (job && isActiveJob(job)) return job.state;
+  return readState(media.filePath);
 }
 
 export function editTranscript(media: { id: string; filePath: string }, body: { cue?: { id: number; ko: string; start?: number; end?: number }; glossary?: { source: string; target: string }[] }) {
+  if (!media.filePath?.trim()) throw new Error("로컬 영상 파일이 없어 자막을 저장할 수 없습니다.");
   const state = transcriptState(media) ?? emptyState();
   if (body.glossary !== undefined) {
     if (!Array.isArray(body.glossary) || body.glossary.length > 100 || body.glossary.some(x => typeof x?.source !== "string" || typeof x?.target !== "string" || !x.source.trim() || !x.target.trim() || x.source.length > 80 || x.target.length > 120)) throw new Error("용어집은 원문·한국어 쌍을 최대 100개 입력하세요");

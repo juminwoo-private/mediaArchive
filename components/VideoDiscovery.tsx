@@ -19,10 +19,12 @@ const AUTO_SUMMARY_COUNT = 3;
 
 async function post<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
-  const data = await response.json();
+  const data = await response.json().catch(() => null);
   if (url.startsWith("/api/discover")) window.dispatchEvent(new Event("discovery-quota-changed"));
-  if (!response.ok) throw new Error(data.error ?? "요청을 처리하지 못했습니다.");
-  return data;
+  if (!response.ok || !data) {
+    throw new Error(data?.error ?? `요청을 처리하지 못했습니다 (${response.status}).`);
+  }
+  return data as T;
 }
 
 export default function VideoDiscovery({ connection, initialPerson = "", initialKeywords = "", initialPeriod = "30" }: {

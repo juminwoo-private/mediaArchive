@@ -19,14 +19,28 @@ export async function findOwnPlaylist(user: SessionUser, playlistId: string) {
 
 /** 재생목록 끝에 영상을 추가 (이미 있으면 그대로) */
 export async function appendToPlaylist(playlistId: string, mediaIds: string[]) {
-  const last = await prisma.playlistItem.findFirst({ where: { playlistId }, orderBy: { position: "desc" } });
-  const existing = new Set(
-    (await prisma.playlistItem.findMany({ where: { playlistId, mediaId: { in: mediaIds } }, select: { mediaId: true } }))
-      .map(i => i.mediaId)
-  );
-  const toAdd = mediaIds.filter(id => !existing.has(id));
-  let position = (last?.position ?? -1) + 1;
-  await prisma.playlistItem.createMany({ data: toAdd.map(mediaId => ({ playlistId, mediaId, position: position++ })) });
-  await prisma.playlist.update({ where: { id: playlistId }, data: { updatedAt: new Date() } });
-  return toAdd.length;
+  const uniqueIds = [...new Set(mediaIds)];
+  if (!uniqueIds.length) return 0;
+  return prisma.$transaction(async tx => {
+    const last = await tx.playlistItem.findFirst({ where: { playlistId }, orderBy: { position: "desc" } });
+    const existing = new Set(
+      (await tx.playlistItem.findMany({ where: { playlistId, mediaId: { in: uniqueIds } }, select: { mediaId: true } }))
+        .map(i => i.mediaId)
+    );
+    const toAdd = uniqueIds.filter(id => !existing.has(id));
+    let position = (last?.position ?? -1) + 1;
+    let added = 0;
+    for (const mediaId of toAdd) {
+      try {
+        await tx.playlistItem.create({ data: { playlistId, mediaId, position: position++ } });
+        added++;
+      } catch (error) {
+        if ((error as { code?: string })?.code !== "P2002") throw error;
+      }
+    }
+    if (added > 0) {
+      await tx.playlist.update({ where: { id: playlistId }, data: { updatedAt: new Date() } });
+    }
+    return added;
+  });
 }

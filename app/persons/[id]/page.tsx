@@ -199,7 +199,8 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
       <span className="hide-mobile">무대 룩북</span><span className="hide-desktop">룩북</span>
     </Link>
   );
-  const stageLink = user && videoCount > 0 && (
+  const hasAnyVideo = items.some(m => m.type === "VIDEO");
+  const stageLink = user && hasAnyVideo && (
     <Link href={`/discover/stages?${new URLSearchParams({ person: id })}`} className="btn btn-ghost btn-sm" prefetch={false}>
       <Icon name="calendar" size={15} />
       <span className="hide-mobile">무대 영상 도감</span><span className="hide-desktop">도감</span>

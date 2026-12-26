@@ -1,4 +1,4 @@
-import { moveToTrash } from "@/lib/trash-files";
+import { moveToTrash, TrashError } from "@/lib/trash-files";
 import { archiveImportedSubtitles } from "@/lib/imported-subtitles";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -6,6 +6,8 @@ import { getSessionUser } from "@/lib/api-auth";
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import { replaceTags, resolvePersonId } from "@/lib/media-db";
 import { refreshInfoFiles } from "@/lib/media-info-file";
+import { invalidateTranscodeState } from "@/lib/media-transcode";
+import { invalidateAutoSubtitles } from "@/lib/auto-subtitles";
 import { recordedDateError } from "@/lib/local-date";
 import { validateLyricsInput } from "@/lib/lyrics";
 import { validateMediaFilePath } from "@/lib/allowed-paths";
@@ -34,6 +36,9 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
 
     return NextResponse.json({ success: true, trashed: [{ id, deletedAt }] });
   } catch (error: unknown) {
+    if (error instanceof TrashError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     console.error("[api/media/[id] DELETE]", error);
     return NextResponse.json({ error: "미디어를 삭제하지 못했습니다." }, { status: 500 });
   }
@@ -99,7 +104,21 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       }
     }
 
-    for (const [value, previous, thumbnail] of [[filePath, media.filePath, false], [thumbnailPath, media.thumbnailPath, true]] as const) {
+    const normalizedThumbPath =
+      thumbnailPath === undefined
+        ? undefined
+        : thumbnailPath === null || (typeof thumbnailPath === "string" && !thumbnailPath.trim())
+          ? null
+          : thumbnailPath;
+
+    if (filePath !== undefined && typeof filePath !== "string") {
+      return NextResponse.json({ error: "영상 파일 경로를 입력하세요" }, { status: 400 });
+    }
+    if (normalizedThumbPath !== undefined && normalizedThumbPath !== null && typeof normalizedThumbPath !== "string") {
+      return NextResponse.json({ error: "올바른 썸네일 경로를 입력하세요" }, { status: 400 });
+    }
+
+    for (const [value, previous, thumbnail] of [[filePath, media.filePath, false], [normalizedThumbPath, media.thumbnailPath, true]] as const) {
       if (value === undefined || (value ?? "") === (previous ?? "")) continue;
       if (session.role !== "ADMIN") return NextResponse.json({ error: "관리자만 파일 경로를 바꿀 수 있습니다" }, { status: 403 });
       const pathError = await validateMediaFilePath(value, thumbnail);
@@ -121,7 +140,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         await tx.settings.deleteMany({ where: { key: "INTEGRITY:" + id } });
         updateData.filePath = filePath;
       }
-      if (thumbnailPath !== undefined) updateData.thumbnailPath = thumbnailPath;
+      if (normalizedThumbPath !== undefined && (normalizedThumbPath ?? "") !== (media.thumbnailPath ?? "")) {
+        updateData.thumbnailPath = normalizedThumbPath;
+      }
       if (lyrics !== undefined) updateData.lyrics = typeof lyrics === "string" && lyrics.trim() ? lyrics.trim() : null;
       if (lyricsOffsetMs !== undefined) updateData.lyricsOffsetMs = lyricsOffsetMs;
 
@@ -130,6 +151,11 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       return saved;
     });
 
+    if (typeof filePath === "string" && filePath !== media.filePath) {
+      invalidateTranscodeState?.(id, media.filePath);
+      invalidateTranscodeState?.(id, filePath);
+      invalidateAutoSubtitles?.(id);
+    }
     refreshInfoFiles([id]);
     return NextResponse.json(updatedMedia);
   } catch (error: unknown) {

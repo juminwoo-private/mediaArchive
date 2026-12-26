@@ -29,21 +29,25 @@ export default function SaveMediaAs({ mediaId, title, filePath, fileSize = null,
   const offersLow = !height || height > 720;
   const lowReady = lowQualitySize !== null;
   const [quality, setQuality] = useState<Quality>(offersLow && lowReady ? "720" : "original");
+  const effectiveQuality: Quality =
+    quality === "720" && (!offersLow || !lowReady) ? "original"
+      : quality === "480" && (!offersLow || low480Size === null) ? "original"
+        : quality;
   const [filename, setFilename] = useState(title);
   const [renaming, setRenaming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const low = quality !== "original";
+  const low = effectiveQuality !== "original";
   const extension = low ? ".mp4" : filePath.match(/\.[^./\\]+$/)?.[0] || "";
   const originalLabel = height ? `원본 (${formatResolution(height)})` : "원본";
-  const selectedLabel = low ? `${quality}p` : offersLow ? "원본" : "영상";
-  const selectedSize = quality === "720" ? lowQualitySize : quality === "480" ? low480Size : fileSize;
+  const selectedLabel = low ? `${effectiveQuality}p` : offersLow ? "원본" : "영상";
+  const selectedSize = effectiveQuality === "720" ? lowQualitySize : effectiveQuality === "480" ? low480Size : fileSize;
 
   const getBaseName = () => {
     const base = filename.trim() || title || "video";
     // 이름을 바꾸지 않았으면 720p·480p 파일인 것이 이름에 보이게 한다
-    return low && base === title ? `${base} (${quality}p)` : base;
+    return low && base === title ? `${base} (${effectiveQuality}p)` : base;
   };
 
   const getSuggestedName = () => {
@@ -58,7 +62,7 @@ export default function SaveMediaAs({ mediaId, title, filePath, fileSize = null,
     const url = new URL("/api/stream", window.location.origin);
     url.searchParams.set("id", mediaId);
     url.searchParams.set("type", "video");
-    if (low) url.searchParams.set("q", quality);
+    if (low) url.searchParams.set("q", effectiveQuality);
     url.searchParams.set("download", "1");
     url.searchParams.set("filename", getBaseName());
 
@@ -92,8 +96,8 @@ export default function SaveMediaAs({ mediaId, title, filePath, fileSize = null,
   };
 
   const option = (value: Quality, label: string, hint: string, size: number | null, disabled = false) => (
-    <label className={`save-as-option${quality === value ? " is-selected" : ""}${disabled ? " is-disabled" : ""}`}>
-      <input type="radio" name={`save-quality-${mediaId}`} value={value} checked={quality === value} disabled={disabled || saving}
+    <label className={`save-as-option${effectiveQuality === value ? " is-selected" : ""}${disabled ? " is-disabled" : ""}`}>
+      <input type="radio" name={`save-quality-${mediaId}`} value={value} checked={effectiveQuality === value} disabled={disabled || saving}
         onChange={() => setQuality(value)} />
       <span className="save-as-option-text"><strong>{label}</strong><small>{hint}</small></span>
       <span className="save-as-size">{size !== null ? formatFileSize(size) : "—"}</span>

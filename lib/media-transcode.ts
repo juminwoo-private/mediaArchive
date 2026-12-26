@@ -8,7 +8,7 @@ import os from "os";
 import path from "path";
 import { spawn } from "child_process";
 import { findFfmpeg } from "@/lib/downloader";
-import { AUDIO_EXTENSIONS, audioOnlyPath, lowQualityPath, partPath, publishPart, resolveMediaPath, type LowQualityHeight } from "@/lib/media-files";
+import { AUDIO_EXTENSIONS, audioOnlyPath, lowQualityPath, mediaCopyPaths, partPath, publishPart, resolveMediaPath, type LowQualityHeight } from "@/lib/media-files";
 import { observeWork, scheduleWork } from "@/lib/background-work";
 import { probeFileSystem } from "@/lib/media-storage";
 
@@ -28,7 +28,7 @@ const LIGHT_720P_MAX_KBPS = 3000;
 /** 아주 작은 테스트·초단편 클립이 아닌 실제 영상에서만 변환 결과 크기 역전을 차단한다 */
 const SIZE_GUARD_MIN_SOURCE_BYTES = 512 * 1024;
 
-export type LowQualityStatus = "ready" | "pending" | "unavailable";
+export type LowQualityStatus = "ready" | "pending" | "unavailable" | "busy";
 
 interface TranscodeMedia {
   id: string;
@@ -39,17 +39,47 @@ interface TranscodeMedia {
 // 그래픽카드를 오래 붙잡지 않도록 화질 사본은 한 번에 하나씩 만든다.
 // 소리 파일은 몇 초짜리라 몇 분 걸리는 화질 변환 뒤에 밀리지 않게 따로 줄을 선다 (audioChain):
 // 화면을 끈 채 듣다가 다음 영상으로 넘어갈 때 그 소리 파일이 제때 있어야 끊기지 않는다
-const globalTranscode = globalThis as unknown as {
-  __mediaTranscode?: { pending: Set<string>; skipped: Set<string>; chain: Promise<void>; audioChain?: Promise<void> };
+interface TranscodeState {
+  pending: Set<string>;
+  skipped: Map<string, string>;
+  chain: Promise<void>;
+  audioChain?: Promise<void>;
+  lowQualityCache?: Map<string, { value: boolean; at: number }>;
+  lowQualityPending?: Map<string, Promise<boolean>>;
+}
+const globalTranscode = globalThis as unknown as { __mediaTranscode?: TranscodeState };
+const state: TranscodeState = globalTranscode.__mediaTranscode ??= {
+  pending: new Set(),
+  skipped: new Map(),
+  chain: Promise.resolve(),
 };
-const state = globalTranscode.__mediaTranscode ??= { pending: new Set(), skipped: new Set(), chain: Promise.resolve() };
+if (!(state.skipped instanceof Map)) state.skipped = new Map();
 state.audioChain ??= Promise.resolve();
 const AUDIO_SUFFIX = ":audio";
 
 const LOW_QUALITY_CACHE_TTL_MS = 15_000;
 const LOW_QUALITY_CACHE_MAX_ENTRIES = 256;
-const lowQualityCache = new Map<string, { value: boolean; at: number }>();
-const lowQualityPending = new Map<string, Promise<boolean>>();
+const lowQualityCache = state.lowQualityCache ??= new Map<string, { value: boolean; at: number }>();
+const lowQualityPending = state.lowQualityPending ??= new Map<string, Promise<boolean>>();
+
+function normalizedPathKey(filePath: string) {
+  const normalized = path.resolve(resolveMediaPath(filePath));
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
+/** 영상 파일이 교체·삭제·링크 전환되었을 때 사본 캐시와 건너뜀 상태를 무효화한다 */
+export function invalidateTranscodeState(mediaId?: string, filePath?: string | null) {
+  if (mediaId) {
+    for (const suffix of ["", ":480", AUDIO_SUFFIX]) {
+      state.skipped.delete(mediaId + suffix);
+    }
+  }
+  if (filePath) {
+    for (const copy of mediaCopyPaths(filePath)) {
+      lowQualityCache.delete(lowQualityCacheKey(copy));
+    }
+  }
+}
 
 function lowQualityCacheKey(targetPath: string) {
   const normalized = path.resolve(targetPath);
@@ -161,19 +191,20 @@ async function queueCopy(media: TranscodeMedia, retry: boolean, job: CopyJob): P
   if (readable === null && !retry) return "pending";
   if (!readable) return "unavailable";
   const key = media.id + job.suffix;
+  const pathKey = normalizedPathKey(media.filePath);
   if (retry) state.skipped.delete(key);
-  if (state.skipped.has(key)) return "unavailable";
+  if (state.skipped.get(key) === pathKey) return "unavailable";
   if (state.pending.has(key)) return "pending";
   const audio = job.suffix === AUDIO_SUFFIX;
   const sameLine = [...state.pending].filter(k => k.endsWith(AUDIO_SUFFIX) === audio).length;
-  if (sameLine >= MAX_PENDING_TRANSCODES) return "unavailable";
+  if (sameLine >= MAX_PENDING_TRANSCODES) return "busy";
 
   state.pending.add(key);
   const run = (line: Promise<void>) => line
     .then(async () => {
       const build = await job.plan(ffmpeg, videoPath);
       if (!build) {
-        state.skipped.add(key);
+        state.skipped.set(key, pathKey);
         return;
       }
       // 화질 사본은 작업 센터의 한 줄 대기열(scheduleWork)로, 소리 파일은 그 줄을 기다리지 않고 바로 (observeWork)
@@ -184,12 +215,12 @@ async function queueCopy(media: TranscodeMedia, retry: boolean, job: CopyJob): P
         lowQualityCache.delete(lowQualityCacheKey(outPath));
       } else {
         const exists = fs.existsSync(outPath);
-        if (!exists) state.skipped.add(key);
+        if (!exists) state.skipped.set(key, pathKey);
         setLowQualityCache(lowQualityCacheKey(outPath), exists);
       }
     })
     .catch(error => {
-      state.skipped.add(key);
+      state.skipped.set(key, pathKey);
       console.error("[transcode] failed:", key, error instanceof Error ? error.message : error);
     })
     .finally(() => { state.pending.delete(key); });
@@ -221,10 +252,14 @@ interface MediaInfo {
 async function probeMedia(ffmpeg: string, videoPath: string): Promise<MediaInfo> {
   const sizeBytes = await probeFileSystem(fs.promises.stat(videoPath).then(s => s.size, () => null));
   return new Promise(resolve => {
-    const child = spawn(ffmpeg, ["-hide_banner", "-i", videoPath], { windowsHide: true });
+    const child = spawn(ffmpeg, ["-nostdin", "-hide_banner", "-i", videoPath], { windowsHide: true });
     let stderr = "";
+    let settled = false;
     child.stderr.on("data", (d: Buffer) => { stderr += d.toString(); });
     const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       const format = stderr.match(/Input #0, ([^ ]+?),? from/)?.[1] ?? "";
       const videoLine = stderr.match(/Stream #[^\n]*Video:[^\n]*/)?.[0] ?? "";
       const video = videoLine.match(/Video: (\w+)[^\n]*?\b(\d{2,5})x(\d{2,5})\b/);
@@ -246,8 +281,18 @@ async function probeMedia(ffmpeg: string, videoPath: string): Promise<MediaInfo>
         sizeBytes,
       });
     };
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      finish();
+    }, 25_000);
+    timer.unref();
     child.on("close", finish);
-    child.on("error", () => resolve({ format: "", video: null, audio: null, sizeBytes }));
+    child.on("error", () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ format: "", video: null, audio: null, sizeBytes });
+    });
   });
 }
 
@@ -377,17 +422,22 @@ function runFfmpeg(ffmpeg: string, outPath: string, inputAndCodec: string[], sho
     proc.stderr?.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-400); });
     proc.on("error", reject);
     proc.on("close", code => {
-      if (code === 0 && fs.existsSync(tempPath)) {
-        if (shouldPublish && !shouldPublish(tempPath)) {
-          fs.rmSync(tempPath, { force: true });
+      try {
+        if (code === 0 && fs.existsSync(tempPath)) {
+          if (shouldPublish && !shouldPublish(tempPath)) {
+            try { fs.rmSync(tempPath, { force: true }); } catch {}
+            resolve();
+            return;
+          }
+          publishPart(tempPath, outPath);
           resolve();
-          return;
+        } else {
+          try { fs.rmSync(tempPath, { force: true }); } catch {}
+          reject(new Error(`ffmpeg exit ${code}: ${stderr}`));
         }
-        publishPart(tempPath, outPath);
-        resolve();
-      } else {
-        fs.rmSync(tempPath, { force: true });
-        reject(new Error(`ffmpeg exit ${code}: ${stderr}`));
+      } catch (error) {
+        try { fs.rmSync(tempPath, { force: true }); } catch {}
+        reject(error);
       }
     });
   });

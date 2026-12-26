@@ -61,7 +61,9 @@ export function attachPlayerGestures(element: HTMLElement, getActions: () => Ges
       cancel();
       return;
     }
-    const control = (event.target as Element).closest("button, a, input, select, textarea, [role=dialog], .player-notice");
+    const rawTarget = event.target as (EventTarget & { closest?: Element["closest"]; parentElement?: Element | null }) | null;
+    const targetElement = rawTarget && typeof rawTarget.closest === "function" ? rawTarget : rawTarget?.parentElement ?? null;
+    const control = targetElement?.closest?.("button, a, input, select, textarea, [role=dialog], .player-notice");
     if (control && control !== element) {
       cancel();
       return;

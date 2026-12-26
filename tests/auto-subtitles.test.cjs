@@ -318,3 +318,22 @@ test("번역이 막히면 반으로 나눠 다시 보내고, 다 만든 뒤에�
   assert.equal(auto.autoSubtitleInfo(media, 51).cues.length, 14);
   assert.equal(auto.requestAutoSubtitles(media, 0), "done");
 });
+
+test("고른 줄을 다시 번역한 결과를 저장하지 못하면 완료가 아니라 실패로 알린다", async t => {
+  const auto = load("lib/auto-subtitles.ts");
+  const files = load("lib/media-files.ts");
+  const video = path.join(tempDir, "save-fail.mp4");
+  fs.writeFileSync(video, "video");
+  const statePath = files.autoSubtitleStatePath(video);
+  fs.writeFileSync(statePath, JSON.stringify({ version: 1, lang: "ja", windows: 1, windowsDone: [0], cues: [{ id: 0, start: 0, end: 1, text: "最初", ko: "옛 번역", status: "done" }], seq: 1, complete: true, notice: "" }));
+  global.fetch = async () => gemini(["새 번역"]);
+  t.mock.method(console, "error", () => {});
+  t.mock.method(console, "warn", () => {});
+  const rename = fs.renameSync;
+  t.mock.method(fs, "renameSync", (from, to) => { if (to === statePath) throw new Error("NAS 끊김"); return rename(from, to); });
+  const media = { id: "media-save-fail", filePath: video, title: "저장 실패", durationSec: 60 };
+  auto.requestAutoSubtitles(media, 0, [0]);
+  const info = await waitFor(auto, media, ["done", "failed"]);
+  assert.equal(info.status, "failed");
+  assert.match(info.notice, /NAS 끊김/);
+});

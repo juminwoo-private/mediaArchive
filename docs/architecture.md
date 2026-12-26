@@ -279,10 +279,10 @@ D:\Myproject\
 │   ├── media-db.ts             ← 인물·태그 이름 정리/연결, 중복 영상 찾기, 영상 저장 트랜잭션, 다시 받은 파일로 바꾸기(replaceMediaFile)
 │   ├── media-files.ts          ← 저장 경로 해석, 자막 파일 찾기, 탐색 미리보기 경로(`영상이름.preview.jpg`)·720p·480p 사본 경로(`영상이름.720p.mp4`·`영상이름.480p.mp4`)·음성만 듣기 소리 파일 경로(`영상이름.audio.m4a`, 사본 전부는 mediaCopyPaths, 폴더에서 영상을 찾을 때 빼는 이름 규칙 MEDIA_COPY_FILE, 만드는 중인 `.part-PC이름` 임시 파일 포함)·사본·미리보기·자동 자막 상태의 임시 파일 이름 `partPath`(PC 이름을 붙여 두 PC의 서버가 같은 NAS에서 같은 영상의 사본을 동시에 만들어도 겹치지 않음)·`publishPart`(다 만든 뒤 다른 서버가 먼저 만들었으면 덮어쓰지 않고 내 임시 파일을 버림)·자동 번역 상태·자막 경로(`영상이름.auto-subtitles.json`·`영상이름.ko-auto.vtt`), 영상 파일 삭제(자막·미리보기·720p·480p·소리 사본·자동 번역 파일 포함, 다시 받을 때도 두 파생 파일 삭제), 인물 사진 폴더(public/media/persons)·삭제, DB 파일 위치
 │   ├── import-info.ts          ← (서버) NAS에서 가져온 영상 정보 채우기, 순서: ①정보 파일(`영상이름.info.json`, 받은 서버가 남긴 인물·태그·메모·시크릿 그대로) → ②보관함에서 배우기(learnFromLibrary: 비어 있는 인물·태그만, 정리된 영상 제목 낱말이 2개 이상·80% 이상 같은 인물·태그를 가리킬 때, 흔한 영어 낱말 제외, 인물·태그 이름은 띄어쓰기 무시, 이름이 여럿 걸리면 배운 하나만, 더 긴 태그 안의 짧은 태그는 뺌) → ③파일 이름(`올린날짜_제목_화질_유튜브id_작업번호` → 원본 링크·제목·날짜, parseArchivedName). importInfoFor(가져올 때)·fillImportedInfo("N개 다시 채우기": 가져온 표시 Settings `IMPORTED:id` 값 tried/tried-info가 있거나 예전 것은 원본 링크가 비었거나 `/media/파일이름.jpg` 썸네일, 원본 링크·인물·태그 중 빈 것이 있고, tried면 그 뒤 정보 파일이 생겼을 때만; 고친 제목·이미 넣은 값은 그대로, 정보 파일이 시크릿이면 숨김으로)·countFillableMedia. 유튜브 제목(고치지 않은 제목만)·썸네일(i.ytimg maxres→hq를 `/media/파일이름.jpg`, 실패하면 비워 카드가 영상 장면 표지)은 작업 센터 "영상 정보 채우기 (N개)"로 하나씩(queueOnlineInfo)
-│   ├── media-info-file.ts      ← (서버) 같이 쓰기(SHARED_STORAGE) 중 영상 옆 정보 파일 `영상이름.info.json` {version:1, hidden, title, sourceUrl, recordedAt, person, tags, memo} (시크릿은 hidden·person만). refreshInfoFiles: 받기(createMediaWithRelations)·다시 받기·수정(PATCH)·숨기기·일괄 숨기기/태그/인물 뒤에 다시 씀(실패해도 저장은 막지 않음, 임시 파일 partPath 뒤 이름 바꾸기). writeMissingInfoFiles: 설정 "NAS에 정보 파일 남기기"(이미 있거나 영상 파일이 없으면 건너뜀). readInfoFile: 다른 서버가 쓴 값을 하나씩 확인해 읽음. 영상 영구 삭제 때 mediaDeletionPaths에 포함
+│   ├── media-info-file.ts      ← (서버) 같이 쓰기(SHARED_STORAGE) 중 영상 옆 정보 파일 `영상이름.info.json` {version:1, hidden, title, sourceUrl, recordedAt, person, tags, memo} (시크릿은 hidden·person만). refreshInfoFiles: 받기(createMediaWithRelations)·다시 받기·수정(PATCH)·숨기기·일괄 숨기기/태그/인물 뒤에 다시 씀(실패해도 저장은 막지 않음, 임시 파일 partPath+임의 값 뒤 이름 바꾸기). 일괄 작업이 NAS에 몰리지 않게 서버 전체에서 한 줄로 하나씩 쓰고, 쓰기 직전에 DB를 다시 읽어 마지막 상태를 남김. writeMissingInfoFiles: 설정 "NAS에 정보 파일 남기기"(이미 있거나 영상 파일이 없으면 건너뜀). readInfoFile: 다른 서버가 쓴 값을 하나씩 확인해 읽음. 영상 영구 삭제 때 mediaDeletionPaths에 포함
 │   ├── media-storage.ts        ← 저장 폴더 연결 확인. 끊긴 네트워크 경로에 동기 fs 호출을 하면 서버 전체가 수십 초 멈추므로 NAS 공유 경로(isNetworkPath)만 비동기로 10초까지 확인하고 20초 기억(isFolderReachable), 새 영상 받을 폴더(downloadDirectory), 설정 저장 전 쓰기 검사(writableFolderProblem, 10초 제한, NAS가 UNKNOWN으로 거절하면 로그인 안내), 파일 짧게 확인(fileExistsSoon). 폴더 목록 읽기는 따로 30초까지 기다림(probeListing, `filesystem-probe.ts` LIST_TIMEOUT_MS: NAS 공유 폴더에 파일이 수백 개면 4~5초 걸려 예전 3초 한도로는 새 영상 가져오기·휴지통 폴더 확인이 늘 실패했음)
-│   ├── media-relocate.ts       ← NAS 주소 변경 등으로 저장 경로가 바뀌었을 때 DB의 영상·썸네일 경로 앞부분을 새 경로로 바꿈 (대소문자 무시·폴더 경계 기준, 숨김·휴지통 포함, 미리 세기 때 새 경로에서 5개까지 실제 파일 확인, 적용 전 DB 백업, 파일은 옮기지 않음)
-│   ├── media-probe.ts          ← ffmpeg로 길이·해상도, 파일 크기 읽기
+│   ├── media-relocate.ts       ← NAS 주소 변경 등으로 저장 경로가 바뀌었을 때 DB의 영상·썸네일 경로 앞부분을 새 경로로 바꿈 (대소문자 무시·폴더 경계 기준, 숨김·휴지통 포함, 미리 세기 때 새 경로에서 5개까지 실제 파일 확인, 적용 전 DB 백업, 파일은 옮기지 않음). findRelocatableSources: 이전 경로 후보. NAS 경로는 공유 폴더(하위 폴더째 옮긴 경우)와 파일이 든 폴더(그 폴더만 옮긴 경우)를 둘 다 줌
+│   ├── media-probe.ts          ← ffmpeg로 길이·해상도, 파일 크기 읽기 (25초 넘게 답이 없으면 그때까지 읽은 값으로 끝냄)
 │   ├── media-filter.ts         ← 검색·필터·정렬 (URL 쿼리 ↔ 필터, 목록·재생 화면 공용). 검색 문법(모두 포함·a|b·-빼기·"구절", 제목·인물·태그·메모·구간·챕터 이름), 맞은 장면 고르기(findMatchedMarker), 시청 상태 필터(?watched=), 해상도 필터(?res= sd·fhd·qhd·uhd), 정렬 12가지(추가·조회·날짜·길이·용량·해상도 × 오름·내림)
 │   ├── library-data.ts         ← 사용자별 즐겨찾기·재생 위치 조회, 이어보기 판단, 시청 상태(안 본·보는 중·다 본)
 │   ├── similar-media.ts        ← 재생 화면 "비슷한 영상" 고르기 (같은 인물 3점 + 겹치는 태그 1점, 다 본 영상 제외, 최대 8개)
@@ -299,7 +299,7 @@ D:\Myproject\
 │   ├── highlight.ts            ← 하이라이트 구간 (길이 20% 지점부터 15초, 미리보기·쇼츠 공용. 쇼츠는 첫 구간 마커 우선)
 │   ├── media-markers.ts        ← (서버) MediaMarker 표·kind 칸 자동 생성, 영상별 구간·챕터 조회, 첫 구간(쇼츠, 챕터 제외), 홈 검색용 이름 목록, 구간 제한(20개·1초~5분·이름 30자), yt-dlp 챕터 읽기(parseChapters, 100개·이름 100자)·통째로 바꾸기(saveChapters)
 │   ├── media-preview.ts        ← (서버) 탐색 미리보기: 장면 160×90을 10×10장 이어 붙인 JPG(간격 = 길이/100, 최소 2초). 처음 재생할 때 ffmpeg(키프레임만)로 한 번에 하나씩 만들고, 실패한 영상은 서버 재시작 전까지 다시 시도하지 않음
-│   ├── media-transcode.ts      ← (서버) 밖에서 볼 720p H.264 사본(`영상이름.720p.mp4`, 품질 맞춤(cq 23)·상한 3M·AAC 128k 스테레오·faststart)과 필요할 때만 만드는 480p 사본(`영상이름.480p.mp4`, 품질 맞춤(cq 26)·상한 1M·AAC 96k, 720p 사본이 있으면 그것을 줄임. 움직임이 많으면 상한까지 차므로 상한이 곧 필요한 회선 속도, H.264 원본은 원본 속도의 85%까지). 720p는 처음 재생할 때, 480p는 플레이어가 요청할 때(직접 고름·720p도 끊김) 한 번에 하나씩 만듦: 그래픽카드 풀기+만들기(CUDA·NVENC) → 그래픽카드 만들기만 → CPU(libx264) 순으로 시도, 낮은 우선순위로 실행. 이미 720p 이하 H.264 mp4는 720p를, 480p 이하 원본은 480p를 만들지 않음. 실패·불필요한 영상은 서버 재시작 전까지 다시 시도하지 않음. 음성만 듣기 소리 파일(`영상이름.audio.m4a`)은 켤 때만 만들되 화질 변환 대기열과 따로 줄을 섬(audioChain·작업 센터는 observeWork, 몇 초짜리라 몇 분 걸리는 720p 변환 뒤에 밀리면 화면 끈 채 다음 영상으로 넘어갈 때 소리 파일이 없어 끊기기 때문, 대기 한도 10개도 줄마다 따로): 720p 사본이 있으면 그 소리를, 없으면 원본 소리를 쓰고 AAC면 그대로 복사·아니면 AAC 128k 스테레오로 바꿈, 소리 없는 영상은 만들지 않음 (작업 센터 다시 시도는 `transcode:id`·`transcode:id:480`·`transcode:id:audio`)
+│   ├── media-transcode.ts      ← (서버) 밖에서 볼 720p H.264 사본(`영상이름.720p.mp4`, 품질 맞춤(cq 23)·상한 3M·AAC 128k 스테레오·faststart)과 필요할 때만 만드는 480p 사본(`영상이름.480p.mp4`, 품질 맞춤(cq 26)·상한 1M·AAC 96k, 720p 사본이 있으면 그것을 줄임. 움직임이 많으면 상한까지 차므로 상한이 곧 필요한 회선 속도, H.264 원본은 원본 속도의 85%까지). 720p는 처음 재생할 때, 480p는 플레이어가 요청할 때(직접 고름·720p도 끊김) 한 번에 하나씩 만듦: 그래픽카드 풀기+만들기(CUDA·NVENC) → 그래픽카드 만들기만 → CPU(libx264) 순으로 시도, 낮은 우선순위로 실행. 이미 720p 이하 H.264 mp4는 720p를, 480p 이하 원본은 480p를 만들지 않음. 실패·불필요한 영상은 서버 재시작 전까지 다시 시도하지 않음. 음성만 듣기 소리 파일(`영상이름.audio.m4a`)은 켤 때만 만들되 화질 변환 대기열과 따로 줄을 섬(audioChain·작업 센터는 observeWork, 몇 초짜리라 몇 분 걸리는 720p 변환 뒤에 밀리면 화면 끈 채 다음 영상으로 넘어갈 때 소리 파일이 없어 끊기기 때문, 대기 한도 10개도 줄마다 따로): 720p 사본이 있으면 그 소리를, 없으면 원본 소리를 쓰고 AAC면 그대로 복사·아니면 AAC 128k 스테레오로 바꿈, 소리 없는 영상은 만들지 않음 (작업 센터 다시 시도는 `transcode:id`·`transcode:id:480`·`transcode:id:audio`). 만들 필요 없음·실패 기록은 영상 경로별로 두고, 파일이 바뀌거나 링크로 바뀌면 invalidateTranscodeState로 지움. 대기 10개가 차면 "busy"
 │   ├── chapter-backfill.ts     ← (서버) 기존 영상 챕터 가져오기: 챕터 없고 원본 주소 있는 영상을 하나씩 yt-dlp 정보만 읽어 저장(서버 메모리 진행 상황, 이번 실행 중 확인한 영상은 다시 안 봄)
 │   ├── person-profile.ts       ← (서버) PersonProfile 표 자동 생성, 인물 소개·그룹 멤버 조회, 항목 형식 검사(30개·라벨 30자·값 300자). 멤버는 최대 50명, 이름·생년월일·국적·포지션·나무위키 링크를 저장. facts JSON의 기존 배열과 확장 { facts, members }를 모두 읽어 DB 구조 변경 없이 유지
 │   ├── outfit-analysis.ts      ← (서버) 무대 착장 자동 입력: Gemini로 설명·검색어(영상 제목·인물·날짜 포함, 브랜드는 추측하지 않음), 출처 문서에서 근거 문장 추출, (결제 후 GEMINI_SEARCH_GROUNDING=on) Google 검색 그라운딩, Vision 이미지 출처 검색. 자세한 규칙은 docs/outfits.md
@@ -339,7 +339,7 @@ D:\Myproject\
 
 | Method | 경로 | 기능 | 인증 필요 |
 |--------|------|------|-----------|
-| POST | `/api/auth/register` | 회원가입 (첫 계정 = ADMIN) | ✗ |
+| POST | `/api/auth/register` | 회원가입 (첫 계정 = ADMIN). 첫 계정 판정·중복 확인·저장을 한 트랜잭션으로 | ✗ |
 | POST | `/api/auth/login` | 로그인, JWT 쿠키 발급 | ✗ |
 | POST | `/api/auth/logout` | 로그아웃, 쿠키 삭제 | ✗ |
 | GET | `/api/auth/session` | 현재 로그인 정보 반환 | ✗ |
@@ -354,14 +354,14 @@ D:\Myproject\
 | POST | `/api/media/[id]/markers` | 구간 추가 `{label, startSec, endSec}` (이름 없으면 "킬링파트", 1초~5분, 영상 길이 이내, 영상마다 구간 20개까지 — 챕터는 세지 않음) | ✓ (등록자·ADMIN) |
 | DELETE | `/api/media/[id]/markers/[markerId]` | 구간·챕터 삭제 | ✓ (등록자·ADMIN) |
 | POST | `/api/media/[id]/preview` | 탐색 미리보기가 없으면 만들기 시작 → `{status: ready·pending·unavailable}` (재생 화면이 처음 열 때 부름) | ✗ (볼 수 있는 영상만) |
-| POST | `/api/media/[id]/low-quality` | 720p 사본(`?height=480`이면 480p, `?audio=1`이면 음성만 듣기 소리 파일)이 없으면 만들기 시작 → `{status: ready·pending·unavailable, temporary?}` (temporary = NAS가 잠깐 응답하지 않은 것이라 다시 물어보면 됨. 720p는 재생 화면이 처음 열 때, 480p·소리 파일은 필요할 때 부르고, pending이면 20초(소리 파일은 5초)마다 다시 물음. 이미 720p 이하 H.264 mp4(480p는 480p 이하 원본, 소리 파일은 소리 없는 영상)·음악 파일·실패한 영상은 unavailable) | ✗ (볼 수 있는 영상만) |
+| POST | `/api/media/[id]/low-quality` | 720p 사본(`?height=480`이면 480p, `?audio=1`이면 음성만 듣기 소리 파일)이 없으면 만들기 시작 → `{status: ready·pending·unavailable, temporary?}` (temporary = NAS가 잠깐 응답하지 않거나 만들기 대기가 꽉 찬 것이라 다시 물어보면 됨. 720p는 재생 화면이 처음 열 때, 480p·소리 파일은 필요할 때 부르고, pending이면 20초(소리 파일은 5초)마다 다시 물음. 이미 720p 이하 H.264 mp4(480p는 480p 이하 원본, 소리 파일은 소리 없는 영상)·음악 파일·실패한 영상은 unavailable) | ✗ (볼 수 있는 영상만) |
 | GET | `/api/media/[id]/auto-subtitles?after=seq` | 자동 번역 자막 상태·새 번역 줄 `{status, progress, notice, lang, lastSeq, cues}` | ✗ (볼 수 있는 영상만) |
 | POST | `/api/media/[id]/auto-subtitles` | `{startSec}` 위치부터 자동 번역 자막 만들기(이미 만든 구간 건너뜀) | ✓ (등록자·ADMIN) |
 | DELETE | `/api/media/[id]/auto-subtitles` | 자동 번역 자막 만들기 멈춤 | ✓ (등록자·ADMIN) |
 | GET | `/api/downloads` | 최근 대기열 작업 50개 + 진행 중 개수 + 일시정지 여부 + 저장 폴더(NAS) 연결 대기 이유 `{jobs, active, paused, storageProblem}` | ✓ |
 | PATCH | `/api/downloads` | 대기열 일시정지·다시 시작 `{paused}` (지금 받는 작업은 끝까지, 서버 재시작 시 풀림) | ✓ |
 | DELETE | `/api/downloads` | 끝난 작업 목록에서 정리 | ✓ |
-| POST | `/api/downloads/[id]` | 실패·취소된 작업 다시 시도 | ✓ |
+| POST | `/api/downloads/[id]` | 실패·취소된 작업 다시 시도. 같은 영상이 이미 대기열에 있으면 409 | ✓ |
 | PATCH | `/api/downloads/[id]` | 대기 중인 작업을 맨 앞으로 (대기 중이 아니면 400) | ✓ |
 | DELETE | `/api/downloads/[id]` | 진행 중이면 취소, 끝났으면 목록에서 지우기 | ✓ |
 | POST | `/api/progress/[mediaId]` | 재생 위치 저장 `{position, duration}` (sendBeacon용 text 본문 허용) | ✓ |
@@ -385,7 +385,7 @@ D:\Myproject\
 | POST | `/api/library/relocate` | `{from, to, apply}` 옛 저장 경로 안의 영상·썸네일 경로를 새 경로로 바꿈. `apply:false`면 개수와 새 경로에서 확인한 파일 수 `{count, sampled, found}`(설정 화면은 found=0이면 "그대로 두기"를 권함), `true`면 DB 백업 후 한 트랜잭션으로 바꿈 `{count, backup}` | ✓ (ADMIN) |
 | POST | `/api/library/refresh-info` | 길이·해상도·용량이 빈 영상을 파일에서 읽어 채움 | ✓ |
 | GET / POST | `/api/library/fetch-chapters` | 기존 영상 챕터 가져오기 진행 상황 `{running, total, checked, found, failed}` / 시작 (영상은 다시 받지 않음) | ✓ |
-| GET | `/api/library/shared-storage` | `{shared}` 다른 PC의 서버와 저장 폴더를 같이 쓰는지 (영구 삭제·링크로 바꾸기 확인 창이 "파일은 남깁니다"로 안내, `lib/use-shared-storage.ts`) | ✓ |
+| GET | `/api/library/shared-storage` | `{shared}` 다른 PC의 서버와 저장 폴더를 같이 쓰는지 (영구 삭제·링크로 바꾸기 확인 창이 "파일은 남깁니다"로 안내, `lib/use-shared-storage.ts`). 설정을 저장하면 열린 화면에 바로 반영 | ✓ |
 | GET | `/api/library/export` | 라이브러리 JSON 내보내기 (계정 정보 제외) | ✓ |
 | GET | `/api/library/backup` | DB 파일 내려받기 | ✓ (ADMIN) |
 | GET | `/api/stream?id=&type=` | 영상/썸네일/자막(`type=sub&lang=`)/탐색 미리보기(`type=preview`) 스트리밍. `type=video&q=720`·`q=480`·`q=audio`이면 그 사본(소리 파일은 audio/mp4, `download=1`과 함께면 "제목 (720p).mp4"·"제목 (480p).mp4"·"제목 (소리).m4a"로 내려받기, 없으면 404 — 원본으로 바꿔 주지 않음, 이어 받던 Range가 어긋나므로). 내려받기(`download=1`)는 늘 원본. NAS 공유 폴더에 닿지 않으면 503과 안내 문구(플레이어가 읽어 720p 전환 대신 표시) | ✗ |
@@ -570,7 +570,7 @@ page.tsx (메인)
         └── BulkActionBar.tsx    ← "여러 개 선택" 모드일 때
 
 play/[id]/page.tsx
-  ├── VideoPlayer.tsx      ← 영상 재생 (이어보기, 자막, 단축키, 재생 순서: 멈춤·순차·반복·랜덤, 극장 모드·화면 속 화면) — 재생 순서는 lib/play-order.ts(player-prefs의 playMode, 랜덤 재생 기록)에 두고 유튜브 플레이어(ExternalMediaPlayer)와 같이 씀
+  ├── VideoPlayer.tsx      ← 영상 재생 (이어보기, 자막, 단축키, 재생 순서: 멈춤·순차·반복·랜덤, 극장 모드·화면 속 화면) — 재생 순서는 lib/play-order.ts(player-prefs의 playMode, 랜덤 재생 기록. 음성만 듣기는 다음 3곡을 미리 골라 두므로, 기록은 고를 때가 아니라 이미 들은 곡으로 실제 넘어갈 때 startShuffleRound로 새로 시작)에 두고 유튜브 플레이어(ExternalMediaPlayer)와 같이 씀
   │     ├── SceneBar.tsx / ChapterList.tsx / SegmentMarkers.tsx  ← 구간·챕터 목록은 VideoPlayer가 들고 셋이 함께 씀
   ├── ExternalMediaPlayer.tsx ← 유튜브 링크 영상 재생 (lib/youtube-iframe-api.ts). PC 크롬·엣지에선 화면 속 화면 버튼(I): lib/doc-pip.ts 창 안 public/yt-pip.html 틀(창 주소가 about:blank라 바로 띄우면 유튜브 오류 153)에 유튜브 플레이어를 새로 띄워 보던 시간부터 잇고 가사 줄도 띄움, 본 화면은 멈춤·닫으면 그 시간부터 이어 재생, 다른 영상으로 바뀌면 창을 4초 맡겨(lib/doc-pip.ts parkPipWindow) 다음 플레이어가 이어 받음(유튜브·내 파일 영상 모두). 창 안 가운데 양옆 이전·다음 버튼(.pip-nav, 재생 화면이면 버튼 줄과, 작은 창이면 작은 창 버튼과 같게 넘김)
   ├── PlaylistPanel.tsx    ← 재생목록으로 재생 중일 때 목록

@@ -29,7 +29,7 @@ export async function GET(req: Request, { params }: Params) {
   if (!fullPath || !isWithinDir(fullPath, personImageDir) || !fs.existsSync(fullPath)) {
     return new NextResponse("Not found", { status: 404 });
   }
-  if (!isAdmin(user)) {
+  if (!(isAdmin(user) && user?.secretMode !== false)) {
     const visibleCount = await prisma.media.count({ where: { personId: id, AND: visibleMediaWhere(user) } });
     if (visibleCount === 0) {
       const totalCount = await prisma.media.count({ where: { personId: id } });

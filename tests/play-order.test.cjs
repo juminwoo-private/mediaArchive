@@ -101,3 +101,23 @@ test("작은 창 다음·이전: 목록 끝이면 반대쪽 끝, 영상이 하�
     globalThis.fetch = prevFetch;
   }
 });
+
+test("랜덤 재생을 미리 골라 두어도 한 바퀴를 다 들으면 기록을 새로 시작한다", () => {
+  const { markPlayed, pickShuffleItem, startShuffleRound } = load();
+  const items = ["a", "b", "c"].map(id => ({ id }));
+  const session = memoryStorage();
+  const played = () => JSON.parse(session.dump()["player-shuffle-played:q"]);
+  withStorage(memoryStorage(), session, () => {
+    ["a", "b", "c"].forEach(id => markPlayed("q", id));
+    // 미리 고르기만 할 때는 기록을 지우지 않는다
+    const next = pickShuffleItem(items, "c", "q", { persist: false });
+    assert.deepEqual(played(), ["a", "b", "c"]);
+    // 이미 들은 곡으로 넘어가면 새 바퀴다
+    startShuffleRound("q", "c", next.id);
+    assert.deepEqual(played(), ["c"]);
+    // 새 바퀴에서 아직 안 들은 곡으로 넘어갈 때는 그대로 둔다
+    startShuffleRound("q", "c", next.id);
+    markPlayed("q", next.id);
+    assert.deepEqual(played(), ["c", next.id]);
+  });
+});

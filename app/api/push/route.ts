@@ -33,12 +33,15 @@ export async function GET() {
       })
     : [];
 
+  const visibleArtistIdSet = new Set(artists.map(a => a.id));
+  const activeArtistIds = prefs.artistIds.filter(id => visibleArtistIdSet.has(id));
+
   return NextResponse.json({
     configured: config.configured,
     publicKey: config.publicKey,
     preferences: {
       enabled: prefs.enabled,
-      artistIds: prefs.artistIds,
+      artistIds: activeArtistIds,
       kinds: prefs.kinds,
       lastSentDay: prefs.lastSentDay,
     },
@@ -58,8 +61,9 @@ export async function PUT(request: Request) {
   } | null;
 
   const enabled = typeof body?.enabled === "boolean" ? body.enabled : undefined;
+  const followedSet = new Set(await followedArtistIds(user.id));
   const artistIds = Array.isArray(body?.artistIds)
-    ? body.artistIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+    ? body.artistIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0 && followedSet.has(id.trim()))
     : undefined;
   const kinds = Array.isArray(body?.kinds)
     ? body.kinds.filter((k): k is WebPushNewsKind => typeof k === "string" && (WEB_PUSH_KINDS as readonly string[]).includes(k))

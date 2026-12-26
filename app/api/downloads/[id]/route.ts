@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { canEditMedia, forbidden, getSessionUser, notFound, unauthorized } from "@/lib/api-auth";
-import { cancelJob, kickQueue, moveJobToFront } from "@/lib/download-queue";
+import { activeRedownloadWhere, cancelJob, findActiveDownloadByUrl, kickQueue, moveJobToFront } from "@/lib/download-queue";
 import { canViewMedia, visibleMediaWhere } from "@/lib/media-visibility";
 
 export const dynamic = "force-dynamic";
@@ -21,9 +21,11 @@ async function editableJob(id: string) {
   }
   const linkedMedia = await prisma.media.findMany({
     where: { OR: [...(job.mediaId ? [{ id: job.mediaId }] : []), { sourceUrl: job.url }] },
-    select: { isHidden: true, userId: true },
+    select: { isHidden: true, userId: true, deletedAt: true },
   });
-  if (linkedMedia.some(item => !canViewMedia(user, item))) return notFound("작업을 찾을 수 없습니다");
+  const canAccessLinkedMedia = (item: { isHidden: boolean; userId: string | null; deletedAt: Date | null }) =>
+    canViewMedia(user, { ...item, deletedAt: null }) && (!item.deletedAt || user.role === "ADMIN" || item.userId === user.id);
+  if (linkedMedia.some(item => !canAccessLinkedMedia(item))) return notFound("작업을 찾을 수 없습니다");
   if (user.role !== "ADMIN" && job.userId !== user.id) return forbidden();
   if (typeof replaceMediaId === "string") {
     const media = await prisma.media.findFirst({ where: { id: replaceMediaId, AND: visibleMediaWhere(user) } });
@@ -42,11 +44,26 @@ export async function POST(_req: Request, { params }: Params) {
   if (job.status !== "FAILED" && job.status !== "CANCELED") {
     return NextResponse.json({ error: "실패하거나 취소된 작업만 다시 시도할 수 있습니다" }, { status: 400 });
   }
-  const updated = await prisma.downloadJob.update({
-    where: { id },
+  let replaceMediaId: string | undefined;
+  try {
+    const parsed = JSON.parse(job.options || "{}") as { replaceMediaId?: unknown };
+    if (typeof parsed.replaceMediaId === "string") replaceMediaId = parsed.replaceMediaId;
+  } catch { /* ignore */ }
+  const duplicateActive = replaceMediaId
+    ? await prisma.downloadJob.findFirst({ where: { id: { not: id }, ...activeRedownloadWhere(replaceMediaId) }, select: { id: true } })
+    : await findActiveDownloadByUrl(job.url);
+  if (duplicateActive && duplicateActive.id !== id) {
+    return NextResponse.json({ error: "같은 영상의 다운로드가 이미 대기열에 있습니다" }, { status: 409 });
+  }
+  const claimed = await prisma.downloadJob.updateMany({
+    where: { id, status: { in: ["FAILED", "CANCELED"] } },
     data: { status: "QUEUED", progress: 0, error: null, createdAt: new Date() },
   });
-  kickQueue();
+  if (!claimed.count) {
+    return NextResponse.json({ error: "실패하거나 취소된 작업만 다시 시도할 수 있습니다" }, { status: 409 });
+  }
+  const updated = await prisma.downloadJob.findUnique({ where: { id } });
+  kickQueue(true);
   return NextResponse.json({ job: updated });
 }
 

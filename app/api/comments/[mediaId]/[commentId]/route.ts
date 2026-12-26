@@ -17,9 +17,10 @@ export async function PATCH(
 
     const { mediaId, commentId } = await params;
     if (!await prisma.media.findFirst({ where: { id: mediaId, AND: visibleMediaWhere(session) }, select: { id: true } })) return notFound();
-    const { content } = await req.json();
+    const body = await req.json().catch(() => null);
+    const content = body && typeof body === "object" ? (body as { content?: unknown }).content : undefined;
 
-    if (!content || !content.trim()) {
+    if (typeof content !== "string" || !content.trim()) {
       return NextResponse.json({ error: "댓글 내용을 입력하세요" }, { status: 400 });
     }
     if (content.trim().length > 1000) {
@@ -44,7 +45,8 @@ export async function PATCH(
 
     return NextResponse.json(updated);
   } catch (error: unknown) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+    console.error("[api/comments PATCH]", error);
+    return NextResponse.json({ error: "댓글을 수정하지 못했습니다." }, { status: 500 });
   }
 }
 

@@ -55,7 +55,8 @@ export default function StageSplitCompare(props: ComparisonProps) {
         }).catch(() => null);
         const data = response?.ok ? await response.json().catch(() => null) : null;
         if (controller.signal.aborted) return;
-        if (data?.status === "pending") {
+        const temporary = !response || response.status >= 500 || Boolean(data?.temporary);
+        if (data?.status === "pending" || temporary) {
           timers[index] = setTimeout(check, QUALITY_POLL_MS);
           return;
         }

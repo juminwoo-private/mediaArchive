@@ -17,6 +17,7 @@ import SettingsNav from "@/components/SettingsNav";
 import ArtistOnboardingCard from "@/components/ArtistOnboardingCard";
 import WebPushSettings from "@/components/WebPushSettings";
 import { PlayerGestureSettings } from "@/components/MobilePlaybackControls";
+import { notifySharedStorageChanged } from "@/lib/use-shared-storage";
 import { refreshDownloads } from "@/lib/use-downloads";
 
 type SaveMessage = { type: "success" | "error"; text: string };
@@ -36,6 +37,8 @@ export default function SettingsPage() {
   const [manualFrom, setManualFrom] = useState("");
   const [relocating, setRelocating] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<SaveMessage | null>(null);
   const [storageRevision, setStorageRevision] = useState(0);
@@ -46,16 +49,33 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (!isAdmin) return;
-    fetch("/api/settings")
-      .then(res => res.json())
+    const controller = new AbortController();
+    fetch("/api/settings", { cache: "no-store", signal: controller.signal })
+      .then(async res => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || typeof data !== "object") {
+          throw new Error(data?.error || `설정을 불러오지 못했습니다 (${res.status})`);
+        }
+        return data as Record<string, unknown>;
+      })
       .then(data => {
-        if (data.DOWNLOAD_PATH) { setDownloadPath(data.DOWNLOAD_PATH); setSavedPath(data.DOWNLOAD_PATH); }
+        if (controller.signal.aborted) return;
+        const nextPath = typeof data.DOWNLOAD_PATH === "string" ? data.DOWNLOAD_PATH : "";
+        setDownloadPath(nextPath);
+        setSavedPath(nextPath);
         setRegistrationOpen(data.REGISTRATION_OPEN === "true");
         setSharedStorage(data.SHARED_STORAGE === "true");
+        setLoadError(null);
+        setLoaded(true);
       })
-      .catch(console.error)
-      .finally(() => setLoaded(true));
-  }, [isAdmin]);
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        console.error(error);
+        setLoaded(false);
+        setLoadError(error instanceof Error ? error.message : "설정을 불러오지 못했습니다. 다시 시도해 주세요.");
+      });
+    return () => controller.abort();
+  }, [isAdmin, loadAttempt]);
 
   useEffect(() => {
     const target = savedPath.trim();
@@ -78,7 +98,7 @@ export default function SettingsPage() {
     const cleanTo = to.trim();
     if (!cleanFrom || !cleanTo) return;
     setCheckingFrom(cleanFrom);
-    setMessage(null);
+    if (reportEmpty) setMessage(null);
     try {
       const check = await fetch("/api/library/relocate", {
         method: "POST",
@@ -124,6 +144,7 @@ export default function SettingsPage() {
       });
       if (res.ok) {
         setMessage({ type: "success", text: "설정을 저장했습니다." });
+        notifySharedStorageChanged(sharedStorage);
         const from = savedPath.trim(), to = downloadPath.trim();
         setSavedPath(downloadPath);
         if (from !== to) void refreshDownloads();
@@ -328,6 +349,19 @@ export default function SettingsPage() {
         </div>
 
         <div className="card-footer">
+          {loadError && (
+            <div className="alert alert-error" role="alert" style={{ flex: 1 }}>
+              <Icon name="alertTriangle" size={16} />
+              <span>{loadError}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => { setLoadError(null); setLoadAttempt(n => n + 1); }}
+              >
+                다시 불러오기
+              </button>
+            </div>
+          )}
           <button type="submit" className="btn btn-primary" disabled={saving || !loaded}>
             {saving ? <span className="spinner" /> : <Icon name="checkCircle" size={16} />}
             {saving ? "저장 중..." : "설정 저장"}

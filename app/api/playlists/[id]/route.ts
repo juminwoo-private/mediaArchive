@@ -14,7 +14,8 @@ export async function PATCH(req: Request, { params }: Params) {
   const { id } = await params;
   if (!(await findOwnPlaylist(user, id))) return notFound("재생목록을 찾을 수 없습니다");
 
-  const name = normalizePlaylistName((await req.json()).name);
+  const body = await req.json().catch(() => null);
+  const name = normalizePlaylistName(body && typeof body === "object" ? (body as { name?: unknown }).name : undefined);
   if (!name) return NextResponse.json({ error: "재생목록 이름을 입력하세요" }, { status: 400 });
   const playlist = await prisma.playlist.update({ where: { id }, data: { name } });
   return NextResponse.json({ playlist: { id: playlist.id, name: playlist.name } });

@@ -269,32 +269,32 @@ export default function PersonMediaShowcase({
           </button>
         </div>
 
-        {tab === "all" && (
-          <div className={styles.controls}>
-            {availableTypes.length > 0 && (
-              <div className={styles.typeGroup} role="group" aria-label="영상 유형">
+        <div className={styles.controls}>
+          {availableTypes.length > 0 && (
+            <div className={styles.typeGroup} role="group" aria-label="영상 유형">
+              <button
+                type="button"
+                className={styles.typeBtn}
+                aria-pressed={typeFilter === "all"}
+                onClick={() => setTypeFilter("all")}
+              >
+                전체
+              </button>
+              {availableTypes.map(t => (
                 <button
+                  key={t.id}
                   type="button"
                   className={styles.typeBtn}
-                  aria-pressed={typeFilter === "all"}
-                  onClick={() => setTypeFilter("all")}
+                  aria-pressed={typeFilter === t.id}
+                  onClick={() => setTypeFilter(prev => (prev === t.id ? "all" : t.id))}
                 >
-                  전체
+                  {t.label}
                 </button>
-                {availableTypes.map(t => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className={styles.typeBtn}
-                    aria-pressed={typeFilter === t.id}
-                    onClick={() => setTypeFilter(prev => (prev === t.id ? "all" : t.id))}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-            )}
+              ))}
+            </div>
+          )}
 
+          {tab !== "calendar" && (
             <div className={styles.sortGroup} role="group" aria-label="정렬">
               {([
                 ["latest", "최신순"],
@@ -312,48 +312,45 @@ export default function PersonMediaShowcase({
                 </button>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      {tab === "all" && (
-        <>
-          {hasActiveFilter && (
-            <div className={styles.filterSummary} role="status">
-              <span>{filteredItems.length.toLocaleString()}개 영상 표시 중</span>
-              <button type="button" className={styles.clearBtn} onClick={resetFilters}>
-                필터 초기화
-              </button>
-            </div>
-          )}
-
-          {filteredItems.length === 0 ? (
-            <div className="empty-state">
-              <div className="empty-state-icon"><Icon name="search" size={26} /></div>
-              <p className="empty-state-title">조건에 맞는 영상이 없습니다</p>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={resetFilters}>
-                필터 초기화
-              </button>
-            </div>
-          ) : (
-            <div className="media-grid">
-              {filteredItems.map((m, index) => (
-                <MediaCard
-                  key={m.id}
-                  media={m}
-                  listQuery={listQuery}
-                  cleanTitle
-                  borderless
-                  eager={index < 4}
-                />
-              ))}
-            </div>
-          )}
-        </>
+      {hasActiveFilter && (
+        <div className={styles.filterSummary} role="status">
+          <span>{filteredItems.length.toLocaleString()}개 영상 표시 중</span>
+          <button type="button" className={styles.clearBtn} onClick={resetFilters}>
+            필터 초기화
+          </button>
+        </div>
       )}
 
-      {tab === "calendar" && <ActivityCalendar items={items} listQuery={listQuery} />}
-      {tab === "grid" && <CollectionGrid personName={personName} items={items} listQuery={listQuery} />}
+      {filteredItems.length === 0 ? (
+        <div className="empty-state">
+          <div className="empty-state-icon"><Icon name="search" size={26} /></div>
+          <p className="empty-state-title">조건에 맞는 영상이 없습니다</p>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={resetFilters}>
+            필터 초기화
+          </button>
+        </div>
+      ) : tab === "calendar" ? (
+        <ActivityCalendar items={filteredItems} listQuery={listQuery} />
+      ) : tab === "grid" ? (
+        <CollectionGrid personName={personName} items={filteredItems} listQuery={listQuery} />
+      ) : (
+        <div className="media-grid">
+          {filteredItems.map((m, index) => (
+            <MediaCard
+              key={m.id}
+              media={m}
+              listQuery={listQuery}
+              cleanTitle
+              borderless
+              eager={index < 4}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

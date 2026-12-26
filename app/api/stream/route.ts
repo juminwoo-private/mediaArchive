@@ -48,16 +48,23 @@ const thumbShareFailedAt = new Map<string, number>();
 
 const CONTENT_TYPES: Record<string, string> = {
   ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".mov": "video/quicktime",
+  ".avi": "video/x-msvideo",
   ".webm": "video/webm",
   ".mkv": "video/x-matroska",
   ".mp3": "audio/mpeg",
   ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".wav": "audio/wav",
+  ".flac": "audio/flac",
   ".opus": "audio/ogg",
   ".ogg": "audio/ogg",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".png": "image/png",
   ".webp": "image/webp",
+  ".gif": "image/gif",
 };
 
 // 썸네일 주소에는 경로 해시(v=)가 붙어 파일이 바뀌면 주소도 바뀌므로 오래 캐시해도 안전하다 (lib/media-url.ts)
@@ -213,7 +220,8 @@ export async function GET(req: Request) {
       return new NextResponse(data, {
         headers: {
           "Content-Type": "text/vtt; charset=utf-8",
-          "Cache-Control": disableCache ? PRIVATE_NO_STORE : "private, max-age=300",
+          // 자동 번역·수동 편집 자막이 수정 직후 바로 반영되도록 no-cache를 사용한다
+          "Cache-Control": disableCache ? PRIVATE_NO_STORE : "private, no-cache",
           "X-Content-Type-Options": "nosniff",
         },
       });
@@ -313,7 +321,7 @@ export async function GET(req: Request) {
       }
     }
 
-    if (!download && !trashThumb && !isHidden && !req.headers.get("range") && ifNoneMatch === etag) {
+    if (!download && !trashThumb && !disableCache && !req.headers.get("range") && ifNoneMatch === etag) {
       return new NextResponse(null, { status: 304, headers: cacheHeaders });
     }
 

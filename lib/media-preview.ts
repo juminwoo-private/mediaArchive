@@ -117,12 +117,17 @@ function buildPreview(ffmpeg: string, videoPath: string, outPath: string, interv
     proc.stderr?.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-400); });
     proc.on("error", reject);
     proc.on("close", code => {
-      if (code === 0 && fs.existsSync(tempPath)) {
-        publishPart(tempPath, outPath);
-        resolve();
-      } else {
+      try {
+        if (code === 0 && fs.existsSync(tempPath)) {
+          publishPart(tempPath, outPath);
+          resolve();
+        } else {
+          try { fs.unlinkSync(tempPath); } catch {}
+          reject(new Error(`ffmpeg exit ${code}: ${stderr}`));
+        }
+      } catch (error) {
         try { fs.unlinkSync(tempPath); } catch {}
-        reject(new Error(`ffmpeg exit ${code}: ${stderr}`));
+        reject(error);
       }
     });
   });

@@ -335,7 +335,14 @@ export async function purgeTrash(media: Entry, token?: string) {
     const journal: Journal = { moves, owner: media.userId, hidden: media.isHidden, committed: false };
     const where = { key: pendingKey(id) };
     // Persist the undo plan before the first rename. The commit flag changes atomically with the media row.
-    await prisma.settings.create({ data: { ...where, value: JSON.stringify(journal) } });
+    try {
+      await prisma.settings.create({ data: { ...where, value: JSON.stringify(journal) } });
+    } catch (error) {
+      if ((error as { code?: string })?.code === "P2002") {
+        throw new TrashError("이전 파일 정리 작업이 남아 있습니다. 재시도를 먼저 진행하세요.", 409);
+      }
+      throw error;
+    }
     try {
       await prisma.$transaction(async tx => {
         const result = await tx.media.deleteMany({ where: identity(media) });

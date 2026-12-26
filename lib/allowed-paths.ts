@@ -5,6 +5,7 @@ import { PUBLIC_MEDIA_DIR, resolveMediaPath, SUBTITLE_FILE } from "@/lib/media-f
 import { visibleMediaWhere } from "@/lib/media-visibility";
 import type { SessionUser } from "@/lib/api-auth";
 import { probeFileSystem } from "@/lib/media-storage";
+import { validateExternalMediaUrl } from "@/lib/url-safety";
 import { checkMissingShare, inspectFileSystem, type FileSystemResult } from "@/lib/filesystem-probe";
 import { networkShareRoot } from "@/lib/media-file-state";
 
@@ -168,8 +169,12 @@ export async function visibleLocalMediaFile(user: SessionUser) {
   };
 }
 export async function validateMediaFilePath(value: unknown, thumbnail = false) {
-  if (typeof value !== "string" || !value.trim()) return thumbnail ? null : "영상 파일 경로를 입력하세요";
-  if (thumbnail && /^https?:\/\//i.test(value)) { try { const url = new URL(value); return ["http:", "https:"].includes(url.protocol) ? null : "허용되지 않은 썸네일 주소입니다"; } catch { return "잘못된 썸네일 주소입니다"; } }
+  if (thumbnail && (value === null || (typeof value === "string" && !value.trim()))) return null;
+  if (typeof value !== "string" || !value.trim()) return thumbnail ? "올바른 썸네일 경로를 입력하세요" : "영상 파일 경로를 입력하세요";
+  if (thumbnail && /^https?:\/\//i.test(value.trim())) {
+    const check = validateExternalMediaUrl(value);
+    return check.ok ? null : check.error;
+  }
   if (!await isAllowedMediaPath(value)) return "설정한 미디어 폴더 안의 파일만 선택할 수 있습니다";
   const full = resolveMediaPath(value);
   if (!fs.statSync(full).isFile()) return "파일을 선택하세요";

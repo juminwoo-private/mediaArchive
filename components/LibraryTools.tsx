@@ -60,13 +60,30 @@ export default function LibraryTools({ savedPath, storageRevision }: { savedPath
 
   useEffect(() => {
     if (!chapters?.running) return;
-    const timer = setTimeout(() => {
-      fetchChapterStatus().then(data => {
+    let alive = true;
+    let failedAttempts = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = () => {
+      timer = setTimeout(async () => {
+        const data = await fetchChapterStatus();
+        if (!alive) return;
+        if (!data) {
+          failedAttempts++;
+          if (failedAttempts < 5) poll();
+          return;
+        }
+        failedAttempts = 0;
         setChapters(data);
-        if (data && !data.running) toast(`챕터 가져오기를 마쳤습니다. ${data.found}개 영상에 챕터를 저장했습니다.`, "success");
-      });
-    }, CHAPTER_POLL_MS);
-    return () => clearTimeout(timer);
+        if (!data.running) {
+          toast(`챕터 가져오기를 마쳤습니다. ${data.found}개 영상에 챕터를 저장했습니다.`, "success");
+        }
+      }, CHAPTER_POLL_MS);
+    };
+    poll();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
   }, [chapters, toast]);
 
   if (!session) return null;

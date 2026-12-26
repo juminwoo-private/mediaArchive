@@ -102,9 +102,12 @@ export async function findRelocatableSources(to: string, user?: SessionUser | nu
       if (relocatePath(stored, targetRoot, targetRoot) !== null || normalizeCrossPlatform(stored).toLowerCase() === targetKey) continue;
 
       let source: string | null;
+      let share: string | null = null;
       if (isNetworkPath(stored)) {
-        const share = networkShareRoot(stored);
-        source = share ? share.replace(/[\\/]+$/, "") : null;
+        share = networkShareRoot(stored)?.replace(/[\\/]+$/, "") ?? null;
+        const segments = stored.trim().replace(/^[\\/]+/, "").split(/[\\/]+/).filter(Boolean);
+        // 하위 폴더째 옮겼으면 공유 폴더가, 하위 폴더의 파일만 옮겼으면 그 폴더가 이전 경로라 둘 다 후보로 준다
+        source = segments.length > 3 ? `\\\\${segments.slice(0, -1).join("\\")}` : share;
       } else if (WINDOWS_DRIVE_RE.test(stored.trim())) {
         const parts = stored.trim().replace(/[\\/]+/g, "\\").split("\\");
         source = parts.length > 2 ? parts.slice(0, -1).join("\\") : null;
@@ -113,14 +116,15 @@ export async function findRelocatableSources(to: string, user?: SessionUser | nu
         const driveRoot = path.parse(dir).root.replace(/[\\/]+$/, "");
         source = dir.toLowerCase() === driveRoot.toLowerCase() ? null : dir;
       }
-      if (!source) continue;
+      for (const from of new Set([share, source])) {
+        if (!from) continue;
+        const key = normalizeCrossPlatform(from).toLowerCase();
+        if (key === targetKey) continue;
 
-      const key = normalizeCrossPlatform(source).toLowerCase();
-      if (key === targetKey) continue;
-
-      const existing = groups.get(key);
-      if (existing) existing.ids.add(media.id);
-      else groups.set(key, { from: source, ids: new Set([media.id]) });
+        const existing = groups.get(key);
+        if (existing) existing.ids.add(media.id);
+        else groups.set(key, { from, ids: new Set([media.id]) });
+      }
     }
   }
 

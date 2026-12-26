@@ -165,8 +165,9 @@ test("음악 파일의 화면 속 화면에서 같은 창으로 이전·다음 �
   elements(tree, el => el.type === "video")[0].props.onLoadedMetadata();
   assert.equal(video.currentTime, 0);
   assert.equal(video.paused, false);
-  assert.equal(skip(tree, "next").disabled, true);
-  assert.equal(handlers.get("nexttrack"), null);
+  // 순차 재생은 마지막 곡(c)에서도 첫 곡(a)으로 순환하므로 다음 버튼·nexttrack이 유지된다
+  assert.equal(skip(tree, "next").disabled, false);
+  assert.equal(typeof handlers.get("nexttrack"), "function");
   skip(tree, "prev").onClick();
   assert.equal(source(render()), "/api/stream?id=b&type=video");
   handlers.get("previoustrack")();

@@ -20,13 +20,16 @@ export async function POST(req: Request, { params }: Params) {
     return NextResponse.json({ error: "영상을 찾을 수 없습니다" }, { status: 404 });
   }
 
-  let body: { sec?: unknown };
+  let body: unknown;
   try {
     body = JSON.parse(await req.text());
   } catch {
     return NextResponse.json({ error: "잘못된 요청입니다" }, { status: 400 });
   }
-  const sec = Math.round(Number(body.sec));
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ error: "잘못된 요청입니다" }, { status: 400 });
+  }
+  const sec = Math.round(Number((body as { sec?: unknown }).sec));
   if (!Number.isFinite(sec) || sec <= 0 || sec > MAX_SEC) {
     return NextResponse.json({ error: "잘못된 시청 시간입니다" }, { status: 400 });
   }

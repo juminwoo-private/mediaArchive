@@ -36,7 +36,8 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
   const requestedPage = Number.parseInt(String(params.page ?? "1"), 10) || 1;
   const requestedSize = Number(params.size);
   const binderSize = mode === "library" && requestedSize === BINDER_PAGE_SIZE;
-  const pageSize = binderSize || [24, 48, 96].includes(requestedSize) ? requestedSize : 24;
+  const explicitSize = binderSize || [24, 48, 96].includes(requestedSize);
+  const pageSize = explicitSize ? requestedSize : 24;
   const hasFilter = Boolean(toLibraryQuery(filter));
   const mayShowHome = mode === "discover" && !hasFilter;
   const requestedStage = mode === "discover" && !browseArchive && typeof params.stage === "string" ? params.stage : null;
@@ -292,7 +293,7 @@ export default async function LibraryPage({ searchParams, mode = "discover", bro
       mode={mode}
       initialMedia={initialMedia}
       feedMedia={feedItems.map(item => enrichedPage.get(item) ?? enrich(item))}
-      serverPaging={{ total: pageResult.total, libraryTotal, pageSize }}
+      serverPaging={{ total: pageResult.total, libraryTotal, pageSize, explicitSize }}
       facets={{
         persons: persons.map(p => ({
           id: p.id, name: p.name, count: p._count.medias, photo: personImageSrc(p),

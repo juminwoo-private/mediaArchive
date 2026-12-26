@@ -29,7 +29,7 @@ export async function GET() {
     if (kind === "trash") {
       if ((!admin && owner !== user.id) || (privacy === "private" && !user.secretMode)) continue;
     } else if (mediaId ? !titles.has(mediaId) : !admin || !["chart","reconnect","inspection","database","integrity"].includes(kind)) continue;
-    if ((kind === "inspection" || kind === "integrity") && owner === "private" && !user.secretMode) continue;
+    if ((kind === "inspection" || kind === "integrity" || kind === "reconnect") && owner === "private" && !user.secretMode) continue;
     const links: Record<string, string> = { chart: "/discover/charts", inspection: "/settings#library-health",
       integrity: "/settings#file-integrity", database: "/settings#trash", trash: "/settings#trash" };
     const href = mediaId ? "/play/" + mediaId : links[kind] ?? "/settings#media-reconnect";
@@ -74,5 +74,8 @@ export async function POST(req: Request) {
   const status = job.id.startsWith("preview:") ? await requestPreview(media, true)
     : job.id.startsWith("transcode:") ? await (job.id.endsWith(":audio") ? requestAudioOnly(media, true)
       : requestLowQuality(media, true, job.id.endsWith(":480") ? 480 : 720)) : "unavailable";
+  if (status === "busy") {
+    return Response.json({ error: "다른 변환 작업이 진행 중입니다. 잠시 후 다시 시도하세요." }, { status: 429 });
+  }
   return status === "unavailable" ? Response.json({ error: "원본 파일과 연결 상태를 확인하세요." }, { status: 409 }) : Response.json({ status });
 }

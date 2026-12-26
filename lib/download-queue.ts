@@ -47,6 +47,7 @@ export async function findActiveDownloadByUrl(url: string) {
 interface QueueState {
   running: boolean;
   rerun?: boolean;
+  rerunCheckStorage?: boolean;
   recovered: boolean;
   /** 일시정지: 지금 받는 작업은 끝까지 받고 다음 작업을 시작하지 않는다 (메모리에만 두어 서버 재시작 시 풀림) */
   paused: boolean;
@@ -101,6 +102,9 @@ export async function moveJobToFront(jobId: string): Promise<boolean> {
   if (first && first.id !== jobId) {
     await prisma.downloadJob.update({ where: { id: jobId }, data: { createdAt: new Date(first.createdAt.getTime() - 1) } });
   }
+  if (state.storageRetry && state.storageRequirement?.jobId !== jobId) {
+    kickQueue(true);
+  }
   return true;
 }
 
@@ -109,19 +113,23 @@ export function kickQueue(checkStorageNow = false): void {
   if (state.paused || (state.storageRetry && !checkStorageNow)) return;
   if (state.running) {
     state.rerun = true;
+    if (checkStorageNow) state.rerunCheckStorage = true;
     return;
   }
   clearTimeout(state.storageRetry);
   state.storageRetry = undefined;
   state.rerun = false;
+  state.rerunCheckStorage = false;
   state.running = true;
   processQueue()
     .catch(err => console.error("[queue] stopped by error:", err))
     .finally(() => {
       state.running = false;
       if (state.rerun && !state.paused) {
+        const recheck = Boolean(state.rerunCheckStorage);
         state.rerun = false;
-        kickQueue();
+        state.rerunCheckStorage = false;
+        kickQueue(recheck);
       }
     });
 }
@@ -296,7 +304,14 @@ async function runJob(jobId: string, directory: string) {
 /** 대기 중이면 바로 취소, 진행 중이면 프로세스를 종료해 취소한다 */
 export async function cancelJob(jobId: string): Promise<boolean> {
   const queued = await prisma.downloadJob.updateMany({ where: { id: jobId, status: "QUEUED" }, data: { status: "CANCELED" } });
-  if (queued.count) return true;
+  if (queued.count) {
+    if (state.storageRequirement?.jobId === jobId) {
+      state.storageRequirement = undefined;
+      state.storageProblem = null;
+      kickQueue(true);
+    }
+    return true;
+  }
   const job = await prisma.downloadJob.findUnique({ where: { id: jobId } });
   if (job?.status !== "RUNNING") return false;
   const controller = state.controllers.get(jobId);

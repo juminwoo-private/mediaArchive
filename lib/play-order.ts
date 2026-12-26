@@ -59,14 +59,27 @@ export function markPlayed(listQuery: string, id: string) {
   if (!played.includes(id)) writePlayed(listQuery, [...played, id]);
 }
 
+/** 이미 본 영상으로 넘어가면 목록을 다 본 것이므로 기록을 새로 시작한다 (미리 골라 둔 영상으로 넘어갈 때) */
+export function startShuffleRound(listQuery: string, currentId: string, nextId: string) {
+  if (readPlayed(listQuery).includes(nextId)) writePlayed(listQuery, [currentId]);
+}
+
 /** 목록에서 이번 탭에서 아직 안 본 영상 하나를 무작위로 (지금 영상 제외). 다 봤으면 다시 섞는다 */
-export function pickShuffleItem(items: readonly QueueWindowItem[], currentId: string, listQuery: string): QueueWindowItem | null {
+export function pickShuffleItem(
+  items: readonly QueueWindowItem[],
+  currentId: string,
+  listQuery: string,
+  options?: { persist?: boolean; extraPlayed?: ReadonlySet<string> },
+): QueueWindowItem | null {
   const others = items.filter(item => item.id !== currentId);
   if (!others.length) return null;
   const played = new Set(readPlayed(listQuery));
+  if (options?.extraPlayed) {
+    for (const id of options.extraPlayed) played.add(id);
+  }
   let pool = others.filter(item => !played.has(item.id));
   if (!pool.length) {
-    writePlayed(listQuery, [currentId]);
+    if (options?.persist !== false) writePlayed(listQuery, [currentId]);
     pool = others;
   }
   return pool[Math.floor(Math.random() * pool.length)];
