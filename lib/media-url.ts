@@ -34,15 +34,37 @@ export function getYouTubeVideoId(url: string): string | null {
   return match ? match[1] : null;
 }
 
+function bilibiliMediaKey(url: string): { path: string; part: string } | null {
+  try {
+    const parsed = new URL(normalizeExternalMediaUrl(url));
+    if (!/^(?:www\.|m\.)?bilibili\.com$/i.test(parsed.hostname)) return null;
+    const match = parsed.pathname.match(/^(\/(?:video\/(?:BV[0-9A-Za-z]+|av\d+)|bangumi\/play\/(?:ep|ss)\d+))/i);
+    if (!match) return null;
+    const p = parsed.searchParams.get("p");
+    const part = p && /^(?:[2-9]\d*|[1-9]\d+)$/.test(p) ? p : "1";
+    return { path: match[1], part };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 같은 영상의 원본 주소를 찾는 조건. where로 DB에서 추린 뒤 matches로 확정한다.
- * YouTube는 영상 ID가 같으면, Bilibili는 언어 경로(/zh-Hans/ 등)만 다르면, 그 외 사이트는 주소가 같을 때만 같은 영상으로 본다.
+ * YouTube는 영상 ID가 같으면, Bilibili는 영상 ID·파트가 같으면(언어 경로·공유 파라미터 무관), 그 외 사이트는 주소가 같을 때만 같은 영상으로 본다.
  */
 export function sameVideoUrl(url: string): { where: string | { contains: string }; matches: (stored: string) => boolean } {
   const videoId = getYouTubeVideoId(url);
   if (videoId) return { where: { contains: videoId }, matches: stored => getYouTubeVideoId(stored) === videoId };
   const normalized = normalizeExternalMediaUrl(url);
-  // 예전에 언어 경로가 붙은 채 저장된 주소도 찾도록, 바뀌는 앞부분을 뺀 경로만으로 추린다
-  const bilibiliPath = normalized.match(/bilibili\.com(\/(?:video|bangumi\/play)\/.+)$/i)?.[1];
-  return { where: bilibiliPath ? { contains: bilibiliPath } : url, matches: stored => stored === url || normalizeExternalMediaUrl(stored) === normalized };
+  const bili = bilibiliMediaKey(normalized);
+  if (bili) {
+    return {
+      where: { contains: bili.path },
+      matches: stored => {
+        const storedBili = bilibiliMediaKey(stored);
+        return Boolean(storedBili && storedBili.path.toLowerCase() === bili.path.toLowerCase() && storedBili.part === bili.part);
+      },
+    };
+  }
+  return { where: url, matches: stored => stored === url || normalizeExternalMediaUrl(stored) === normalized };
 }

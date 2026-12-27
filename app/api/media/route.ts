@@ -4,7 +4,7 @@ import { getSessionUser, unauthorized } from "@/lib/api-auth";
 import { createMediaWithRelations, findDuplicateMedia } from "@/lib/media-db";
 import { findActiveDownloadByUrl, kickQueue, type JobOptions } from "@/lib/download-queue";
 import { canViewMedia, visibleMediaWhere } from "@/lib/media-visibility";
-import { ALLOWED_MEDIA_QUALITIES, normalizeExternalThumbnailUrl, validateExternalMediaUrl } from "@/lib/url-safety";
+import { ALLOWED_MEDIA_QUALITIES, normalizeExternalThumbnailUrl, resolveExternalMediaUrl, validateExternalMediaUrl } from "@/lib/url-safety";
 import { fallbackTitleFromUrl } from "@/lib/external-media";
 import { fetchQuickLinkMetadata, fetchYouTubeChaptersFast, youtubeFallbackThumbnail } from "@/lib/external-metadata";
 import { toLibraryItem } from "@/lib/library-query";
@@ -70,7 +70,7 @@ export async function POST(req: Request) {
     if (!urlCheck.ok) {
       return NextResponse.json({ error: urlCheck.error }, { status: 400 });
     }
-    const url = urlCheck.url;
+    const url = await resolveExternalMediaUrl(urlCheck.url);
 
     const safeQuality = typeof quality === "string" && ALLOWED_MEDIA_QUALITIES.has(quality) ? quality : "best";
     let safeThumbnailUrl: string | null = null;

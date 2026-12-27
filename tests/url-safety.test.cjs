@@ -179,3 +179,61 @@ test("POST /api/media는 Bilibili http 썸네일을 https로 승격하고 공개
   }));
   assert.equal(res3.status, 400);
 });
+
+test("resolveExternalMediaUrl는 b23.tv 단축 링크를 정규화된 bilibili.com 주소로 풀고 임의·내부망 리다이렉트를 차단한다", async () => {
+  const { resolveExternalMediaUrl, isBilibiliShortUrl } = modules()("lib/url-safety.ts");
+  const { sameVideoUrl } = modules()("lib/media-url.ts");
+  const { getFriendlyErrorMessage } = modules()("lib/download-errors.ts");
+
+  assert.equal(isBilibiliShortUrl("https://b23.tv/C5aXsUM"), true);
+  assert.equal(isBilibiliShortUrl("https://www.bilibili.com/video/BV1c84y1E7ij"), false);
+
+  // 1) /en/ 경로와 추적 파라미터가 붙은 302 리다이렉트 → 깔끔한 정규화 주소(p=1 제거)
+  const resolved1 = await resolveExternalMediaUrl("https://b23.tv/C5aXsUM", {
+    fetchImpl: async () => new Response(null, {
+      status: 302,
+      headers: {
+        location: "https://www.bilibili.com/en/video/BV1c84y1E7ij?buvid=abc&p=1&share_source=COPY&timestamp=1798385062",
+      },
+    }),
+  });
+  assert.equal(resolved1, "https://www.bilibili.com/video/BV1c84y1E7ij");
+
+  // 2) 멀티파트 영상(p=2)은 파트 번호를 보존
+  const resolvedPart2 = await resolveExternalMediaUrl("https://b23.tv/part2", {
+    fetchImpl: async () => new Response(null, {
+      status: 302,
+      headers: {
+        location: "https://www.bilibili.com/zh-Hans/video/BV1c84y1E7ij?p=2&share_source=COPY",
+      },
+    }),
+  });
+  assert.equal(resolvedPart2, "https://www.bilibili.com/video/BV1c84y1E7ij?p=2");
+
+  // 3) 내부망 또는 비-Bilibili 호스트로의 리다이렉트는 따라가지 않음 (SSRF/오픈리다이렉트 차단)
+  const blockedInternal = await resolveExternalMediaUrl("https://b23.tv/evil1", {
+    fetchImpl: async () => new Response(null, {
+      status: 302,
+      headers: { location: "http://127.0.0.1:8080/admin" },
+    }),
+  });
+  assert.equal(blockedInternal, "https://b23.tv/evil1");
+
+  const blockedThirdParty = await resolveExternalMediaUrl("https://b23.tv/evil2", {
+    fetchImpl: async () => new Response(null, {
+      status: 302,
+      headers: { location: "https://evil.example.com/video/BV1c84y1E7ij" },
+    }),
+  });
+  assert.equal(blockedThirdParty, "https://b23.tv/evil2");
+
+  // 4) 추적 파라미터가 달라도 같은 Bilibili 영상(동일 파트)은 중복으로 판정하고, 다른 파트는 구분
+  const same = sameVideoUrl(resolved1);
+  assert.equal(same.matches("https://www.bilibili.com/en/video/BV1c84y1E7ij?share_source=copy_web&p=1"), true);
+  assert.equal(same.matches("https://www.bilibili.com/video/BV1c84y1E7ij?p=2"), false);
+
+  // 5) Bilibili HTTP 412 및 중국어 제한 오류 메시지 변환
+  assert.match(getFriendlyErrorMessage("yt-dlp failed: HTTP Error 412: Precondition Failed"), /HTTP 412/);
+  assert.match(getFriendlyErrorMessage("yt-dlp failed: Bilibili said: 抱歉您所在地区不可观看"), /지역 제한/);
+  assert.match(getFriendlyErrorMessage("yt-dlp failed: Bilibili said: 该视频仅限大会员"), /로그인·회원 전용/);
+});

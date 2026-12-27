@@ -4,6 +4,26 @@
 
 ---
 
+## [2026-12-28] Bilibili 단축 링크(`b23.tv` / `bili2233.cn`) 자동 해석 및 Bilibili 오류 안내 개선
+
+- **대상 파일**: `lib/url-safety.ts`, `lib/media-url.ts`, `lib/downloader.ts`, `app/api/media/metadata/route.ts`, `app/api/media/route.ts`, `lib/download-errors.ts`, `tests/url-safety.test.cjs`
+- **원인**:
+  - Bilibili 모바일/공유 단축 링크(`https://b23.tv/...`)가 `/en/video/BV...`·`/zh-Hans/video/BV...`처럼 언어 접두사가 붙은 주소로 302 리다이렉트되는데, 단축 링크를 그대로 `yt-dlp`에 넘기면 `BiliBili` 추출기가 인식하지 못하고 `generic` 추출기로 떨어져 HTML 페이지(`player.html`)만 잡힌 뒤 다운로드가 실패했습니다.
+  - 또한 Bilibili의 `HTTP 412` 차단 및 중국어 제한 오류(`大会员`, `所在地区不可观看`, `需要登录`, `视频不见了` 등)가 `lib/download-errors.ts`에서 일괄 "다운로드 엔진 처리 중 오류"로 숨겨졌습니다.
+- **수정 내용**:
+  1. `lib/url-safety.ts`: `isBilibiliShortUrl()` 및 `resolveExternalMediaUrl()`을 추가해 `b23.tv`·`bili2233.cn` 단축 링크를 허용된 Bilibili 호스트 범위 내에서 최대 3회까지 안전하게 리다이렉트 추적(SSRF·임의 호스트 리다이렉트 차단)하고, 언어 경로(`/en/`, `/zh-Hans/` 등)와 추적 파라미터를 제거한 정규 `bilibili.com` 주소(멀티파트 `p>=2` 유지)로 변환했습니다.
+  2. `lib/downloader.ts` · `app/api/media/metadata/route.ts` · `app/api/media/route.ts`: 메타데이터 조회·등록·중복 검사·다운로드·챕터 조회 모두에서 `resolveExternalMediaUrl()`을 거치도록 연결해 기존 대기열의 실패 작업 재시도까지 지원했습니다.
+  3. `lib/media-url.ts`: `sameVideoUrl()`이 Bilibili 영상 ID(`BV...`/`av...`/`ep...`/`ss...`)와 파트(`p`) 기준으로 중복을 판별하도록 개선해 추적 파라미터가 다른 동일 영상도 정확히 감지하도록 수정했습니다.
+  4. `lib/download-errors.ts`: `HTTP 412`, 로그인/대회원(`需要登录`, `大会员`), 지역 제한(`所在地区不可观看`), 삭제/비공개(`视频不见了`, `稿件不可见`)에 대한 구체적인 한국어 오류 메시지를 추가했습니다.
+- **검증 결과**:
+  - `npx tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `git diff --check`: **통과 (exit 0)**
+  - 단위·회귀 테스트 (`tests/url-safety.test.cjs`, `tests/review-fixes-1223.test.cjs`, `tests/download-queue.test.cjs`, `tests/stage1-bugfixes.test.cjs`): **30/30 통과 (fail 0)**
+  - 실주소 검증 (`https://b23.tv/C5aXsUM`): `https://www.bilibili.com/video/BV1c84y1E7ij`로 자동 해석 및 `getMetadata()` 정상 조회(`durationSec: 319.7`, `https://` 썸네일) 확인
+
+---
+
 ## [2026-12-26] 전체 버그 수정분 검증 뒤 새로 생긴 문제 6건 수정
 
 - **대상 파일**: `lib/media-info-file.ts`, `lib/media-relocate.ts`, `lib/auto-subtitles.ts`, `lib/play-order.ts`, `components/VideoPlayer.tsx`, `components/PersonMediaShowcase.tsx`, `tests/stage1-bugfixes.test.cjs`, `tests/auto-subtitles.test.cjs`, `tests/play-order.test.cjs`, `docs/architecture.md`, `docs/auto-subtitles.md`, `docs/plans/task.md`

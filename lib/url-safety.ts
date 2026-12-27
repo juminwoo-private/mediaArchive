@@ -51,11 +51,14 @@ function isPrivateOrLocalHost(hostname: string): boolean {
 }
 
 const BILIBILI_HOST_RE = /^(?:www\.|m\.)?bilibili\.com$/i;
+const BILIBILI_SHORT_HOST_RE = /^(?:www\.)?(?:b23\.tv|bili2233\.cn)$/i;
 const BILIBILI_THUMB_HOST_RE = /^(?:[^.]+\.)?hdslb\.com$/i;
 // Bilibili 다국어 공유 링크(/zh-Hans/video/BV..., /zh-Hant/..., /en/...)는
 // yt-dlp의 BiliBili 추출기가 인식하지 못하고 generic으로 떨어지므로 언어 접두사만 제거한다.
 const BILIBILI_LOCALE_PATH_RE =
   /^\/[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}(\/(?:video\/(?:BV[0-9A-Za-z]+|av\d+)|bangumi\/play\/(?:ep|ss)\d+)(?:\/.*)?)$/i;
+const BILIBILI_MEDIA_PATH_RE =
+  /^\/(?:video\/(?:BV[0-9A-Za-z]+|av\d+)|bangumi\/play\/(?:ep|ss)\d+)(?:\/.*)?$/i;
 
 function normalizeParsedExternalMediaUrl(parsed: URL): URL {
   if (
@@ -78,6 +81,80 @@ export function normalizeExternalMediaUrl(raw: string): string {
   } catch {
     return raw;
   }
+}
+
+/** b23.tv 등 Bilibili 모바일·공유 단축 링크인지 */
+export function isBilibiliShortUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && BILIBILI_SHORT_HOST_RE.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function stripBilibiliShortTracking(parsed: URL): URL {
+  normalizeParsedExternalMediaUrl(parsed);
+  if (BILIBILI_HOST_RE.test(parsed.hostname) && BILIBILI_MEDIA_PATH_RE.test(parsed.pathname)) {
+    const p = parsed.searchParams.get("p");
+    const keepP = p && /^(?:[2-9]\d*|[1-9]\d+)$/.test(p) ? p : null;
+    parsed.search = keepP ? `?p=${keepP}` : "";
+    parsed.hash = "";
+    parsed.pathname = parsed.pathname.replace(/\/+$/, "");
+  }
+  return parsed;
+}
+
+/**
+ * Bilibili 단축 링크(b23.tv / bili2233.cn)를 최종 bilibili.com 주소로 풀어 언어 경로(/en/, /zh-Hans/ 등)와
+ * 공유 추적 파라미터를 제거한다. 허용된 Bilibili 호스트로의 리다이렉트만 최대 3회까지 따라간다.
+ */
+export async function resolveExternalMediaUrl(
+  raw: string,
+  options?: { signal?: AbortSignal; fetchImpl?: typeof fetch },
+): Promise<string> {
+  const normalized = normalizeExternalMediaUrl(raw);
+  if (!isBilibiliShortUrl(normalized)) return normalized;
+
+  const fetcher = options?.fetchImpl ?? fetch;
+  let current = normalized;
+  for (let hop = 0; hop < 3; hop++) {
+    if (!isBilibiliShortUrl(current)) break;
+    const timeoutSignal = AbortSignal.timeout(8_000);
+    const signal = options?.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
+    let res: Response;
+    try {
+      res = await fetcher(current, {
+        method: "GET",
+        redirect: "manual",
+        signal,
+        headers: { "User-Agent": "Mozilla/5.0" },
+      });
+    } catch (error) {
+      if (options?.signal?.aborted) throw error;
+      return current;
+    }
+    void res.body?.cancel().catch(() => {});
+    if (res.status < 300 || res.status >= 400) break;
+    const location = res.headers.get("location");
+    if (!location) break;
+    let nextUrl: URL;
+    try {
+      nextUrl = new URL(location, current);
+    } catch {
+      break;
+    }
+    const checked = validateExternalMediaUrl(nextUrl.toString());
+    if (!checked.ok) break;
+    const parsedChecked = new URL(checked.url);
+    if (!BILIBILI_HOST_RE.test(parsedChecked.hostname) && !BILIBILI_SHORT_HOST_RE.test(parsedChecked.hostname)) {
+      break;
+    }
+    current = BILIBILI_HOST_RE.test(parsedChecked.hostname)
+      ? stripBilibiliShortTracking(parsedChecked).toString()
+      : parsedChecked.toString();
+  }
+  return normalizeExternalMediaUrl(current);
 }
 
 /** Referer가 붙으면 403으로 막는 Bilibili 썸네일 주소인지 */

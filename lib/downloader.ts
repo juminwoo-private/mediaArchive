@@ -7,7 +7,7 @@ import path from "path";
 import ffmpegStatic from "ffmpeg-static";
 import { invalidateSubtitleDirCache, PUBLIC_MEDIA_DIR } from "@/lib/media-files";
 import { assertDownloadStorage, downloadDirectory, DownloadStorageFullError, isFolderReachable, isNetworkPath, isStorageFullError, StorageUnavailableError } from "@/lib/media-storage";
-import { isMissavUrl, normalizeExternalMediaUrl, normalizeExternalThumbnailUrl, validateExternalMediaUrl } from "@/lib/url-safety";
+import { isMissavUrl, normalizeExternalThumbnailUrl, resolveExternalMediaUrl, validateExternalMediaUrl } from "@/lib/url-safety";
 import { resolveMissavUrl } from "./missav-resolver";
 import { toLocalDateString } from "./local-date";
 import { parseChapters, type ChapterInput } from "./media-markers";
@@ -268,7 +268,7 @@ async function mergeStreams(
 // ── public API ────────────────────────────────────────────────────────────────
 
 export async function getMetadata(url: string): Promise<MediaMetadata> {
-  const targetUrl = normalizeExternalMediaUrl(url);
+  const targetUrl = await resolveExternalMediaUrl(url);
   try {
     if (isMissavUrl(targetUrl)) {
       const data = await resolveMissavUrl(targetUrl);
@@ -406,10 +406,11 @@ async function downloadIntoWorkspace(
   createWorkDir: (workRoot: string) => string,
   publish: (workDir: string, name: string, destination: string, reportTransfer?: boolean) => Promise<string>,
 ): Promise<DownloadResult> {
-  const targetUrl = normalizeExternalMediaUrl(url);
   const throwIfCanceled = () => {
     if (signal?.aborted) throw new DownloadCanceledError();
   };
+  const targetUrl = await resolveExternalMediaUrl(url, { signal });
+  throwIfCanceled();
 
   if (isMissavUrl(targetUrl)) {
     const missavData = await resolveMissavUrl(targetUrl);
@@ -781,7 +782,8 @@ async function downloadIntoWorkspace(
 export async function fetchChapters(url: string): Promise<ChapterInput[]> {
   const checked = validateExternalMediaUrl(url);
   if (!checked.ok || isMissavUrl(checked.url)) return [];
-  const data = await dumpJson(findYtDlp(), checked.url);
+  const targetUrl = await resolveExternalMediaUrl(checked.url);
+  const data = await dumpJson(findYtDlp(), targetUrl);
   const parsed = parseChapters(data.chapters);
   if (parsed.length > 0) return parsed;
   if (typeof data.description === "string" && data.description.trim()) {
