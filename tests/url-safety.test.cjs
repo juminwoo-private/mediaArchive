@@ -236,4 +236,31 @@ test("resolveExternalMediaUrl는 b23.tv 단축 링크를 정규화된 bilibili.c
   assert.match(getFriendlyErrorMessage("yt-dlp failed: HTTP Error 412: Precondition Failed"), /HTTP 412/);
   assert.match(getFriendlyErrorMessage("yt-dlp failed: Bilibili said: 抱歉您所在地区不可观看"), /지역 제한/);
   assert.match(getFriendlyErrorMessage("yt-dlp failed: Bilibili said: 该视频仅限大会员"), /로그인·회원 전용/);
+  assert.match(getFriendlyErrorMessage("yt-dlp failed: Requested format is not available"), /선택한 화질 포맷/);
+});
+
+test("buildYtDlpFormatArgs는 세로 직캠과 DASH 전용 사이트에서도 실패하지 않도록 짧은 변 기준(-S res:N)을 사용한다", () => {
+  const { buildYtDlpFormatArgs } = modules()("lib/downloader.ts");
+
+  assert.deepEqual(buildYtDlpFormatArgs("best", true), {
+    formatArg: ["-f", "bestvideo+bestaudio/best"],
+    sortArg: ["-S", "res,fps,vcodec:h264,acodec:aac"],
+  });
+  assert.deepEqual(buildYtDlpFormatArgs("480p", true), {
+    formatArg: ["-f", "bestvideo+bestaudio/best"],
+    sortArg: ["-S", "res:480,fps,vcodec:h264,acodec:aac"],
+  });
+  assert.deepEqual(buildYtDlpFormatArgs("720p", true), {
+    formatArg: ["-f", "bestvideo+bestaudio/best"],
+    sortArg: ["-S", "res:720,fps,vcodec:h264,acodec:aac"],
+  });
+  assert.deepEqual(buildYtDlpFormatArgs("1080p", true), {
+    formatArg: ["-f", "bestvideo+bestaudio/best"],
+    sortArg: ["-S", "res:1080,fps,vcodec:h264,acodec:aac"],
+  });
+  assert.deepEqual(buildYtDlpFormatArgs("audio", true), {
+    formatArg: ["-f", "bestaudio/best", "--extract-audio", "--audio-format", "mp3"],
+    sortArg: [],
+  });
+  assert.deepEqual(buildYtDlpFormatArgs("480p", false).sortArg, ["-S", "res:480"]);
 });

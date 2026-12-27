@@ -4,6 +4,24 @@
 
 ---
 
+## [2026-12-28] 세로 직캠·DASH 전용 사이트 화질 선택(`-S res:N`) 개선 및 포맷 미발견 오류 안내 추가
+
+- **대상 파일**: `lib/downloader.ts`, `lib/download-errors.ts`, `tests/url-safety.test.cjs`
+- **원인**:
+  - `lib/downloader.ts`가 `480p`/`720p`/`1080p` 선택 시 `-f bestvideo[height<=N]+bestaudio/best[height<=N]/best`처럼 세로 픽셀(`height`)만 제한해, 세로 직캠(`360x640`, `480x852`, `720x1280`, `1080x1920`)을 `480p`로 받을 때 일치하는 포맷이 없고 Bilibili 등 DASH 전용 사이트에는 합본 `best`도 없어 `Requested format is not available` 오류가 발생했습니다(`720p`·`1080p`도 의도보다 낮은 해상도로 선택됨).
+- **수정 내용**:
+  1. `lib/downloader.ts`: `buildYtDlpFormatArgs()`를 분리해 `480p`/`720p`/`1080p` 선택 시 짧은 변 기준 정렬(`-S res:<N>,fps,vcodec:h264,acodec:aac`)과 `-f bestvideo+bestaudio/best`를 사용하도록 변경했습니다(ffmpeg 미사용 경로도 동일하게 `-S res:<N>` 적용).
+  2. `lib/download-errors.ts`: `Requested format is not available` 오류에 대해 구체적인 한국어 안내 문구를 추가했습니다.
+  3. `tests/url-safety.test.cjs`: `buildYtDlpFormatArgs()` 화질별 인자 검증 및 포맷 미발견 오류 문구 테스트를 추가했습니다.
+- **검증 결과**:
+  - `npx tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `git diff --check`: **통과 (exit 0)**
+  - 관련 테스트 (`tests/url-safety.test.cjs`, `tests/download-queue.test.cjs`, `tests/review-fixes-1223.test.cjs`): **19/19 통과 (fail 0)**
+  - 실영상 검증 (`https://b23.tv/C5aXsUM`, `480p`): **`480×852` (319.7초) 정상 다운로드 완료**
+
+---
+
 ## [2026-12-28] Bilibili 단축 링크(`b23.tv` / `bili2233.cn`) 자동 해석 및 Bilibili 오류 안내 개선
 
 - **대상 파일**: `lib/url-safety.ts`, `lib/media-url.ts`, `lib/downloader.ts`, `app/api/media/metadata/route.ts`, `app/api/media/route.ts`, `lib/download-errors.ts`, `tests/url-safety.test.cjs`

@@ -51,6 +51,9 @@ export function getFriendlyErrorMessage(err: string): string {
   ) {
     return "지역 제한이 걸려 있어 다운로드할 수 없는 영상입니다.";
   }
+  if (lower.includes("requested format is not available")) {
+    return "선택한 화질 포맷을 이 영상에서 찾을 수 없습니다. 다른 화질(최고화질 등)로 다시 시도해 주세요.";
+  }
   if (lower.includes("yt-dlp")) {
     return "다운로드 엔진 처리 중 오류가 발생했습니다. 지원되는 영상 링크인지 확인해 주세요.";
   }

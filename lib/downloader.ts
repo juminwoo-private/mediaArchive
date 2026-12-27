@@ -171,6 +171,33 @@ export function ytDlpJsRuntimeArgs(execPath = process.execPath): string[] {
 }
 
 /**
+ * 화질 선택 인자를 만든다.
+ * - `-f bestvideo[height<=N]` 대신 `-S res:N`을 써서 세로 직캠(예: 480x852·1080x1920)도 짧은 변 기준으로 정확한 화질을 고르고,
+ *   DASH 전용 사이트(Bilibili 등)에서 조건에 맞는 포맷이 없어도 `Requested format is not available`로 실패하지 않게 한다.
+ * - 해상도·프레임이 같으면 H.264 + AAC를 우선 골라 mp4 호환성(Safari·iOS)을 높인다.
+ */
+export function buildYtDlpFormatArgs(quality: string, hasFfmpeg: boolean): { formatArg: string[]; sortArg: string[] } {
+  if (quality === "audio") {
+    return {
+      formatArg: ["-f", "bestaudio/best", "--extract-audio", "--audio-format", "mp3"],
+      sortArg: [],
+    };
+  }
+  const maxRes = quality === "1080p" ? 1080 : quality === "720p" ? 720 : quality === "480p" ? 480 : null;
+  const resSort = maxRes ? `res:${maxRes}` : "res";
+  if (hasFfmpeg) {
+    return {
+      formatArg: ["-f", "bestvideo+bestaudio/best"],
+      sortArg: ["-S", `${resSort},fps,vcodec:h264,acodec:aac`],
+    };
+  }
+  return {
+    formatArg: ["-f", "bestvideo[acodec!=none][ext=mp4]/bestvideo[acodec!=none]/best[acodec!=none][ext=mp4]/best[acodec!=none]/best"],
+    sortArg: maxRes ? ["-S", resSort] : [],
+  };
+}
+
+/**
  * yt-dlp로 영상 정보(JSON)를 읽는다.
  * - 셸을 거치지 않고 인자 배열로 실행해 URL·포맷 문자열의 특수문자(<, >, &, ")가 해석되지 않게 한다.
  * - --no-playlist: `watch?v=…&list=…` 주소에서 재생목록 전체가 아니라 해당 영상만 다룬다.
@@ -513,35 +540,7 @@ async function downloadIntoWorkspace(
   const ffmpegBin = findFfmpeg();
 
   // ── 4. Build format & args ────────────────────────────────────────────────
-  let formatArg: string[];
-
-  if (quality === "audio") {
-    formatArg = ["-f", "bestaudio/best", "--extract-audio", "--audio-format", "mp3"];
-  } else if (ffmpegBin) {
-    // ffmpeg available — request separate best streams; yt-dlp/we will merge them (mp4 preferred)
-    if (quality === "1080p")
-      formatArg = ["-f", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best"];
-    else if (quality === "720p")
-      formatArg = ["-f", "bestvideo[height<=720]+bestaudio/best[height<=720]/best"];
-    else if (quality === "480p")
-      formatArg = ["-f", "bestvideo[height<=480]+bestaudio/best[height<=480]/best"];
-    else // "best" — no resolution limit
-      formatArg = ["-f", "bestvideo+bestaudio/best"];
-  } else {
-    // No working ffmpeg — use pre-muxed single-file formats (audio already embedded)
-    if (quality === "1080p")
-      formatArg = ["-f", "bestvideo[height<=1080][acodec!=none][ext=mp4]/best[height<=1080][acodec!=none][ext=mp4]/best[height<=1080][acodec!=none]/best"];
-    else if (quality === "720p")
-      formatArg = ["-f", "bestvideo[height<=720][acodec!=none][ext=mp4]/best[height<=720][acodec!=none][ext=mp4]/best[height<=720][acodec!=none]/best"];
-    else if (quality === "480p")
-      formatArg = ["-f", "bestvideo[height<=480][acodec!=none][ext=mp4]/best[height<=480][acodec!=none][ext=mp4]/best[height<=480][acodec!=none]/best"];
-    else // "best" — no resolution limit
-      formatArg = ["-f", "bestvideo[acodec!=none][ext=mp4]/bestvideo[acodec!=none]/best[acodec!=none][ext=mp4]/best[acodec!=none]/best"];
-  }
-
-  // 해상도·프레임이 같다면 H.264 영상 + AAC 음성을 우선 골라, 합친 결과를 mp4로 만들 수 있게 한다.
-  // (mkv는 Safari·iOS에서 재생되지 않음. mp4에 담을 수 없는 조합이면 --merge-output-format이 mkv로 대체)
-  const sortArg = ffmpegBin && quality !== "audio" ? ["-S", "res,fps,vcodec:h264,acodec:aac"] : [];
+  const { formatArg, sortArg } = buildYtDlpFormatArgs(quality, Boolean(ffmpegBin));
 
   // ── 5. Fetch metadata with the same format selection ──────────────────────
   // requested_formats에 실제로 받을 파일(영상·음성) 목록과 크기가 담긴다
