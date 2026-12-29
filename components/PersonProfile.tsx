@@ -261,7 +261,7 @@ export default function PersonProfile({ personId, personName, profile, canEdit, 
               <li key={index}>
                 <input className="input-field" aria-label={`항목 ${index + 1} 이름`} placeholder="예: 생년월일" maxLength={30} value={fact[0]} onChange={e => setFact(index, 0, e.target.value)} />
                 <textarea className="input-field" aria-label={`항목 ${index + 1} 내용`} rows={1} maxLength={300} value={fact[1]} onChange={e => setFact(index, 1, e.target.value)} />
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDraft({ ...draft, facts: draft.facts.filter((_, i) => i !== index) })} aria-label={`항목 ${index + 1} 지우기`}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDraft({ ...draft, facts: draft.facts.filter((_, i) => i !== index) })} aria-label={`항목 ${index + 1} 지우기`} title="항목 지우기">
                   <Icon name="x" size={14} />
                 </button>
               </li>

@@ -115,7 +115,7 @@ export default function AddToPlaylist({ mediaId }: { mediaId: string }) {
           <div className="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="playlist-modal-title" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <h2 className="modal-title" id="playlist-modal-title">재생목록에 저장</h2>
-              <button type="button" className="icon-btn" onClick={() => setOpen(false)} aria-label="닫기" autoFocus>
+              <button type="button" className="icon-btn" onClick={() => setOpen(false)} aria-label="닫기" title="닫기" autoFocus>
                 <Icon name="x" size={18} />
               </button>
             </div>

@@ -100,7 +100,7 @@ export default function CollectionGrid({
                 playTactileSound("flip");
                 setBoardIndex(i => Math.max(0, i - 1));
               }}
-              aria-label="이전 도감 판"
+              aria-label="이전 도감 판" title="이전 도감 판"
             >
               <Icon name="chevronLeft" size={16} />
             </button>
@@ -112,7 +112,7 @@ export default function CollectionGrid({
                 playTactileSound("flip");
                 setBoardIndex(i => Math.min(totalBoards - 1, i + 1));
               }}
-              aria-label="다음 도감 판"
+              aria-label="다음 도감 판" title="다음 도감 판"
             >
               <Icon name="chevronRight" size={16} />
             </button>

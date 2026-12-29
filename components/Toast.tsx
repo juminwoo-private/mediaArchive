@@ -75,7 +75,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 t.action?.run();
               }}>{t.action.label}</button>
             )}
-            <button type="button" className="toast-close" onClick={() => dismiss(t.id)} aria-label="알림 닫기">
+            <button type="button" className="toast-close" onClick={() => dismiss(t.id)} aria-label="알림 닫기" title="알림 닫기">
               <Icon name="x" size={16} />
             </button>
           </div>

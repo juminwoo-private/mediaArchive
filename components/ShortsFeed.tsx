@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import Icon from "@/components/Icon";
+import ShortcutList, { type Shortcut } from "@/components/ShortcutList";
 import FavoriteButton from "@/components/FavoriteButton";
 import { getThumbnailSrc } from "@/lib/media-url";
 import { displayTitle, formatStampDate } from "@/lib/format-media";
@@ -25,6 +26,12 @@ export interface ShortItem {
   /** 첫 구간 마커. 있으면 그 구간을 하이라이트로 튼다 */
   marker: { label: string; startSec: number; endSec: number } | null;
 }
+
+const SHORTCUTS: Shortcut[] = [
+  ["↑ / ↓", "이전 · 다음 영상"],
+  ["K / J", "이전 · 다음 영상"],
+  ["M", "소리 켜기 · 끄기"],
+];
 
 const DIGICAM_STORAGE_KEY = "media-shorts-digicam";
 const DIGICAM_EVENT = "media-shorts-digicam-change";
@@ -161,6 +168,8 @@ function ShortVideo({ item, active, muted, digicam, toggleDigicam, toggleMuted, 
   const [paused, setPaused] = useState(false);
   const [failed, setFailed] = useState(false);
   const [loop, setLoop] = useState(false);
+  const [showKeys, setShowKeys] = useState(false);
+  const keysId = useId();
   const { start, length } = highlightRange(item.durationSec, item.marker);
   // 실제로 재생된 시간(초). 이 영상에서 벗어날 때 쇼츠 기록에 더한다
   const watch = useRef({ sec: 0, lastTime: -1, finished: false });
@@ -286,11 +295,11 @@ function ShortVideo({ item, active, muted, digicam, toggleDigicam, toggleMuted, 
           )}
         </div>
         <div className="short-actions">
-          <button type="button" className="short-action" onClick={toggleMuted} aria-pressed={!muted} aria-label={muted ? "소리 켜기" : "소리 끄기"} title="소리 (M)">
+          <button type="button" className="short-action" onClick={toggleMuted} aria-pressed={!muted} aria-label={muted ? "소리 켜기" : "소리 끄기"} title={muted ? "소리 켜기 (M)" : "소리 끄기 (M)"}>
             <Icon name={muted ? "volumeX" : "volume2"} size={22} />
           </button>
           <FavoriteButton mediaId={item.id} initialFavorite={item.isFavorite} variant="card" refreshOnSuccess={false} addRef={favoriteRef} />
-          <button type="button" className="short-action" onClick={toggleDigicam} aria-pressed={digicam} aria-label="디지캠 화면 전환" title="디지캠 REC 오버레이">
+          <button type="button" className="short-action" onClick={toggleDigicam} aria-pressed={digicam} aria-label="캠코더 화면 효과" title={digicam ? "캠코더 화면 효과 끄기" : "캠코더로 찍은 것처럼 보기"}>
             <Icon name="camera" size={20} />
           </button>
           <button type="button" className="short-action" onClick={() => setLoop(value => !value)} aria-pressed={loop} aria-label="하이라이트 반복" title="하이라이트 반복">
@@ -299,9 +308,13 @@ function ShortVideo({ item, active, muted, digicam, toggleDigicam, toggleMuted, 
           <button type="button" className="short-action short-zoom" onClick={cycleZoom} aria-label={`화면 확대 · 현재 ${Number(zoom.toFixed(1))}배`} title="화면 확대">
             {Number(zoom.toFixed(1))}×
           </button>
-          <Link href={`/play/${item.id}`} className="short-action" aria-label="전체 화면으로 보기" title="전체 보기">
+          <Link href={`/play/${item.id}`} className="short-action" aria-label="재생 화면으로 이동" title="재생 화면으로 이동">
             <Icon name="externalLink" size={20} />
           </Link>
+          <button type="button" className="short-action hide-mobile" onClick={() => setShowKeys(show => !show)} aria-expanded={showKeys} aria-describedby={keysId} aria-label="단축키">
+            <Icon name="keyboard" size={20} />
+          </button>
+          <ShortcutList id={keysId} items={SHORTCUTS} tooltip={!showKeys} />
         </div>
       </>}
       {active && (
@@ -316,7 +329,7 @@ function ShortVideo({ item, active, muted, digicam, toggleDigicam, toggleMuted, 
         </div>
       )}
       {active && paused && !failed && (
-        <button type="button" className="short-play" onClick={togglePlay} aria-label="재생">
+        <button type="button" className="short-play" onClick={togglePlay} aria-label="재생" title="재생">
           <Icon name="play" size={28} />
         </button>
       )}

@@ -79,7 +79,7 @@ function InstantQueueContents({ owner }: { owner: string }) {
     {ready && !items.length && <p>대기열이 비어 있습니다.</p>}
     {!!items.length && <ol className="instant-queue-items">
       {items.map(({ id, title }, index) => <li key={id} data-queue-row={id} data-drop-target={dropTarget === id || undefined}>
-        <button type="button" className="btn btn-ghost btn-sm instant-queue-grip" tabIndex={-1} aria-label={`${title} 끌어서 이동`}
+        <button type="button" className="btn btn-ghost btn-sm instant-queue-grip" tabIndex={-1} aria-label={`${title} 끌어서 이동`} title="끌어서 순서 바꾸기"
           onPointerDown={event => {
             if (!event.isPrimary || event.button !== 0) return;
             drag.current = { id, pointer: event.pointerId, y: event.clientY };
@@ -94,8 +94,8 @@ function InstantQueueContents({ owner }: { owner: string }) {
           }}
           onPointerUp={event => finishDrag(event, true)} onPointerCancel={event => finishDrag(event, false)}>⠿</button>
         <Link href={`/play/${encodeURIComponent(id)}?autoplay=1`} onClick={() => changeInstantQueue(owner, list => list.filter(item => item !== id))}>{title}</Link>
-        <button type="button" className="btn btn-ghost btn-sm" aria-label={`${title} 위로 이동`} disabled={index === 0} onClick={() => move(id, items[index - 1].id)}>↑</button>
-        <button type="button" className="btn btn-ghost btn-sm" aria-label={`${title} 아래로 이동`} disabled={index === items.length - 1} onClick={() => move(id, items[index + 1].id)}>↓</button>
+        <button type="button" className="btn btn-ghost btn-sm" aria-label={`${title} 위로 이동`} title="위로" disabled={index === 0} onClick={() => move(id, items[index - 1].id)}>↑</button>
+        <button type="button" className="btn btn-ghost btn-sm" aria-label={`${title} 아래로 이동`} title="아래로" disabled={index === items.length - 1} onClick={() => move(id, items[index + 1].id)}>↓</button>
         <button type="button" className="btn btn-ghost btn-sm" aria-label={`${title} 제거`} onClick={() => changeInstantQueue(owner, list => list.filter(item => item !== id))}>제거</button>
       </li>)}
     </ol>}

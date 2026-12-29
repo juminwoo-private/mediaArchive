@@ -692,7 +692,7 @@ export default function FourCutExporter({
           <span>{formatDuration(shot.timeSec)}</span>
           <button
             type="button"
-            aria-label={`${idx + 1}번 컷 지우기`}
+            aria-label={`${idx + 1}번 컷 지우기`} title={`${idx + 1}번 컷 지우기`}
             onClick={() => setShots(prev => prev.filter(item => item.id !== shot.id))}
           >
             <Icon name="x" size={12} />
@@ -787,7 +787,7 @@ export default function FourCutExporter({
                     영상 보며 찍기
                   </button>
                 )}
-                <button type="button" className="icon-btn" onClick={() => dialogRef.current?.close()} aria-label="닫기">
+                <button type="button" className="icon-btn" onClick={() => dialogRef.current?.close()} aria-label="닫기" title="닫기">
                   <Icon name="x" size={18} />
                 </button>
               </div>

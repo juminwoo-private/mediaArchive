@@ -170,7 +170,7 @@ export default function ShareSceneButton({ mediaId, title, origin, getTime, vide
     {scene && <div id={panelId} className="scene-share-url">
       <div className="scene-share-header">
         <label htmlFor={`${panelId}-address`}>{scene.timeLabel}부터 재생되는 공유</label>
-        <button type="button" className="icon-btn icon-btn-sm" aria-label="공유 링크 닫기" onClick={() => setScene(null)}>
+        <button type="button" className="icon-btn icon-btn-sm" aria-label="공유 링크 닫기" title="공유 링크 닫기" onClick={() => setScene(null)}>
           <Icon name="x" size={16} />
         </button>
       </div>

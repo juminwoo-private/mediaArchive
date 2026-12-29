@@ -293,7 +293,7 @@ export default function MediaCardDetails({
           type="button"
           className={styles.detailClose}
           ref={closeButton}
-          aria-label="상세 정보 닫기"
+          aria-label="상세 정보 닫기" title="상세 정보 닫기"
           onClick={() => {
             trigger.current?.focus({ preventScroll: true });
             close();

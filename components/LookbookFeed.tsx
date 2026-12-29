@@ -95,7 +95,7 @@ function LookbookCard({ photo }: { photo: LookbookPhoto }) {
               <button
                 type="button"
                 className={styles.closeBtn}
-                aria-label="착장 정보 닫기"
+                aria-label="착장 정보 닫기" title="착장 정보 닫기"
                 onClick={() => { setSelected(null); setHovered(null); }}
               >
                 <Icon name="x" size={15} />

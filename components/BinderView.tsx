@@ -15,11 +15,11 @@ export default function BinderView({ children, count, page, totalPages, onTurnPa
   return (
     <section className={styles.binder} aria-label="포토카드 바인더">
       <nav className={styles.navigator} aria-label="바인더 페이지 이동">
-        <button type="button" className="icon-btn" disabled={page === 1} aria-label="이전 바인더 페이지" onClick={() => onTurnPage(page - 1)}>
+        <button type="button" className="icon-btn" disabled={page === 1} aria-label="이전 바인더 페이지" title="이전 바인더 페이지" onClick={() => onTurnPage(page - 1)}>
           <Icon name="chevronLeft" size={18} />
         </button>
         <span role="status">{page} / {totalPages}페이지</span>
-        <button type="button" className="icon-btn" disabled={page >= totalPages} aria-label="다음 바인더 페이지" onClick={() => onTurnPage(page + 1)}>
+        <button type="button" className="icon-btn" disabled={page >= totalPages} aria-label="다음 바인더 페이지" title="다음 바인더 페이지" onClick={() => onTurnPage(page + 1)}>
           <Icon name="chevronRight" size={18} />
         </button>
       </nav>

@@ -65,7 +65,7 @@ function VisitSummaryContent({ owner, since }: { owner: string; since: number })
         </Link>
       </li>)}
     </ul>}
-    <button type="button" className={styles.visitSummaryDismiss} onClick={dismiss} aria-label="새 영상 요약 닫기">
+    <button type="button" className={styles.visitSummaryDismiss} onClick={dismiss} aria-label="새 영상 요약 닫기" title="새 영상 요약 닫기">
       <Icon name="x" size={16} />
     </button>
   </aside>;

@@ -377,7 +377,7 @@ function NavContent({ search }: { search?: Pick<URLSearchParams, "get"> }) {
                 type="button"
                 className="icon-btn"
                 onClick={() => { close(); toggleRef.current?.focus(); }}
-                aria-label="메뉴 닫기"
+                aria-label="메뉴 닫기" title="메뉴 닫기"
               >
                 <Icon name="x" size={18} />
               </button>

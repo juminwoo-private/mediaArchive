@@ -260,7 +260,7 @@ export default function PersonCollection({ person, close, changed }: {
       onCancel={event => { event.preventDefault(); tryClose(); }}>
       <header>
         <h2 id="collection-heading">{person.name} · YouTube 자동 수집</h2>
-        <button type="button" className="icon-btn" aria-label="닫기" disabled={busy} onClick={tryClose}><Icon name="x" /></button>
+        <button type="button" className="icon-btn" aria-label="닫기" title="닫기" disabled={busy} onClick={tryClose}><Icon name="x" /></button>
       </header>
       {error && <p role="alert">{error}</p>}
       {!state ? (!error && <p>설정을 불러오는 중…</p>) : (
@@ -471,7 +471,7 @@ export default function PersonCollection({ person, close, changed }: {
                       }
                     }} />
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => act("status", { reviewQuery, reviewPage: 0 })}>검색</button>
-                  {filtered && <button type="button" className="icon-btn" aria-label="검토 검색과 필터 초기화"
+                  {filtered && <button type="button" className="icon-btn" aria-label="검토 검색과 필터 초기화" title="검토 검색과 필터 초기화"
                     onClick={() => act("status", { reviewQuery: "", reviewChannel: "", reviewReason: "", reviewPage: 0 })}><Icon name="x" size={16} /></button>}
                 </div>
                 <div className={styles.fields}>

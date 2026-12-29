@@ -8,6 +8,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
+import { blocksShortcut } from "@/lib/shortcut-target";
 import { useToast } from "@/components/Toast";
 import PlaybackTabs from "@/components/PlaybackTabs";
 import FocusModeButton from "@/components/FocusModeButton";
@@ -855,11 +856,7 @@ export default function ExternalMediaPlayer({
   useEffect(() => {
     if (mini) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      if (target.closest('dialog, [role="dialog"][aria-modal="true"]')) return;
-      if (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if (blocksShortcut(e)) return;
       if (e.shiftKey && (e.key === "N" || e.key === "n")) {
         goNext();
       } else if (e.shiftKey && (e.key === "P" || e.key === "p")) {
@@ -1021,9 +1018,9 @@ export default function ExternalMediaPlayer({
           </button>
           {/* 이전·다음도 화면은 그대로 두고 작은 창에서 바꿔 튼다 (내 파일 작은 창과 같게, 랜덤이면 다음은 무작위) */}
           <button type="button" className="icon-btn" onClick={() => onMiniStep?.("prev")} disabled={pauseForShorts} aria-label="이전 곡 재생" title="이전 곡 재생"><Icon name="skipBackSolid" size={18} /></button>
-          <button type="button" className="icon-btn mini-player-play" onClick={togglePlay} disabled={pauseForShorts || showFallbackCard} aria-label={playing ? "일시정지" : "재생"} title={pauseForShorts ? "쇼츠를 보는 동안 일시정지" : undefined}><Icon name={playing ? "pauseSolid" : "play"} size={18} /></button>
+          <button type="button" className="icon-btn mini-player-play" onClick={togglePlay} disabled={pauseForShorts || showFallbackCard} aria-label={playing ? "일시정지" : "재생"} title={pauseForShorts ? "쇼츠를 보는 동안 일시정지" : playing ? "일시정지" : "재생"}><Icon name={playing ? "pauseSolid" : "play"} size={18} /></button>
           <button type="button" className="icon-btn" onClick={() => onMiniStep?.(playMode === "shuffle" ? "shuffle" : "next")} disabled={pauseForShorts} aria-label="다음 곡 재생" title="다음 곡 재생"><Icon name="skipForwardSolid" size={18} /></button>
-          <button type="button" className="icon-btn" onClick={() => { closingRef.current = true; saveProgress(true); onCloseMini?.(); }} aria-label="재생 종료"><Icon name="x" size={18} /></button>
+          <button type="button" className="icon-btn" onClick={() => { closingRef.current = true; saveProgress(true); onCloseMini?.(); }} aria-label="재생 종료" title="재생을 끝내고 닫기"><Icon name="x" size={18} /></button>
           {!showFallbackCard && sleepTimer && <SleepTimerControl session={sleepTimer} mini />}
         </div>
       ) : (<>
@@ -1052,7 +1049,7 @@ export default function ExternalMediaPlayer({
             </button>
           )}
           {showFallbackCard && (
-            <a className={`btn btn-primary ${styles.mobileOnly}`} href={playback.sourceUrl} target="_blank" rel="noreferrer" aria-label="원본 사이트에서 재생">
+            <a className={`btn btn-primary ${styles.mobileOnly}`} href={playback.sourceUrl} target="_blank" rel="noreferrer" aria-label="원본 사이트에서 재생" title="원본 사이트에서 재생">
               <Icon name="externalLink" size={18} />
             </a>
           )}
@@ -1091,13 +1088,14 @@ export default function ExternalMediaPlayer({
             </label>
           )}
           {showFallbackCard && (
-            <button type="button" className={`btn btn-ghost ${styles.mobileOnly}`} aria-label="재생 순서 설정 불가" disabled>
+            <button type="button" className={`btn btn-ghost ${styles.mobileOnly}`} title="이 영상은 재생 순서를 정할 수 없습니다" aria-label="재생 순서 설정 불가" disabled>
               <Icon name="listVideo" size={18} />
             </button>
           )}
           <button
             type="button"
             className={`btn btn-ghost ${styles.mobileOnly}`}
+            title="재생 설정"
             aria-label="재생 설정"
             aria-expanded={settingsOpen}
             aria-controls={settingsId}

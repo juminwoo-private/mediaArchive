@@ -155,7 +155,7 @@ export default function CommandPaletteDialog({
           <input ref={input} role="combobox" aria-label="찾을 영상, 인물, 재생목록, 태그 또는 메뉴" aria-expanded="true" aria-autocomplete="list" aria-controls="command-results"
             aria-activedescendant={active >= 0 ? `command-result-${active}` : undefined} placeholder="영상, 인물, 재생목록, 태그 검색"
             value={query} maxLength={COMMAND_QUERY_LIMIT} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onChange={event => { setQuery(event.target.value); setSelected(0); }} />
-          <button className="icon-btn" type="button" onClick={() => dialog.current?.close()} aria-label="빠른 검색 닫기"><Icon name="x" size={18} /></button>
+          <button className="icon-btn" type="button" onClick={() => dialog.current?.close()} aria-label="빠른 검색 닫기" title="빠른 검색 닫기"><Icon name="x" size={18} /></button>
         </div>
         <p className="command-status" role="status">
           {searchable && (!currentSearch ? "검색 중…" : currentSearch.failed ? "빠른 검색을 불러오지 못했습니다." : !matchCount ? "일치하는 항목이 없습니다." : `${matchCount}개 항목`)}

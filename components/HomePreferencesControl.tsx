@@ -130,7 +130,7 @@ export default function HomePreferencesControl({ preferences, artists, onSave }:
         </div>}
         <div className={styles.settingsHeader}>
           <h2 id="home-settings-title">홈 화면 설정</h2>
-          <button className="icon-btn" type="button" aria-label="홈 화면 설정 닫기" disabled={busy}
+          <button className="icon-btn" type="button" aria-label="홈 화면 설정 닫기" title="홈 화면 설정 닫기" disabled={busy}
             onClick={() => dialog.current?.close()}><Icon name="x" size={19} /></button>
         </div>
         <form className={styles.settingsPanel} onSubmit={save}>
@@ -173,8 +173,8 @@ export default function HomePreferencesControl({ preferences, artists, onSave }:
                       <label><input type="checkbox" checked={!draft.hidden.includes(id)} onChange={() => toggle(id)} />{label}</label>
                       {helpButton(label, sectionHelp[id])}
                       <div>
-                        <button type="button" className="icon-btn icon-btn-sm" disabled={index === 0} aria-label={`${label} 위로 이동`} onClick={() => move(id, index - 1)}><Icon name="chevronUp" size={16} /></button>
-                        <button type="button" className="icon-btn icon-btn-sm" disabled={index === draft.order.length - 1} aria-label={`${label} 아래로 이동`} onClick={() => move(id, index + 1)}><Icon name="chevronDown" size={16} /></button>
+                        <button type="button" className="icon-btn icon-btn-sm" disabled={index === 0} aria-label={`${label} 위로 이동`} title="위로" onClick={() => move(id, index - 1)}><Icon name="chevronUp" size={16} /></button>
+                        <button type="button" className="icon-btn icon-btn-sm" disabled={index === draft.order.length - 1} aria-label={`${label} 아래로 이동`} title="아래로" onClick={() => move(id, index + 1)}><Icon name="chevronDown" size={16} /></button>
                       </div>
                     </li>
                   );

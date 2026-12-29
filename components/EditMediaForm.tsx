@@ -679,7 +679,7 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
               <h2 className="modal-title" id="file-browser-title">
                 {browseTarget === "video" ? "영상 파일 선택" : "썸네일 파일 선택"}
               </h2>
-              <button type="button" className="icon-btn" onClick={() => setShowFileBrowser(false)} aria-label="닫기" autoFocus>
+              <button type="button" className="icon-btn" onClick={() => setShowFileBrowser(false)} aria-label="닫기" title="닫기" autoFocus>
                 <Icon name="x" size={18} />
               </button>
             </div>

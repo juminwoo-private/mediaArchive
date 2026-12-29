@@ -109,7 +109,7 @@ export default function ActivityCalendar({ items, listQuery }: { items: Calendar
               playTactileSound("flip");
               setMonthIdx(i => Math.min(months.length - 1, i + 1));
             }}
-            aria-label="이전 활동 월"
+            aria-label="이전 활동 월" title="이전 활동 월"
           >
             <Icon name="chevronLeft" size={16} />
           </button>
@@ -132,7 +132,7 @@ export default function ActivityCalendar({ items, listQuery }: { items: Calendar
               playTactileSound("flip");
               setMonthIdx(i => Math.max(0, i - 1));
             }}
-            aria-label="다음 활동 월"
+            aria-label="다음 활동 월" title="다음 활동 월"
           >
             <Icon name="chevronRight" size={16} />
           </button>

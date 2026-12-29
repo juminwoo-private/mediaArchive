@@ -4,6 +4,8 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
+import { blocksShortcut } from "@/lib/shortcut-target";
+import ShortcutList, { type Shortcut } from "@/components/ShortcutList";
 import { formatDuration } from "@/lib/format-media";
 import LyricsPanel from "@/components/LyricsPanel";
 import MiniPlayerLyrics from "@/components/MiniPlayerLyrics";
@@ -303,7 +305,8 @@ function applyCaptions(video: HTMLVideoElement | null, lang: string, lyricElemen
   }
 }
 
-const SHORTCUTS: [string, string][] = [
+// 단축키 버튼의 툴팁과 눌러서 펼친 목록이 같이 쓴다
+const SHORTCUTS: Shortcut[] = [
   ["Space / K", "재생 · 일시정지"],
   ["← / →", "5초 뒤로 · 앞으로"],
   ["J / L", "10초 뒤로 · 앞으로"],
@@ -315,7 +318,8 @@ const SHORTCUTS: [string, string][] = [
   ["C", "자막 켜기 · 끄기"],
   ["< / >", "재생 속도"],
   ["0 ~ 9", "해당 위치로 이동 (10% 단위)"],
-  ["Shift + N", "다음 영상"],
+  ["Shift + N / P", "다음 · 이전 영상"],
+  ["?", "단축키 목록 열기 · 닫기"],
 ];
 
 // TypeScript 기본 타입에 아직 없는 Media Session 동작 (크롬 계열 자동 화면 속 화면)
@@ -1581,13 +1585,9 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
   useEffect(() => {
     if (mini) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      if (target.closest('dialog, [role="dialog"][aria-modal="true"]')) return;
-      if (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if (blocksShortcut(e)) return;
       // 버튼·링크에서 누른 Space/Enter는 그 요소의 동작을 따른다
-      if ((e.key === " " || e.key === "Enter") && ["BUTTON", "A", "SUMMARY"].includes(target.tagName)) return;
+      if ((e.key === " " || e.key === "Enter") && ["BUTTON", "A", "SUMMARY"].includes((e.target as HTMLElement).tagName)) return;
       const video = videoRef.current;
       if (!video) return;
 
@@ -2058,6 +2058,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           preview={preview}
           reactions={reactions.buckets}
           outfits={outfitList}
+          volumeKeys
           onSeek={sec => {
             reactions.showAt(sec);
             seekTo(sec);
@@ -2226,7 +2227,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
                 </strong>
               </span>
             </button>
-            <button type="button" className="player-outfit-toast-close" aria-label="착장 안내 닫기" onClick={() => setDismissedOutfitToast(activeOutfitToast.id)}>
+            <button type="button" className="player-outfit-toast-close" aria-label="착장 안내 닫기" title="착장 안내 닫기" onClick={() => setDismissedOutfitToast(activeOutfitToast.id)}>
               <Icon name="x" size={14} />
             </button>
           </div>
@@ -2237,7 +2238,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         {fsUi && (
           <>
             <div className={`player-fs-seek${fsControls ? " is-visible" : ""}`} role="group" aria-label="앞뒤로 넘기기">
-              <button type="button" className="btn btn-ghost btn-sm track-btn is-previous" onClick={goPrevious} disabled={!previousTarget} aria-label="이전 영상" title="이전 영상"><Icon name="skipBack" size={18} /></button>
+              <button type="button" className="btn btn-ghost btn-sm track-btn is-previous" onClick={goPrevious} disabled={!previousTarget} aria-label="이전 영상" title="이전 영상 (Shift+P)"><Icon name="skipBack" size={18} /></button>
               {seekButtons}
               <button type="button" className="btn btn-ghost btn-sm track-btn is-next" onClick={goNext} disabled={!hasNextTarget} aria-label="다음 영상" title="다음 영상 (Shift+N)"><Icon name="skipForward" size={18} /></button>
             </div>
@@ -2306,13 +2307,13 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
       {compactPlayer && <>
         {playHeader}
         <div className="local-player-controls" role="group" aria-label="재생">
-          <button type="button" className="btn btn-ghost" onClick={goPrevious} disabled={!canSkipPrevious} aria-label="이전 영상">
+          <button type="button" className="btn btn-ghost" onClick={goPrevious} disabled={!canSkipPrevious} aria-label="이전 영상" title="이전 영상 (Shift+P)">
             <Icon name="skipBack" size={20} />
           </button>
-          <button type="button" className="btn btn-primary" onClick={togglePlay} aria-label={playing ? "일시 정지" : "재생"}>
+          <button type="button" className="btn btn-primary" onClick={togglePlay} aria-label={playing ? "일시 정지" : "재생"} title={`${playing ? "일시 정지" : "재생"} (Space / K)`}>
             <Icon name={playing ? "pause" : "play"} size={20} />
           </button>
-          <button type="button" className="btn btn-ghost" onClick={goNext} disabled={!canSkipNext} aria-label={playMode === "shuffle" ? "랜덤 영상" : "다음 영상"}>
+          <button type="button" className="btn btn-ghost" onClick={goNext} disabled={!canSkipNext} aria-label={playMode === "shuffle" ? "랜덤 영상" : "다음 영상"} title={`${playMode === "shuffle" ? "랜덤 영상" : "다음 영상"} (Shift+N)`}>
             <Icon name="skipForward" size={20} />
           </button>
           {canAudioOnly && (
@@ -2330,7 +2331,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
             </select>
           </label>
           <button type="button" className="btn btn-ghost" onClick={() => setCompactSettingsOpen(open => !open)}
-            aria-label="재생 설정" aria-expanded={compactSettingsOpen} aria-controls={`${compactSettingsId} ${compactSettingsId}-seek`}>
+            aria-label="재생 설정" title="재생 설정" aria-expanded={compactSettingsOpen} aria-controls={`${compactSettingsId} ${compactSettingsId}-seek`}>
             <Icon name="settings" size={20} />
           </button>
         </div>
@@ -2345,7 +2346,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
             <button type="button" className="pip-nav-btn is-prev" onClick={goPrevious} disabled={!canSkipPrevious}
               aria-label={miniPreviousLabel} title={miniPreviousLabel}><Icon name="skipBackSolid" size={18} /></button>
             <button type="button" className="pip-nav-btn is-next" onClick={goNext} disabled={!canSkipNext}
-              aria-label={canSkipNext ? miniNextLabel : "다음 곡 재생"}><Icon name="skipForwardSolid" size={18} /></button>
+              aria-label={canSkipNext ? miniNextLabel : "다음 곡 재생"} title={canSkipNext ? miniNextLabel : "다음 곡 재생"}><Icon name="skipForwardSolid" size={18} /></button>
           </div>
         </>,
         docPip.layer,
@@ -2359,9 +2360,9 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
           <span className="mini-restore-label">확대</span>
         </button>
         <button type="button" className="icon-btn" onClick={goPrevious} disabled={!canSkipPrevious} aria-label={miniPreviousLabel} title={miniPreviousLabel}><Icon name="skipBackSolid" size={18} /></button>
-        <button type="button" className="icon-btn mini-player-play" onClick={togglePlay} disabled={pauseForShorts} aria-label={playing ? "일시정지" : "재생"} title={pauseForShorts ? "쇼츠를 보는 동안 일시정지" : undefined}><Icon name={playing ? "pauseSolid" : "play"} size={18} /></button>
+        <button type="button" className="icon-btn mini-player-play" onClick={togglePlay} disabled={pauseForShorts} aria-label={playing ? "일시정지" : "재생"} title={pauseForShorts ? "쇼츠를 보는 동안 일시정지" : playing ? "일시정지" : "재생"}><Icon name={playing ? "pauseSolid" : "play"} size={18} /></button>
         <button type="button" className="icon-btn" onClick={goNext} disabled={!canSkipNext} aria-label={miniNextLabel} title={miniNextLabel}><Icon name="skipForwardSolid" size={18} /></button>
-        <button type="button" className="icon-btn" onClick={() => { closingRef.current = true; saveProgress(true); onCloseMini?.(); }} aria-label="재생 종료"><Icon name="x" size={18} /></button>
+        <button type="button" className="icon-btn" onClick={() => { closingRef.current = true; saveProgress(true); onCloseMini?.(); }} aria-label="재생 종료" title="재생을 끝내고 닫기"><Icon name="x" size={18} /></button>
         {sleepTimer && <SleepTimerControl session={sleepTimer} mini />}
       </div>}
 
@@ -2379,14 +2380,15 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
             {compactPlayer && header && <FocusModeButton close={() => setCompactSettingsOpen(false)} />}
             {!mini && sleepTimer && <SleepTimerControl session={sleepTimer} />}
             {!compactPlayer && <>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={goPrevious} disabled={!previousTarget}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={goPrevious} disabled={!previousTarget}
+                title="이전 영상 (Shift+P)">
                 <Icon name="skipBack" size={15} />이전
               </button>
-              <button type="button" className="btn btn-primary btn-sm player-play-action" onClick={togglePlay}>
+              <button type="button" className="btn btn-primary btn-sm player-play-action" onClick={togglePlay} title={`${playing ? "일시 정지" : "재생"} (Space / K)`}>
                 <Icon name={playing ? "pause" : "play"} size={15} />{playing ? "일시 정지" : "재생"}
               </button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={goNext} disabled={!hasNextTarget}
-                title="다음 영상 (Shift+N)">
+                title={`${playMode === "shuffle" ? "랜덤 영상" : "다음 영상"} (Shift+N)`}>
                 <Icon name="skipForward" size={15} />{playMode === "shuffle" ? "랜덤" : "다음"}
               </button>
             </>}
@@ -2447,10 +2449,11 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
             <button type="button" className="btn btn-ghost btn-sm" aria-pressed={theater} onClick={toggleTheater} title="극장 모드 (T)"><Icon name="theater" size={16} />극장 모드</button>
             <AmbientLevelSelect level={ambientLevel} />
             {pipSupported && <button type="button" className="btn btn-ghost btn-sm" onClick={togglePip} title="화면 속 화면 (I)"><Icon name="pictureInPicture" size={16} />화면 속 화면</button>}
-            <button type="button" className="btn btn-ghost btn-sm hide-mobile" aria-expanded={showHelp} onClick={() => setShowHelp(v => !v)} title="단축키 (?)">
+            <button type="button" className="btn btn-ghost btn-sm hide-mobile" aria-expanded={showHelp} onClick={() => setShowHelp(v => !v)}>
               <Icon name="keyboard" size={16} />
               단축키
             </button>
+            {!showHelp && <ShortcutList items={SHORTCUTS} tooltip />}
           </div>
         </div>
         {(captionLang || canImportSubtitle || showAutoSubtitleControls || canExportSubtitle) && (
@@ -2518,16 +2521,7 @@ export default function VideoPlayer({ mediaId, title = "", src, poster, subtitle
         {sceneExtras}
       </>}
 
-      {showHelp && (
-        <dl className="shortcut-help">
-          {SHORTCUTS.map(([key, desc]) => (
-            <div key={key} className="shortcut-row">
-              <dt><kbd className="kbd">{key}</kbd></dt>
-              <dd>{desc}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      {showHelp && <ShortcutList items={SHORTCUTS} />}
     </div>
   );
 }

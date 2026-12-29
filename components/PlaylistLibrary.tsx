@@ -186,10 +186,10 @@ export default function PlaylistLibrary({ playlists, smartPlaylists }: { playlis
                       onKeyDown={e => { if (e.key === "Escape") setEditingId(null); }}
                       autoFocus
                     />
-                    <button type="submit" className="icon-btn icon-btn-sm" aria-label="이름 저장" disabled={busy || !editName.trim()}>
+                    <button type="submit" className="icon-btn icon-btn-sm" aria-label="이름 저장" title="이름 저장" disabled={busy || !editName.trim()}>
                       <Icon name="check" size={16} />
                     </button>
-                    <button type="button" className="icon-btn icon-btn-sm" aria-label="취소" onClick={() => setEditingId(null)}>
+                    <button type="button" className="icon-btn icon-btn-sm" aria-label="취소" title="취소" onClick={() => setEditingId(null)}>
                       <Icon name="x" size={16} />
                     </button>
                   </form>

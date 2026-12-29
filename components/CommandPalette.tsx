@@ -53,7 +53,7 @@ export default function CommandPalette({ loggedIn, admin, secretMode }: { logged
   return (
     <>
       <button type="button" className="command-trigger" ref={trigger} onClick={open} aria-label="빠른 검색" aria-haspopup="dialog"
-        aria-keyshortcuts="Control+K Meta+K /" title="빠른 검색 (Ctrl/⌘ + K)">
+        aria-keyshortcuts="Control+K Meta+K /" title="빠른 검색 (Ctrl/⌘ + K 또는 /)">
         <Icon name="search" size={18} /><kbd>Ctrl K</kbd>
       </button>
       {visible && (

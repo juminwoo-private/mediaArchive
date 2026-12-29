@@ -831,7 +831,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
             onKeyDown={e => { if (e.key === "Escape") handleSearch(""); }}
           />
           {search && <span className="input-action">
-              <button type="button" className="icon-btn icon-btn-sm" onClick={() => handleSearch("")} aria-label="검색어 지우기">
+              <button type="button" className="icon-btn icon-btn-sm" onClick={() => handleSearch("")} aria-label="검색어 지우기" title="검색어 지우기">
                 <Icon name="x" size={16} />
               </button>
           </span>}
@@ -882,7 +882,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
         <section id="artist-album-panel" className="card artist-album-panel" aria-label="가수별 앨범">
           <div className="artist-album-panel-head">
             <span className="artist-album-panel-title"><Icon name="disc" size={16} />가수별 앨범 바로가기</span>
-            <button type="button" className="icon-btn icon-btn-sm" aria-label="가수별 앨범 닫기" onClick={closeAlbums}>
+            <button type="button" className="icon-btn icon-btn-sm" aria-label="가수별 앨범 닫기" title="가수별 앨범 닫기" onClick={closeAlbums}>
               <Icon name="x" size={16} />
             </button>
           </div>
@@ -1029,7 +1029,7 @@ export default function MediaGrid({ initialMedia, watchShelf, browseArchive = fa
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => { savedFilters.remove(saved.name); setRemovingName(null); }}>삭제</button>
                       <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRemovingName(null)}>취소</button>
                     </> : (
-                      <button type="button" className="icon-btn icon-btn-sm" aria-label={`${saved.name} 삭제`} onClick={() => setRemovingName(saved.name)}>
+                      <button type="button" className="icon-btn icon-btn-sm" aria-label={`${saved.name} 삭제`} title="저장한 조건 삭제" onClick={() => setRemovingName(saved.name)}>
                         <Icon name="trash" size={15} />
                       </button>
                     )}

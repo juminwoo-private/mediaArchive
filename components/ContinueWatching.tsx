@@ -133,7 +133,7 @@ export default function ContinueWatching({ items, mode = "continue", grid = fals
           const available = direction === 1 ? edges.next : edges.previous;
           return (
             <button key={direction} type="button" className={`icon-btn continue-turn ${direction === 1 ? "is-next" : "is-previous"}`}
-              aria-label={direction === 1 ? "다음 카드" : "이전 카드"} aria-controls={listId}
+              aria-label={direction === 1 ? "다음 카드" : "이전 카드"} title={direction === 1 ? "다음 카드" : "이전 카드"} aria-controls={listId}
               aria-disabled={!available} tabIndex={available ? 0 : -1}
               data-direction={direction === 1 ? "next" : "previous"} onClick={turnPage}>
               <Icon name={direction === 1 ? "chevronRight" : "chevronLeft"} size={20} />

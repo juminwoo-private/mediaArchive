@@ -4591,6 +4591,15 @@ video.short-media {
   outline: 1px solid #ffc4d5;
   color: #ffc4d5;
 }
+/* 쇼츠 단축키 목록: 버튼 왼쪽에 띄운다 */
+.short-actions .shortcut-help {
+  position: absolute;
+  right: calc(100% + 0.6rem);
+  bottom: 0;
+  grid-template-columns: auto;
+  width: max-content;
+  max-width: none;
+}
 .short-zoom { font-weight: 750; font-variant-numeric: tabular-nums; }
 .short-info button.short-marker { pointer-events: auto; min-height: 44px; cursor: pointer; }
 .short-info button.short-marker:hover { background-color: #2c2531; color: white; }
@@ -5047,6 +5056,7 @@ video.short-media {
 }
 
 .player-toolbar-row {
+  position: relative;
   display: grid;
   grid-template-columns: 4.6rem minmax(0, 1fr);
   align-items: center;
@@ -5637,6 +5647,28 @@ body.pip-doc { margin: 0; overflow: hidden; background: #000; }
 
 .shortcut-row dt {
   min-width: 6.5rem;
+}
+
+/* 단축키 버튼에 마우스를 올리면 목록을 바로 위에 띄운다 */
+.shortcut-tooltip {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  z-index: 5;
+  display: none;
+  grid-template-columns: repeat(2, auto);
+  gap: 0.15rem 1.5rem;
+  max-width: 100%;
+  padding: 0.6rem 0.8rem;
+  box-shadow: var(--shadow-lg);
+  pointer-events: none;
+}
+
+.shortcut-tooltip dt { min-width: 5.4rem; }
+
+@media (hover: hover) {
+  .btn:hover + .shortcut-tooltip,
+  .short-action:hover + .shortcut-tooltip { display: grid; }
 }
 
 .play-playlist-label {
@@ -6972,6 +7004,9 @@ body.pip-doc { margin: 0; overflow: hidden; background: #000; }
   font-size: 0.72rem;
   font-weight: 700;
 }
+
+.home-hero-key-hint { color: var(--text-secondary); font-size: 0.75rem; }
+@media (hover: none) { .home-hero-key-hint { display: none; } }
 
 .home-hero-scene-disclosure {
   width: 100%;

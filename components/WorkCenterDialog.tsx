@@ -182,7 +182,7 @@ export default function WorkCenterDialog({
         <header><h2 id="work-heading">{tab === "news" ? "내 소식" : "작업 센터"}</h2>
           <button
             className="icon-btn"
-            aria-label={tab === "news" ? "소식 새로고침" : "작업 새로고침"}
+            aria-label={tab === "news" ? "소식 새로고침" : "작업 새로고침"} title={tab === "news" ? "소식 새로고침" : "작업 새로고침"}
             onClick={() => {
               if (tab === "news") setNewsRefresh(r => r + 1);
               else { setRefresh(r => r + 1); void refreshDownloads(); }
@@ -190,7 +190,7 @@ export default function WorkCenterDialog({
           >
             <Icon name="refresh" size={17} />
           </button>
-          <button className="icon-btn" aria-label="닫기" onClick={() => dialog.current?.close()}><Icon name="x" size={20} /></button>
+          <button className="icon-btn" aria-label="닫기" title="닫기" onClick={() => dialog.current?.close()}><Icon name="x" size={20} /></button>
         </header>
         <div className={styles.tabs} role="tablist" aria-label="알림 보기 전환">
           <button

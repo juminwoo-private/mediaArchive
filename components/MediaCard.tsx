@@ -359,7 +359,7 @@ function MediaCard({ media, eager = false, priority = false, isNew = false, show
           className={`media-card-check${selected ? " is-checked" : ""}`}
           onClick={() => onToggleSelect?.(media.id)}
           aria-pressed={selected}
-          aria-label={`${media.title} ${selected ? "선택 해제" : "선택"}`}
+          aria-label={`${media.title} ${selected ? "선택 해제" : "선택"}`} title={selected ? "선택 해제" : "선택"}
         >
           <Icon name={selected ? "checkSquare" : "square"} size={18} />
         </button>

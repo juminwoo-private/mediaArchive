@@ -6,6 +6,7 @@ import { useSceneReplays } from "@/lib/use-scene-replays";
 import { useSceneBookmarks } from "@/lib/use-scene-bookmarks";
 import { sceneBookmarkPage } from "@/lib/scene-bookmark-data";
 import { formatDuration } from "@/lib/format-media";
+import { focusedByTab } from "@/lib/shortcut-target";
 import type { PreviewInfo } from "@/lib/media-preview";
 import type { Marker } from "@/components/SegmentMarkers";
 
@@ -19,6 +20,8 @@ interface SceneBarProps {
   reactions?: { timeSec: number; count: number; emoji?: string }[];
   outfits?: { id: string; timeSec: number; description: string; brand?: string; product?: string }[];
   onSeek: (seconds: number) => void;
+  /** 마우스로 누른 뒤의 ↑/↓는 플레이어의 음량 단축키에 넘긴다 */
+  volumeKeys?: boolean;
   bookmarkKey?: string;
 }
 
@@ -29,7 +32,7 @@ const percent = (sec: number, duration: number) => `${Math.min(100, Math.max(0, 
  * 마우스를 올리면 그 시각의 장면 이미지·시각·챕터/반응 정보를 보여 주고,
  * 막대나 반응 핀을 누르면 정확히 그 시각으로 옮긴다.
  */
-export default function SceneBar({ duration, currentTime, chapters, segments, preview, reactions = [], outfits = [], onSeek, bookmarkKey }: SceneBarProps) {
+export default function SceneBar({ duration, currentTime, chapters, segments, preview, reactions = [], outfits = [], onSeek, bookmarkKey, volumeKeys = false }: SceneBarProps) {
   const { counts, size } = useSceneReplays(bookmarkKey, currentTime, duration);
   const barRef = useRef<HTMLDivElement>(null);
   const touch = useRef<number | null>(null);
@@ -125,6 +128,7 @@ export default function SceneBar({ duration, currentTime, chapters, segments, pr
       aria-valuenow={Math.min(duration, Math.max(0, currentTime))}
       aria-valuetext={formatDuration(currentTime)}
       onKeyDown={event => {
+        if (volumeKeys && !focusedByTab() && ["ArrowUp", "ArrowDown"].includes(event.key)) return;
         const target = { ArrowLeft: currentTime - 5, ArrowDown: currentTime - 5, ArrowRight: currentTime + 5, ArrowUp: currentTime + 5, Home: 0, End: duration }[event.key];
         if (target === undefined) return;
         event.preventDefault();

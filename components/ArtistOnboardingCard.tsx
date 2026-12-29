@@ -214,7 +214,7 @@ export default function ArtistOnboardingCard({
             <button
               type="button"
               className="icon-btn"
-              aria-label="닫기"
+              aria-label="닫기" title="닫기"
               onClick={() => dialogRef.current?.close()}
             >
               <Icon name="x" size={18} />

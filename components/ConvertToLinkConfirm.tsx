@@ -47,7 +47,7 @@ export default function ConvertToLinkConfirm({ count, fileSize, busy, onConfirm,
       <div className="modal convert-confirm" role="alertdialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modal-header">
           <h2 id={titleId} className="modal-title">{keepFiles ? "링크로 전환할까요?" : "정말 영상 파일을 삭제하고 링크로 전환할까요?"}</h2>
-          <button type="button" className="icon-btn" onClick={onClose} disabled={busy} aria-label="닫기">
+          <button type="button" className="icon-btn" onClick={onClose} disabled={busy} aria-label="닫기" title="닫기">
             <Icon name="x" size={18} />
           </button>
         </div>

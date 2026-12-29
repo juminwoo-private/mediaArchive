@@ -782,7 +782,7 @@ export default function RadialMindmap({
                 type="button"
                 className={styles.previewClose}
                 onClick={() => setSelectedVideo(null)}
-                aria-label="미리보기 닫기"
+                aria-label="미리보기 닫기" title="미리보기 닫기"
               >
                 <Icon name="x" size={14} />
               </button>

@@ -201,7 +201,7 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
   }
 
   function keyboard(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.ctrlKey || event.metaKey || event.altKey || (event.target as HTMLElement).closest("input,a,button")) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || (event.target as HTMLElement).closest("input")) return;
     const target = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: rows.length - 1 }[event.key];
     if (target === undefined) return;
     event.preventDefault();
@@ -307,10 +307,10 @@ export default function MusicChartTimeline({ data: firstData, saved: firstSaved,
       </article>
       <nav className={styles.navigation} aria-label="시기별 타임라인">
         <div className={styles.controls}>
-          <div className={styles.period}><strong>{dateTitle}</strong><span>좌우 드래그 · 휠로 이동</span></div>
+          <div className={styles.period}><strong>{dateTitle}</strong><span>좌우 드래그 · 휠<span className="hide-mobile"> · 누른 뒤 ←/→ 키</span>로 이동</span></div>
           <div>
-            <button className="btn btn-secondary" type="button" disabled={index === 0} onClick={() => choose(index - 1)} aria-label={weekly ? "이전 주" : "이전 달"}><Icon name="chevronLeft" size={16} /></button>
-            <button className="btn btn-secondary" type="button" disabled={index === rows.length - 1} onClick={() => choose(index + 1)} aria-label={weekly ? "다음 주" : "다음 달"}><Icon name="chevronRight" size={16} /></button>
+            <button className="btn btn-secondary" type="button" disabled={index === 0} onClick={() => choose(index - 1)} aria-label={weekly ? "이전 주" : "이전 달"} title={weekly ? "이전 주" : "이전 달"}><Icon name="chevronLeft" size={16} /></button>
+            <button className="btn btn-secondary" type="button" disabled={index === rows.length - 1} onClick={() => choose(index + 1)} aria-label={weekly ? "다음 주" : "다음 달"} title={weekly ? "다음 주" : "다음 달"}><Icon name="chevronRight" size={16} /></button>
           </div>
         </div>
         <input className={styles.range} type="range" min={0} max={rows.length - 1} step={1} value={index}

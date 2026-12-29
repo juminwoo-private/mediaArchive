@@ -92,10 +92,10 @@ export default function MediaRow({ kind, title, items, isNew, compact = false, l
             </Link>
           )}
           {(edges.previous || edges.next) && <div className="collection-rail-controls" aria-label={`${title} 목록 이동`}>
-            <button type="button" className="icon-btn" disabled={!edges.previous} onClick={() => scroll(-1)} aria-label={`${title} 이전 영상들`}>
+            <button type="button" className="icon-btn" disabled={!edges.previous} onClick={() => scroll(-1)} aria-label={`${title} 이전 영상들`} title="이전 영상들">
               <Icon name="chevronLeft" size={17} />
             </button>
-            <button type="button" className="icon-btn" disabled={!edges.next} onClick={() => scroll(1)} aria-label={`${title} 다음 영상들`}>
+            <button type="button" className="icon-btn" disabled={!edges.next} onClick={() => scroll(1)} aria-label={`${title} 다음 영상들`} title="다음 영상들">
               <Icon name="chevronRight" size={17} />
             </button>
           </div>}

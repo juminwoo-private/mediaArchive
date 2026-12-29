@@ -495,7 +495,7 @@ export default function AddMedia() {
                     />
                     {url && !submitting && (
                       <span className="input-action">
-                        <button type="button" className="icon-btn icon-btn-sm" onClick={() => handleUrlChange("")} aria-label="URL 지우기">
+                        <button type="button" className="icon-btn icon-btn-sm" onClick={() => handleUrlChange("")} aria-label="URL 지우기" title="URL 지우기">
                           <Icon name="x" size={16} />
                         </button>
                       </span>

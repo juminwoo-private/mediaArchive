@@ -15,7 +15,7 @@ test("getFriendlyErrorMessage는 구체적인 yt-dlp 오류 원인을 우선 분
   );
   assert.equal(
     getFriendlyErrorMessage("yt-dlp failed (exit 1): ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies"),
-    "로그인 또는 연령·봇 확인이 필요한 영상이라 자동으로 다운로드할 수 없습니다.",
+    "로그인·회원 전용 또는 연령·봇 확인이 필요한 영상이라 자동으로 다운로드할 수 없습니다.",
   );
   assert.equal(
     getFriendlyErrorMessage("yt-dlp failed (exit 1): ERROR: [youtube] abc: Private video. Sign in if you've been granted access"),

@@ -577,7 +577,7 @@ export default function HomeHero({ media: original, reason, period, stages = [],
                 {sceneSequence && sceneSequence.index < sceneSequence.starts.length - 1 && <button ref={nextSceneButton} type="button" className="btn btn-secondary btn-sm" onClick={() => moveSequence(1)}>다음 구간</button>}
               </div></details>}
             </div>
-            <span className="sr-only">{scenePoints.length > 1 && "← → 장면 이동 · Home 처음 · End 마지막 · "}Esc 닫기</span>
+            <span className="home-hero-key-hint">{scenePoints.length > 1 && "← → 장면 이동 · Home 처음 · End 마지막 · "}Esc 닫기</span>
             {sceneError && lastScene !== null && (
               <div className="home-hero-scene-chips">
                 <span className="home-hero-scene-error" role="status">장면을 불러오지 못했어요.</span>

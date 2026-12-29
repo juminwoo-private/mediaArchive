@@ -39,7 +39,7 @@ export function MobilePlayerSheet({ children, minimize }: { children: ReactNode;
       <div className="mobile-playback-sheet-content">
         <header>
           <h2 id={title}>재생 설정</h2>
-          <button type="button" className="icon-btn" aria-label="재생 설정 닫기" onClick={() => ref.current?.close()}><Icon name="x" size={18} /></button>
+          <button type="button" className="icon-btn" aria-label="재생 설정 닫기" title="재생 설정 닫기" onClick={() => ref.current?.close()}><Icon name="x" size={18} /></button>
         </header>
         <div className="mobile-playback-sheet-actions">{children}</div>
       </div>
