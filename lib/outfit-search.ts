@@ -198,7 +198,7 @@ async function readLimited(response: Response): Promise<Uint8Array> {
 }
 
 /** 한국 언론사 일부는 EUC-KR이라 머리글·meta의 문자셋을 따른다 */
-function decodePage(bytes: Uint8Array, contentType: string): string {
+export function decodePage(bytes: Uint8Array, contentType: string): string {
   const head = Buffer.from(bytes.subarray(0, 4096)).toString("latin1");
   const charset = contentType.match(/charset=["']?([\w-]+)/i)?.[1] ?? head.match(/<meta[^>]+charset=["']?([\w-]+)/i)?.[1] ?? "utf-8";
   try { return new TextDecoder(charset).decode(bytes); } catch { return new TextDecoder().decode(bytes); }

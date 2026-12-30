@@ -1,11 +1,12 @@
 import sharp from "sharp";
 
 export const MAX_THUMBNAIL_INPUT_BYTES = 12 * 1024 * 1024;
+const DEFAULT_LIMITS = { bytes: MAX_THUMBNAIL_INPUT_BYTES, pixels: 40_000_000 };
 
-export async function resizeThumbnail(input: Buffer, width: number, preserveLowResolution = false) {
-  if (!input.length || input.length > MAX_THUMBNAIL_INPUT_BYTES) return null;
+export async function resizeThumbnail(input: Buffer, width: number, preserveLowResolution = false, limits = DEFAULT_LIMITS) {
+  if (!input.length || input.length > limits.bytes) return null;
   try {
-    const image = sharp(input, { limitInputPixels: 40_000_000 });
+    const image = sharp(input, { limitInputPixels: limits.pixels });
     const metadata = await image.metadata();
     if (!metadata.format || !["jpeg", "png", "webp"].includes(metadata.format) || (metadata.pages ?? 1) > 1) return null;
     // MediaCard compares the actual low-resolution original before offering a quality upgrade.

@@ -28,6 +28,8 @@ import { readChartData } from "@/lib/music-charts";
 import { chartPersonMatches, personChartHref } from "@/lib/music-chart-person";
 import { ensureOutfitSchema } from "@/lib/media-outfits";
 import { lookbookMediaWhere } from "@/lib/lookbook-filter";
+import { listVisiblePersonPhotos } from "@/lib/person-photos";
+import { naverConfigured } from "@/lib/outfit-search";
 import styles from "./PersonNavigation.module.css";
 
 export const dynamic = "force-dynamic";
@@ -47,7 +49,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
   const person = await getPerson(id);
   if (!person) notFound();
 
-  const [media, profile, following, peerCounts] = await Promise.all([
+  const [media, profile, following, peerCounts, personPhotos] = await Promise.all([
     prisma.media.findMany({
       where: { personId: id, AND: visibleMediaWhere(user) },
       orderBy: { createdAt: "desc" },
@@ -82,6 +84,7 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
       orderBy: { _count: { personId: "desc" } },
       take: 24,
     }),
+    listVisiblePersonPhotos(user, id),
   ]);
   if (media.length === 0 && !isAdmin(user) && !user?.secretMode) {
     const anyHiddenOrDeleted = await prisma.media.count({ where: { personId: id } });
@@ -327,13 +330,22 @@ export default async function PersonPage({ params, searchParams }: PageProps) {
         hasPhoto={Boolean(person.profileImage)}
       />
 
-      {items.length === 0 ? (
+      {items.length === 0 && !personPhotos?.length && (!user || !personPhotos) ? (
         <div className="empty-state">
           <div className="empty-state-icon"><Icon name="film" size={28} /></div>
           <p className="empty-state-title">볼 수 있는 영상이 없습니다</p>
         </div>
       ) : (
-        <PersonMediaShowcase personName={person.name} items={showcaseItems} listQuery={listQuery} />
+        <PersonMediaShowcase
+          personId={personPhotos ? person.id : undefined}
+          personName={person.name}
+          items={showcaseItems}
+          listQuery={listQuery}
+          initialPhotos={personPhotos ?? undefined}
+          currentUserId={user?.id ?? null}
+          isAdminUser={isAdmin(user)}
+          naverConfigured={naverConfigured()}
+        />
       )}
     </div>
   );

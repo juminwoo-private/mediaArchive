@@ -1,16 +1,18 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type SetStateAction } from "react";
 import Icon from "@/components/Icon";
 import MediaCard from "@/components/MediaCard";
 import ActivityCalendar, { type CalendarMediaItem } from "@/components/ActivityCalendar";
 import CollectionGrid, { type CollectionGridItem } from "@/components/CollectionGrid";
+import PersonPhotoGallery from "@/components/PersonPhotoGallery";
 import { featuredMusic } from "@/lib/featured-caption";
 import type { WatchState } from "@/lib/media-filter";
+import type { PersonPhotoItem } from "@/lib/person-photo-shared";
 import { playTactileSound } from "@/lib/tactile-sound";
 import styles from "./PersonMediaShowcase.module.css";
 
-type ShowcaseTab = "all" | "calendar" | "grid";
+type ShowcaseTab = "all" | "calendar" | "grid" | "photos";
 type TypeFilter = "all" | "fancam" | "live" | "link";
 type SortOrder = "latest" | "popular" | "recorded";
 
@@ -47,16 +49,42 @@ function matchesType(item: PersonShowcaseMedia, type: TypeFilter): boolean {
   return LIVE_RE.test(text);
 }
 
+/** 이 창에서 사진을 바꾼 인물. 뒤로 가기로 돌아오면 Next가 바꾸기 전 화면을 되살리므로 목록을 다시 받는다 */
+const changedPersonIds = new Set<string>();
+
 export default function PersonMediaShowcase({
+  personId,
   personName,
   items,
   listQuery,
+  initialPhotos = [],
+  currentUserId = null,
+  isAdminUser = false,
+  naverConfigured = false,
 }: {
+  personId?: string;
   personName: string;
   items: PersonShowcaseMedia[];
   listQuery: string;
+  initialPhotos?: PersonPhotoItem[];
+  currentUserId?: string | null;
+  isAdminUser?: boolean;
+  naverConfigured?: boolean;
 }) {
-  const [tab, setTab] = useState<ShowcaseTab>("all");
+  const [tab, setTab] = useState<ShowcaseTab>(() => (items.length === 0 && personId ? "photos" : "all"));
+  // 사진 탭을 벗어났다 돌아와도 방금 올린 사진이 남도록 목록을 여기서 들고 있는다
+  const [photos, setPhotos] = useState(initialPhotos);
+  const changePhotos = useCallback((next: SetStateAction<PersonPhotoItem[]>) => {
+    if (personId) changedPersonIds.add(personId);
+    setPhotos(next);
+  }, [personId]);
+  useEffect(() => {
+    if (!personId || !changedPersonIds.has(personId)) return;
+    fetch(`/api/persons/${encodeURIComponent(personId)}/photos`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => { if (data) setPhotos(data.photos); })
+      .catch(() => {});
+  }, [personId]);
   const [selectedSong, setSelectedSong] = useState("");
   const [selectedTag, setSelectedTag] = useState("");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
@@ -161,7 +189,7 @@ export default function PersonMediaShowcase({
         </section>
       )}
 
-      {(songCounts.length > 0 || tagCounts.length > 0) && (
+      {tab !== "photos" && (songCounts.length > 0 || tagCounts.length > 0) && (
         <section className={styles.chipSection} aria-label="곡별 및 태그 필터">
           <div className={styles.chipHead}>
             <span className={styles.chipLabel}>곡별 · 태그 모아보기</span>
@@ -267,8 +295,24 @@ export default function PersonMediaShowcase({
             <Icon name="photoCards" size={15} />
             3×3 포카 도감
           </button>
+          {personId && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "photos"}
+              className={styles.tab}
+              onClick={() => {
+                playTactileSound("pop");
+                setTab("photos");
+              }}
+            >
+              <Icon name="image" size={15} />
+              사진{photos.length > 0 ? ` (${photos.length})` : ""}
+            </button>
+          )}
         </div>
 
+        {tab !== "photos" && (
         <div className={styles.controls}>
           {availableTypes.length > 0 && (
             <div className={styles.typeGroup} role="group" aria-label="영상 유형">
@@ -314,42 +358,59 @@ export default function PersonMediaShowcase({
             </div>
           )}
         </div>
+        )}
       </div>
 
-      {hasActiveFilter && (
-        <div className={styles.filterSummary} role="status">
-          <span>{filteredItems.length.toLocaleString()}개 영상 표시 중</span>
-          <button type="button" className={styles.clearBtn} onClick={resetFilters}>
-            필터 초기화
-          </button>
-        </div>
-      )}
-
-      {filteredItems.length === 0 ? (
-        <div className="empty-state">
-          <div className="empty-state-icon"><Icon name="search" size={26} /></div>
-          <p className="empty-state-title">조건에 맞는 영상이 없습니다</p>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={resetFilters}>
-            필터 초기화
-          </button>
-        </div>
-      ) : tab === "calendar" ? (
-        <ActivityCalendar items={filteredItems} listQuery={listQuery} />
-      ) : tab === "grid" ? (
-        <CollectionGrid personName={personName} items={filteredItems} listQuery={listQuery} />
+      {tab === "photos" && personId ? (
+        <PersonPhotoGallery
+          personId={personId}
+          personName={personName}
+          photos={photos}
+          currentUserId={currentUserId}
+          isAdminUser={isAdminUser}
+          naverConfigured={naverConfigured}
+          onPhotosChange={changePhotos}
+        />
       ) : (
-        <div className="media-grid">
-          {filteredItems.map((m, index) => (
-            <MediaCard
-              key={m.id}
-              media={m}
-              listQuery={listQuery}
-              cleanTitle
-              borderless
-              eager={index < 4}
-            />
-          ))}
-        </div>
+        <>
+          {hasActiveFilter && (
+            <div className={styles.filterSummary} role="status">
+              <span>{filteredItems.length.toLocaleString()}개 영상 표시 중</span>
+              <button type="button" className={styles.clearBtn} onClick={resetFilters}>
+                필터 초기화
+              </button>
+            </div>
+          )}
+
+          {filteredItems.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-state-icon"><Icon name={items.length === 0 ? "film" : "search"} size={26} /></div>
+              <p className="empty-state-title">{items.length === 0 ? "볼 수 있는 영상이 없습니다" : "조건에 맞는 영상이 없습니다"}</p>
+              {hasActiveFilter && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={resetFilters}>
+                  필터 초기화
+                </button>
+              )}
+            </div>
+          ) : tab === "calendar" ? (
+            <ActivityCalendar items={filteredItems} listQuery={listQuery} />
+          ) : tab === "grid" ? (
+            <CollectionGrid personName={personName} items={filteredItems} listQuery={listQuery} />
+          ) : (
+            <div className="media-grid">
+              {filteredItems.map((m, index) => (
+                <MediaCard
+                  key={m.id}
+                  media={m}
+                  listQuery={listQuery}
+                  cleanTitle
+                  borderless
+                  eager={index < 4}
+                />
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

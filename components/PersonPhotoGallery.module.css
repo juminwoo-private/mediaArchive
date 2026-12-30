@@ -1,0 +1,670 @@
+.wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.1rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+}
+
+.categories {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.catBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 34px;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.catBtn:hover {
+  border-color: var(--primary-strong);
+  color: var(--text);
+}
+
+.catBtn[aria-pressed="true"] {
+  background: var(--primary-strong);
+  border-color: var(--primary-strong);
+  color: var(--primary-ink);
+}
+
+.catCount {
+  font-size: 0.74rem;
+  opacity: 0.78;
+}
+
+.barRight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sortGroup {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.sortBtn {
+  min-height: 30px;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sortBtn[aria-pressed="true"] {
+  background: var(--primary-soft, rgba(225, 29, 72, 0.12));
+  color: var(--primary-text);
+}
+
+/* ── 수집 서랍 (웹 검색 / URL 가져오기 / 파일 올리기) ── */
+.collector {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: 1rem;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: var(--radius-lg, 14px);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.collector > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.collectorHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.modeTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.modeTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 34px;
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.modeTab[aria-selected="true"] {
+  background: var(--primary-strong);
+  border-color: var(--primary-strong);
+  color: var(--primary-ink);
+}
+
+.categoryPicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.categoryPicker select {
+  min-height: 32px;
+  padding: 0.2rem 0.55rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, var(--surface));
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.searchForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.searchInput {
+  flex: 1 1 200px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.quickRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.quickChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.quickChip {
+  min-height: 28px;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, transparent);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.quickChip:hover {
+  border-color: var(--primary-strong);
+  color: var(--primary-text);
+}
+
+.searchOptions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.searchOptions select {
+  min-height: 30px;
+  padding: 0.15rem 0.5rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, var(--surface));
+  color: var(--text);
+  font-size: 0.78rem;
+}
+
+.configNotice {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  border: 1px dashed var(--border);
+  background: var(--surface-2, rgba(128, 128, 128, 0.05));
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+}
+
+.configNotice code {
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.14);
+  font-size: 0.8rem;
+}
+
+.configActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.candidateMasonry {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  column-count: 4;
+  column-gap: 0.85rem;
+  box-sizing: border-box;
+}
+
+@media (max-width: 1120px) {
+  .candidateMasonry {
+    column-count: 3;
+  }
+}
+
+@media (max-width: 700px) {
+  .candidateMasonry {
+    column-count: 2;
+    column-gap: 0.6rem;
+  }
+}
+
+.candidateCard {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+  max-width: 100%;
+  margin: 0 0 0.85rem;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, rgba(128, 128, 128, 0.06));
+  break-inside: avoid;
+  box-sizing: border-box;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+@media (max-width: 700px) {
+  .candidateCard {
+    margin-bottom: 0.6rem;
+  }
+}
+
+.candidateCard.isSelected {
+  border-color: var(--primary-strong);
+  box-shadow: 0 0 0 2px var(--primary-soft, rgba(225, 29, 72, 0.25));
+}
+
+.candidateThumbWrap {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.06);
+  cursor: pointer;
+}
+
+.candidateThumb {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: 360px;
+  display: block;
+  object-fit: contain;
+}
+
+.candidateRes {
+  position: absolute;
+  left: 0.4rem;
+  bottom: 0.4rem;
+  padding: 0.12rem 0.42rem;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.68);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.candidateCheck {
+  position: absolute;
+  top: 0.45rem;
+  left: 0.45rem;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2px solid #fff;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.candidateCard.isSelected .candidateCheck {
+  background: var(--primary-strong);
+  border-color: var(--primary-strong);
+  color: var(--primary-ink);
+}
+
+.candidateFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.45rem 0.5rem;
+}
+
+.candidateTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.extractBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.uploadBox {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.uploadRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.6rem;
+}
+
+.uploadDrop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 1.35rem 1rem;
+  border-radius: 12px;
+  border: 1.5px dashed var(--border);
+  background: var(--surface-2, rgba(128, 128, 128, 0.04));
+  color: var(--text-secondary);
+  text-align: center;
+  cursor: pointer;
+}
+
+.uploadDrop:hover {
+  border-color: var(--primary-strong);
+  color: var(--text);
+}
+
+.uploadDrop input {
+  display: none;
+}
+
+.loadMoreWrap {
+  display: flex;
+  justify-content: center;
+}
+
+/* ── 저장된 사진 메이슨리 그리드 ── */
+.masonry {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  column-count: 4;
+  column-gap: 0.85rem;
+  box-sizing: border-box;
+}
+
+@media (max-width: 1120px) {
+  .masonry {
+    column-count: 3;
+  }
+}
+
+@media (max-width: 700px) {
+  .masonry {
+    column-count: 2;
+    column-gap: 0.6rem;
+  }
+}
+
+.photoCard {
+  position: relative;
+  display: block;
+  width: 100%;
+  margin: 0 0 0.85rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+  break-inside: avoid;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+
+@media (max-width: 700px) {
+  .photoCard {
+    margin-bottom: 0.6rem;
+  }
+}
+
+.photoCard:hover {
+  transform: translateY(-2px);
+  border-color: var(--primary-strong);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.14);
+}
+
+.photoImg {
+  width: 100%;
+  height: auto;
+  display: block;
+  object-fit: cover;
+  background: rgba(128, 128, 128, 0.1);
+}
+
+.photoMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem;
+  padding: 0.45rem 0.6rem;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.photoBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: var(--primary-soft, rgba(225, 29, 72, 0.12));
+  color: var(--primary-text);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.photoCaption {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+/* ── 풀스크린 라이트박스 ── */
+.lightboxBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: rgba(8, 10, 14, 0.94);
+  color: #f8fafc;
+  outline: none;
+}
+
+.lightboxTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+}
+
+.lightboxCounter {
+  white-space: nowrap;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: rgba(248, 250, 252, 0.85);
+}
+
+.lightboxActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.lbBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 36px;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.lbBtn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.lbBtnDanger {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+.lbBtnDanger:hover {
+  background: rgba(220, 38, 38, 0.35);
+}
+
+.lightboxStage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 0 3.25rem;
+  overflow: hidden;
+}
+
+@media (max-width: 700px) {
+  .lightboxStage {
+    padding: 0 0.5rem;
+  }
+}
+
+.lightboxImg {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+  user-select: none;
+}
+
+.lbNav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(0, 0, 0, 0.5);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.lbNav:hover {
+  background: rgba(0, 0, 0, 0.78);
+}
+
+.lbPrev {
+  left: 0.75rem;
+}
+
+.lbNext {
+  right: 0.75rem;
+}
+
+.lightboxBottom {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.8rem 1rem 1rem;
+  background: rgba(15, 18, 24, 0.86);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.lightboxInfo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.9rem;
+  font-size: 0.84rem;
+  color: rgba(248, 250, 252, 0.85);
+}
+
+.lightboxEditForm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.lightboxEditForm input,
+.lightboxEditForm select {
+  min-height: 34px;
+  padding: 0.25rem 0.6rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 0.82rem;
+}
+
+.lightboxEditForm select option {
+  color: #111;
+}
+
+.lightboxEditCaption {
+  flex: 1 1 200px;
+}
+
+.noResult {
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+}
+
+.errorText {
+  color: #ef4444;
+  font-size: 0.84rem;
+}

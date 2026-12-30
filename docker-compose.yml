@@ -31,6 +31,8 @@ services:
       # JWT_SECRET: ""
       # YOUTUBE_API_KEY: ""
       # GEMINI_API_KEY: ""
+      # NAVER_CLIENT_ID: ""
+      # NAVER_CLIENT_SECRET: ""
       # MEDIA_PUBLIC_URL: ""
     volumes:
       # 앱 DB(library.db), 로그인 키, 인물 사진, 백업 저장 폴더

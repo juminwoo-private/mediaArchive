@@ -4,6 +4,73 @@
 
 ---
 
+## [2026-12-30] 인물 사진 기능 10가지 수정 (크게 보기·목록 유지·정보 노출·올리기·검색·URL 가져오기)
+
+### 대상 파일
+- `components/PersonPhotoGallery.tsx`, `components/PersonPhotoGallery.module.css`, `components/PersonMediaShowcase.tsx`
+- `app/persons/[id]/page.tsx`, `app/api/persons/[id]/photos/` (`route.ts`, `proxy/route.ts`, `[photoId]/route.ts`, `[photoId]/profile/route.ts`)
+- `lib/person-photos.ts`, `lib/person-photo-shared.ts`, `lib/person-photo-sources.ts`, `lib/resize-thumbnail.ts`, `lib/outfit-search.ts`
+- `tests/person-photos.test.cjs`, `docs/architecture.md`, `docs/plans/task.md`, `docs/superpowers/specs/2026-12-30-person-photos-design.md`
+
+### 원인 및 수정 내용
+1. **크게 보기가 화면에 맞지 않음**: 페이지 등장 애니메이션이 남긴 `transform` 안에서 `position: fixed`가 페이지 기준이 됨 → `createPortal`로 `body`에 붙임.
+2. **방금 올린 사진이 안 보임**: 목록 상태가 사진 탭 안에 있어 탭을 벗어나면 사라짐 → `PersonMediaShowcase`로 옮김. 사진을 바꾼 뒤 다른 화면에서 뒤로 오면 목록을 다시 받음.
+3. **시크릿 인물의 사진 메모 노출**: 페이지가 권한을 보지 않고 목록을 넘김 → `listVisiblePersonPhotos()`로 볼 수 없으면 목록도 탭도 내보내지 않음.
+4. **두 손가락 확대가 사진을 넘김**: 한 손가락이고 확대하지 않았을 때, 가로로 민 경우에만 넘김.
+5. **저장 실패 미표시**: 서버가 실패한 순번(`failedIndexes`)을 알리고 화면이 장수와 이유를 표시. 5장씩 나눠 보내 20장 넘게도 저장됨.
+6. **"더 보기" 검색어 섞임**: 지금 보이는 결과의 검색 조건으로 이어 받고, 늦게 온 이전 검색의 답은 버림.
+7. **결과 0건 안내 없음**: 안내 문구 추가.
+8. **URL로 가져오기 실패**: 네이버 블로그는 모바일 주소로 읽고 큰 사진 주소로 바꿈, AVIF를 요청하지 않음, EUC-KR 파일 이름·문서 처리, `icon`·`logo`는 따로 떨어진 낱말일 때만 제외, 쉼표가 든 `srcset` 처리.
+9. **큰 사진이 목록에서도 원본으로 나감**: 사진은 15MB·2억 화소까지 줄임(영상 썸네일의 한도는 그대로).
+10. **크게 보기 마무리**: 버튼 툴팁에 키 표시, 뒤 화면 스크롤 잠금, 초점을 창 안에 유지, 뒤로 가기는 창만 닫음, `backdrop-filter` 제거.
+
+### 검증 결과
+- `tests/person-photos.test.cjs`에 7개 추가(고치기 전 실패 확인) → 12개 통과. 전체 652개 중 651개 통과(실패 1개는 사진 기능 이전부터 실패하던 휴대용 패키지 테스트).
+- 타입 오류 0, 린트 오류 0, 빌드 통과.
+- 별도 시험 서버(7799, 복사한 DB)에서 PC 1440px·휴대폰 390px 화면으로 10가지를 다시 확인. 실제 휴대폰과 운영 서버에서는 확인하지 않음.
+
+---
+
+## [2026-12-30] 인물 사진 웹 검색 NAVER API HUB 전환·API 15분 캐시/수동 검색·메이슨리 오버플로우 수정
+
+- **대상 파일**: `lib/person-photo-sources.ts`, `app/api/persons/[id]/photos/search/route.ts`, `components/PersonPhotoGallery.tsx`, `components/PersonPhotoGallery.module.css`, `tests/person-photos.test.cjs`
+- **원인 및 수정 내용**:
+  1. **NAVER API HUB 지원**: 네이버 검색 API가 네이버 클라우드 플랫폼 `NAVER API HUB`로 이관됨에 따라 `https://naverapihub.apigw.ntruss.com/search/v1/image`(`X-NCP-APIGW-API-KEY-ID` / `X-NCP-APIGW-API-KEY`)를 우선 호출하고, 구 개발자센터 키로 `401`/`403` 응답 시 `openapi.naver.com`으로 자동 폴백하며 성공 엔드포인트를 메모리에 기억해 불필요한 재요청을 줄였습니다.
+  2. **API 할당량 낭비 차단**: 사진 탭/추가 창 열기 시 자동 검색을 제거해 사용자가 `검색` 버튼·빠른 칩을 눌렀을 때만 호출하도록 바꾸고, 서버에 **15분 TTL 캐시(최대 100건)** + **동시 요청 병합(in-flight dedup)** 및 클라이언트 동일 조건 중복 클릭 방지를 추가했습니다.
+  3. **검색어·레이아웃 수정**: 기본 검색어에서 불필요한 `고화질` 접미사를 제거해 인물명 그대로 검색하도록 변경했고(`filter=large` 유지), 검색 결과 카드를 원본 비율 유지 4열 메이슨리(`.candidateMasonry`)로 바꾸고 `.collector`에 `grid-template-columns: minmax(0, 1fr)`·`min-width: 0`·`max-width: 100%`·`overflow: hidden`을 지정해 검색창과 사진이 화면 오른쪽으로 벗어나거나 세로로 잘리는 문제를 해결했습니다.
+- **검증 결과**:
+  - `npx tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `git diff --check`: **통과 (exit 0)**
+  - 회귀 테스트 (`tests/person-photos.test.cjs`, NAVER API HUB·폴백·15분 캐시/병합 포함): **5/5 통과 (fail 0)**
+
+---
+
+## [2026-12-30] 인물 페이지 사진 탭(내 사진첩 + 네이버 웹 검색·외부 URL 추출·파일 업로드) 구현
+
+- **대상 파일**:
+  - **설계서**: `docs/superpowers/specs/2026-12-30-person-photos-design.md`
+  - **공용·백엔드 모듈**: `lib/person-photo-shared.ts`, `lib/person-photos.ts`, `lib/person-photo-sources.ts`, `app/api/persons/[id]/route.ts`, `docker-compose.yml`
+  - **API 라우트**: `app/api/persons/[id]/photos/route.ts`, `app/api/persons/[id]/photos/[photoId]/route.ts`, `app/api/persons/[id]/photos/[photoId]/profile/route.ts`, `app/api/persons/[id]/photos/search/route.ts`, `app/api/persons/[id]/photos/extract/route.ts`, `app/api/persons/[id]/photos/proxy/route.ts`
+  - **프론트엔드 UI**: `components/PersonPhotoGallery.tsx`, `components/PersonPhotoGallery.module.css`, `components/PersonMediaShowcase.tsx`, `app/persons/[id]/page.tsx`
+  - **테스트**: `tests/person-photos.test.cjs`
+- **원인 및 수정 내용**:
+  1. **전용 저장 구조 (`PersonPhoto`)**: 영상 보관함·재생 대기열과 섞이지 않도록 독립 테이블 `PersonPhoto`(`CREATE TABLE IF NOT EXISTS` 자동 생성)와 `<PUBLIC_MEDIA_DIR>/person-photos/<personId>/` 저장 경로를 분리했습니다. 매직 넘버(JPG·PNG·WebP·GIF, 15MB 이하), `sharp` 해상도 추출, `sha256` 인물별 중복 차단을 적용하고 인물 병합/삭제 시 사진 이관·파일 정리를 연동했습니다.
+  2. **외부 사진 수집 & SSRF 방어**:
+     - 네이버 이미지 검색 API(`NAVER_CLIENT_ID`/`NAVER_CLIENT_SECRET`, 미설정 시 안내 표시 및 URL/업로드 폴백)와 빠른 키워드 프리셋(`고화질`, `직찍`, `화보`, `공항`, `컨셉포토`, `인스타`)을 구현했습니다.
+     - 외부 URL 추출(`extractImagesFromUrl`)에서 X/트위터 `pbs.twimg.com`을 `name=orig` 최고화질로 자동 승격하고, 기사·팬페이지 HTML의 `og:image`/`srcset`/`data-original` 고화질 후보를 추출해 다중 선택 저장할 수 있게 했습니다.
+     - 검색·추출 미리보기용 안전 이미지 프록시(`/proxy`)에 `Referer` 우회, 사설 IP·DNS 리바인딩·리다이렉트 hop별 SSRF 차단, 크기 제한, WebP 썸네일 축소를 적용했습니다.
+  3. **권한 정책**: 조회는 인물 열람 권한(시크릿 보호)을 따르고, 추가는 로그인 사용자, 수정·삭제는 본인 등록분 또는 관리자, 대표 프로필 사진 지정은 관리자 전용으로 분리했습니다.
+  4. **인물 페이지 UI 통합**: `PersonMediaShowcase`에 `사진 (N)` 탭을 추가하고, 저장된 사진이 0장일 때 로그인 사용자에게 수집 패널을 자동으로 열어 주며, 카테고리 필터(`직찍·화보·공항·컨셉·SNS·기타`) + 메이슨리 그리드 + 풀스크린 라이트박스(키보드·스와이프·원본 다운로드·출처 이동·인라인 수정/삭제·대표 프로필 지정)를 구현했습니다.
+- **검증 결과**:
+  - `npx tsc --noEmit --incremental false`: **통과 (exit 0)**
+  - `npm run lint`: **0 errors** (기존 `.cjs` 파일 경고 10건만 유지)
+  - `git diff --check`: **통과 (exit 0)**
+  - 신규 회귀 테스트 (`tests/person-photos.test.cjs`): **5/5 통과 (fail 0)**
+  - `npm run build` (Next.js 16.2.7 프로덕션 빌드): **성공 (exit 0)**
+
+---
+
 ## [2026-12-29] 단축키·툴팁 전체 점검에서 나온 6가지 수정
 
 - **대상 파일**: `lib/shortcut-target.ts`(신규), `components/ShortcutList.tsx`(신규), `components/VideoPlayer.tsx`, `components/ExternalMediaPlayer.tsx`, `components/SceneBar.tsx`, `components/ShortsFeed.tsx`, `components/HomeHero.tsx`, `components/MusicChartTimeline.tsx`, `components/CommandPalette.tsx`, 그림만 있는 버튼이 있는 화면들, `app/globals.css`, `tests/shortcuts-tooltips.test.cjs`(신규), `tests/download-errors.test.cjs`

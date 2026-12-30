@@ -136,6 +136,7 @@ YouTube URL을 입력하면 영상을 다운로드해 서버에 저장하고, �
 | **DownloadJob** | 다운로드 대기열 작업. `status`: QUEUED → RUNNING → DONE / FAILED / CANCELED, `progress`, `options`(인물·태그·메모·날짜·자막 JSON), 완료 시 `mediaId` |
 | **MediaMarker** | 영상 구간 마커("킬링파트" 등)와 원본 챕터. `mediaId`, `kind`(`segment` 직접 저장한 구간 / `chapter` 받을 때 가져온 챕터), `label`, `startSec`, `endSec`. 영상이 지워지면 함께 삭제. `lib/media-markers.ts`가 기존 DB에 표와 `kind` 칸을 자동 생성(`prisma db push` 불필요) |
 | **PersonProfile** | 인물 소개·프로필 표 (`personId` 기본키, `wikiUrl` 나무위키 주소, `summary`, `facts` JSON `[["본명","김나영"],…]`, `fetchedAt` 나무위키에서 가져온 시각). 인물이 지워지면 함께 삭제. `lib/person-profile.ts`가 기존 DB에 자동 생성 |
+| **PersonPhoto** | 인물 사진첩(영상과 별도). `personId`, `userId`(올린 사람), `filePath`(`/media/person-photos/<인물id>/<사진id>.<확장자>`), 크기·분류·메모·촬영일·출처, `sha256`(인물별 중복 차단). 인물을 지우면 파일까지 삭제, 합치면 옮김. Prisma 스키마에는 없고 `lib/person-photos.ts`가 자동 생성하고 SQL로 읽음 |
 
 `Person.profileImage`에는 인물 페이지에서 올린 프로필 사진 경로(`/media/persons/<인물id>-<시각>.jpg|png|webp`)가 들어갑니다. 사진은 `/api/persons/[id]/image`로 보여 주며, 인물을 지우면 사진 파일도 지우고, 합치면 합쳐지는 인물에 사진이 없을 때 넘겨줍니다.
 
@@ -207,6 +208,7 @@ D:\Myproject\
 │       │       └── items/      ← POST 추가, PUT 순서 변경, DELETE 빼기
 │       ├── taxonomy/           ← GET 인물·태그 목록 (사용 횟수 포함, 자동완성용)
 │       ├── persons/[id]/       ← PATCH 이름 변경·합치기, DELETE (관리자)
+│       ├── persons/[id]/photos/ ← 인물 사진첩 (목록·저장·수정·삭제·대표 지정·네이버 검색·URL 추출·미리보기). 설계: docs/superpowers/specs/2026-12-30-person-photos-design.md
 │       │   ├── image/          ← GET 프로필 사진, POST 올리기(JPG·PNG·WebP 5MB 이하), DELETE 지우기 (올리기·지우기는 관리자)
 │       │   └── profile/        ← PUT 소개·프로필 표 저장(+ 가져온 사진), DELETE 지우기, fetch/ POST 나무위키에서 가져오기(저장 안 함) (관리자)
 │       ├── tags/[id]/          ← PATCH 이름 변경·합치기, DELETE (관리자)
@@ -231,6 +233,7 @@ D:\Myproject\
 │   ├── BinderView.tsx          ← 보관함 "바인더 보기"(포토카드 바인더 3×3, 한 장 9개, 넘기기). 휴대폰 폭(640px 이하)에서는 카드 폭이 70px 남짓이라 i·나중에 볼 버튼을 사진 위 모서리(보이는 22px·누르는 32px)로 올리고 제목은 카드 폭 전체에 2줄
 │   ├── PersonStories.tsx       ← 홈 상단 인물 줄 (프로필 사진, 없으면 최신 썸네일 동그라미, 새 영상이 있으면 링 강조, 누르면 인물 필터 + 결과 막대에 "인물 페이지" 링크, 마우스로 끌어 좌우 이동)
 │   ├── PersonAvatar.tsx        ← 인물 동그라미 (프로필 사진 → 대체 이미지 → 이름 첫 글자)
+│   ├── PersonPhotoGallery.tsx  ← 인물 페이지 사진 탭 (사진첩·크게 보기·웹 검색·URL·파일로 추가). 목록 상태는 PersonMediaShowcase가 들고 있음
 │   ├── PersonPhotoEditor.tsx   ← 인물 페이지의 프로필 사진 바꾸기·지우기 (관리자)
 │   ├── PersonProfile.tsx       ← 인물 페이지 소개·프로필 표 (관리자: 나무위키 주소로 가져오기 → 확인·수정 → 저장, 항목 추가·삭제, 정보 지우기)
 │   ├── HomeHero.tsx            ← 홈 "오늘의 추천" 배너 (소리 없는 미리보기, 지금 보기·즐겨찾기)
@@ -302,6 +305,9 @@ D:\Myproject\
 │   ├── media-preview.ts        ← (서버) 탐색 미리보기: 장면 160×90을 10×10장 이어 붙인 JPG(간격 = 길이/100, 최소 2초). 처음 재생할 때 ffmpeg(키프레임만)로 한 번에 하나씩 만들고, 실패한 영상은 서버 재시작 전까지 다시 시도하지 않음
 │   ├── media-transcode.ts      ← (서버) 밖에서 볼 720p H.264 사본(`영상이름.720p.mp4`, 품질 맞춤(cq 23)·상한 3M·AAC 128k 스테레오·faststart)과 필요할 때만 만드는 480p 사본(`영상이름.480p.mp4`, 품질 맞춤(cq 26)·상한 1M·AAC 96k, 720p 사본이 있으면 그것을 줄임. 움직임이 많으면 상한까지 차므로 상한이 곧 필요한 회선 속도, H.264 원본은 원본 속도의 85%까지). 720p는 처음 재생할 때, 480p는 플레이어가 요청할 때(직접 고름·720p도 끊김) 한 번에 하나씩 만듦: 그래픽카드 풀기+만들기(CUDA·NVENC) → 그래픽카드 만들기만 → CPU(libx264) 순으로 시도, 낮은 우선순위로 실행. 이미 720p 이하 H.264 mp4는 720p를, 480p 이하 원본은 480p를 만들지 않음. 실패·불필요한 영상은 서버 재시작 전까지 다시 시도하지 않음. 음성만 듣기 소리 파일(`영상이름.audio.m4a`)은 켤 때만 만들되 화질 변환 대기열과 따로 줄을 섬(audioChain·작업 센터는 observeWork, 몇 초짜리라 몇 분 걸리는 720p 변환 뒤에 밀리면 화면 끈 채 다음 영상으로 넘어갈 때 소리 파일이 없어 끊기기 때문, 대기 한도 10개도 줄마다 따로): 720p 사본이 있으면 그 소리를, 없으면 원본 소리를 쓰고 AAC면 그대로 복사·아니면 AAC 128k 스테레오로 바꿈, 소리 없는 영상은 만들지 않음 (작업 센터 다시 시도는 `transcode:id`·`transcode:id:480`·`transcode:id:audio`). 만들 필요 없음·실패 기록은 영상 경로별로 두고, 파일이 바뀌거나 링크로 바뀌면 invalidateTranscodeState로 지움. 대기 10개가 차면 "busy"
 │   ├── chapter-backfill.ts     ← (서버) 기존 영상 챕터 가져오기: 챕터 없고 원본 주소 있는 영상을 하나씩 yt-dlp 정보만 읽어 저장(서버 메모리 진행 상황, 이번 실행 중 확인한 영상은 다시 안 봄)
+│   ├── person-photos.ts        ← (서버) PersonPhoto 표 자동 생성, 사진 저장·목록·수정·삭제, 볼 권한 확인(`listVisiblePersonPhotos`), 줄이기 한도(15MB·2억 화소)
+│   ├── person-photo-sources.ts ← (서버) 네이버 이미지 검색(15분 캐시), 웹페이지에서 사진 찾기, 내부 주소를 막고 외부 사진 받기
+│   ├── person-photo-shared.ts  ← 사진 분류·주소·저장 결과 안내 문구 (화면·서버 공용)
 │   ├── person-profile.ts       ← (서버) PersonProfile 표 자동 생성, 인물 소개·그룹 멤버 조회, 항목 형식 검사(30개·라벨 30자·값 300자). 멤버는 최대 50명, 이름·생년월일·국적·포지션·나무위키 링크를 저장. facts JSON의 기존 배열과 확장 { facts, members }를 모두 읽어 DB 구조 변경 없이 유지
 │   ├── outfit-analysis.ts      ← (서버) 무대 착장 자동 입력: Gemini로 설명·검색어(영상 제목·인물·날짜 포함, 브랜드는 추측하지 않음), 출처 문서에서 근거 문장 추출, (결제 후 GEMINI_SEARCH_GROUNDING=on) Google 검색 그라운딩, Vision 이미지 출처 검색. 자세한 규칙은 docs/outfits.md
 │   ├── outfit-search.ts        ← (서버) 착장 출처 찾기·확인: 영상 문맥(인물 분리·제목 날짜), 네이버 블로그·뉴스 검색, 문서 읽기(내부·사설 주소와 그리로 넘겨주기 차단, 2MB·8초, EUC-KR), 근거 확인(문장이 문서에 그대로 + 문장에 브랜드 + 문장 근처 300자 안에 인물 + 문서에 행사/날짜일 때만 확인됨)

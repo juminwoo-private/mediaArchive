@@ -4,6 +4,7 @@ import { forbidden, getSessionUser, isAdmin, notFound } from "@/lib/api-auth";
 import { cleanName, matchKey } from "@/lib/media-db";
 import { deletePersonImage } from "@/lib/media-files";
 import { ensurePersonProfileSchema } from "@/lib/person-profile";
+import { collectPersonPhotoPaths, deletePersonPhotoFiles, mergePersonPhotosInTx } from "@/lib/person-photos";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,7 @@ export async function PATCH(req: Request, { params }: Params) {
     // 합칠 인물에 사진·소개·팔로우·자동 수집 규칙이 없으면 이 인물의 것을 넘겨준다
     const keepImage = !target.profileImage && person.profileImage;
     await ensurePersonProfileSchema();
+    let duplicatePhotoFiles: string[] = [];
     await prisma.$transaction(async tx => {
       await tx.media.updateMany({ where: { personId: id }, data: { personId: target.id } });
       if (keepImage) {
@@ -34,6 +36,7 @@ export async function PATCH(req: Request, { params }: Params) {
       if ((await tx.personProfile.count({ where: { personId: target.id } })) === 0) {
         await tx.personProfile.updateMany({ where: { personId: id }, data: { personId: target.id } });
       }
+      duplicatePhotoFiles = await mergePersonPhotosInTx(tx, id, target.id);
       // 팔로우 이관 (이미 대상 인물을 팔로우 중인 사용자는 중복 제외)
       const [sourceFollows, targetFollows] = await Promise.all([
         tx.artistFollow.findMany({ where: { personId: id }, select: { userId: true } }),
@@ -57,6 +60,7 @@ export async function PATCH(req: Request, { params }: Params) {
       await tx.person.delete({ where: { id } });
     });
     if (!keepImage) deletePersonImage(person.profileImage);
+    deletePersonPhotoFiles(duplicatePhotoFiles);
     return NextResponse.json({ merged: true, id: target.id, name: target.name });
   }
   await prisma.person.update({ where: { id }, data: { name } });
@@ -69,10 +73,12 @@ export async function DELETE(_req: Request, { params }: Params) {
   if (!isAdmin(user)) return forbidden("관리자만 삭제할 수 있습니다");
   const { id } = await params;
   const person = await prisma.person.findUnique({ where: { id }, select: { profileImage: true } });
+  const photoPaths = await collectPersonPhotoPaths(id);
   await prisma.$transaction([
     prisma.media.updateMany({ where: { personId: id }, data: { personId: null } }),
     prisma.person.deleteMany({ where: { id } }),
   ]);
   deletePersonImage(person?.profileImage);
+  deletePersonPhotoFiles(photoPaths);
   return NextResponse.json({ ok: true });
 }
