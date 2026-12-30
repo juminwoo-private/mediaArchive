@@ -4,6 +4,21 @@
 
 ---
 
+## [2026-12-30] NAS 메모리 10GB 증설에 맞춰 컨테이너 설정·안내 문서 변경
+
+### 대상 파일
+- `docker-compose.yml`, `docs/synology-ds225-docker.md`
+
+### 원인 및 수정 내용
+- NAS 메모리를 2GB에서 10GB로 늘렸는데 설정은 2GB 기준이라 앱이 900MB까지만 쓸 수 있었음 → `mem_limit`·`memswap_limit` 4GB, `NODE_OPTIONS` 2048로 변경. 2GB용 값은 문서와 주석에 남김.
+- 키 입력란에 `GEMINI_FREE_DAILY_LIMIT`·`GEMINI_SUMMARY_MODEL` 추가(한도가 없으면 AI 요약이 동작하지 않음), 안내 문서에 키별 용도와 설정 바꾸는 순서 추가.
+- 이 파일은 NAS에 자동으로 반영되지 않으므로 NAS의 Container Manager에서 같은 값을 직접 넣어야 함.
+
+### 검증 결과
+- YAML 형식과 값 확인. 실제 NAS 컨테이너에서는 확인하지 않음.
+
+---
+
 ## [2026-12-30] 인물 사진 기능 10가지 수정 (크게 보기·목록 유지·정보 노출·올리기·검색·URL 가져오기)
 
 ### 대상 파일

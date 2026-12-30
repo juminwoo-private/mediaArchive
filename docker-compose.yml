@@ -1,5 +1,5 @@
-# Synology DS225+ (2GB RAM, Intel x86_64)용 Container Manager 설정
-# 2GB RAM 환경에서는 NAS에서 직접 빌드하지 않고 미리 빌드된 이미지를 실행합니다.
+# Synology DS225+ (RAM 10GB로 증설, Intel x86_64)용 Container Manager 설정
+# NAS에서 직접 빌드하지 않고 미리 빌드된 이미지를 실행합니다.
 services:
   media-archive:
     image: ghcr.io/juminwoo-private/mediaarchive:latest
@@ -8,9 +8,10 @@ services:
     restart: unless-stopped
     ports:
       - "7788:7788"
-    # DS225+ 기본 2GB RAM 보호: DSM 메모리를 침범하지 않도록 상한 설정
-    mem_limit: 900m
-    memswap_limit: 1536m
+    # RAM 10GB 기준: 4GB까지 쓰고 나머지는 DSM에 남긴다. memswap_limit이 mem_limit보다 작으면 시작되지 않는다
+    # (증설하지 않은 2GB NAS는 mem_limit 900m, memswap_limit 1536m, max-old-space-size=512)
+    mem_limit: 4g
+    memswap_limit: 4g
     labels:
       # Watchtower가 이 컨테이너만 자동 업데이트하도록 지정
       - "com.centurylinklabs.watchtower.enable=true"
@@ -26,11 +27,13 @@ services:
       FFMPEG_PATH: /usr/bin/ffmpeg
       FFMPEG_THREADS: "2"
       UV_THREADPOOL_SIZE: "12"
-      NODE_OPTIONS: "--max-old-space-size=512"
+      NODE_OPTIONS: "--max-old-space-size=2048"
       # 선택 사항: 비워 두면 /data/jwt-secret.key에 자동 생성·유지됩니다.
       # JWT_SECRET: ""
       # YOUTUBE_API_KEY: ""
       # GEMINI_API_KEY: ""
+      # GEMINI_FREE_DAILY_LIMIT: ""
+      # GEMINI_SUMMARY_MODEL: ""
       # NAVER_CLIENT_ID: ""
       # NAVER_CLIENT_SECRET: ""
       # MEDIA_PUBLIC_URL: ""

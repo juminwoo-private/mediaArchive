@@ -1,9 +1,9 @@
-# Synology DS225+ (RAM 2GB) Docker 설치·운영 가이드
+# Synology DS225+ (RAM 10GB) Docker 설치·운영 가이드
 
-DS225+는 **Intel Celeron J4125 (x86_64)** + **Container Manager**를 지원하지만 기본 메모리가 **2GB**입니다.  
-따라서 **빌드는 NAS 밖(GitHub Actions 또는 PC)**에서 하고, **DS225+에서는 경량 운영 이미지만 실행**하도록 구성했습니다.
+DS225+는 **Intel Celeron J4125 (x86_64)** + **Container Manager**를 지원합니다. 기본 메모리는 2GB이고, 이 문서는 8GB를 더해 **10GB**로 늘린 상태를 기준으로 합니다.  
+**빌드는 NAS 밖(GitHub Actions 또는 PC)**에서 하고, **DS225+에서는 경량 운영 이미지만 실행**하도록 구성했습니다.
 
-- 컨테이너 메모리 상한: `900MB` (`NODE_OPTIONS=--max-old-space-size=512`)
+- 컨테이너 메모리 상한: `4GB` (`NODE_OPTIONS=--max-old-space-size=2048`)
 - 영상 폴더: `/volume1/mediaArchive` → 컨테이너 `/nas` 직접 마운트 (SMB 끊김 없음)
 - 포함 도구: Node.js 22, Prisma(SQLite), `sharp`, `ffmpeg`, 최신 `yt-dlp`
 
@@ -50,7 +50,11 @@ DS225+는 **Intel Celeron J4125 (x86_64)** + **Container Manager**를 지원하�
 2. 프로젝트 이름: `media-archive`
 3. 경로: `/volume1/docker/media-archive`
 4. 소스: **`docker-compose.yml` 만들기** 선택 후 이 저장소의 `docker-compose.yml` 내용을 그대로 붙여넣기
-   - *(필요 시 `YOUTUBE_API_KEY`, `GEMINI_API_KEY` 주석을 해제해 값 입력)*
+   - *(필요한 키만 주석을 해제해 값 입력. PC에서 쓰던 값은 PC의 `.env`에 있음)*
+     - 인물 사진 웹 검색·착장 찾기: `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`
+     - 유튜브 검색: `YOUTUBE_API_KEY`
+     - AI 요약: `GEMINI_API_KEY`와 `GEMINI_FREE_DAILY_LIMIT`(없으면 동작하지 않음), 모델을 바꿀 때만 `GEMINI_SUMMARY_MODEL`
+     - 값에 `$`가 있으면 `$$`로 적음
    - *(공유 폴더 위치가 `/volume1/mediaArchive`가 아니라면 `volumes` 줄의 왼쪽 경로만 실제 경로로 수정)*
 5. **다음 → 완료** 클릭 후 컨테이너가 `running (healthy)` 상태가 될 때까지 20~30초 대기
 6. 브라우저에서 `http://192.168.133.102:7788` 접속 확인
@@ -78,8 +82,20 @@ PC에서 옮긴 DB에는 영상 경로가 `\\192.168.133.102\mediaArchive\...`�
 
 ---
 
-## 2GB RAM 운영 팁
+## 메모리·키 설정 바꾸기
 
-- 컨테이너는 최대 `900MB`로 제한되어 있어 DSM 동작을 방해하지 않습니다.
-- 4K 영상 여러 개를 동시에 `720p 변환`하거나 다운로드할 때는 동시 작업 수를 줄여 쓰는 것이 안정적입니다.
-- 나중에 여유가 되시면 DS225+ 빈 슬롯에 DDR4 SODIMM 4GB 또는 8GB를 꽂아 두시면 `ffmpeg` 작업과 멀티 컨테이너가 훨씬 쾌적해집니다.
+저장소의 `docker-compose.yml`은 NAS에 자동으로 반영되지 않습니다. 바뀌면 NAS에서 직접 고칩니다.
+
+1. **Container Manager → 프로젝트 → `media-archive`** 를 **중지**하고 **YAML 구성**을 엽니다.
+2. 필요한 줄만 고칩니다(NAS에서 따로 바꾼 값이 있을 수 있어 통째로 붙여넣지 않습니다).
+3. 저장한 뒤 **빌드**합니다. 다시 시작만 하면 바뀐 값이 적용되지 않습니다.
+
+| 항목 | RAM 10GB | RAM 2GB (증설 전) |
+|---|---|---|
+| `mem_limit` | `4g` | `900m` |
+| `memswap_limit` | `4g` | `1536m` |
+| `NODE_OPTIONS`의 `max-old-space-size` | `2048` | `512` |
+
+- `memswap_limit`이 `mem_limit`보다 작으면 컨테이너가 시작되지 않으므로 두 값을 함께 바꿉니다.
+- `FFMPEG_THREADS`는 메모리가 아니라 CPU 설정이라 메모리를 늘려도 `2`로 둡니다.
+- CPU는 그대로이므로 4K 영상 여러 개를 동시에 `720p 변환`할 때는 동시 작업 수를 줄여 쓰는 것이 안정적입니다.
