@@ -318,6 +318,7 @@ D:\Myproject\
 │   ├── audio-preload.ts        ← (클라이언트) 음성만 듣기 소리 파일 통째로 받아 두기: 지금 곡 → 다음 3곡 차례로, 끊기면 받은 데부터 이어 받음(Range), 15초 동안 안 오면 다시 연결, 지난 곡은 버림, 파일이 없는 영상은 알려 재생 순서에서 빼게 함. 서버에 닿는지 확인(serverReachable)
 │   ├── media-session-hold.ts   ← (클라이언트) 네비 안내 등으로 화면 뒤에서 잠깐 멈춰도 최대 1분 "재생 중"으로 알려, 안드로이드 크롬이 뒤에서 소리 낼 권한을 놓지 않게 함. 이 앱에서 멈춘 것(단추·잠금 화면·취침 타이머)은 바로 풂. 화면 뒤에서 다음 곡을 못 받아 뒀거나 다시 연결하는 동안에는 무음을 최대 10분 틀어(playSilence) 안드로이드가 크롬의 통신을 막고 얼리지 않게 함
 │   ├── auto-subtitles.ts       ← (서버) 자동 번역 자막: 지금 위치부터 2분 구간씩 ffmpeg → whisper.cpp(그래픽카드, WHISPER_DIR) 받아쓰기 → Gemini Flash-Lite 한국어 번역(첫 30줄, 이후 150줄씩, 막히면 반으로 나눠 다시 보냄, 다 만든 뒤 번역 안 된 줄만 다시 번역), 한 번에 한 영상, 상태 파일로 이어 만들기. 자세한 규칙은 docs/auto-subtitles.md
+│   ├── mhtml.ts                ← (브라우저·서버 공용) 휴대폰 "페이지 다운로드"로 저장한 .mht/.mhtml(메일 형식으로 HTML·그림을 묶은 파일)에서 첫 HTML 부분을 꺼내 quoted-printable·base64를 원래 글자로 되돌림(isMhtml, extractHtmlFromMhtml). 인물 정보의 나무위키 파일 선택(PersonProfile)이 .mht는 30MB까지 받아 꺼낸 HTML(5MB까지)만 서버로 보냄. Chrome이 저장할 때 <noscript>를 빼므로 MHT에서는 표 안 사진 대신 og:image를 씀
 │   ├── namu-wiki.ts            ← (서버) 나무위키 문서 읽기: "개요" 문단, 프로필 표(<strong>라벨</strong> 칸 + 값 칸, rowspan 이어 붙이기, 본명·출생·신체·소속사 등 알려진 프로필 라벨이 가장 많은 표를 고름 — 문서 위쪽 "관련 문서" 틀 제외, 글자 없는 값은 뺌), 대표 사진 주소(표 안 사진 앞쪽 3개(국기 제외) → og:image 순으로 실제로 받아 보고 JPG·PNG·WebP인 첫 사진 — 그룹 문서의 SVG 로고는 건너뜀). 클래스 이름은 자주 바뀌어 쓰지 않음. namu.wiki·i.namu.wiki 주소만 요청
 │   ├── use-taxonomy.ts         ← (클라이언트) 인물·태그 목록 공유 캐시
 │   ├── missav-resolver.ts      ← 헤드리스 브라우저로 특정 사이트의 실제 스트림(m3u8) 주소 추출

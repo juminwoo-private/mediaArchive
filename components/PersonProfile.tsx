@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import { useToast } from "@/components/Toast";
 import type { WikiMember } from "@/lib/namu-wiki";
+import { extractHtmlFromMhtml, isMhtml } from "@/lib/mhtml";
 
 type Fact = [string, string];
 
@@ -27,6 +28,8 @@ interface PersonProfileProps {
 }
 
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
+// 휴대폰 "페이지 다운로드"의 .mht는 그림까지 묶여 커지므로 파일은 더 크게 받고, 꺼낸 HTML만 5MB까지 보낸다
+const MAX_MHT_BYTES = 30 * 1024 * 1024;
 
 function wikiSourceLabel(url: string | null | undefined): string {
   if (!url) return "나무위키";
@@ -124,8 +127,17 @@ export default function PersonProfile({ personId, personName, profile, canEdit, 
     if (data) applyFetched(data);
   };
 
-  const importHtml = async (rawHtml: string) => {
-    if (!draft || !rawHtml.trim()) return;
+  const importHtml = async (source: string) => {
+    if (!draft || !source.trim()) return;
+    const rawHtml = isMhtml(source) ? extractHtmlFromMhtml(source) : source;
+    if (!rawHtml?.trim()) {
+      toast("MHT 파일에서 나무위키 페이지를 찾지 못했습니다", "error");
+      return;
+    }
+    if (rawHtml.length > MAX_HTML_BYTES) {
+      toast("페이지가 5MB를 초과합니다", "error");
+      return;
+    }
     const data = await request(`/api/persons/${personId}/profile/fetch`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -140,13 +152,14 @@ export default function PersonProfile({ personId, personName, profile, canEdit, 
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (file.size > MAX_HTML_BYTES) {
-      toast("파일이 5MB를 초과합니다", "error");
+    const mht = /\.mht(ml)?$/i.test(file.name);
+    if (file.size > (mht ? MAX_MHT_BYTES : MAX_HTML_BYTES)) {
+      toast(mht ? "파일이 30MB를 초과합니다" : "파일이 5MB를 초과합니다", "error");
       return;
     }
     const text = await file.text().catch(() => "");
     if (!text.trim()) {
-      toast("HTML 파일을 읽지 못했습니다", "error");
+      toast(mht ? "MHT 파일을 읽지 못했습니다" : "HTML 파일을 읽지 못했습니다", "error");
       return;
     }
     await importHtml(text);
@@ -220,13 +233,13 @@ export default function PersonProfile({ personId, personName, profile, canEdit, 
           <details ref={htmlDetailsRef} className="person-html-import">
             <summary>나무위키 HTML로 불러오기 (403 차단 시)</summary>
             <p className="field-hint">
-              브라우저에서 연 나무위키 문서를 저장(Ctrl+S → .html)해 선택하거나 페이지 소스(Ctrl+U)를 붙여넣으면 소개·표·멤버·사진을 바로 추출합니다.
+              브라우저에서 연 나무위키 문서를 저장(PC는 Ctrl+S → .html, 휴대폰은 페이지 다운로드 → .mht)해 선택하거나 페이지 소스(Ctrl+U)를 붙여넣으면 소개·표·멤버·사진을 바로 추출합니다.
             </p>
             <div className="person-html-import-actions">
               <label className="btn btn-secondary btn-sm">
                 <Icon name="folder" size={14} />
-                .html 파일 선택
-                <input type="file" accept=".html,.htm,text/html" hidden disabled={busy} onChange={e => { void handleHtmlFile(e); }} />
+                .html·.mht 파일 선택
+                <input type="file" accept=".html,.htm,.mht,.mhtml,text/html,multipart/related,message/rfc822" hidden disabled={busy} onChange={e => { void handleHtmlFile(e); }} />
               </label>
               <button type="button" className="btn btn-secondary btn-sm" disabled={busy || !htmlSource.trim()} onClick={() => { void importHtml(htmlSource); }}>
                 <Icon name="download" size={14} />
