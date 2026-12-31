@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import Icon from "@/components/Icon";
+import { isChunkLoadError, reloadForChunkError } from "@/lib/chunk-reload";
 
 export default function ErrorPage({
   error,
@@ -13,6 +14,8 @@ export default function ErrorPage({
 }) {
   useEffect(() => {
     console.error(error);
+    // 화면 조각을 못 받은 실패는 "다시 시도"로 풀리지 않으므로 한 번 새로 고친다
+    reloadForChunkError(error);
   }, [error]);
 
   return (
@@ -25,7 +28,7 @@ export default function ErrorPage({
         일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.
       </p>
       <div className="empty-state-actions">
-        <button type="button" className="btn btn-primary" onClick={() => unstable_retry()}>
+        <button type="button" className="btn btn-primary" onClick={() => (isChunkLoadError(error) ? window.location.reload() : unstable_retry())}>
           <Icon name="refresh" size={16} />
           다시 시도
         </button>

@@ -5,7 +5,7 @@ let ready: Promise<unknown> | undefined;
 const ensure = () => ready ??= (async () => {
   await prisma.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS "SavedLibraryView" (id TEXT PRIMARY KEY, userId TEXT NOT NULL, name TEXT NOT NULL, query TEXT NOT NULL, updatedAt REAL NOT NULL, FOREIGN KEY(userId) REFERENCES "User"(id) ON DELETE CASCADE)');
   await prisma.$executeRawUnsafe('CREATE UNIQUE INDEX IF NOT EXISTS "SavedLibraryView_userId_name_key" ON "SavedLibraryView"(userId,name)');
-})();
+})().catch(error => { ready = undefined; throw error; }); // 한 번 실패(예: DB 잠김)해도 다음 요청에서 다시 시도
 export async function savedViews(userId: string) {
   await ensure(); return prisma.$queryRawUnsafe<{ id: string; name: string; query: string }[]>('SELECT id,name,query FROM "SavedLibraryView" WHERE userId=? ORDER BY updatedAt DESC LIMIT 50', userId);
 }

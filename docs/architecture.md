@@ -163,7 +163,8 @@ D:\Myproject\
 │   ├── page.tsx                ← 메인 페이지 (영상 목록)
 │   ├── providers.tsx           ← 전역 상태 (세션, Toast)
 │   ├── loading.tsx             ← 페이지 이동 중 스켈레톤
-│   ├── error.tsx               ← 예기치 못한 오류 화면 (다시 시도)
+│   ├── error.tsx               ← 예기치 못한 오류 화면 (다시 시도). 화면 조각(JS·CSS)을 못 받은 오류면 다시 시도로 풀리지 않으므로 새로 고침(lib/chunk-reload.ts, 30초에 한 번까지만 자동)
+│   ├── global-error.tsx        ← 레이아웃까지 실패했을 때 Next 기본 영어 화면 대신 보이는 한국어 화면 (새로 고침·홈으로, 스타일 파일 없이 바로 적은 스타일)
 │   ├── not-found.tsx           ← 404 화면
 │   ├── manifest.ts             ← 앱 설치 정보 (아이콘: public/icon-192.png·icon-512.png, app/apple-icon.png)
 │   │
@@ -295,6 +296,7 @@ D:\Myproject\
 │   ├── home-feed.ts            ← 홈 추천 배너·가로 줄 구성 (서버, 날짜별 고정 순서, 최애 인물 = 즐겨찾기 2점 + 본 영상 1점)
 │   ├── use-media-query.ts      ← (클라이언트) 미디어 쿼리 구독 (미리보기 허용: 마우스 기기·움직임 줄이기 꺼짐)
 │   ├── use-drag-scroll.ts      ← (클라이언트) 가로 줄 마우스 끌기 스크롤 (인물 스토리·가로 줄·이어서 보기 공용, 끈 직후 클릭 무시)
+│   ├── chunk-reload.ts         ← (클라이언트) 화면 조각 불러오기 실패 판별(isChunkLoadError)과 자동 새로 고침(30초에 한 번, sessionStorage 기록, 저장소를 못 쓰면 하지 않음). 네트워크가 잠깐 끊기거나 서버를 새로 빌드한 뒤 조각 하나를 못 받으면 Next 실행기가 그 실패를 기억해 다시 시도·뒤로 가기까지 계속 실패하기 때문
 │   ├── popup-focus.ts          ← (클라이언트) 팝업 키보드 포커스. useReturnFocus: 연 버튼을 렌더 중에 기억했다가(팝업 안 autoFocus보다 먼저) 닫혀 포커스가 body로 빠졌을 때만 그 버튼으로 돌려줌. nextMenuIndex: 메뉴 ↑/↓/Home/End. body 끝에 붙는 테마 빠른 전환·재생 화면 더보기 메뉴는 Tab으로 닿지 않으므로 열리면 안으로 포커스를 옮기고 Tab으로 벗어나면 닫음. 재생목록 저장·링크로 전환 확인·파일 선택 창도 닫히면 연 버튼으로 돌아감
 │   ├── playlists.ts            ← 재생목록 이름 정리, 본인 재생목록 확인, 끝에 추가
 │   ├── use-downloads.ts        ← (클라이언트) 대기열 폴링 공유 저장소, 완료 알림
