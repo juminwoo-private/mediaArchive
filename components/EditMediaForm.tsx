@@ -22,6 +22,7 @@ import ConvertToLinkButton from "@/components/ConvertToLinkButton";
 import { recordedDateError } from "@/lib/local-date";
 import { validateLyricsInput } from "@/lib/lyrics";
 import { getLinkConversionPlayback } from "@/lib/external-media";
+import { useReturnFocus } from "@/lib/popup-focus";
 
 interface MediaItem {
   id: string;
@@ -68,6 +69,8 @@ export default function EditMediaForm({ media, isAdmin = false }: { media: Media
   const [recordedAt, setRecordedAt] = useState(initialRecordedAt);
 
   const [showFileBrowser, setShowFileBrowser] = useState(false);
+  // 파일 선택 창을 닫으면 "찾아보기" 버튼으로 키보드 포커스를 돌려준다
+  useReturnFocus(showFileBrowser);
   const [browseTarget, setBrowseTarget] = useState<"video" | "thumbnail">("video");
   const [fsItems, setFsItems] = useState<{name: string, isDir: boolean, path: string}[]>([]);
   const [currentPath, setCurrentPath] = useState("");

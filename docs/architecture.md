@@ -295,6 +295,7 @@ D:\Myproject\
 │   ├── home-feed.ts            ← 홈 추천 배너·가로 줄 구성 (서버, 날짜별 고정 순서, 최애 인물 = 즐겨찾기 2점 + 본 영상 1점)
 │   ├── use-media-query.ts      ← (클라이언트) 미디어 쿼리 구독 (미리보기 허용: 마우스 기기·움직임 줄이기 꺼짐)
 │   ├── use-drag-scroll.ts      ← (클라이언트) 가로 줄 마우스 끌기 스크롤 (인물 스토리·가로 줄·이어서 보기 공용, 끈 직후 클릭 무시)
+│   ├── popup-focus.ts          ← (클라이언트) 팝업 키보드 포커스. useReturnFocus: 연 버튼을 렌더 중에 기억했다가(팝업 안 autoFocus보다 먼저) 닫혀 포커스가 body로 빠졌을 때만 그 버튼으로 돌려줌. nextMenuIndex: 메뉴 ↑/↓/Home/End. body 끝에 붙는 테마 빠른 전환·재생 화면 더보기 메뉴는 Tab으로 닿지 않으므로 열리면 안으로 포커스를 옮기고 Tab으로 벗어나면 닫음. 재생목록 저장·링크로 전환 확인·파일 선택 창도 닫히면 연 버튼으로 돌아감
 │   ├── playlists.ts            ← 재생목록 이름 정리, 본인 재생목록 확인, 끝에 추가
 │   ├── use-downloads.ts        ← (클라이언트) 대기열 폴링 공유 저장소, 완료 알림
 │   ├── use-new-since.ts        ← (클라이언트) Nav가 앱을 열 때 POST /api/visit → NEW 기준 시각(탭 세션 동안 고정). 비로그인은 localStorage

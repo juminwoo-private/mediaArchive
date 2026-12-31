@@ -4,6 +4,26 @@
 
 ---
 
+## [2026-12-30] 키보드로 닿지 않던 팝업과 닫은 뒤 포커스가 사라지던 창 수정
+
+### 대상 파일
+- `lib/popup-focus.ts` (새 파일), `tests/popup-focus.test.cjs` (새 파일)
+- `components/ThemeQuickSwitchPopover.tsx`, `components/PlayMoreMenu.tsx`, `components/AddToPlaylist.tsx`, `components/ConvertToLinkConfirm.tsx`, `components/EditMediaForm.tsx`
+- `docs/architecture.md`, `docs/plans/task.md`
+
+### 원인 및 수정 내용
+- 화면 점검: PC 1440px·휴대폰 390px로 24개 화면을 자동 점검하고 펼침·팝업 버튼을 모두 눌러 봄. 가로 넘침·깨진 화면·스크립트 오류는 없었음.
+- **테마 빠른 전환·재생 화면 "더보기" 메뉴를 키보드로 쓸 수 없음**: 팝업이 `body` 끝에 붙어 버튼 다음에 Tab을 눌러도 다음 머리글 버튼으로 넘어감 → 열리면 안으로 포커스를 옮김(테마는 지금 고른 테마, 더보기는 첫 항목). 더보기는 ↑/↓/Home/End로 항목 이동. Tab으로 벗어나거나 Esc를 누르면 닫고 연 버튼으로 돌아감. 마우스·손가락으로 열 때는 포커스 테두리가 생기지 않고 스크롤도 움직이지 않음.
+- **창을 닫으면 포커스가 화면 처음으로 감**: "재생목록에 저장" 창을 Esc로 닫으면 포커스가 `body`로 빠져 키보드 사용자가 처음부터 다시 찾아가야 했음 → 연 버튼으로 돌려줌. 링크로 전환 확인 창·파일 선택 창도 같게 하고, 링크로 전환 확인 창은 열리면 닫기 버튼에 포커스.
+- `useReturnFocus`: 팝업 안 `autoFocus`가 먼저 포커스를 가져가므로 연 버튼은 렌더 중에 기억함. 닫힌 뒤 포커스가 `body`일 때만 돌려줘서, 다른 곳을 눌러 닫았으면 그 포커스를 빼앗지 않음.
+
+### 검증 결과
+- 새 테스트 5개 통과. 전체 658개 중 656개 통과: portable 패키지 1개는 예전부터 실패, `recovery.test.cjs`는 함께 실행할 때만 테스트 실행기 메시지 오류(`Unable to deserialize cloned data`)로 실패하고 단독으로는 통과.
+- `tsc`·ESLint 통과(경고 10건은 이번에 손대지 않은 파일).
+- 분리 폴더 7799 빌드 서버에서 확인: 테마 팝업 Tab 이동·Shift+Tab으로 닫기·Esc 복귀, 더보기 ↑/↓/Home/End·Tab·Esc 복귀, 재생목록 창 Esc 뒤 "재생목록에 저장" 버튼으로 복귀, 390px에서 탭으로 열 때 포커스 테두리·스크롤 변화 없음. 실제 휴대폰과 배포판은 확인하지 않음.
+
+---
+
 ## [2026-12-30] NAS 메모리 10GB 증설에 맞춰 컨테이너 설정·안내 문서 변경
 
 ### 대상 파일

@@ -6,6 +6,7 @@ import Link from "next/link";
 import Icon from "@/components/Icon";
 import { ACCENTS, THEMES, type ThemePreferences } from "@/lib/ui-theme";
 import { useTactileSound } from "@/lib/tactile-sound";
+import { useReturnFocus } from "@/lib/popup-focus";
 import styles from "./ThemeQuickSwitch.module.css";
 
 export default function ThemeQuickSwitchPopover({
@@ -21,6 +22,13 @@ export default function ThemeQuickSwitchPopover({
 }) {
   const { enabled: soundOn, toggle: toggleSound } = useTactileSound();
   const popoverRef = useRef<HTMLDivElement>(null);
+  // 팝업은 body 끝에 붙으므로 Tab으로는 닿지 않는다. 열리면 안으로 포커스를 옮기고, 닫히면 연 버튼으로 돌려준다
+  useReturnFocus(true);
+  useEffect(() => {
+    const pop = popoverRef.current;
+    const target = pop?.querySelector<HTMLElement>('[aria-checked="true"]') ?? pop?.querySelector<HTMLElement>("button, a[href]");
+    target?.focus({ preventScroll: true });
+  }, []);
 
   useLayoutEffect(() => {
     const placePopover = () => {
@@ -56,6 +64,16 @@ export default function ThemeQuickSwitchPopover({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
+      if (e.key === "Tab") {
+        // 첫 항목에서 Shift+Tab, 마지막 항목에서 Tab으로 벗어나면 닫고 연 버튼으로 돌아간다
+        const items = popoverRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]");
+        if (!items?.length) return;
+        const edge = e.shiftKey ? items[0] : items[items.length - 1];
+        if (document.activeElement === edge) {
+          e.preventDefault();
+          onClose();
+        }
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);

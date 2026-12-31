@@ -7,6 +7,7 @@ import Icon from "@/components/Icon";
 import MediaVisibilityButton from "@/components/MediaVisibilityButton";
 import UpgradeToLocalButton from "@/components/UpgradeToLocalButton";
 import { requestConvertToLink } from "@/components/ConvertToLinkButton";
+import { nextMenuIndex, useReturnFocus } from "@/lib/popup-focus";
 
 interface PlayMoreMenuProps {
   mediaId: string;
@@ -35,6 +36,8 @@ export default function PlayMoreMenu({
   const isClient = useSyncExternalStore(subscribeNothing, () => true, () => false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  // 메뉴는 body 끝에 붙으므로 Tab으로는 닿지 않는다. 열리면 첫 항목에 포커스를 두고, 닫히면 더보기 버튼으로 돌려준다
+  useReturnFocus(open);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -84,9 +87,22 @@ export default function PlayMoreMenu({
       const target = e.target as Node;
       if (!wrapRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
     };
+    const menuItems = () => [...(menuRef.current?.querySelectorAll<HTMLElement>("a[href], button:not(:disabled)") ?? [])];
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
+      if (e.key === "Tab" && menuRef.current?.contains(document.activeElement)) {
+        e.preventDefault();
+        setOpen(false);
+        return;
+      }
+      const items = menuItems();
+      const next = nextMenuIndex(items.indexOf(document.activeElement as HTMLElement), items.length, e.key);
+      if (next !== null && (menuRef.current?.contains(document.activeElement) || wrapRef.current?.contains(document.activeElement))) {
+        e.preventDefault();
+        items[next].focus({ preventScroll: true });
+      }
     };
+    menuItems()[0]?.focus({ preventScroll: true });
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
@@ -166,6 +182,8 @@ export default function PlayMoreMenu({
                   title="PC의 영상 파일을 삭제하고 원본 링크 스트리밍 모드로 전환합니다"
                   onClick={() => {
                     setOpen(false);
+                    // 확인 창이 닫힌 뒤 돌아올 곳이 사라지는 메뉴 항목이 아니라 더보기 버튼이 되도록 먼저 옮겨 둔다
+                    wrapRef.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
                     requestConvertToLink(mediaId);
                   }}
                 >

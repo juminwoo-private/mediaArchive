@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import Icon from "@/components/Icon";
 import { formatFileSize } from "@/lib/format-file-size";
 import { useSharedStorage } from "@/lib/use-shared-storage";
+import { useReturnFocus } from "@/lib/popup-focus";
 
 interface ConvertToLinkConfirmProps {
   /** 전환할 영상 수 (여러 개 선택일 때 문구에 쓴다) */
@@ -25,6 +26,8 @@ export default function ConvertToLinkConfirm({ count, fileSize, busy, onConfirm,
   const titleId = useId();
   // 다른 PC의 서버와 저장 폴더를 같이 쓰는 중이면 파일을 지우지 않으므로 삭제 동의 없이 전환한다
   const keepFiles = useSharedStorage();
+  // 열리면 닫기 버튼에 포커스를 두고, 닫히면 연 버튼으로 돌려준다
+  useReturnFocus(true);
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -47,7 +50,7 @@ export default function ConvertToLinkConfirm({ count, fileSize, busy, onConfirm,
       <div className="modal convert-confirm" role="alertdialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modal-header">
           <h2 id={titleId} className="modal-title">{keepFiles ? "링크로 전환할까요?" : "정말 영상 파일을 삭제하고 링크로 전환할까요?"}</h2>
-          <button type="button" className="icon-btn" onClick={onClose} disabled={busy} aria-label="닫기" title="닫기">
+          <button type="button" className="icon-btn" onClick={onClose} disabled={busy} aria-label="닫기" title="닫기" autoFocus>
             <Icon name="x" size={18} />
           </button>
         </div>

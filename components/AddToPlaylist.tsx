@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { useReturnFocus } from "@/lib/popup-focus";
 import Icon from "@/components/Icon";
 import { PlaylistCoverPhotos } from "@/components/PlaylistAlbumCover";
 import { useSession } from "@/app/providers";
@@ -26,6 +27,8 @@ export default function AddToPlaylist({ mediaId }: { mediaId: string }) {
   const session = useSession();
   const toast = useToast();
   const [open, setOpen] = useState(false);
+  // 창을 닫으면 "재생목록에 저장" 버튼으로 키보드 포커스를 돌려준다
+  useReturnFocus(open);
   const [playlists, setPlaylists] = useState<PlaylistOption[] | null>(null);
   const [newName, setNewName] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
